@@ -109,8 +109,12 @@ export const Events = {
   Level16Cave: 'level16-cave',
   /** {checkpoint: number} — Level 16 part two again: 0 the cave's mouth, 1 past the first chamber. */
   RestartLevel16b: 'restart-level16b',
-  /** Through the exit portal: to be continued. */
+  /** Through the receiver at the end of the cave: Level 17. */
   Level16Complete: 'level16-complete',
+  /** {checkpoint: number} — Level 17 again: 0 the arrival, 1 the hallway, 2 the offices, 3 the boiler room, 4 the records. */
+  RestartLevel17: 'restart-level17',
+  /** The last of the B rooms quiet: to be continued. */
+  Level17Complete: 'level17-complete',
   /** {checkpoint: number} — Level 19 again: 0 the hold, 1 past the lounge, 2 the cockpit. */
   RestartLevel19: 'restart-level19',
   /** Out of the plane's back door after the boss: part two, the fall. */
@@ -145,6 +149,7 @@ export const LEVELS = [
   { id: 'level15', n: '15', name: 'THE PORTAL ROOM', blurb: 'The suit, the three buttons, the Atom Warper' },
   { id: 'level16', n: '16', name: 'THE FAR SIDE', blurb: 'The station, the tracker, the water, and the thing with the arms' },
   { id: 'level16b', n: '16 PT 2', name: 'THE CAVE', blurb: 'Eggs on the walls, things in the holes, and the way out' },
+  { id: 'level17', n: '17', name: 'THE B WING', blurb: 'Home through the receiver, the floor stormed, two Uzis and room B-7' },
   { id: 'level19', n: '19', name: 'THE FLYING LOUNGE', blurb: 'Stowed away on the boss\'s plane: the security, the cockpit, the back door' },
   { id: 'level19b', n: '19 PT 2', name: 'FREEFALL', blurb: 'After him, down through the birds, the planes and the FBI' }
 ] as const;

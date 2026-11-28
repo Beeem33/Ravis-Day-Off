@@ -16,6 +16,11 @@ export class HoundRagdoll {
    * the physics can only put spheres against one).
    */
   static round = false;
+  /** In the cave: is this point clear of the rock (inside the passage)? Limbs that start in it don't touch it. */
+  static clear: ((p: THREE.Vector3) => boolean) | null = null;
+  /** The physics groups: 1 the floor and props, 4 the cave's rock. */
+  static readonly ROCK = 4;
+  private shins: (CANNON.Body | null)[] = [];
   private torso: CANNON.Body;
   private head: CANNON.Body;
   private legs: CANNON.Body[] = [];
@@ -72,6 +77,9 @@ export class HoundRagdoll {
     this.pin(this.torso, this.head, neckW);
     // Each leg a stick out of its hip the way the leg goes now (down its hip's −Y), as long as its upper part
     const L = hound.legHalf * s;
+    const LT = hound.tibiaHalf * s;
+    const clear = HoundRagdoll.clear;
+    const limbMask = (p: THREE.Vector3): number => (!round ? 1 : clear && clear(p) ? 1 | HoundRagdoll.ROCK : 1);
     for (const l of hound.legs) {
       const hip = l.hip.getWorldPosition(new THREE.Vector3());
       const hq = l.hip.getWorldQuaternion(new THREE.Quaternion());
@@ -80,11 +88,29 @@ export class HoundRagdoll {
       const leg = round
         ? make([new CANNON.Sphere(0.06 * s), new CANNON.Sphere(0.06 * s)], 3, mid, lq, [new CANNON.Vec3(0, L * 0.75, 0), new CANNON.Vec3(0, -L * 0.85, 0)])
         : make(new CANNON.Box(new CANNON.Vec3(0.05 * s, L, 0.05 * s)), 3, mid, lq);
-      // In the cave only its body and head touch the rock: legs that start a hair into a fold of it
-      // would wedge the whole thing there, hung in the air
-      if (round) leg.collisionFilterMask = 0;
+      // (a limb that starts a hair into a fold of the rock would wedge the whole thing there, hung
+      // in the air: those go through the rock, and only the floor stops them)
+      const knee = hip.clone().add(new THREE.Vector3(0, -2 * L, 0).applyQuaternion(hq));
+      leg.collisionFilterMask = limbMask(knee) & limbMask(mid);
+      leg.angularDamping = 0.05;
       this.pin(this.torso, leg, hip);
       this.legs.push(leg);
+      if (LT > 0) {
+        // The shin too: its own body, pinned at the knee, so the legs fold and flop
+        const kw = l.knee.getWorldPosition(new THREE.Vector3());
+        const kq = l.knee.getWorldQuaternion(new THREE.Quaternion());
+        const smid = kw.clone().add(new THREE.Vector3(0, -LT, 0).applyQuaternion(kq));
+        const tip = kw.clone().add(new THREE.Vector3(0, -2 * LT, 0).applyQuaternion(kq));
+        const shin = make([new CANNON.Sphere(0.045 * s), new CANNON.Sphere(0.04 * s)], 1.5, smid, new CANNON.Quaternion(kq.x, kq.y, kq.z, kq.w), [new CANNON.Vec3(0, LT * 0.2, 0), new CANNON.Vec3(0, -LT * 0.9, 0)]);
+        shin.collisionFilterMask = limbMask(tip) & limbMask(smid);
+        shin.angularDamping = 0.05;
+        this.pin(leg, shin, kw);
+        this.shins.push(shin);
+      } else this.shins.push(null);
+    }
+    if (round) {
+      this.torso.collisionFilterMask = 1 | HoundRagdoll.ROCK;
+      this.head.collisionFilterMask = 1 | HoundRagdoll.ROCK;
     }
     // The run's pose let go: the body level in its own frame, the limbs as the creature lies them
     hound.ragdoll = true;
@@ -130,7 +156,14 @@ export class HoundRagdoll {
     const inv = tq.clone().invert();
     const rel = (b: CANNON.Body): THREE.Quaternion => inv.clone().multiply(new THREE.Quaternion(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w));
     h.neck.quaternion.copy(rel(this.head));
-    h.legs.forEach((l, i) => l.hip.quaternion.copy(rel(this.legs[i])));
+    h.legs.forEach((l, i) => {
+      l.hip.quaternion.copy(rel(this.legs[i]));
+      const sh = this.shins[i];
+      if (sh) {
+        const fq = this.legs[i].quaternion;
+        l.knee.quaternion.copy(new THREE.Quaternion(fq.x, fq.y, fq.z, fq.w).invert().multiply(new THREE.Quaternion(sh.quaternion.x, sh.quaternion.y, sh.quaternion.z, sh.quaternion.w)));
+      }
+    });
     const still = this.torso.velocity.length() < 0.25 && this.torso.angularVelocity.length() < 0.4;
     this.stillT = still ? this.stillT + dt : 0;
     if (!this.rested && (still || this.t > 3) && this.t > 0.6) {

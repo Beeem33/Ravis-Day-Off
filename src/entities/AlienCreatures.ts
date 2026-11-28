@@ -706,6 +706,8 @@ export class Hound {
   readonly spin = new THREE.Vector3();
   /** Half the length of the upper part of a leg (its ragdoll's stick). */
   legHalf = 0.38;
+  /** Half the length of the lower part, if its ragdoll is jointed at the knee too (0: one stick). */
+  tibiaHalf = 0;
   air = 0;
   airV = 0;
 

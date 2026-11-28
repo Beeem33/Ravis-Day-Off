@@ -291,6 +291,9 @@ export class Arsenal {
    * scene sets the stows itself and nothing moves here.
    */
   preUpdate(dt: number, input: InputManager, o: { canSwitch: boolean; busy: boolean; hold?: boolean }): void {
+    // What's in his hands, for the crosshair (its shape is the stylesheet's: a dot, a small ring, a wide one)
+    const gun = this.knifeActive ? 'knife' : this.active === 'shotgun' && this.shotgun.isQuad ? 'quad' : this.active;
+    if (document.body.dataset.gun !== gun) document.body.dataset.gun = gun;
     if (o.hold) return;
     const held = this.held;
     // The canister refills whatever he's doing

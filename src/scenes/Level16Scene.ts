@@ -510,7 +510,13 @@ export class Level16Scene extends CombatScene<Level16Data> {
       const C = L as Level16Data & Partial<CaveExtras>;
       if (C.caveTri) {
         const rock = new CANNON.Body({ mass: 0, shape: new CANNON.Trimesh(Array.from(C.caveTri.pos), Array.from(C.caveTri.idx)) });
+        rock.collisionFilterGroup = HoundRagdoll.ROCK;
         this.world.addBody(rock);
+        // A limb starting clear of the rock may touch it; one that starts in it (a leg into a fold) mustn't
+        HoundRagdoll.clear = (p) => {
+          const a = caveOffAxis(p.x, p.z);
+          return a.d < a.w * 0.9 && p.y > caveFloor(p.x, p.z) - 0.05 && p.y < caveRoof(p.x, p.z) - 0.5;
+        };
       }
     }
     // Lighter gravity out here for everything that falls, as for him
@@ -2285,6 +2291,18 @@ export class Level16Scene extends CombatScene<Level16Data> {
             if (next.clone().sub(g).dot(d) < 0) next.copy(g);
           }
         }
+        if (hd instanceof Crawler) {
+          // A crawler on the end, curled up: kept off the floor, under the roof (its legs fold up over
+          // it to about here), and in off the walls
+          const fl = W.floorY(next.x, next.z);
+          next.y = Math.max(next.y, fl + 0.25);
+          if (hd.roofAt.distanceToSquared(next) > 0.1) {
+            hd.roofY = this.roofOver(next.x, next.z, fl);
+            hd.roofAt.copy(next);
+          }
+          next.y = Math.min(next.y, Math.max(fl + 0.25, hd.roofY - 1.5));
+          W.confine(next, 0.95);
+        }
         g.copy(next);
         this.holdVel.subVectors(g, this.holdPrev).divideScalar(Math.max(dt, 1e-4));
         if (hit) this.slamHeld(hd, hit, vIn, mv.normalize());
@@ -2328,6 +2346,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (h instanceof Crawler) {
       // Torn off the roof, or off him
       if (this.seizedBy === h) this.endSeize(false);
+      // Off the roof: down clear of it first (the right way up its legs would be in the rock)
+      if (h.mode === 'ceiling' || h.mode === 'drop') h.group.position.y = Math.min(h.group.position.y, h.roofY - 1.6);
       h.mode = 'floor';
       h.roll = 0;
       h.armTarget = 0;

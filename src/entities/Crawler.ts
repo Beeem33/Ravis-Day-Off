@@ -1,5 +1,45 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Hound, wetFlesh, paint, profiledTube, toothMat } from './AlienCreatures';
+
+/**
+ * Everything under each node that shares a material, as one mesh: a crawler
+ * built of a hundred and more little parts drawn as a third as many.
+ */
+function bake(root: THREE.Object3D, keep: Set<THREE.Object3D>): void {
+  const nodes: THREE.Object3D[] = [];
+  root.traverse((o) => nodes.push(o));
+  for (const node of nodes) {
+    const byMat = new Map<THREE.Material, THREE.Mesh[]>();
+    for (const c of node.children) {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh || m.children.length || keep.has(m) || Array.isArray(m.material)) continue;
+      const list = byMat.get(m.material as THREE.Material) ?? [];
+      list.push(m);
+      byMat.set(m.material as THREE.Material, list);
+    }
+    for (const [mat, list] of byMat) {
+      if (list.length < 2) continue;
+      const geos = list.map((m) => {
+        m.updateMatrix();
+        let g = m.geometry.clone().applyMatrix4(m.matrix);
+        if (g.index) g = g.toNonIndexed();
+        const n = g.getAttribute('position').count;
+        if (!g.getAttribute('color')) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+        if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+        if (!g.getAttribute('normal')) g.computeVertexNormals();
+        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+        return g;
+      });
+      const merged = mergeGeometries(geos, false);
+      if (!merged) continue;
+      for (const m of list) node.remove(m);
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = false;
+      node.add(mesh);
+    }
+  }
+}
 
 /**
  * A cave crawler: what lives in the cave instead of the hounds. A spider's
@@ -62,7 +102,8 @@ export class Crawler extends Hound {
       eyeMat = new THREE.MeshPhysicalMaterial({ color: 0x050306, roughness: 0.02, clearcoat: 1, clearcoatRoughness: 0, emissive: 0x3a0606, emissiveIntensity: 0.5 });
       mouthMat = new THREE.MeshStandardMaterial({ color: 0x3a0608, emissive: 0x2a0204, roughness: 0.25 });
     }
-    this.legHalf = 0.26;
+    this.legHalf = 0.3;
+    this.tibiaHalf = 0.7;
     this.hp = 4;
     const g = this.group;
     g.add(this.body);
@@ -241,10 +282,13 @@ export class Crawler extends Hound {
         const paw = new THREE.Group();
         paw.position.y = -TIBIA;
         knee.add(paw);
-        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.07, 6), toothMat);
-        tip.position.y = -0.03;
+        // (its hooked tip one with the shin: bone-pale, the same mesh)
+        const tipG = new THREE.ConeGeometry(0.008, 0.07, 6);
+        paint(tipG, (_q, _n, c) => void c.setHex(0xd8ccb0));
+        const tip = new THREE.Mesh(tipG, chitin!);
+        tip.position.y = -TIBIA - 0.03;
         tip.rotation.x = Math.PI;
-        paw.add(tip);
+        knee.add(tip);
         this.legs.push({ hip, knee, paw, front: i < 2, side: s });
       });
     }
@@ -306,6 +350,13 @@ export class Crawler extends Hound {
     hh.userData.head = true;
     g.add(hb, hh);
     this.hitboxes.push(hb, hh);
+    // (its parts drawn together, joint by joint: a fraction of the draw calls)
+    bake(this.group, new Set(this.hitboxes));
+    // ...and painted white where they had no paint (the teeth's own colour comes from their material)
+    this.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.castShadow = false;
+    });
   }
 
   mouthWorld(out = new THREE.Vector3()): THREE.Vector3 {
@@ -313,10 +364,7 @@ export class Crawler extends Hound {
   }
 
   ragdollRest(): void {
-    // Its legs half-folded as it goes limp, its arms dropping
-    this.legs.forEach((l, i) => {
-      l.knee.rotation.z = this.legRest[i].kz * 0.6;
-    });
+    // Its arms dropping (its legs are the physics' now, hip and knee)
     for (const a of this.arms) {
       a.shoulder.rotation.set(0.9, 0, 0);
       a.elbow.rotation.set(0.8, 0, 0);
@@ -336,9 +384,9 @@ export class Crawler extends Hound {
       const lift = Math.max(0, c) * (0.12 + 0.3 * run);
       const swing = Math.cos(ph + set * Math.PI) * (0.06 + 0.28 * run);
       if (this.held) {
-        // Flailing on the end of the grabber
-        l.hip.rotation.set(Math.sin(t * 17 + i) * 0.5, r.hy + Math.sin(t * 13 + i * 2) * 0.5, r.hz + Math.sin(t * 21 + i) * 0.4 * l.side);
-        l.knee.rotation.z = r.kz + Math.sin(t * 19 + i) * 0.6;
+        // Picked up, it curls: the legs drawn up over it and folded in under, kicking
+        l.hip.rotation.set(Math.sin(t * 17 + i) * 0.15, r.hy * 0.55 + Math.sin(t * 13 + i * 2) * 0.2, r.hz + l.side * (0.42 + Math.sin(t * 21 + i) * 0.12));
+        l.knee.rotation.z = -l.side * (3.3 + Math.sin(t * 19 + i) * 0.25);
         return;
       }
       l.hip.rotation.set(0, r.hy + swing * l.side, r.hz - lift * l.side);

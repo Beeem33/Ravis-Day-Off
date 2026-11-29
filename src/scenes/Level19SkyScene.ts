@@ -1914,7 +1914,8 @@ export class Level19SkyScene implements GameScene {
     this.toNearPass(this.chute.group);
     // The risers: webbing from the harness at his shoulders up to where he holds the lines
     const web = new THREE.MeshStandardMaterial({ color: 0x1a1f2a, roughness: 0.8 });
-    for (let i = 0; i < 2; i++) {
+    // (and two more: the risers on up out of his fists toward the lines)
+    for (let i = 0; i < 4; i++) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1, 0.012), web);
       m.visible = false;
       this.scene.add(m);
@@ -2014,7 +2015,20 @@ export class Level19SkyScene implements GameScene {
     const hr = this.rig.bones.get('hand_r')!.getWorldPosition(new THREE.Vector3());
     const ahead = V(-Math.sin(spin), 0, -Math.cos(spin));
     const held = !this.rip || p - RIP < 0.8;
-    if (held) this.chute.group.position.copy(hl).add(hr).multiplyScalar(0.5).add(V(0, 0.06, 0)).addScaledVector(ahead, 0.12 * up);
+    if (held) {
+      this.chute.group.position.copy(hl).add(hr).multiplyScalar(0.5).add(V(0, 0.06, 0)).addScaledVector(ahead, 0.12 * up);
+      // Each riser's lines into his own fist, exactly: a hand's breadth out from the wrist. (They're a
+      // quarter of a metre from his eyes: any gap at all shows as the lines ending in mid-air.)
+      const fist = (side: 'l' | 'r', wrist: THREE.Vector3): THREE.Vector3 => {
+        const fore = this.rig.bones.get(`lowerarm_${side}`)!.getWorldPosition(new THREE.Vector3());
+        return wrist.clone().addScaledVector(wrist.clone().sub(fore).normalize(), 0.07);
+      };
+      const c = this.chute;
+      c.group.updateMatrixWorld(true);
+      c.risers[0].copy(c.group.worldToLocal(fist('l', hl)));
+      c.risers[1].copy(c.group.worldToLocal(fist('r', hr)));
+      c.setOpen(open * sag);
+    }
     const strapsOn = held && fall <= 0 && p > 0.35;
     for (const [i, side] of (['l', 'r'] as const).entries()) {
       const m = this.straps[i];
@@ -2027,13 +2041,23 @@ export class Level19SkyScene implements GameScene {
       m.position.copy(sh).addScaledVector(d, 0.5);
       m.scale.set(1, Math.max(0.05, len), 1);
       m.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize());
+      // On up out of his fist: the riser he's holding, running up toward where its lines spread to the wing
+      const up = this.straps[i + 2];
+      up.visible = true;
+      const top = this.chute.group.localToWorld(V(side === 'l' ? -0.9 : 0.9, 2.2, 0));
+      const u = top.sub(hand).normalize();
+      up.position.copy(hand).addScaledVector(u, 0.32);
+      up.scale.set(1, 0.64, 1);
+      up.quaternion.setFromUnitVectors(V(0, 1, 0), u);
     }
+    if (!strapsOn) for (const m of this.straps.slice(2)) m.visible = false;
     // Camera: his own eyes all the way — the jolt as it opens, his head yanked up to it, a long look
     // as it goes to pieces, then over and straight down at the sea coming up, face first into it
     const headPos = this.rig.bones.get('head')!.getWorldPosition(Level19SkyScene._a);
     const face = V(-Math.sin(spin), 0, -Math.cos(spin));
     this.camera.position.copy(headPos).add(V(0, 0.1 * (1 - fall) - 0.1 * fall, 0)).addScaledVector(face, 0.16 * up * (1 - fall));
-    const pitch = track([[0, this.pullPitch], [0.2, this.pullPitch - 0.25], [1.0, 1.36], [RIP, 1.47], [DROP, 1.4], [DROP + 0.8, -1.55]], p);
+    // (looking up at the wing, but not so far up that his own fists on the lines go off the top)
+    const pitch = track([[0, this.pullPitch], [0.2, this.pullPitch - 0.25], [1.0, 1.12], [RIP, 1.25], [DROP, 1.2], [DROP + 0.8, -1.55]], p);
     const yaw = this.pullYaw + wrapAngle(spin - this.pullYaw) * up + Math.sin(p * 0.8) * 0.1 * up * (1 - fall);
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.set(pitch, yaw, Math.sin(p * 1.6) * 0.04 + fall * Math.sin(p * 3) * 0.12);

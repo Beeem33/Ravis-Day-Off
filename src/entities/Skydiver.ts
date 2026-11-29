@@ -136,7 +136,8 @@ export function raviUnderCanopy(rig: RaviRig, t: number, swing: number): void {
   for (const side of ['l', 'r'] as Side[]) {
     const sx = side === 'l' ? 1 : -1;
     const S = rig.at(`upperarm_${side}`);
-    const W = V(sx * 0.3, 1.95 + Math.sin(t * 2 + sx) * 0.02, 0.08);
+    // Up in front of his face (where you hold the risers looking up at the wing), not back over his head
+    const W = V(sx * 0.27, 1.86 + Math.sin(t * 2 + sx) * 0.02, 0.3);
     rig.reach(side, W, V(0, 1, 0), V(-sx, 0, 0), V(sx * 0.4, -1, 0.1).normalize(), S, 0.5, false).hand(side, FIST);
     const H = rig.at(`thigh_${side}`);
     const sw = Math.sin(t * 1.4 + sx) * 0.1 * swing;

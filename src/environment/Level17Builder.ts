@@ -1731,17 +1731,45 @@ export class Level17Builder {
     this.scatter(-2.6, 4.6, 1.2, 10);
     // The crate, open, the two guns in its foam
     const crateAt = V(3.9, 0, -4.4);
-    this.box(1.1, 0.5, 0.7, crateAt.x, 0.25, crateAt.z, M.green, { solid: true, ry: 0.15 });
-    this.box(1.0, 0.04, 0.6, crateAt.x, 0.5, crateAt.z, M.black, { ry: 0.15 });
-    this.box(1.1, 0.05, 0.7, crateAt.x + 0.1, 0.58, crateAt.z + 0.42, M.green, { ry: 0.15, rx: -1.1 });
-    const stencil = this.plane(0.7, 0.16, crateAt.x - 0.05, 0.3, crateAt.z + 0.36, this.sm({ map: canvas(256, 64, (g) => {
+    // Turned to face the pad he arrives on: its stencilled front to him, the lid thrown back away from him
+    const crate = new THREE.Group();
+    crate.position.copy(crateAt);
+    crate.rotation.y = Math.atan2(-crateAt.x, -crateAt.z);
+    this.group.add(crate);
+    const cp = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, parent: THREE.Object3D = crate): THREE.Mesh => {
+      const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+      o.position.set(x, y, z);
+      parent.add(o);
+      return o;
+    };
+    cp(1.1, 0.06, 0.7, 0, 0.03, 0, M.green);
+    cp(1.1, 0.5, 0.05, 0, 0.25, 0.325, M.green);
+    cp(1.1, 0.5, 0.05, 0, 0.25, -0.325, M.green);
+    for (const s of [-1, 1]) cp(0.05, 0.5, 0.6, s * 0.525, 0.25, 0, M.green);
+    // Its steel corners and the handles at the ends
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) cp(0.06, 0.52, 0.06, sx * 0.53, 0.26, sz * 0.33, M.darkSteel);
+    for (const s of [-1, 1]) cp(0.03, 0.05, 0.22, s * 0.56, 0.36, 0, M.darkSteel);
+    // The foam, a cut-out for each gun
+    cp(1.0, 0.06, 0.6, 0, 0.41, 0, this.sm({ color: 0x24262a, roughness: 0.95 }));
+    for (const z of [-0.19, 0.19]) cp(0.46, 0.003, 0.2, -0.02, 0.4415, z, this.sm({ color: 0x0c0d0f, roughness: 1 }));
+    // The lid on its hinge along the back, open past upright
+    const hinge = new THREE.Group();
+    hinge.position.set(0, 0.5, -0.35);
+    hinge.rotation.x = -(Math.PI / 2 + 0.35);
+    crate.add(hinge);
+    cp(1.1, 0.05, 0.7, 0, 0.025, 0.35, M.green, hinge);
+    cp(1.0, 0.03, 0.6, 0, -0.012, 0.35, this.sm({ color: 0x24262a, roughness: 0.95 }), hinge);
+    const stencil = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.16), this.sm({ map: canvas(256, 64, (g) => {
       g.fillStyle = '#2a5a3a';
       g.fillRect(0, 0, 256, 64);
       g.fillStyle = '#e8e0c0';
       g.font = 'bold 30px monospace';
       g.fillText('EC ARMORY  ×2', 14, 42);
-    }), roughness: 0.8 }), 0, 0.15);
-    void stencil;
+    }), roughness: 0.8 }));
+    stencil.position.set(-0.05, 0.28, 0.352);
+    crate.add(stencil);
+    crate.updateMatrixWorld(true);
+    this.colliders.push({ box: new THREE.Box3().setFromCenterAndSize(crateAt.clone().setY(0.25), V(1.05, 0.5, 1.05)) });
     // A work lamp clamped over it: the one bright thing in the dark lab
     {
       const l = new THREE.SpotLight(0xfff0d0, 9, 5, 0.6, 0.5, 1.4);
@@ -1754,11 +1782,12 @@ export class Level17Builder {
     }
     const uzis: THREE.Group[] = [];
     for (const s of [-1, 1]) {
+      // Lying on its side in its cut-out, muzzle to the left, grip and magazine in towards the other
       const u = uziModel();
-      u.group.position.set(crateAt.x + s * 0.22, 0.54, crateAt.z);
-      u.group.rotation.set(-Math.PI / 2, 0, 0.15 + s * 0.1);
-      u.group.rotateZ(Math.PI / 2);
-      this.group.add(u.group);
+      u.group.rotation.order = 'YXZ';
+      u.group.rotation.set(0, Math.PI / 2, s * Math.PI / 2);
+      u.group.position.set(0.07, 0.468, s * 0.19);
+      crate.add(u.group);
       u.group.traverse((o) => this.live.add(o));
       uzis.push(u.group);
     }

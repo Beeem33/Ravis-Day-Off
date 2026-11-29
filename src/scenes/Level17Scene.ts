@@ -181,6 +181,15 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private labDoorK = -1;
   /** Sanjay's kick and what follows it, timed from the kick. */
   private sanjayT = 0;
+  /** The dialogue moving itself on (the briefing), and how long the current line's been out. */
+  private dlgAuto = false;
+  /** Taking the Uzis out of the crate: seconds into it, or −1 (the camera leans in to it). */
+  private pickT = -1;
+  private pickFrom = { yaw: 0, pitch: 0 };
+  /** The sight's red flash for a hit (seconds left), and the HUD's own crosshair. */
+  private hitFlash = 0;
+  private crosshairEl: HTMLElement | null = null;
+  private dlgHold = 0;
   /** A thrower's arm (the grenade duel): seconds into the throw, by who's throwing. */
   private throwT = new Map<Enemy, number>();
   private static tmp = new THREE.Vector3();
@@ -221,6 +230,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
   constructor(ctx: GameContext, checkpoint = 0) {
     super(ctx);
     this.checkpoint = checkpoint;
+    this.enemyAim = 0.5;
   }
 
   // -------------------------------------------------------------- lifecycle
@@ -384,6 +394,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.setObjective('CLICK TO TRY AGAIN');
       })
     );
+    this.unsubs.push(
+      bus.on<{ lethal: boolean }>(Events.HitMarker, (h) => {
+        this.hitFlash = Math.max(this.hitFlash, h?.lethal ? 0.28 : 0.08);
+      })
+    );
+    document.body.dataset.level = '17';
+    this.crosshairEl = this.ctx.uiRoot.querySelector('.crosshair');
     document.addEventListener('click', this.clickHandler);
     document.addEventListener('keydown', this.keyHandler);
     input.requestPointerLock();
@@ -457,6 +474,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.lights.dispose();
     hideInventory();
     delete document.body.dataset.gun;
+    delete document.body.dataset.level;
     this.ctx.input.exitPointerLock();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -495,6 +513,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
         .uzi-ret.on{display:block}
         .uzi-ret i{position:absolute;border-radius:50%;border:2px solid rgba(255,255,255,.92);box-shadow:0 0 2px rgba(0,0,0,.9),inset 0 0 2px rgba(0,0,0,.9);transition:border-color .06s}
         .uzi-ret i.hot{border-color:#ffc878}
+        .uzi-ret i.hit{border-color:#ff3131;box-shadow:0 0 6px #ff3131,inset 0 0 3px rgba(255,49,49,.6)}
+        body[data-level="17"] .hitmarker{display:none!important}
+        body[data-level="17"] .crosshair.hit span{background:#ff3131;box-shadow:0 0 5px #ff3131}
+        body[data-level="17"] .crosshair.hit .ch-ring{background:transparent;border-color:#ff3131}
         body[data-gun="uzi"] .crosshair{display:none}`;
       document.head.appendChild(s);
     }
@@ -597,7 +619,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private beginArrival(): void {
     const p = this.player;
     p.cinematic = true;
-    this.letterbox.classList.add('open');
     this.fadeEl.style.transition = 'none';
     this.fadeEl.style.background = '#e8fbff';
     this.fadeEl.style.opacity = '1';
@@ -637,7 +658,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.stage = 'guns';
       this.stageT = 0;
       p.cinematic = false;
-      this.letterbox.classList.remove('open');
       this.setObjective('TAKE WHAT\'S IN THE CRATE');
     }
   }
@@ -810,17 +830,23 @@ export class Level17Scene extends CombatScene<Level17Data> {
   /** Out of the crate and into his hands. */
   private takeGuns(instant = false): void {
     this.hasGuns = true;
-    for (const u of this.level.crate.uzis) u.visible = false;
     this.uzis.shown = true;
     this.arsenal.hasUzis = true;
     this.arsenal.startWithSide('uzis');
     if (instant) this.uzis.raise = 1;
+    else {
+      this.uzis.pickup();
+      this.pickT = 0;
+      this.player.cinematic = true;
+    }
     document.body.dataset.gun = 'uzi';
     this.reticle.classList.add('on');
     if (!instant) {
       this.ctx.audio.itemGet();
-      this.ctx.audio.slideRack();
-      window.setTimeout(() => this.ctx.audio.slideRack(), 260);
+      this.later(0.78, () => this.ctx.audio.slideRack());
+      this.later(0.86, () => this.ctx.audio.slideRack());
+    } else {
+      for (const u of this.level.crate.uzis) u.visible = false;
     }
     this.updateAmmoHud();
   }
@@ -1112,8 +1138,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.particles.concreteChips(door.clone().add(V(0, 1.1, 0)), V(-1, 0, 0), 0x8a8a84);
         // He's frozen where he stands, the camera on the door
         p.cinematic = true;
-        this.letterbox.classList.add('open');
-        this.startHallway(false);
+            this.startHallway(false);
         e.pose = { liftR: 0.4 };
       }
       e.update(dt);
@@ -1145,11 +1170,19 @@ export class Level17Scene extends CombatScene<Level17Data> {
       e.setWalk(d.length() > 0.05 ? 0.7 : 0);
       e.setAiming(true);
       e.faceToward(p.position, dt, 12);
-      if (k > 0.5 && !this.beats.has('freeze')) {
+      if (k > 0.45 && !this.beats.has('freeze')) {
         this.beats.add('freeze');
-        this.dialogue.play([{ speaker: 'SANJAY', text: 'DON\'T MOVE! DON\'T YOU—', pitch: 0.92 }], () => {});
+        e.speaking = true;
+        this.dlgAuto = true;
+        this.dialogue.play(
+          [
+            { speaker: 'SANJAY', text: 'HANDS UP! ...Oh — wait. It\'s you, Ravi.', pitch: 0.92 },
+            { speaker: 'SANJAY', text: 'Where have you been? I need you to search B-7.', pitch: 0.92 }
+          ],
+          () => this.briefed(e)
+        );
       }
-    } else if (k < 2.0) {
+    } else if (k < 1.6) {
       // The rifle on him, held
       e.setAiming(true);
       e.setWalk(0);
@@ -1161,38 +1194,56 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.beats.add('talk');
       e.setAiming(false);
       e.setHeadLook(p.camera.position);
-      e.speaking = true;
-      if (this.dialogue.isActive) this.dialogue.advance();
-      this.dialogue.play(
-        [
-          { speaker: 'SANJAY', text: '...RAVI?! Jesus — I nearly put you on the floor! We thought that portal thing ate you!', pitch: 0.92 },
-          { speaker: 'SANJAY', text: 'No time. We\'re splitting up, taking this floor room by room. The boss is in one of them.', pitch: 0.92 },
-          { speaker: 'SANJAY', text: 'You take B-7 — straight across the hall. Go! I\'m taking the stairs.', pitch: 0.92 }
-        ],
-        () => {
-          p.cinematic = false;
-          this.letterbox.classList.remove('open');
-          this.stage = 'hall';
-          this.stageT = 0;
-          this.setObjective('SEARCH ROOM B-7');
-          this.reachCheckpoint(1);
-          e.speaking = false;
-          e.setHeadLook(null);
-          this.beats.add('talked');
-          this.walkers.push({
-            e,
-            path: [V(6.9, 0, door.z), V(8.0, 0, 2), V(8.0, 0, -27.2), V(8.0, 0, -31)],
-            speed: 5.4,
-            done: () => {
-              this.gone.add(e);
-              this.sanjay = null;
-            }
-          });
-        }
-      );
     }
     if (!this.walkers.some((w) => w.e === e)) e.update(dt);
     this.updateTorch(dt, e);
+  }
+
+  /** Into the crate for them: a lean in, the guns gone from the foam as his hands get there, and up again. */
+  private updatePickup(dt: number): void {
+    if (this.pickT < 0) return;
+    const p = this.player;
+    if (this.pickT === 0) this.pickFrom = { yaw: p.yaw, pitch: p.pitch };
+    this.pickT += dt;
+    const k = this.pickT;
+    const c = this.level.crate.at.clone().add(V(0, 0.45, 0)).sub(p.camera.position);
+    const down = Math.atan2(c.y, Math.hypot(c.x, c.z));
+    const lean = THREE.MathUtils.smoothstep(k, 0, 0.3) - THREE.MathUtils.smoothstep(k, 0.45, 1.0);
+    const base = THREE.MathUtils.lerp(this.pickFrom.pitch, -0.05, THREE.MathUtils.smoothstep(k, 0.3, 1.0));
+    p.pitch = THREE.MathUtils.lerp(base, down, lean);
+    if (k > 0.2) for (const u of this.level.crate.uzis) u.visible = false;
+    if (k >= 1.05) {
+      this.pickT = -1;
+      p.cinematic = false;
+    }
+  }
+
+  /** The briefing over: Ravi's again, and Sanjay's off up the north stairs. */
+  private briefed(e: Enemy): void {
+    const p = this.player;
+    const door = this.level.labDoor.at;
+    this.dlgAuto = false;
+    if (!this.beats.has('talk')) {
+      this.beats.add('talk');
+      e.setAiming(false);
+    }
+    p.cinematic = false;
+    this.stage = 'hall';
+    this.stageT = 0;
+    this.setObjective('SEARCH ROOM B-7');
+    this.reachCheckpoint(1);
+    e.speaking = false;
+    e.setHeadLook(null);
+    this.beats.add('talked');
+    this.walkers.push({
+      e,
+      path: [V(6.9, 0, door.z), V(8.0, 0, 2), V(8.0, 0, -27.2), V(8.0, 0, -31)],
+      speed: 5.4,
+      done: () => {
+        this.gone.add(e);
+        this.sanjay = null;
+      }
+    });
   }
 
   private updateTorch(dt: number, e: Enemy): void {
@@ -1968,9 +2019,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (playable && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
     // The bars and the frozen camera only while a cutscene actually has him (they can't be left on)
     const cut = this.stage === 'arrive' || (this.stage === 'kick' && this.beats.has('kicked') && !this.beats.has('talked'));
-    if (!cut && this.climbT < 0 && p.cinematic) p.cinematic = false;
-    this.letterbox.classList.toggle('open', cut);
-    const free = playable && !cut && input.pointerLocked && this.climbT < 0;
+    if (!cut && this.climbT < 0 && this.pickT < 0 && p.cinematic) p.cinematic = false;
+    this.updatePickup(dt);
+    this.letterbox.classList.toggle('open', !cut);
+    const free = playable && !cut && input.pointerLocked && this.climbT < 0 && this.pickT < 0;
 
     // The knife, F, as everywhere
     const grab = this.guards.filter((g) => g.e.alive && g.ai).map((g) => g.e);
@@ -2034,6 +2086,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.nadeVm.update(dt);
     this.updateGrenades(dt);
     this.reticle.classList.toggle('on', uzisOut && this.uzis.raise > 0.5 && p.alive && !this.inTakedown);
+    this.hitFlash = Math.max(0, this.hitFlash - dt);
+    this.ring.classList.toggle('hit', this.hitFlash > 0);
+    this.crosshairEl?.classList.toggle('hit', this.hitFlash > 0);
 
     // The camera: the sights' zoom, the takedown's lens, and the shake
     const targetFov = 74 - 10 * this.takedownCinema - a.zoomFov;
@@ -2059,6 +2114,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.updatePapers(dt);
     for (const f of this.level.flickering) f.update(dt);
     this.dialogue.update(dt);
+    // A line played straight through: on to the next a beat after it's all out
+    if (this.dlgAuto && this.dialogue.isActive && !this.dialogue.typing) {
+      this.dlgHold += dt;
+      if (this.dlgHold > 1.15) {
+        this.dlgHold = 0;
+        this.dialogue.advance();
+      }
+    } else this.dlgHold = 0;
     this.hud.setHealth(p.health, p.regenProgress);
     for (const g of this.level.glassPanes) g.update(dt);
     this.updateDebris(dt);

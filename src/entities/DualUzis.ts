@@ -261,6 +261,18 @@ export class DualUziViewmodel {
   /** Reloading: seconds into it, or −1. */
   reloadT = -1;
   static readonly RELOAD = 1.25;
+  /**
+   * Picked up out of the crate: seconds into it, or −1. The hands come up
+   * out of it with a gun each, still on its side as it lay, rolling upright
+   * as they lift, and rack them.
+   */
+  pickT = -1;
+  static readonly PICK = 1.05;
+  /** Up out of the crate, as he takes them. */
+  pickup(): void {
+    this.pickT = 0;
+    this.raise = 1;
+  }
   private t = 0;
   private swayX = 0;
   private swayY = 0;
@@ -311,7 +323,12 @@ export class DualUziViewmodel {
     this.t += dt;
     const want = this.shown ? 1 : 0;
     this.raise += (want - this.raise) * Math.min(1, dt * 7);
-    this.root.visible = this.raise > 0.02;
+    if (this.pickT >= 0) {
+      this.pickT += dt;
+      if (this.pickT >= DualUziViewmodel.PICK) this.pickT = -1;
+    }
+    // (out of sight until his hands are down in the crate)
+    this.root.visible = this.raise > 0.02 && !(this.pickT >= 0 && this.pickT < 0.2);
     if (!this.root.visible) return;
     this.swayX += (-look.dx * 0.0006 - this.swayX) * Math.min(1, dt * 8);
     this.swayY += (look.dy * 0.0006 - this.swayY) * Math.min(1, dt * 8);
@@ -372,6 +389,9 @@ export class DualUziViewmodel {
     }
     const slam = this.reloadT >= 0 ? Math.max(0, Math.sin(c01((this.reloadT / DualUziViewmodel.RELOAD - 0.5) / 0.08) * Math.PI)) : 0;
     const walk = Math.min(1, speed / 5);
+    // The pickup: 0 down in the crate (on their sides) … 1 in front of him; the rack near the end
+    const pk = this.pickT >= 0 ? ease(c01((this.pickT - 0.2) / (DualUziViewmodel.PICK - 0.35))) : 1;
+    const pkRack = this.pickT >= 0 ? Math.sin(c01((this.pickT - 0.72) / 0.22) * Math.PI) : 0;
     for (const s of ['l', 'r'] as UziSide[]) {
       const sg = s === 'r' ? 1 : -1;
       const h = this.holders[s];
@@ -386,6 +406,20 @@ export class DualUziViewmodel {
         -0.42 + k * 0.035 + dip * 0.06
       );
       h.rotation.set(k * 0.16 + flick * 0.55 - dip * 0.8 + rack * 0.1, -sg * 0.06 + this.swayX * 2 + sg * dip * 0.3 - sg * rack * 0.12, sg * (0.03 + cant * 0.4));
+      if (pk < 1) {
+        // Low and forward, in the crate; up and in towards him, turning upright
+        const u = 1 - pk;
+        h.position.x += -sg * 0.05 * u;
+        h.position.y += -0.3 * u + Math.sin(pk * Math.PI) * 0.03;
+        h.position.z += -0.1 * u;
+        h.rotation.x += -0.55 * u;
+        h.rotation.y += sg * 0.35 * u;
+        h.rotation.z += sg * 1.45 * u;
+      }
+      if (pkRack > 0) {
+        h.rotation.x += pkRack * 0.12;
+        this.guns[s].knob.position.z = -0.01 + pkRack * 0.075;
+      }
       // The knob back with the shot, and all the way back at the rack
       this.guns[s].knob.position.z = -0.01 + Math.max(k * 0.045, rack * 0.075);
       // The fresh magazine up into the grip

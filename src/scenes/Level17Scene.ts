@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { Level17Builder, L17_REGIONS, regionAt, drawFeed, type Level17Data, type Door, type KickDoor, type LoungeGuard, type Region } from '../environment/Level17Builder';
+import { Level17Builder, L17_REGIONS, regionAt, drawFeed, drawTV, type Level17Data, type Door, type KickDoor, type LoungeGuard, type Region, type RoomGuard, type PropKind } from '../environment/Level17Builder';
+import { Arsenal, loadoutFor } from '../entities/Arsenal';
+import { GrenadeThrow, Grenades } from '../entities/Grenades';
+import { hideInventory } from '../ui/InventoryUI';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
@@ -33,6 +36,10 @@ const UZI_RATE = 20;
 const UZI_MAG = 32;
 /** A guard takes this many rounds to the body (one to the head). */
 const GUARD_HP = 3;
+/** The rooms of B-7 in the order he comes to them (room index into Level17Data.rooms): a checkpoint n is at the door of the nth. */
+const ORDER = [1, 2, 3, 4, 6, 7, 5];
+/** Each room's way in, as an index into Level17Data.kicks (in the order they're met): everything before it is kicked in at that checkpoint. */
+const ENTRY_KICK = [0, 3, 4, 6, 7, 8, 9];
 const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 'KEVIN', 'ARJUN', 'LEO', 'SAM'];
 
 type Stage = 'arrive' | 'guns' | 'kick' | 'brief' | 'hall' | 'b7' | 'end';
@@ -79,14 +86,28 @@ interface Nade {
   boom: boolean;
 }
 
-/** A lounge guard's scramble, from the door going in to the gun in his hands. */
-interface Scramble {
-  lg: LoungeGuard;
+/** A guard at his task, and then his scramble: from the door going in to the gun in his hands. */
+interface Tasker {
+  rg: RoomGuard;
   gd: Guard;
+  special: 'armchair' | 'dive' | null;
   phase: 'idle' | 'startle' | 'rise' | 'go' | 'grab' | 'unsling' | 'duck' | 'fight';
   t: number;
   delay: number;
   path: THREE.Vector3[];
+  /** Carry/patrol: which point of his path he's walking to. */
+  walk: number;
+}
+
+/** A sheet of paper in the air (or on the floor where it came down). */
+interface Sheet {
+  p: THREE.Vector3;
+  v: THREE.Vector3;
+  r: THREE.Vector3;
+  w: THREE.Vector3;
+  life: number;
+  down: boolean;
+  ph: number;
 }
 
 export class Level17Scene extends CombatScene<Level17Data> {
@@ -130,8 +151,31 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private thrown: Enemy | null = null;
   private thrownT = -1;
   private woken = new Set<number>();
-  private scrambles: Scramble[] = [];
-  private loungeK = -1;
+  private taskers: Tasker[] = [];
+  private props = new Map<Enemy, THREE.Object3D>();
+  private falling: { o: THREE.Object3D; v: THREE.Vector3; spin: number; floor: number }[] = [];
+  /** Each kick's fall, 0..1 (absent: not kicked), and where the boot goes on it. */
+  private kickK = new Map<KickDoor, number>();
+  private kickAim = new Map<KickDoor, THREE.Vector3>();
+  private pendingKick: KickDoor | null = null;
+  /** Each room's way in. */
+  private roomDoor = new Map<number, KickDoor>();
+  private arsenal!: Arsenal;
+  private nadeVm!: GrenadeThrow;
+  private grenades!: Grenades;
+  private sheets: Sheet[] = [];
+  private sheetNext = 0;
+  private paperMesh!: THREE.InstancedMesh;
+  private paperGrid = new Map<string, THREE.Vector3[]>();
+  private static tmpM = new THREE.Matrix4();
+  private static tmpQ = new THREE.Quaternion();
+  private static tmpE = new THREE.Euler();
+  private static one = new THREE.Vector3(1, 1, 1);
+  private static zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  private ambT = 3;
+  private steamT = 0;
+  private sparkT = 2;
+  private tvT = 0;
   private feedT = 0;
   private feedK = 0;
   private labDoorK = -1;
@@ -228,7 +272,64 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.setupTakedown();
     this.uzis = new DualUziViewmodel(this.player.camera);
     this.doorKick = new DoorKickViewmodel(this.player.camera);
-    this.doorKick.onImpact = () => this.loungeDoorIn();
+    this.doorKick.onImpact = () => {
+      if (this.pendingKick) this.kickIn(this.pendingKick);
+      this.pendingKick = null;
+    };
+    // His own guns too, and grenades: 1-3 and the wheel, 5 the Uzis, T a grenade
+    this.arsenal = new Arsenal(
+      {
+        player: this.player,
+        audio,
+        bus,
+        world: this.world,
+        particles: this.particles,
+        castBullet: (o, d) => {
+          const end = this.castBullet(o, d, null);
+          this.paperHit(end);
+          return end;
+        },
+        addDebris: (m, b) => this.addDebris(m, b),
+        dropMagazine: (p) => this.dropMagazine(p)
+      },
+      loadoutFor('hq'),
+      'rifle'
+    );
+    {
+      const a = this.arsenal;
+      a.shotgun.useQuad();
+      a.shells = 6;
+      a.grenades = 4;
+      a.equip('rifle', 1);
+    }
+    this.nadeVm = new GrenadeThrow(this.player.camera);
+    this.nadeVm.onPin = () => audio.grenadePin();
+    this.nadeVm.onRelease = (from) => {
+      const v = this.player.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(14).add(V(0, 3.4, 0)).add(this.player.velocity);
+      this.grenades.throw(from, v);
+      audio.punchSwish();
+    };
+    this.grenades = new Grenades(this.scene, () => this.level.colliders);
+    this.grenades.onExplode = (at) => this.explode(at);
+    this.grenades.onBounce = (at) => audio.grenadeBounce(at.distanceTo(this.player.position));
+    this.grenades.warm().forEach((o) => this.scene.add(o));
+    // Paper in the air: one instanced mesh, a ring of sheets
+    {
+      const n = 90;
+      this.paperMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.21, 0.297), Level17Builder.paperMaterial(), n);
+      this.paperMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.paperMesh.frustumCulled = false;
+      this.scene.add(this.paperMesh);
+      for (let i = 0; i < n; i++) {
+        this.sheets.push({ p: V(0, -50, 0), v: V(0, 0, 0), r: V(0, 0, 0), w: V(0, 0, 0), life: 0, down: true, ph: 0 });
+        this.paperMesh.setMatrixAt(i, Level17Scene.zero);
+      }
+      for (const s of L.paperSpots) {
+        const k = `${Math.floor(s.x)},${Math.floor(s.z)}`;
+        if (!this.paperGrid.has(k)) this.paperGrid.set(k, []);
+        this.paperGrid.get(k)!.push(s);
+      }
+    }
 
     // The scientists, dead where they fell
     L.corpses.forEach((c, i) => {
@@ -244,20 +345,23 @@ export class Level17Scene extends CombatScene<Level17Data> {
       for (const c of this.corpses) c.update(1 / 60);
     }
 
-    // The guards behind B-7 (those in rooms already behind him at this checkpoint aren't there)
-    const firstRoom = this.checkpoint >= 2 ? this.checkpoint : 1;
+    // The guards behind B-7, each at his task (those in rooms already behind him at this checkpoint aren't there)
+    const firstRank = Math.max(1, this.checkpoint);
+    const rankOf = (room: number): number => ORDER.indexOf(room) + 1;
     L.guards.forEach((g, i) => {
-      if (g.room < firstRoom) return;
-      const e = new Enemy(g.pos, g.yaw, i, { name: 'EC SECURITY' });
-      armWithAK(e);
-      if (i % 4 === 1) e.wearArmour();
-      this.addGuard(e, g.room, GUARD_HP + (i % 4 === 1 ? 2 : 0));
+      if (rankOf(g.room) >= firstRank) this.spawnTasker(g, i);
     });
     // The night shift in the lounge, feet up
-    L.lounge.guards.forEach((lg, i) => this.spawnLounger(lg, i));
+    L.lounge.guards.forEach((lg, i) => this.spawnTasker(this.loungeTask(lg), 60 + i, lg.act === 'armchair' ? 'armchair' : lg.act === 'dive' ? 'dive' : undefined));
+    // The ways in: where the boot goes on each, which room each is the door of
+    for (const kd of L.kicks) {
+      this.kickAim.set(kd, kd.kind === 'grille' ? kd.pivot.position.clone() : kd.at.clone().add(V(0, 1.1, 0)));
+      if (kd.room >= 0) this.roomDoor.set(kd.room, kd);
+    }
     // The one who goes through the glass
     if (this.checkpoint <= 2) {
       const e = new Enemy(L.thrown.from, Math.PI, 40, { name: 'EC SECURITY' });
+      e.slingWeapon(true);
       armWithAK(e);
       this.scene.add(e.root);
       for (const p of e.parts) L.shootables.push(p);
@@ -266,6 +370,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
     this.hud.show();
+    this.hud.setGrenades(this.arsenal.grenades);
     this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
     this.buildUI();
     this.unsubs.push(
@@ -304,11 +409,17 @@ export class Level17Scene extends CombatScene<Level17Data> {
       case 1:
         return { pos: V(7.6, 0, 4.2), yaw: 0 };
       case 2:
-        return { pos: V(18, 0, -13), yaw: 0 };
+        return { pos: V(18, 0, -12.4), yaw: 0 };
       case 3:
-        return { pos: V(28.6, 0, -22.4), yaw: Math.PI };
+        return { pos: V(22.7, 0.78, -24.55), yaw: -Math.PI / 2 };
       case 4:
-        return { pos: V(34.8, 0, -2.2), yaw: Math.PI };
+        return { pos: V(34.8, 0, -4.4), yaw: Math.PI };
+      case 5:
+        return { pos: V(34.2, 0, 5.4), yaw: Math.PI };
+      case 6:
+        return { pos: V(26.6, 0, 15.6), yaw: Math.PI / 2 };
+      case 7:
+        return { pos: V(23.2, 0, 9.6), yaw: 0 };
       default:
         return { pos: L.spawn.pos.clone(), yaw: L.spawn.yaw };
     }
@@ -320,7 +431,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.takeGuns(true);
     L.labDoor.fall(1);
     this.labDoorK = 1;
-    if (cp >= 2) this.setDoor(L.b7Door, 1);
+    // Everything on the way before this checkpoint's door is already kicked in
+    const upTo = ENTRY_KICK[Math.min(cp, ENTRY_KICK.length) - 1] ?? 0;
+    L.kicks.forEach((kd, i) => {
+      if (i < upTo) {
+        kd.fall(1);
+        this.kickK.set(kd, 1);
+      }
+    });
     this.stage = cp >= 2 ? 'b7' : 'hall';
     if (cp === 1) this.startHallway(true);
     this.fadeIn(0.8);
@@ -337,6 +455,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.ui.remove();
     this.reticle.remove();
     this.lights.dispose();
+    hideInventory();
     delete document.body.dataset.gun;
     this.ctx.input.exitPointerLock();
     this.scene.traverse((o) => {
@@ -374,17 +493,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
       s.textContent = `
         .uzi-ret{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:6;display:none}
         .uzi-ret.on{display:block}
-        .uzi-ret i{position:absolute;border-radius:50%;border:1.5px solid rgba(255,255,255,.92);box-shadow:0 0 2px rgba(0,0,0,.9),inset 0 0 2px rgba(0,0,0,.9);transition:border-color .06s}
+        .uzi-ret i{position:absolute;border-radius:50%;border:2px solid rgba(255,255,255,.92);box-shadow:0 0 2px rgba(0,0,0,.9),inset 0 0 2px rgba(0,0,0,.9);transition:border-color .06s}
         .uzi-ret i.hot{border-color:#ffc878}
-        .uzi-ret b{position:absolute;left:-1px;top:-1px;width:2px;height:2px;background:#fff;border-radius:50%;box-shadow:0 0 2px #000}
-        .uzi-ret s{position:absolute;top:-1px;height:2px;width:6px;background:#fff;box-shadow:0 0 2px #000}
-        .uzi-ret s.hot{background:#ffc878}
         body[data-gun="uzi"] .crosshair{display:none}`;
       document.head.appendChild(s);
     }
     const r = document.createElement('div');
     r.className = 'uzi-ret';
-    r.innerHTML = '<i></i><s class="sl"></s><s class="sr"></s><b></b>';
+    r.innerHTML = '<i></i>';
     this.ctx.uiRoot.appendChild(r);
     this.reticle = r;
     this.ring = r.querySelector('i')!;
@@ -696,6 +812,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.hasGuns = true;
     for (const u of this.level.crate.uzis) u.visible = false;
     this.uzis.shown = true;
+    this.arsenal.hasUzis = true;
+    this.arsenal.startWithSide('uzis');
     if (instant) this.uzis.raise = 1;
     document.body.dataset.gun = 'uzi';
     this.reticle.classList.add('on');
@@ -739,17 +857,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (!firing) for (const s of ['l', 'r'] as UziSide[]) this.cd[s] = Math.max(this.cd[s], 0);
     this.heat = firing ? Math.min(1, this.heat + dt * 1.6) : Math.max(0, this.heat - dt * 3);
     // The sight: the ring out with the spread (and a breath wider each shot), the ticks with each gun's kick
-    const R = 10 + this.heat * 9 + Math.max(this.retFlash.l, this.retFlash.r) * 2.5;
+    const R = 17 + this.heat * 14 + Math.max(this.retFlash.l, this.retFlash.r) * 3;
     const st = this.ring.style;
     st.width = st.height = `${R * 2}px`;
-    st.left = st.top = `${-R - 1.5}px`;
+    st.left = st.top = `${-R - 2}px`;
     this.ring.classList.toggle('hot', this.retFlash.l > 0.3 || this.retFlash.r > 0.3);
-    const sl = this.reticle.querySelector('.sl') as HTMLElement;
-    const sr = this.reticle.querySelector('.sr') as HTMLElement;
-    sl.style.left = `${-R - 9 - this.retFlash.l * 5}px`;
-    sr.style.left = `${R + 3 + this.retFlash.r * 5}px`;
-    sl.classList.toggle('hot', this.retFlash.l > 0.3);
-    sr.classList.toggle('hot', this.retFlash.r > 0.3);
   }
 
   private fireOne(s: UziSide): void {
@@ -766,6 +878,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     dir.z += (Math.random() - 0.5) * sp * 2;
     dir.normalize();
     const end = this.castBullet(p.eyePosition(), dir, null);
+    this.paperHit(end);
     const muzzle = this.uzis.muzzleWorld(s);
     if (this.ammo[s] % 2 === 0) this.particles.tracer(muzzle, end, 0xffd9a0);
     this.flashPool.flash(muzzle, 7);
@@ -818,17 +931,25 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.level.labDoor.fall(this.labDoorK);
       if (this.labDoorK >= 1) this.doorDown(this.level.labDoor);
     }
-    if (this.loungeK >= 0 && this.loungeK < 1) {
-      this.loungeK = Math.min(1, this.loungeK + dt * 2.6);
-      this.level.loungeDoor.fall(this.loungeK);
-      if (this.loungeK >= 1) this.doorDown(this.level.loungeDoor);
+    for (const [kd, k0] of this.kickK) {
+      if (k0 >= 1) continue;
+      const k = Math.min(1, k0 + dt * (kd.kind === 'door' ? 2.6 : 2.2));
+      this.kickK.set(kd, k);
+      kd.fall(k);
+      if (k >= 1) {
+        if (kd.kind === 'door') this.doorDown(kd);
+        else {
+          this.ctx.audio.magStrike();
+          this.ctx.audio.ventRattle(kd.at.distanceTo(this.player.position));
+        }
+      }
     }
   }
 
   /** A kicked door hitting the floor flat. */
   private doorDown(d: KickDoor): void {
     const pp = this.player.position;
-    const at = d.at.clone().add(V(-1.1, 0.05, 0));
+    const at = d.at.clone().addScaledVector(d.n, -1.1).setY(0.05);
     this.ctx.audio.bodyThud(at.distanceTo(pp));
     this.ctx.audio.stairDoorBang();
     this.particles.concreteChips(at, V(0, 1, 0), 0x8a8a84);
@@ -862,19 +983,17 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.stageT = 0;
         this.setObjective('');
       };
-    } else if (this.stage === 'hall' && (this.doorK.get(L.b7Door) ?? 0) === 0 && !this.doorOpening.has(L.b7Door) && facing(L.b7Door.at.clone().add(V(0, 1.1, 0)), 2.0)) {
-      prompt = '[ E ] OPEN';
+    } else if (this.hasGuns && (this.stage === 'hall' || this.stage === 'b7') && this.kickable(facing)) {
+      const kd = this.kickable(facing)!;
+      prompt = kd.kind === 'door' ? '[ E ] KICK IT IN' : '[ E ] KICK IT OUT';
       act = () => {
-        this.doorOpening.add(L.b7Door);
-        this.ctx.audio.doorOpen();
-        this.stage = 'b7';
-        this.setObjective('');
-      };
-    } else if (this.loungeK < 0 && this.stage === 'b7' && facing(L.loungeDoor.at.clone().add(V(0, 1.1, 0)), 1.9)) {
-      prompt = '[ E ] KICK IT IN';
-      act = () => {
+        this.pendingKick = kd;
         this.doorKick.start();
         this.ctx.audio.effortGrunt(0.6);
+        if (kd === L.b7Door) {
+          this.stage = 'b7';
+          this.setObjective('');
+        }
       };
     } else if (L.hatch.stand.containsPoint(p.position.clone().add(V(0, 0.1, 0)))) {
       prompt = '[ E ] CLIMB UP';
@@ -897,6 +1016,24 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (this.promptOn === 'IT WON\'T BUDGE' && prompt === '[ E ] OPEN') prompt = 'IT WON\'T BUDGE';
     this.setPrompt(prompt);
     if (act && input.wasPressed('KeyE')) act();
+  }
+
+  /** The door or grille in front of him (from its kicking side), not yet kicked in. */
+  private kickable(facing: (at: THREE.Vector3, r: number) => boolean): KickDoor | null {
+    const pp = this.player.position;
+    for (const kd of this.level.kicks) {
+      if (this.kickK.has(kd) || kd === this.pendingKick) continue;
+      const aim = this.kickAim.get(kd)!;
+      if (Level17Scene.tmp.copy(pp).sub(kd.at).setY(0).dot(kd.n) < 0.05) continue;
+      if (facing(aim, kd.kind === 'door' ? 2.0 : 1.6)) return kd;
+    }
+    return null;
+  }
+
+  /** A lounge guard as a guard at a task. */
+  private loungeTask(lg: LoungeGuard): RoomGuard {
+    const task = ({ couch: 'watch', dive: 'watch', armchair: 'watch', console: 'type', coffee: 'drink', table: 'eat' } as const)[lg.act];
+    return { pos: lg.pos, yaw: lg.yaw, room: 5, task, sit: lg.act !== 'coffee', gun: lg.gun, gunAt: lg.gunAt, prop: lg.act === 'coffee' ? 'mug' : undefined, look: lg.act === 'table' || lg.act === 'coffee' ? undefined : V(17.2, 1.7, 3.6) };
   }
 
   /** Up through the hatch from the desk: hands up on its rim, hauled up into the duct, crouched. */
@@ -1303,14 +1440,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private updateRooms(): void {
     const p = this.player.position;
     const L = this.level;
-    L.rooms.forEach((r, i) => {
-      if (i === 0 || i === 5 || this.woken.has(i)) return;
-      if (!r.box.containsPoint(V(p.x, 1, p.z))) return;
-      this.wakeRoom(i);
-      if (i >= 2) this.reachCheckpoint(i);
-    });
-    // The man through the glass, as he comes into the offices
-    if (this.thrown && this.thrownT < 0 && L.thrown.trigger.containsPoint(V(p.x, 1, p.z))) this.throwGuard();
+    void p;
     if (this.thrownT >= 0) {
       this.thrownT += 1 / 60;
       if (!this.beats.has('slam') && (this.thrownT > 0.9 || this.thrown!.corpseBase().z > L.thrown.to.z - 0.75)) {
@@ -1324,10 +1454,17 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
   }
 
+  /** The room's door is in (or he's shot into it): everyone in it scrambles. */
   private wakeRoom(i: number): void {
     if (this.woken.has(i)) return;
     this.woken.add(i);
-    for (const g of this.guards) if (g.room === i && g.e.alive && !g.ai) this.hunt(g);
+    for (const s of this.taskers) {
+      if (s.rg.room !== i || s.phase !== 'idle') continue;
+      s.phase = 'startle';
+      s.t = 0;
+    }
+    this.later(0.25, () => this.ctx.audio.enemyShout(4));
+    this.later(0.6, () => this.ctx.audio.enemyShout(6));
   }
 
   /** On him, and staying on him: no wandering, no standing about. */
@@ -1339,7 +1476,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
 
   /** Through the partition from the far side, fast, and into the wall by the door: nobody to be seen. */
   private throwGuard(): void {
-    const e = this.thrown!;
+    if (!this.thrown || this.thrownT >= 0) return;
+    const e = this.thrown;
     const L = this.level;
     this.thrownT = 0;
     const dir = L.thrown.to.clone().sub(e.position.clone().add(V(0, 1.2, 0))).normalize();
@@ -1353,103 +1491,263 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.ctx.audio.enemyScream(0.8);
   }
 
-  // ------------------------------------------------------------- the lounge
+  // ------------------------------------------------------------- the rooms' people, at their tasks
 
-  /** One of the night shift, as he is when the door goes in. */
-  private spawnLounger(lg: LoungeGuard, i: number): void {
-    const e = new Enemy(lg.pos, lg.yaw, 120 + i, { name: 'EC SECURITY' });
+  /**
+   * One of a room's guards, at whatever he's doing when Ravi kicks the door
+   * in: sat at a desk, reading in the aisle, at the vending machine, asleep
+   * on a pallet. His gun's slung, or put down near him. Nobody shoots before
+   * their door goes in.
+   */
+  private spawnTasker(rg: RoomGuard, i: number, special?: 'armchair' | 'dive'): void {
+    const e = new Enemy(rg.pos, rg.yaw, 120 + i, { name: 'EC SECURITY' });
     armWithAK(e);
-    if (i === 2) e.wearArmour();
-    const gd = this.addGuard(e, 5, GUARD_HP + (i === 2 ? 2 : 0));
-    if (lg.gun) e.hideWeapon();
-    else e.slingWeapon(true);
-    const screens = V(17.2, 1.7, 3.6);
-    switch (lg.act) {
-      case 'couch':
-      case 'dive':
-        e.setSitting(true, true);
-        e.pose = { handR: V(0.15, 0.62, -0.3), handL: V(-0.15, 0.6, -0.28), curl: 0.3 };
-        e.setHeadLook(screens);
-        break;
-      case 'armchair':
-        e.setSitting(true, true);
-        // Arms behind his head, leaning back
-        e.pose = { handR: V(0.1, 1.72, 0.08), handL: V(-0.1, 1.72, 0.08), curl: 0.2, lean: 0.15 };
-        e.setHeadLook(screens);
-        break;
-      case 'console':
-        e.setSitting(true, true);
-        e.pose = { handR: V(0.16, 0.86, -0.42), handL: V(-0.16, 0.86, -0.42), curl: 0.15 };
-        e.setHeadLook(screens);
-        break;
-      case 'table':
-        e.setSitting(true, true);
-        e.pose = { handR: V(0.12, 0.9, -0.36), handL: V(-0.14, 0.82, -0.36), curl: 0.6 };
-        break;
-      case 'coffee':
-        e.pose = { handR: V(0.1, 1.12, -0.3), handL: V(-0.1, 1.0, -0.32), curl: 0.7 };
-        break;
-    }
+    const armour = i % 5 === 2;
+    if (armour) e.wearArmour();
+    const gd = this.addGuard(e, rg.room, GUARD_HP + (armour ? 2 : 0));
+    if (rg.gun) e.hideWeapon();
+    else if (rg.task !== 'patrol') e.slingWeapon(true);
+    if (rg.sit) e.setSitting(true, true);
     e.setCalm();
-    this.scrambles.push({ lg, gd, phase: 'idle', t: 0, delay: { couch: 0.35, dive: 0.15, armchair: 0.55, console: 0.3, coffee: 0.2, table: 0.4 }[lg.act], path: [] });
+    if (rg.prop) {
+      const prop = this.makeProp(rg.prop);
+      e.holdProp(prop, 0.03, rg.prop === 'clipboard' || rg.prop === 'paper' ? 'L' : 'R');
+      this.props.set(e, prop);
+    }
+    const t: Tasker = { rg, gd, special: special ?? null, phase: 'idle', t: Math.random() * 10, delay: 0.15 + Math.random() * 0.55, path: [], walk: 0 };
+    this.taskers.push(t);
+    this.poseTask(t, 0);
   }
 
-  /** The boot lands: the door goes down, and the lounge scrambles. */
-  private loungeDoorIn(): void {
-    this.loungeK = 0;
-    const at = this.level.loungeDoor.at.clone().add(V(0, 1.1, 0));
-    this.ctx.audio.kickImpact();
-    this.ctx.audio.stairDoorBang();
-    this.shake = Math.max(this.shake, 0.6);
-    this.particles.concreteChips(at, V(-1, 0, 0), 0x8a8a84);
-    this.woken.add(5);
-    for (const s of this.scrambles) {
-      s.phase = 'startle';
-      s.t = 0;
+  /** What he's holding at his task: made of a few boxes, held in his hand. */
+  private makeProp(kind: PropKind): THREE.Object3D {
+    const g = new THREE.Group();
+    const m = (c: number, r = 0.6, em = 0): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: c, roughness: r, emissive: em });
+    const b = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material): void => {
+      const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      o.position.set(x, y, z);
+      g.add(o);
+    };
+    switch (kind) {
+      case 'book':
+        b(0.16, 0.22, 0.02, -0.08, 0, 0, m(0xf0ead8, 0.9));
+        b(0.16, 0.22, 0.02, 0.08, 0, 0, m(0xf0ead8, 0.9));
+        b(0.34, 0.235, 0.012, 0, 0, 0.014, m([0x7a1a1a, 0x1a3a6a, 0x2a5a2a][Math.floor(Math.random() * 3)], 0.7));
+        g.rotation.x = -0.4;
+        break;
+      case 'mug':
+        g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 12), m([0xd8d2c4, 0x2a4a7a, 0xa01a14][Math.floor(Math.random() * 3)], 0.4)));
+        break;
+      case 'phone':
+        b(0.06, 0.2, 0.04, 0, 0, 0, m(0x141518, 0.4));
+        break;
+      case 'clipboard':
+      case 'paper':
+        b(kind === 'paper' ? 0.42 : 0.23, kind === 'paper' ? 0.3 : 0.32, 0.008, 0, 0, 0, m(kind === 'paper' ? 0xe8e4d8 : 0x8a6a4a, 0.8));
+        if (kind === 'clipboard') b(0.21, 0.28, 0.004, 0, -0.01, 0.006, m(0xf4f0e6, 0.9));
+        break;
+      case 'tray':
+        b(0.42, 0.02, 0.3, 0, 0, 0, m(0x2a2c30, 0.5));
+        b(0.18, 0.02, 0.18, -0.06, 0.02, 0, m(0xd8d2c4, 0.5));
+        b(0.12, 0.03, 0.12, -0.06, 0.04, 0, m(0xc8a040, 0.8));
+        g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.1, 10), m(0xc81a1a, 0.3)));
+        g.children[g.children.length - 1].position.set(0.12, 0.06, 0);
+        break;
+      case 'box':
+        b(0.45, 0.32, 0.38, 0, 0, 0, m(0xa47a4a, 0.9));
+        b(0.46, 0.05, 0.39, 0, 0.0, 0, m(0xc8b890, 0.9));
+        break;
+      case 'cig':
+        g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.08, 5), m(0xf4f0e6, 0.8)));
+        b(0.01, 0.01, 0.01, 0, 0.04, 0, m(0x200000, 0.5, 0xff5a10));
+        break;
+      case 'torch':
+        g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.2, 10), m(0x1a1a1a, 0.4)));
+        b(0.03, 0.005, 0.03, 0, 0.1, 0, m(0xffffff, 0.2, 0xfff4d0));
+        break;
     }
-    window.setTimeout(() => this.ctx.audio.enemyShout(3), 250);
-    window.setTimeout(() => this.ctx.audio.enemyShout(4), 600);
+    return g;
+  }
+
+  private static _hl = new THREE.Vector3();
+  /** A point in the world, in his own frame (for a hand to go to it). */
+  private local(e: Enemy, p: THREE.Vector3): THREE.Vector3 {
+    e.root.updateMatrixWorld();
+    return e.root.worldToLocal(p.clone());
   }
 
   /**
-   * Each of them, from feet up to gun up: a start and a look at the door;
-   * up out of the seat; to his gun (on the table, in the rack, against the
-   * console) and a grab at it — or the one at the coffee, dropping his mug,
-   * dragging his off his back; or the one who goes down behind the couch
-   * first. Then they're hunting him.
+   * His task, posed for this moment: the hands where the task has them, the
+   * head on what he's doing, walking it if it's a walking task.
    */
-  private updateLounge(dt: number): void {
-    const door = this.level.loungeDoor.at;
-    for (const s of this.scrambles) {
+  private poseTask(t: Tasker, dt: number): void {
+    const e = t.gd.e;
+    const rg = t.rg;
+    const T = (t.t += dt);
+    const s = rg.sit ? -0.42 : 0;
+    const wave = (f: number, ph = 0): number => Math.sin(T * f + ph);
+    const up = (f: number): number => Math.max(0, Math.sin(T * f));
+    const look = rg.look ?? null;
+    let pose: NonNullable<Enemy['pose']> | null = null;
+    if (t.special === 'armchair') {
+      pose = { handR: V(0.1, 1.72 + s, 0.08), handL: V(-0.1, 1.72 + s, 0.08), curl: 0.2, lean: 0.15 };
+    } else
+      switch (rg.task) {
+        case 'watch':
+          pose = { handR: V(0.15, 1.02 + s, -0.3), handL: V(-0.15, 1.0 + s, -0.28), curl: 0.3 };
+          break;
+        case 'type':
+          pose = { handR: V(0.16, 1.22 + s + Math.abs(wave(13)) * 0.015, -0.42), handL: V(-0.16, 1.22 + s + Math.abs(wave(11, 1)) * 0.015, -0.42), curl: 0.15 };
+          break;
+        case 'phone':
+          pose = { handR: V(0.13, 1.6, -0.06), handL: V(-0.13, 1.0, -0.08), curl: 0.85, head: new THREE.Euler(0.05, 0, 0.15) };
+          e.speaking = up(0.7) > 0.2;
+          break;
+        case 'drink':
+          pose = { handR: up(0.45) > 0.85 ? V(0.06, 1.5 + s, -0.16) : V(0.12, 1.15 + s, -0.3), handL: V(-0.12, 1.0 + s, -0.1), curl: 0.8 };
+          break;
+        case 'chat':
+          pose = { handR: V(0.2 + wave(2.3) * 0.05, 1.18 + s + wave(3.1) * 0.08, -0.34), handL: V(-0.16, 1.02 + s, -0.18), curl: 0.3 };
+          e.speaking = wave(0.6, rg.pos.x) > 0;
+          break;
+        case 'read':
+          pose = { handR: V(0.1, 1.22 + s, -0.32), handL: V(-0.1, 1.22 + s, -0.32), curl: 0.6 };
+          if (wave(0.3) > 0.96) pose.handL = V(-0.02, 1.3 + s, -0.33);
+          break;
+        case 'browse':
+          pose = { handR: V(0.15, 1.6 + wave(0.9) * 0.15, -0.48), handL: V(-0.1, 1.02, -0.12), curl: 0.4 };
+          break;
+        case 'clipboard':
+          pose = { handL: V(-0.1, 1.2, -0.3), handR: V(0.04 + wave(7) * 0.01, 1.24, -0.31), curl: 0.6 };
+          break;
+        case 'valve': {
+          // Both hands on the wheel, turning it a quarter at a time
+          const c = look ?? e.position.clone().add(V(0, 1.2, -0.5));
+          const a = T * 1.1;
+          const hR = this.local(e, c.clone().add(V(Math.cos(a) * 0.14, Math.sin(a) * 0.14, 0)));
+          const hL = this.local(e, c.clone().add(V(Math.cos(a + Math.PI) * 0.14, Math.sin(a + Math.PI) * 0.14, 0)));
+          pose = { handR: hR, handL: hL, curl: 0.9, lean: -0.08 };
+          break;
+        }
+        case 'inspect':
+          pose = { crouch: 0.75, handR: V(0.12, 0.85, -0.45 + wave(0.8) * 0.05), handL: V(-0.15, 0.7, -0.35), curl: 0.8 };
+          break;
+        case 'smoke':
+          pose = { handR: up(0.35) > 0.9 ? V(0.04, 1.52 + s, -0.12) : V(0.18, 1.12 + s, -0.16), handL: V(-0.16, 1.0 + s, -0.04), curl: 0.6, lean: rg.sit ? 0 : 0.06 };
+          break;
+        case 'eat':
+          pose = { handR: up(0.8) > 0.8 ? V(0.08, 1.48 + s, -0.18) : V(0.15, 1.2 + s, -0.4), handL: V(-0.15, 1.2 + s, -0.38), curl: 0.5 };
+          break;
+        case 'queue':
+          pose = { handR: V(0.18, 1.05, -0.32), handL: V(-0.18, 1.05, -0.32), curl: 0.7 };
+          if (wave(0.25) > 0.95) e.faceToward(e.position.clone().add(V(-1, 0, 0.3)), dt, 2);
+          break;
+        case 'vend':
+          pose = { handR: V(0.1, 1.3 + (Math.floor(T * 1.5) % 3) * 0.06, -0.5), handL: V(-0.12, 1.0, -0.1), curl: 0.5 };
+          break;
+        case 'tv':
+          pose = { handR: V(-0.06, 1.27, -0.16), handL: V(0.07, 1.24, -0.14), curl: 0.5 };
+          break;
+        case 'stack': {
+          const k = up(0.6);
+          pose = { handR: V(0.2, 1.05 + k * 0.45, -0.32 - k * 0.12), handL: V(-0.2, 1.05 + k * 0.45, -0.32 - k * 0.12), curl: 0.7 };
+          break;
+        }
+        case 'nap':
+          pose = { handR: V(0.12, 0.98 + s, -0.25), handL: V(-0.12, 0.98 + s, -0.22), curl: 0.2, head: new THREE.Euler(0.65, 0, 0.25) };
+          break;
+        case 'carry':
+        case 'patrol': {
+          // There and back along his path
+          const path = rg.path!;
+          const to = path[t.walk % path.length];
+          const d = to.clone().sub(e.position).setY(0);
+          if (d.length() < 0.15) t.walk++;
+          else {
+            e.position.addScaledVector(d.normalize(), Math.min(d.length(), (rg.task === 'patrol' ? 1.25 : 1.05) * dt));
+            e.faceToward(to, dt, 4);
+          }
+          e.setWalk(0.45);
+          if (rg.task === 'carry') pose = { handR: V(0.2, 1.05, -0.32), handL: V(-0.2, 1.05, -0.32), curl: 0.7 };
+          break;
+        }
+      }
+    if (pose) e.pose = pose;
+    if (look && rg.task !== 'valve') e.setHeadLook(look);
+    // The prop rides his hand; a mug or a cig goes where his hand does
+  }
+
+  /** The boot lands on a door or a grille: down it goes, and the room behind it wakes. */
+  private kickIn(kd: KickDoor): void {
+    if ((this.kickK.get(kd) ?? -1) >= 0) return;
+    this.kickK.set(kd, 0);
+    const at = this.kickAim.get(kd)!;
+    const { audio } = this.ctx;
+    audio.kickImpact();
+    if (kd.kind === 'door') audio.stairDoorBang();
+    else {
+      audio.ventRattle(0);
+      audio.magStrike();
+    }
+    this.shake = Math.max(this.shake, kd.kind === 'door' ? 0.6 : 0.35);
+    this.particles.concreteChips(at, kd.n.clone().negate(), 0x8a8a84);
+    this.particles.dust(at.clone().addScaledVector(kd.n, -0.6), 0.8, 0.6);
+    if (kd.room >= 0) {
+      this.wakeRoom(kd.room);
+      // Dying in there puts him back at this door, the room as it was
+      const rank = ORDER.indexOf(kd.room) + 1;
+      if (rank > this.checkpoint) this.checkpoint = rank;
+      // The offices: and, as the door goes, a man comes through the glass
+      if (kd.room === 2 && this.thrown) this.later(0.45, () => this.throwGuard());
+      if (kd.room === 5) this.setObjective('');
+    }
+  }
+
+  /**
+   * Each of them, from his task to his gun: a start, a look at the door,
+   * whatever was in his hand dropped; up out of the seat; to his gun where
+   * he left it and a grab at it, or his own off his back — some down behind
+   * something first. Then they're hunting him.
+   */
+  private updateTaskers(dt: number): void {
+    for (const s of this.taskers) {
       const e = s.gd.e;
-      if (!e.alive) continue;
-      if (s.phase === 'idle') {
-        // Watching the screens: a shift in the seat now and then
-        if (s.lg.act === 'table' && e.pose?.handR) e.pose.handR.y = 0.9 + Math.max(0, Math.sin(this.t * 1.3 + 2)) * 0.5;
-        if (s.lg.act === 'coffee' && e.pose?.handR) e.pose.handR.y = 1.12 + Math.max(0, Math.sin(this.t * 0.9)) * 0.3;
-        e.update(dt);
+      if (!e.alive) {
+        this.dropProp(e);
         continue;
       }
       if (s.phase === 'fight') continue;
+      if (s.phase === 'idle') {
+        if (e.root.visible || s.rg.task === 'patrol' || s.rg.task === 'carry') {
+          this.poseTask(s, dt);
+          e.update(dt);
+        }
+        continue;
+      }
+      const door = this.roomDoor.get(s.rg.room)?.at ?? this.player.position;
       s.t += dt;
       switch (s.phase) {
         case 'startle':
-          // The head round to the door, a jump, the face gone
           e.setHeadLook(door.clone().add(V(0, 1.4, 0)));
+          e.speaking = false;
           if (s.t < dt * 1.5) {
             e.flinch(0.7);
             e.setScared();
           }
+          if (s.t > s.delay * 0.5) this.dropProp(e);
           if (s.t >= s.delay) {
             s.t = 0;
-            if (s.lg.act === 'coffee') {
-              // Mug dropped, his rifle off his back
-              e.pose = null;
-              s.phase = 'unsling';
-            } else {
+            if (s.rg.task === 'patrol') {
+              this.fight(s);
+              break;
+            }
+            if (s.rg.sit) {
               e.setSitting(false);
-              e.pose = s.lg.act === 'armchair' ? { lean: -0.2 } : null;
+              e.pose = s.special === 'armchair' ? { lean: -0.2 } : null;
               s.phase = 'rise';
+            } else {
+              e.pose = null;
+              this.afterRise(s);
             }
           }
           break;
@@ -1457,20 +1755,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
           if (e.standing || s.t > 0.55) {
             s.t = 0;
             e.pose = null;
-            if (s.lg.act === 'dive') {
-              s.path = [V(20.12, 0, 2.3)];
-              s.phase = 'go';
-            } else if (s.lg.gunAt) {
-              s.path = {
-                couch: [s.lg.gunAt],
-                armchair: [V(19.2, 0, 5.3), s.lg.gunAt],
-                console: [V(18.35, 0, 5.3), s.lg.gunAt],
-                table: [s.lg.gunAt],
-                coffee: [],
-                dive: []
-              }[s.lg.act].map((v) => v.clone());
-              s.phase = 'go';
-            }
+            this.afterRise(s);
           }
           break;
         case 'go': {
@@ -1482,7 +1767,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
               s.t = 0;
               e.setWalk(0);
               e.setRun(false);
-              s.phase = s.lg.act === 'dive' ? 'duck' : 'grab';
+              s.phase = s.special === 'dive' ? 'duck' : 'grab';
             }
           } else {
             e.position.addScaledVector(d.normalize(), Math.min(d.length(), 4.4 * dt));
@@ -1493,14 +1778,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
           break;
         }
         case 'grab': {
-          // Down for it, hand out to it, up with it
-          const reach = s.lg.gun!.getWorldPosition(new THREE.Vector3());
+          const gun = s.rg.gun!;
+          const reach = gun.getWorldPosition(new THREE.Vector3());
           e.faceToward(reach, dt, 14);
           const k = Math.sin(Math.min(1, s.t / 0.42) * Math.PI);
           const low = reach.y < 0.6;
           e.pose = { crouch: low ? k * 0.6 : k * 0.2, handR: V(0.12, low ? 0.9 - k * 0.3 : 0.95, -0.3 - k * 0.25), curl: 0.6 };
-          if (s.t > 0.21 && s.lg.gun!.visible) {
-            s.lg.gun!.visible = false;
+          if (s.t > 0.21 && gun.visible) {
+            gun.visible = false;
             e.showWeapon();
             this.ctx.audio.magStrike();
           }
@@ -1509,17 +1794,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
         }
         case 'unsling':
           e.faceToward(door, dt, 10);
-          if (s.t > 0.05 && !this.beats.has('mug')) {
-            this.beats.add('mug');
-            this.ctx.audio.glassShatter(e.position.distanceTo(this.player.position) + 4);
-          }
           if (s.t > 0.3) {
             e.slingWeapon(false);
             this.fight(s);
           }
           break;
         case 'duck':
-          // Down behind the couch, getting his gun off his back
+          // Down behind whatever's nearest, the gun off his back, then up
           e.pose = { crouch: 0.85 };
           e.faceToward(door, dt, 8);
           if (s.t > 0.5) e.slingWeapon(false);
@@ -1531,15 +1812,59 @@ export class Level17Scene extends CombatScene<Level17Data> {
       }
       e.update(dt);
     }
+    // What they dropped, falling
+    for (let i = this.falling.length - 1; i >= 0; i--) {
+      const f = this.falling[i];
+      f.v.y -= 9.8 * dt;
+      f.o.position.addScaledVector(f.v, dt);
+      f.o.rotation.x += f.spin * dt;
+      f.o.rotation.z += f.spin * 0.6 * dt;
+      if (f.o.position.y <= f.floor) {
+        f.o.position.y = f.floor;
+        this.ctx.audio.magStrike();
+        this.falling.splice(i, 1);
+      }
+    }
   }
 
-  private fight(s: Scramble): void {
+  /** On his feet: for his gun where he left it, or his own off his back (some get down first). */
+  private afterRise(s: Tasker): void {
+    const e = s.gd.e;
+    if (s.special === 'dive') {
+      s.path = [V(20.12, 0, 2.3)];
+      s.phase = 'go';
+    } else if (s.rg.gun && s.rg.gunAt) {
+      s.path = [s.rg.gunAt.clone()];
+      s.phase = 'go';
+    } else if (Math.random() < 0.35) {
+      s.phase = 'duck';
+    } else s.phase = 'unsling';
+    e.setHeadLook(null);
+  }
+
+  /** Whatever's in his hand, let go of: off out of it, to the floor. */
+  private dropProp(e: Enemy): void {
+    const o = this.props.get(e);
+    if (!o) return;
+    this.props.delete(e);
+    o.updateWorldMatrix(true, false);
+    const p = o.getWorldPosition(new THREE.Vector3());
+    const q = o.getWorldQuaternion(new THREE.Quaternion());
+    this.scene.attach(o);
+    o.position.copy(p);
+    o.quaternion.copy(q);
+    this.falling.push({ o, v: V((Math.random() - 0.5) * 1.5, 1.2, (Math.random() - 0.5) * 1.5), spin: (Math.random() - 0.5) * 12, floor: 0.03 });
+  }
+
+  private fight(s: Tasker): void {
     s.phase = 'fight';
     const e = s.gd.e;
     e.pose = null;
     e.setHeadLook(null);
     e.setSerious();
-    this.hunt(s.gd, [0.8, 1.25]);
+    e.speaking = false;
+    e.slingWeapon(false);
+    this.hunt(s.gd, s.rg.room === 5 ? [0.8, 1.25] : [0.7, 1.1]);
   }
 
   private makeAI(e: Enemy): EnemyAI {
@@ -1598,7 +1923,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.spatter(point, dir, false);
     this.ctx.audio.fleshHit();
     this.ctx.bus.emit(Events.HitMarker, { lethal: false });
-    if (g.room !== 5) this.wakeRoom(g.room);
+    this.wakeRoom(g.room);
     return true;
   }
 
@@ -1630,6 +1955,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     const p = this.player;
+    const a = this.arsenal;
     this.t += dt;
     this.stageT += dt;
     for (let i = this.timers.length - 1; i >= 0; i--) {
@@ -1640,14 +1966,30 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
     const playable = p.alive && !this.dead && this.stage !== 'arrive' && this.stage !== 'end';
     if (playable && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
+    // The bars and the frozen camera only while a cutscene actually has him (they can't be left on)
+    const cut = this.stage === 'arrive' || (this.stage === 'kick' && this.beats.has('kicked') && !this.beats.has('talked'));
+    if (!cut && this.climbT < 0 && p.cinematic) p.cinematic = false;
+    this.letterbox.classList.toggle('open', cut);
+    const free = playable && !cut && input.pointerLocked && this.climbT < 0;
 
     // The knife, F, as everywhere
     const grab = this.guards.filter((g) => g.e.alive && g.ai).map((g) => g.e);
-    this.stepTakedown(dt, grab, playable && this.uzis.reloadT < 0 && this.climbT < 0 && !this.doorKick.engaged, (on) => this.hud.setTakedownHint(on));
-    this.uzis.shown = this.hasGuns && !this.inTakedown && p.alive && !this.doorKick.engaged;
+    this.stepTakedown(dt, grab, free && !a.reloading && this.uzis.reloadT < 0 && !this.doorKick.engaged && !this.nadeVm.busy, (on) => this.hud.setTakedownHint(on));
+    // T: a grenade, if he's got one
+    if (input.wasPressed('KeyT') && free && this.hasGuns && !this.inTakedown && !this.doorKick.engaged && !this.nadeVm.busy && !a.reloading && this.uzis.reloadT < 0) {
+      if (a.takeGrenade()) {
+        this.nadeVm.start();
+        this.hud.setGrenades(a.grenades);
+      } else this.ctx.audio.dryFire();
+    }
+    // The guns: his own (1-3, the wheel) or the Uzis (5); stowed until he's taken the Uzis
+    const busy = !this.hasGuns || cut || this.inTakedown || this.doorKick.engaged || this.nadeVm.busy || this.climbT >= 0;
+    a.preUpdate(dt, input, { canSwitch: free && this.hasGuns, busy });
+    const uzisOut = a.knifeActive && a.side === 'uzis';
+    const aiming = !busy && !uzisOut && input.rightHeld && free && !a.reloading && !a.switching;
+    p.aiming = aiming;
 
     if (this.stage === 'arrive') this.updateArrival(dt);
-    p.aiming = false;
     p.update(dt, this.level.colliders);
     this.holdTakedown();
     this.doorKick.update(dt);
@@ -1660,7 +2002,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.updateStairs(dt);
     this.updateHallway(dt);
     this.updateRooms();
-    this.updateLounge(dt);
+    this.updateTaskers(dt);
     this.updateUse();
     this.updateDoors(dt);
     this.updateEnd();
@@ -1668,23 +2010,33 @@ export class Level17Scene extends CombatScene<Level17Data> {
     // Everyone in B-7 (those out of sight and not yet after him aren't animated)
     for (const g of this.guards) {
       g.ai?.update(dt);
-      if (g.room === 5 && this.scrambles.some((s) => s.gd === g && s.phase !== 'fight')) continue;
-      if (!g.ai && g.e.alive && !g.e.root.visible) continue;
+      if (!g.ai && g.e.alive) continue;
       this.tick(g.e, dt);
     }
     if (this.thrown) this.tick(this.thrown, dt);
     for (const c of this.corpses) if (c.root.visible || !c.settled) c.update(dt);
     this.updateSight(dt);
 
-    // The guns
-    const canFire = playable && input.pointerLocked && this.hasGuns && !this.inTakedown && this.climbT < 0 && !this.dialogue.isActive && !this.doorKick.engaged && this.stage !== 'kick';
-    this.updateGuns(dt, canFire);
+    // Firing: the Uzis, or whichever of his own is in his hands
+    const canFire = free && this.hasGuns && !busy && !this.dialogue.isActive && this.stage !== 'kick';
+    this.uzis.shown = uzisOut && a.knifeStow < 0.6 && !busy && p.alive;
+    this.updateGuns(dt, canFire && uzisOut && a.knifeStow < 0.15);
     const speed = p.currentSpeed;
     this.uzis.update(dt, { dx: 0, dy: 0 }, this.t * (5 + speed * 1.4), speed);
-    this.reticle.classList.toggle('on', this.hasGuns && this.uzis.raise > 0.5 && p.alive && !this.inTakedown);
+    a.updateViewmodels(dt, aiming);
+    if (!uzisOut && !a.knifeWanted) {
+      const fired = a.updateFire(dt, input, canFire, (r, m, re) => this.hud.setAmmo(r, m, re));
+      if (fired) this.ctx.bus.emit(Events.Sound, { position: p.position.clone(), radius: 30, kind: 'gunshot' });
+      if (!a.switching) this.hud.setAmmo(...a.ammoReadout());
+    } else if (uzisOut) this.updateAmmoHud();
+    this.hud.setAmmoShown(this.hasGuns);
+    this.hud.setAiming(a.aimBlend > 0.5);
+    this.nadeVm.update(dt);
+    this.updateGrenades(dt);
+    this.reticle.classList.toggle('on', uzisOut && this.uzis.raise > 0.5 && p.alive && !this.inTakedown);
 
-    // The camera: the takedown's lens, and the shake
-    const targetFov = 74 - 10 * this.takedownCinema;
+    // The camera: the sights' zoom, the takedown's lens, and the shake
+    const targetFov = 74 - 10 * this.takedownCinema - a.zoomFov;
     this.hud.setCinematic(this.takedownCinema > 0.5);
     if (Math.abs(p.camera.fov - targetFov) > 0.01) {
       p.camera.fov = targetFov;
@@ -1703,6 +2055,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
       drawFeed(f.g, f.k, this.t);
       f.tex.needsUpdate = true;
     }
+    this.updateLife(dt);
+    this.updatePapers(dt);
     for (const f of this.level.flickering) f.update(dt);
     this.dialogue.update(dt);
     this.hud.setHealth(p.health, p.regenProgress);
@@ -1715,7 +2069,201 @@ export class Level17Scene extends CombatScene<Level17Data> {
     input.endFrame();
   }
 
-  /** One true the first frame past `at` seconds into the stage. */
+  // ------------------------------------------------------------- grenades
+
+  /** A grenade going off: everyone near it down, those further off flinching, the room woken. */
+  private explode(at0: THREE.Vector3): void {
+    const at = at0.clone();
+    if (at.y < 0.3) at.y = 0.3;
+    const p = this.player;
+    this.particles.explosion(at, 3.2);
+    this.particles.sparks(at, V(0, 1, 0), 18);
+    this.flashHall(at.clone().setY(1.4), 24, 7);
+    const dist = at.distanceTo(p.camera.position);
+    this.ctx.audio.explosion(dist);
+    this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - dist / 30, 0, 1));
+    this.decals.place('pool', V(at.x, 0.01, at.z), V(0, 1, 0), 1.6);
+    this.paperHit(at, 14);
+    for (const g of this.guards) {
+      const e = g.e;
+      if (!e.alive) continue;
+      const d = Math.hypot(e.position.x - at.x, e.position.z - at.z);
+      if (d > 6) continue;
+      if (d > 4) {
+        e.flinch(1);
+        continue;
+      }
+      const away = V(e.position.x - at.x, 0, e.position.z - at.z);
+      if (away.lengthSq() < 1e-4) away.set(1, 0, 0);
+      away.normalize();
+      this.killEnemy(e, e.position.clone().add(V(0, 1.0, 0)), away.clone().setY(0.6).normalize(), true, false, 'torso', 4);
+      e.launch(away.multiplyScalar(6 - d).add(V(0, 4, 0)));
+    }
+    const rr = regionAt(at);
+    const room = this.level.rooms.findIndex((r) => r.box.containsPoint(V(at.x, 1, at.z)));
+    if (room > 0 && rr) this.wakeRoom(room);
+    const pd = Math.hypot(p.position.x - at.x, p.position.z - at.z);
+    if (pd < 3.2 && p.alive) {
+      p.hit('A GRENADE', at);
+      if (pd < 2) p.hit('A GRENADE', at);
+    }
+  }
+
+  private updateGrenades(dt: number): void {
+    const a = this.arsenal;
+    const p = this.player;
+    if (p.alive) {
+      const room = 6 - a.grenades;
+      if (room > 0) {
+        const n = this.grenades.pickUp(p.position, room);
+        if (n > 0) {
+          a.addGrenades(n);
+          this.hud.setGrenades(a.grenades);
+          this.ctx.audio.itemGet();
+        }
+      }
+    }
+    this.grenades.update(dt);
+  }
+
+  // ------------------------------------------------------------- the place alive
+
+  /**
+   * The rest of the floor going on round him: the hallway's beacons turning,
+   * the fighting elsewhere in the building, steam out of a valve in the
+   * boiler room, a broken fitting spitting sparks, the canteen telly, the
+   * warehouse lamps swinging on their cables.
+   */
+  private updateLife(dt: number): void {
+    const L = this.level;
+    const pp = this.player.position;
+    for (const [i, b] of L.beacons.entries()) {
+      const a = this.t * 4.2 + i * 1.7;
+      b.spin.rotation.y = a;
+      b.light.intensity = 0.4 + 2.4 * Math.pow(Math.max(0, Math.cos(a)), 4);
+    }
+    // Far off: the rest of the floor's fight
+    this.ambT -= dt;
+    if (this.ambT <= 0 && this.stage !== 'arrive') {
+      this.ambT = 1.5 + Math.random() * 4;
+      const r = Math.random();
+      const far = 34 + Math.random() * 30;
+      if (r < 0.6) {
+        const n = 2 + Math.floor(Math.random() * 6);
+        for (let k = 0; k < n; k++) this.later(k * (0.08 + Math.random() * 0.06), () => this.ctx.audio.enemyGunshot(far));
+      } else if (r < 0.75) this.ctx.audio.explosion(far + 10);
+      else if (r < 0.9) this.ctx.audio.enemyShout(far * 0.7);
+      else this.ctx.audio.glassShatter(far);
+    }
+    // Steam, sparks, while they can be seen
+    this.steamT -= dt;
+    if (this.steamT <= 0) {
+      this.steamT = 0.12;
+      if (this.seeing.has('boil')) for (const s of L.steam) this.particles.smokeColumn(s, 0.25, 0.25);
+    }
+    this.sparkT -= dt;
+    if (this.sparkT <= 0) {
+      this.sparkT = 1.2 + Math.random() * 3.5;
+      if (this.seeing.has('h1'))
+        for (const s of L.sparks) {
+          this.particles.electricSparks(s, 8);
+          this.flashHall(s, 2.5, 2.5);
+          if (s.distanceTo(pp) < 14) this.ctx.audio.ventRattle(s.distanceTo(pp));
+        }
+    }
+    if (this.seeing.has('canteen')) {
+      this.tvT -= dt;
+      if (this.tvT <= 0) {
+        this.tvT = 0.2;
+        drawTV(L.tv.g, this.t);
+        L.tv.tex.needsUpdate = true;
+      }
+    }
+    if (this.seeing.has('stores')) for (const [i, o] of L.sway.entries()) {
+      o.rotation.x = Math.sin(this.t * 0.9 + i) * 0.05;
+      o.rotation.z = Math.sin(this.t * 0.7 + i * 2.1) * 0.04;
+    }
+  }
+
+  // ------------------------------------------------------------- paper
+
+  /**
+   * Shot into paperwork: sheets thrown up off the desk, the floor, out of the
+   * binders, tumbling and see-sawing down. A few dozen at once at most, one
+   * draw call; they lie where they land a while, then go.
+   */
+  private paperHit(at: THREE.Vector3, n = 0): void {
+    if (!n) {
+      // Near any paper?
+      const key = (x: number, z: number): string => `${Math.floor(x)},${Math.floor(z)}`;
+      let near = 0;
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dz = -1; dz <= 1; dz++)
+          for (const s of this.paperGrid.get(key(at.x + dx, at.z + dz)) ?? []) if (s.distanceToSquared(at) < 0.8 * 0.8) near++;
+      if (!near) return;
+      n = Math.min(8, 2 + Math.floor(Math.random() * 3) + Math.floor(near / 2));
+    }
+    for (let i = 0; i < n; i++) {
+      const sh = this.sheets[this.sheetNext];
+      this.sheetNext = (this.sheetNext + 1) % this.sheets.length;
+      sh.p.copy(at).add(V((Math.random() - 0.5) * 0.3, 0.05 + Math.random() * 0.1, (Math.random() - 0.5) * 0.3));
+      const out = n > 6 ? 5 : 2.2;
+      sh.v.set((Math.random() - 0.5) * out, 1.8 + Math.random() * 2.4, (Math.random() - 0.5) * out);
+      sh.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      sh.w.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 14);
+      sh.life = 18 + Math.random() * 8;
+      sh.down = false;
+      sh.ph = Math.random() * 6;
+    }
+  }
+
+  private updatePapers(dt: number): void {
+    const m = Level17Scene.tmpM;
+    const q = Level17Scene.tmpQ;
+    const e = Level17Scene.tmpE;
+    const one = Level17Scene.one;
+    let live = 0;
+    for (let i = 0; i < this.sheets.length; i++) {
+      const s = this.sheets[i];
+      if (s.life <= 0) {
+        this.paperMesh.setMatrixAt(i, Level17Scene.zero);
+        continue;
+      }
+      live++;
+      s.life -= dt;
+      if (!s.down) {
+        // Up, then the slow see-saw down: air on a flat sheet
+        s.v.y = Math.max(s.v.y - 9.8 * dt, -0.55);
+        s.v.x *= Math.pow(0.25, dt);
+        s.v.z *= Math.pow(0.25, dt);
+        if (s.v.y < 0) {
+          s.v.x += Math.cos(this.t * 4 + s.ph) * dt * 1.6;
+          s.v.z += Math.sin(this.t * 3.3 + s.ph) * dt * 1.6;
+        }
+        s.p.addScaledVector(s.v, dt);
+        s.r.x += s.w.x * dt;
+        s.r.y += s.w.y * dt;
+        s.r.z += s.w.z * dt;
+        s.w.multiplyScalar(Math.pow(0.4, dt));
+        if (s.p.y <= 0.006) {
+          s.p.y = 0.006 + (i % 7) * 0.0015;
+          s.down = true;
+          s.r.set(-Math.PI / 2, 0, Math.random() * 6);
+        }
+      }
+      const fade = Math.min(1, s.life / 1.5);
+      e.set(s.r.x, s.r.y, s.r.z);
+      q.setFromEuler(e);
+      one.setScalar(fade);
+      m.compose(s.p, q, one);
+      this.paperMesh.setMatrixAt(i, m);
+    }
+    this.paperMesh.count = this.sheets.length;
+    this.paperMesh.visible = live > 0;
+    this.paperMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** One true the first frame past  /** One true the first frame past `at` seconds into the stage. */
   private beat(name: string, at: number): boolean {
     if (this.beats.has(name) || this.stageT < at) return false;
     this.beats.add(name);

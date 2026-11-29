@@ -40,6 +40,17 @@ export class BloodDecalSystem {
   /** Alien blood: yellow-green, not red. */
   private alien: boolean;
   private decals: THREE.Mesh[] = [];
+  /**
+   * Flat holes and splats, drawn instanced: one draw call per texture
+   * however many there are, instead of one each. An SMG puts hundreds of
+   * holes in a room in a minute; as single meshes that was hundreds of draw
+   * calls, each lit by every light. Each pool is a ring: past its cap the
+   * oldest is overwritten.
+   */
+  private pools = new Map<THREE.Material, { im: THREE.InstancedMesh; next: number; used: number; cap: number }>();
+  /** Every placement in order (for the warm-up's mark and trim). */
+  private log: ({ m: THREE.Mesh } | { pool: THREE.Material; idx: number })[] = [];
+  private static ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   private drips: Drip[] = [];
   private growing: Growing[] = [];
   private geo = new THREE.PlaneGeometry(1, 1);
@@ -209,15 +220,51 @@ export class BloodDecalSystem {
 
   /** How many decals are placed. The shader warm-up uses it as a mark. */
   get count(): number {
-    return this.decals.length;
+    return this.log.length;
   }
 
   /** Drop every decal placed after mark `n` — undoes the warm-up ones. */
   trimTo(n: number): void {
-    while (this.decals.length > n) {
-      const m = this.decals.pop();
-      if (m) this.drop(m);
+    while (this.log.length > n) {
+      const e = this.log.pop()!;
+      if ('m' in e) {
+        const i = this.decals.indexOf(e.m);
+        if (i >= 0) this.decals.splice(i, 1);
+        this.drop(e.m);
+      } else {
+        const p = this.pools.get(e.pool)!;
+        p.im.setMatrixAt(e.idx, BloodDecalSystem.ZERO);
+        p.im.instanceMatrix.needsUpdate = true;
+        if ((p.next - 1 + p.cap) % p.cap === e.idx) {
+          p.next = e.idx;
+          p.used = Math.max(0, p.used - 1);
+          p.im.count = p.used;
+        }
+      }
     }
+  }
+
+  /** Into its texture's instanced pool (made on first use). */
+  private instance(mat: THREE.Material, mesh: THREE.Mesh): void {
+    let p = this.pools.get(mat);
+    if (!p) {
+      const cap = mat === this.holeMat ? 700 : 220;
+      const im = new THREE.InstancedMesh(this.geo, mat, cap);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.count = 0;
+      im.frustumCulled = false;
+      im.renderOrder = 2;
+      this.scene.add(im);
+      p = { im, next: 0, used: 0, cap };
+      this.pools.set(mat, p);
+    }
+    mesh.updateMatrix();
+    p.im.setMatrixAt(p.next, mesh.matrix);
+    this.log.push({ pool: mat, idx: p.next });
+    p.next = (p.next + 1) % p.cap;
+    p.used = Math.min(p.cap, p.used + 1);
+    p.im.count = p.used;
+    p.im.instanceMatrix.needsUpdate = true;
   }
 
   /** Out of the scene (a projected one's own geometry freed). */
@@ -285,15 +332,23 @@ export class BloodDecalSystem {
       pm.renderOrder = 2;
       this.scene.add(pm);
       this.decals.push(pm);
+      this.log.push({ m: pm });
       if (this.decals.length > this.max) this.drop(this.decals.shift()!);
       return;
     }
     // Keep it on the face it hit
     if (surface && !this.clipToSurface(mesh, n, surface, mesh.scale.x, mesh.scale.y)) return;
 
+    // Holes and splats into their instanced pools; pools (they spread) as meshes of their own
+    if (kind !== 'pool') {
+      this.instance(mat, mesh);
+      if (kind === 'blood' && Math.abs(n.y) < 0.5) this.spawnDrips(mesh, n, surface);
+      return;
+    }
     mesh.renderOrder = 2;
     this.scene.add(mesh);
     this.decals.push(mesh);
+    this.log.push({ m: mesh });
     if (this.decals.length > this.max) this.drop(this.decals.shift()!);
 
     // Pools seep outward instead of appearing fully formed
@@ -302,9 +357,6 @@ export class BloodDecalSystem {
       mesh.scale.multiplyScalar(0.08);
       this.growing.push({ mesh, target, t: 0, duration: 5 + Math.random() * 3 });
     }
-
-    // Fresh blood on a wall runs
-    if (kind === 'blood' && Math.abs(n.y) < 0.5) this.spawnDrips(mesh, n, surface);
   }
 
   private spawnDrips(decal: THREE.Mesh, n: THREE.Vector3, surface?: THREE.Object3D): void {

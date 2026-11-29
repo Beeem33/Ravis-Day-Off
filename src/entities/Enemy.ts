@@ -1392,6 +1392,11 @@ export class Enemy {
     this.rifle.visible = false;
   }
 
+  /** Back in his hands after hideWeapon(): he's picked his gun up. */
+  showWeapon(): void {
+    if (!this.rifleDropped) this.rifle.visible = true;
+  }
+
   private slung = false;
 
   /**

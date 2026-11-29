@@ -228,13 +228,13 @@ export function uziModel(): UziModel {
  * palm against its right side, the trigger finger in the guard); the left
  * the mirror of it.
  */
-export const UZI_GRIP_R: Grip = grip([0.012, -0.008, 0.075], [0.12, 0.05, -0.99], [-0.92, 0, -0.38], [0.2, -0.26, 0.34], {
-  fingers: [[-5, 40, 62], [74, 58, 36], [75, 58, 36], [72, 58, 36]],
+export const UZI_GRIP_R: Grip = grip([0.03, -0.085, 0.094], [0.04, 0.2, -0.98], [-1, 0, -0.1], [0.25, -0.5, 0.83], {
+  fingers: [[22, 52, 40], [78, 62, 40], [80, 62, 40], [78, 62, 40]],
   thumb: [0.2, -0.05, 0.1],
   spread: 3
 });
-export const UZI_GRIP_L: Grip = grip([-0.012, -0.008, 0.075], [-0.12, 0.05, -0.99], [0.92, 0, -0.38], [-0.2, -0.26, 0.34], {
-  fingers: [[-5, 40, 62], [74, 58, 36], [75, 58, 36], [72, 58, 36]],
+export const UZI_GRIP_L: Grip = grip([-0.03, -0.085, 0.094], [-0.04, 0.2, -0.98], [1, 0, -0.1], [-0.25, -0.5, 0.83], {
+  fingers: [[22, 52, 40], [78, 62, 40], [80, 62, 40], [78, 62, 40]],
   thumb: [0.2, -0.05, 0.1],
   spread: 3
 });
@@ -251,6 +251,8 @@ export class DualUziViewmodel {
   readonly guns: Record<UziSide, UziModel>;
   private holders: Record<UziSide, THREE.Group> = { l: new THREE.Group(), r: new THREE.Group() };
   private kick: Record<UziSide, number> = { l: 0, r: 0 };
+  /** The empties, kicked out of the grips at the start of a reload and falling away out of frame. */
+  private empties: Record<UziSide, { mesh: THREE.Object3D; v: THREE.Vector3; spin: THREE.Vector3; on: boolean }>;
   private flashT: Record<UziSide, number> = { l: 0, r: 0 };
   private arms: FirstPersonArms;
   /** 0 out of sight … 1 in his hands. */
@@ -258,7 +260,7 @@ export class DualUziViewmodel {
   shown = false;
   /** Reloading: seconds into it, or −1. */
   reloadT = -1;
-  static readonly RELOAD = 1.75;
+  static readonly RELOAD = 1.25;
   private t = 0;
   private swayX = 0;
   private swayY = 0;
@@ -272,6 +274,19 @@ export class DualUziViewmodel {
     }
     this.arms = new FirstPersonArms(this.root, camera).set('r', this.guns.r.group, UZI_GRIP_R).set('l', this.guns.l.group, UZI_GRIP_L);
     this.root.visible = false;
+    const mk = (s: UziSide) => {
+      const m = this.guns[s].mag.clone(true);
+      m.visible = false;
+      m.traverse((o) => (o.frustumCulled = false));
+      this.root.add(m);
+      return { mesh: m, v: new THREE.Vector3(), spin: new THREE.Vector3(), on: false };
+    };
+    this.empties = { l: mk('l'), r: mk('r') };
+  }
+
+  /** Where the reload is, 0..1 (or -1): each beat of it keyed off this. */
+  get reloadK(): number {
+    return this.reloadT < 0 ? -1 : Math.min(1, this.reloadT / DualUziViewmodel.RELOAD);
   }
 
   muzzleWorld(s: UziSide, out = new THREE.Vector3()): THREE.Vector3 {
@@ -301,13 +316,61 @@ export class DualUziViewmodel {
     this.swayX += (-look.dx * 0.0006 - this.swayX) * Math.min(1, dt * 8);
     this.swayY += (look.dy * 0.0006 - this.swayY) * Math.min(1, dt * 8);
     const low = (1 - this.raise) * 0.35;
-    let rel = 0;
+    // The reload, in beats (k 0..1 over RELOAD):
+    //   0–.14  a flick: both muzzles up and in, the empties kicked out of the grips
+    //   .14–.5  down to the vest, canted out, grips towards each other; the fresh mags come up into them
+    //   .5–.6   slammed home (a jolt)
+    //   .62–.82 up again, each knob racked back and let go
+    //   .82–1   settled back out in front
+    let dip = 0;
+    let flick = 0;
+    let cant = 0;
+    let magIn = 1;
+    let rack = 0;
+    const ease = (x: number): number => x * x * (3 - 2 * x);
+    const c01 = (x: number): number => Math.min(1, Math.max(0, x));
     if (this.reloadT >= 0) {
+      const prev = this.reloadT / DualUziViewmodel.RELOAD;
       this.reloadT += dt;
       const k = this.reloadT / DualUziViewmodel.RELOAD;
-      rel = Math.sin(Math.min(1, k) * Math.PI);
+      flick = Math.sin(c01(k / 0.2) * Math.PI) * (k < 0.2 ? 1 : 0);
+      dip = ease(c01((k - 0.1) / 0.3)) * (1 - ease(c01((k - 0.6) / 0.25)));
+      cant = dip;
+      // The empties out
+      if (prev < 0.07 && k >= 0.07) {
+        for (const s of ['l', 'r'] as UziSide[]) {
+          const e = this.empties[s];
+          const mag = this.guns[s].mag;
+          mag.updateWorldMatrix(true, false);
+          this.root.updateWorldMatrix(true, false);
+          const m = new THREE.Matrix4().copy(this.root.matrixWorld).invert().multiply(mag.matrixWorld);
+          m.decompose(e.mesh.position, e.mesh.quaternion, e.mesh.scale);
+          e.mesh.visible = true;
+          e.on = true;
+          e.v.set((s === 'r' ? 1 : -1) * (0.25 + Math.random() * 0.2), -0.6, 0.15 + Math.random() * 0.1);
+          e.spin.set((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 6, (s === 'r' ? -1 : 1) * (4 + Math.random() * 4));
+        }
+      }
+      // Out of the grip from the flick until the fresh one comes up into it
+      magIn = k < 0.07 ? 1 : k < 0.36 ? 0 : ease(c01((k - 0.36) / 0.16));
+      rack = k > 0.66 && k < 0.84 ? Math.sin(((k - 0.66) / 0.18) * Math.PI) : 0;
       if (k >= 1) this.reloadT = -1;
     }
+    // The empties: falling away under the camera, tumbling
+    for (const s of ['l', 'r'] as UziSide[]) {
+      const e = this.empties[s];
+      if (!e.on) continue;
+      e.v.y -= 9 * dt;
+      e.mesh.position.addScaledVector(e.v, dt);
+      e.mesh.rotation.x += e.spin.x * dt;
+      e.mesh.rotation.y += e.spin.y * dt;
+      e.mesh.rotation.z += e.spin.z * dt;
+      if (e.mesh.position.y < -1.2) {
+        e.on = false;
+        e.mesh.visible = false;
+      }
+    }
+    const slam = this.reloadT >= 0 ? Math.max(0, Math.sin(c01((this.reloadT / DualUziViewmodel.RELOAD - 0.5) / 0.08) * Math.PI)) : 0;
     const walk = Math.min(1, speed / 5);
     for (const s of ['l', 'r'] as UziSide[]) {
       const sg = s === 'r' ? 1 : -1;
@@ -317,14 +380,17 @@ export class DualUziViewmodel {
       // Out in front, a little apart, canted in; bobbing out of step with each other
       const bx = Math.sin(bob + (s === 'r' ? 0 : Math.PI)) * 0.008 * walk;
       const by = Math.abs(Math.cos(bob)) * 0.01 * walk;
-      h.position.set(sg * 0.17 + this.swayX + bx, -0.19 - low - by + this.swayY - rel * 0.12 + Math.sin(this.t * 1.3 + sg) * 0.002, -0.42 + k * 0.035);
-      h.rotation.set(k * 0.16 + rel * 0.6, -sg * 0.06 + this.swayX * 2, sg * (0.03 + rel * 0.5));
-      // The knob back with the shot
-      this.guns[s].knob.position.z = -0.01 + k * 0.045;
-      // The magazine out and in again at the bottom of the reload
-      const mk = this.reloadT >= 0 ? Math.max(0, Math.sin(Math.min(1, (this.reloadT / DualUziViewmodel.RELOAD - 0.25) / 0.5) * Math.PI)) : 0;
-      this.guns[s].mag.position.y = -mk * 0.16;
-      this.guns[s].mag.visible = mk < 0.95;
+      h.position.set(
+        sg * (0.17 - dip * 0.05) + this.swayX + bx,
+        -0.19 - low - by + this.swayY - dip * 0.035 + flick * 0.03 - slam * 0.012 + Math.sin(this.t * 1.3 + sg) * 0.002,
+        -0.42 + k * 0.035 + dip * 0.06
+      );
+      h.rotation.set(k * 0.16 + flick * 0.55 - dip * 0.8 + rack * 0.1, -sg * 0.06 + this.swayX * 2 + sg * dip * 0.3 - sg * rack * 0.12, sg * (0.03 + cant * 0.4));
+      // The knob back with the shot, and all the way back at the rack
+      this.guns[s].knob.position.z = -0.01 + Math.max(k * 0.045, rack * 0.075);
+      // The fresh magazine up into the grip
+      this.guns[s].mag.position.y = -(1 - magIn) * 0.14;
+      this.guns[s].mag.visible = magIn > 0.02;
       // The flash
       this.flashT[s] = Math.max(0, this.flashT[s] - dt);
       this.guns[s].flash.material.opacity = this.flashT[s] > 0 ? 1 : 0;

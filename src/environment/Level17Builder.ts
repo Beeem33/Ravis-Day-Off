@@ -4,6 +4,7 @@ import type { Collider, Waypoint } from './OfficeLevelBuilder';
 import { BreakableGlass } from './BreakableGlass';
 import { FlickeringLight } from './FlickeringLight';
 import { uziModel } from '../entities/DualUzis';
+import { rackAK, droppedAK } from '../entities/AkModel';
 
 /**
  * Level17Builder — back on Earth, the Collective's lab floor, the night his
@@ -41,8 +42,12 @@ export interface Level17Data {
   /** The crate with the Uzis in it. */
   crate: { at: THREE.Vector3; uzis: THREE.Group[] };
   /** A sliding door: its slab, its collider, where to stand to use it, and how open it is. */
-  labDoor: Door;
+  labDoor: KickDoor;
   b7Door: Door;
+  /** The stair doors at the hallway's two ends (the crew come up the south stairs and go on up the north). */
+  stairs: { n: Door; s: Door };
+  /** The security lounge's door, off the records room: shut, until he kicks it in. */
+  loungeDoor: KickDoor;
   /** The doors that won't open (E on them does nothing but rattle). */
   stuck: THREE.Vector3[];
   /** Up through the hatch over the corner desk: standing on the desk under it here, and where he comes up in the duct. */
@@ -62,6 +67,75 @@ export interface Level17Data {
   thrown: { from: THREE.Vector3; to: THREE.Vector3; pane: BreakableGlass; trigger: THREE.Box3 };
   /** Each room's floor plan, for who's woken when he comes in, and the checkpoint. */
   rooms: { name: string; box: THREE.Box3 }[];
+  /**
+   * The security lounge: who's in it and what they're doing when the door
+   * comes in, where each one's gun is (the prop to hide when he's got it),
+   * and the camera feeds on its monitor wall (the scene draws them).
+   */
+  lounge: {
+    guards: LoungeGuard[];
+    feeds: { tex: THREE.CanvasTexture; g: CanvasRenderingContext2D; k: number }[];
+  };
+  /** Each region's baked props (drawn only when it can be seen), by region name. */
+  regionGroups: Map<string, THREE.Group>;
+}
+
+/**
+ * The level cut into regions, each with the regions that can be seen from
+ * inside it (through its doorways, windows, vents and hatches). Props inside
+ * a region are baked into that region's own meshes and drawn only when the
+ * camera's region can see it; walls, floors and ceilings on the boundaries
+ * are always drawn. The scene culls its people and its lamps the same way.
+ */
+export interface Region {
+  name: string;
+  box: THREE.Box3;
+  see: string[];
+}
+const R = (name: string, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, see: string[]): Region => ({
+  name,
+  box: new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)),
+  see: [name, ...see]
+});
+/** In lookup order: the ducts first (they run through the rooms' air). */
+export const L17_REGIONS: Region[] = [
+  R('vent', 14.5, -0.2, -13.0, 17.1, 1.3, -7.9, ['sec', 'h1']),
+  R('cduct', 22.2, 2.62, -25.45, 28.35, 3.98, -24.15, ['off', 'boil']),
+  R('lab', -4.2, -0.5, -6.2, 6.0, 3.3, 6.2, ['hall']),
+  R('hall', 6.0, -0.5, -33, 10.0, 3.3, 33, ['lab', 'sec']),
+  R('sec', 10.0, -0.5, -8.0, 17.0, 2.7, -1.0, ['hall', 'vent']),
+  R('h1', 17.0, -0.5, -14.0, 19.0, 2.7, -2.0, ['vent', 'off']),
+  R('off', 12.0, -0.5, -26.0, 24.0, 2.62, -14.0, ['h1', 'cduct']),
+  R('boil', 24.0, -0.5, -26.0, 34.0, 4.3, -14.0, ['cduct', 'h2']),
+  R('h2', 34.0, -0.5, -26.0, 35.6, 2.5, -3.0, ['boil', 'rec']),
+  R('rec', 25.0, -0.5, -3.0, 36.0, 2.9, 7.0, ['h2', 'lounge']),
+  R('lounge', 17.0, -0.5, 0.0, 25.0, 2.8, 8.0, ['rec'])
+];
+/** The region a point is in (ducts before rooms), or null between them. */
+export function regionAt(p: THREE.Vector3): Region | null {
+  for (const r of L17_REGIONS) if (r.box.containsPoint(p)) return r;
+  return null;
+}
+
+/** What a lounge guard is doing when the door goes in, and so how he scrambles. */
+export type LoungeAct = 'couch' | 'dive' | 'armchair' | 'console' | 'coffee' | 'table';
+export interface LoungeGuard {
+  /** His feet, sitting or standing, and which way he faces. */
+  pos: THREE.Vector3;
+  yaw: number;
+  act: LoungeAct;
+  /** His gun where it lies (hidden when he takes it), and where he stands to take it; null if it's slung on him. */
+  gun: THREE.Object3D | null;
+  gunAt: THREE.Vector3 | null;
+}
+
+/** A door that comes off its hinges and goes down flat into the room behind it when it's kicked. */
+export interface KickDoor {
+  pivot: THREE.Object3D;
+  collider: Collider;
+  at: THREE.Vector3;
+  /** 0 shut … 1 flat on the floor. */
+  fall(k: number): void;
 }
 
 export interface Door {
@@ -140,6 +214,80 @@ const paperTex = (lines: string[], stamp?: string): THREE.CanvasTexture =>
     }
   });
 
+/**
+ * One of the lounge's camera feeds at time t: grainy green-grey CCTV of a
+ * corridor somewhere on the floor, the crew running through it and the odd
+ * muzzle flash — what the night shift were watching.
+ */
+export function drawFeed(g: CanvasRenderingContext2D, k: number, t: number): void {
+  const W = 256;
+  const H = 150;
+  g.fillStyle = '#0b100e';
+  g.fillRect(0, 0, W, H);
+  // The corridor
+  const vx = 110 + (k % 3) * 18;
+  g.strokeStyle = 'rgba(150,190,170,0.5)';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(0, H);
+  g.lineTo(vx - 26, 62);
+  g.lineTo(vx + 26, 62);
+  g.lineTo(W, H);
+  g.moveTo(vx - 26, 62);
+  g.lineTo(vx - 26, 18);
+  g.lineTo(vx + 26, 18);
+  g.lineTo(vx + 26, 62);
+  g.stroke();
+  // Doors down its sides
+  g.fillStyle = 'rgba(120,150,140,0.25)';
+  for (let i = 0; i < 3; i++) {
+    const f = 0.25 + i * 0.25;
+    g.fillRect(vx - 26 - (vx - 26) * f, 62 - 44 * (1 - f) + 20 * f, 10 + 14 * f, 40 * f + 12);
+  }
+  // The crew, running through it, small figures getting bigger as they come
+  const n = 2 + (k % 3);
+  for (let i = 0; i < n; i++) {
+    const ph = (t * (0.22 + 0.05 * i) + i * 0.37 + k * 0.13) % 1;
+    const s = 0.25 + ph * 1.3;
+    const x = vx + Math.sin(i * 2.1 + k) * 40 * ph;
+    const y = 62 + ph * 80;
+    g.fillStyle = 'rgba(200,225,210,0.75)';
+    g.fillRect(x - 3 * s, y - 22 * s, 6 * s, 16 * s);
+    g.beginPath();
+    g.arc(x, y - 25 * s, 3 * s, 0, Math.PI * 2);
+    g.fill();
+    const leg = Math.sin(t * 14 + i) * 3 * s;
+    g.fillRect(x - 3 * s + leg, y - 6 * s, 2 * s, 7 * s);
+    g.fillRect(x + 1 * s - leg, y - 6 * s, 2 * s, 7 * s);
+    if (Math.sin(t * 23 + i * 7 + k) > 0.93) {
+      g.fillStyle = 'rgba(255,250,220,0.95)';
+      g.beginPath();
+      g.arc(x + 7 * s, y - 16 * s, 4 * s, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // Grain, a roll bar, the overlay
+  for (let i = 0; i < 260; i++) {
+    const v = Math.floor(Math.random() * 200);
+    g.fillStyle = `rgba(${v},${v + 20},${v + 10},0.18)`;
+    g.fillRect(Math.random() * W, Math.random() * H, 2, 1);
+  }
+  const bar = ((t * 40 + k * 30) % (H + 30)) - 15;
+  g.fillStyle = 'rgba(200,230,210,0.06)';
+  g.fillRect(0, bar, W, 12);
+  g.fillStyle = 'rgba(220,255,230,0.9)';
+  g.font = '11px monospace';
+  g.fillText(`CAM ${String(k + 3).padStart(2, '0')}  ${['HALL N', 'HALL S', 'B-5', 'STAIRS', 'LAB 3', 'B-8'][k]}`, 6, 13);
+  const sec = Math.floor(t) % 60;
+  g.fillText(`03:4${Math.floor(t / 60) % 10}:${String(sec).padStart(2, '0')}`, W - 70, H - 6);
+  if (Math.floor(t * 2) % 2 === 0) {
+    g.fillStyle = '#ff3a2a';
+    g.beginPath();
+    g.arc(W - 10, 9, 4, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
 // ---------------------------------------------------------------- the builder
 
 export class Level17Builder {
@@ -152,36 +300,48 @@ export class Level17Builder {
   private waypoints: Waypoint[] = [];
   /** Meshes that move or change (doors, the crate's guns, light fixtures): left out of the merge. */
   private live = new Set<THREE.Object3D>();
+  /** One material per look: a hundred mugs of the same blue are one material (and so one merged mesh). */
+  private matCache = new Map<string, THREE.MeshStandardMaterial>();
+  private sm(p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+    if (p.map) return new THREE.MeshStandardMaterial(p);
+    const key = JSON.stringify(p, (_k, v) => (v instanceof THREE.Color ? v.getHex() : v));
+    let m = this.matCache.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial(p);
+      this.matCache.set(key, m);
+    }
+    return m;
+  }
   private M = {
-    wall: new THREE.MeshStandardMaterial({ color: 0xc4c0b6, roughness: 0.85 }),
-    wallDark: new THREE.MeshStandardMaterial({ color: 0x6e7378, roughness: 0.8 }),
-    trim: new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.6 }),
-    ceiling: new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.9 }),
-    labFloor: new THREE.MeshStandardMaterial({ map: tiles('#9aa4a8', 'rgba(40,50,56,0.35)'), roughness: 0.5 }),
-    hallFloor: new THREE.MeshStandardMaterial({ map: tiles('#8c8a84', 'rgba(30,30,30,0.3)', 4), roughness: 0.35, metalness: 0.1 }),
-    carpet: new THREE.MeshStandardMaterial({ map: tiles('#4a5260', 'rgba(20,24,30,0.4)', 6), roughness: 0.95 }),
-    concrete: new THREE.MeshStandardMaterial({ map: tiles('#6a6862', 'rgba(20,20,20,0.25)', 2), roughness: 0.9 }),
-    lino: new THREE.MeshStandardMaterial({ map: tiles('#b8ad94', 'rgba(60,50,40,0.3)', 8), roughness: 0.6 }),
-    steel: new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: 0.4, metalness: 0.75 }),
-    darkSteel: new THREE.MeshStandardMaterial({ color: 0x33373c, roughness: 0.5, metalness: 0.7 }),
-    duct: new THREE.MeshStandardMaterial({ color: 0x8a9096, roughness: 0.55, metalness: 0.3 }),
-    desk: new THREE.MeshStandardMaterial({ color: 0x8a6a4a, roughness: 0.6 }),
-    deskTop: new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.5 }),
-    black: new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.5 }),
-    plastic: new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.45 }),
-    beige: new THREE.MeshStandardMaterial({ color: 0xd8ceb4, roughness: 0.6 }),
-    cardboard: new THREE.MeshStandardMaterial({ color: 0xa47a4a, roughness: 0.9 }),
-    fabric: new THREE.MeshStandardMaterial({ color: 0x3a4a6a, roughness: 0.95 }),
-    red: new THREE.MeshStandardMaterial({ color: 0xa01a14, roughness: 0.5 }),
-    green: new THREE.MeshStandardMaterial({ color: 0x2a5a3a, roughness: 0.7 }),
-    yellow: new THREE.MeshStandardMaterial({ color: 0xd8b21c, roughness: 0.55 }),
-    rust: new THREE.MeshStandardMaterial({ color: 0x6a4630, roughness: 0.85, metalness: 0.3 }),
-    copper: new THREE.MeshStandardMaterial({ color: 0xb06a3a, roughness: 0.4, metalness: 0.8 }),
-    screenOff: new THREE.MeshStandardMaterial({ color: 0x0c1014, roughness: 0.2, metalness: 0.3 }),
-    lamp: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4e0, emissiveIntensity: 1.4 }),
-    plant: new THREE.MeshStandardMaterial({ color: 0x2e6a2a, roughness: 0.8 }),
-    wood: new THREE.MeshStandardMaterial({ color: 0x6a4a30, roughness: 0.7 }),
-    pipe: new THREE.MeshStandardMaterial({ color: 0x5a6058, roughness: 0.5, metalness: 0.6 })
+    wall: this.sm({ color: 0xc4c0b6, roughness: 0.85 }),
+    wallDark: this.sm({ color: 0x6e7378, roughness: 0.8 }),
+    trim: this.sm({ color: 0x2a2d31, roughness: 0.6 }),
+    ceiling: this.sm({ color: 0xd8d8d2, roughness: 0.9 }),
+    labFloor: this.sm({ map: tiles('#9aa4a8', 'rgba(40,50,56,0.35)'), roughness: 0.5 }),
+    hallFloor: this.sm({ map: tiles('#8c8a84', 'rgba(30,30,30,0.3)', 4), roughness: 0.35, metalness: 0.1 }),
+    carpet: this.sm({ map: tiles('#4a5260', 'rgba(20,24,30,0.4)', 6), roughness: 0.95 }),
+    concrete: this.sm({ map: tiles('#6a6862', 'rgba(20,20,20,0.25)', 2), roughness: 0.9 }),
+    lino: this.sm({ map: tiles('#b8ad94', 'rgba(60,50,40,0.3)', 8), roughness: 0.6 }),
+    steel: this.sm({ color: 0x8a9096, roughness: 0.4, metalness: 0.75 }),
+    darkSteel: this.sm({ color: 0x33373c, roughness: 0.5, metalness: 0.7 }),
+    duct: this.sm({ color: 0x8a9096, roughness: 0.55, metalness: 0.3 }),
+    desk: this.sm({ color: 0x8a6a4a, roughness: 0.6 }),
+    deskTop: this.sm({ color: 0xd8d2c4, roughness: 0.5 }),
+    black: this.sm({ color: 0x141518, roughness: 0.5 }),
+    plastic: this.sm({ color: 0x2a2c30, roughness: 0.45 }),
+    beige: this.sm({ color: 0xd8ceb4, roughness: 0.6 }),
+    cardboard: this.sm({ color: 0xa47a4a, roughness: 0.9 }),
+    fabric: this.sm({ color: 0x3a4a6a, roughness: 0.95 }),
+    red: this.sm({ color: 0xa01a14, roughness: 0.5 }),
+    green: this.sm({ color: 0x2a5a3a, roughness: 0.7 }),
+    yellow: this.sm({ color: 0xd8b21c, roughness: 0.55 }),
+    rust: this.sm({ color: 0x6a4630, roughness: 0.85, metalness: 0.3 }),
+    copper: this.sm({ color: 0xb06a3a, roughness: 0.4, metalness: 0.8 }),
+    screenOff: this.sm({ color: 0x0c1014, roughness: 0.2, metalness: 0.3 }),
+    lamp: this.sm({ color: 0xffffff, emissive: 0xfff4e0, emissiveIntensity: 1.4 }),
+    plant: this.sm({ color: 0x2e6a2a, roughness: 0.8 }),
+    wood: this.sm({ color: 0x6a4a30, roughness: 0.7 }),
+    pipe: this.sm({ color: 0x5a6058, roughness: 0.5, metalness: 0.6 })
   };
 
   // ------------------------------------------------------------ primitives
@@ -285,8 +445,16 @@ export class Level17Builder {
       ch(hx0, z0, hx1, hz0);
       ch(hx0, hz1, hx1, z1);
     }
-    // Ceiling tile grid lines
-    for (let x = x0 + 1.2; x < x1; x += 1.2) this.box(0.025, 0.01, z1 - z0, x, h - 0.005, (z0 + z1) / 2, this.M.trim);
+    // Ceiling tile grid lines (broken off where there's a hole)
+    for (let x = x0 + 1.2; x < x1; x += 1.2) {
+      const hole = holes.find(([hx0, , hx1]) => x > hx0 - 0.03 && x < hx1 + 0.03);
+      if (!hole) this.box(0.025, 0.01, z1 - z0, x, h - 0.005, (z0 + z1) / 2, this.M.trim);
+      else {
+        const [, hz0, , hz1] = hole;
+        if (hz0 - z0 > 0.05) this.box(0.025, 0.01, hz0 - z0, x, h - 0.005, (z0 + hz0) / 2, this.M.trim);
+        if (z1 - hz1 > 0.05) this.box(0.025, 0.01, z1 - hz1, x, h - 0.005, (hz1 + z1) / 2, this.M.trim);
+      }
+    }
   }
 
   /** A ceiling light fitting with its own light (steady, or failing). */
@@ -390,6 +558,28 @@ export class Level17Builder {
     }
   }
 
+  /** An armchair whose sitter's feet are at (x, z), facing `yaw` (the seat behind them). */
+  private armchair(x: number, z: number, yaw: number): void {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = yaw;
+    this.group.add(g);
+    const p = (w: number, h: number, d: number, px: number, py: number, pz: number): void => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.M.wood);
+      m.material = this.sm({ color: 0x5a3a2a, roughness: 0.85 });
+      m.position.set(px, py, pz);
+      g.add(m);
+    };
+    p(0.8, 0.4, 0.78, 0, 0.2, 0.52);
+    p(0.66, 0.1, 0.62, 0, 0.45, 0.48);
+    p(0.8, 0.62, 0.18, 0, 0.71, 0.86);
+    for (const s of [-1, 1]) p(0.14, 0.24, 0.78, s * 0.36, 0.52, 0.52);
+    g.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(g);
+    this.colliders.push({ box: bb });
+    for (const c of g.children) this.shootables.push(c);
+  }
+
   private monitor(x: number, y: number, z: number, ry: number, screen?: THREE.Material): void {
     const g = new THREE.Group();
     g.position.set(x, y, z);
@@ -423,20 +613,20 @@ export class Level17Builder {
     const cord = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.004, 4, 12), this.M.black);
     cord.position.set(-0.11, 0.03, 0.05);
     cord.rotation.y = 1.2;
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.005, 0.01), new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff2a1a, emissiveIntensity: 2 }));
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.005, 0.01), this.sm({ color: 0xff2a1a, emissive: 0xff2a1a, emissiveIntensity: 2 }));
     led.position.set(0.08, 0.058, 0.06);
     g.add(body, hand, pad, cord, led);
   }
 
   private mug(x: number, y: number, z: number): void {
     const cols = [0xd8d2c4, 0x2a4a7a, 0xa01a14, 0x2a5a3a, 0xe8c040];
-    const m = new THREE.MeshStandardMaterial({ color: cols[Math.floor(Math.random() * cols.length)], roughness: 0.4 });
+    const m = this.sm({ color: cols[Math.floor(Math.random() * cols.length)], roughness: 0.4 });
     this.cyl(0.045, 0.04, 0.1, x, y + 0.05, z, m, { seg: 14 });
     const h = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 6, 10, Math.PI), m);
     h.position.set(x + 0.045, y + 0.05, z);
     h.rotation.z = -Math.PI / 2;
     this.group.add(h);
-    this.cyl(0.04, 0.04, 0.005, x, y + 0.09, z, new THREE.MeshStandardMaterial({ color: 0x2a1408, roughness: 0.2 }), { seg: 14 });
+    this.cyl(0.04, 0.04, 0.005, x, y + 0.09, z, this.sm({ color: 0x2a1408, roughness: 0.2 }), { seg: 14 });
   }
 
   private books(x: number, y: number, z: number, ry: number, n: number): void {
@@ -446,7 +636,7 @@ export class Level17Builder {
       const w = 0.16 + Math.random() * 0.08;
       const d = 0.22 + Math.random() * 0.06;
       const t = 0.025 + Math.random() * 0.03;
-      this.box(w, t, d, x + (Math.random() - 0.5) * 0.02, yy + t / 2, z, new THREE.MeshStandardMaterial({ color: cols[Math.floor(Math.random() * cols.length)], roughness: 0.7 }), { ry: ry + (Math.random() - 0.5) * 0.3 });
+      this.box(w, t, d, x + (Math.random() - 0.5) * 0.02, yy + t / 2, z, this.sm({ color: cols[Math.floor(Math.random() * cols.length)], roughness: 0.7 }), { ry: ry + (Math.random() - 0.5) * 0.3 });
       yy += t;
     }
   }
@@ -458,7 +648,7 @@ export class Level17Builder {
     while (a < len - 0.05) {
       const t = 0.025 + Math.random() * 0.035;
       const h = 0.18 + Math.random() * 0.1;
-      const m = new THREE.MeshStandardMaterial({ color: cols[Math.floor(Math.random() * cols.length)], roughness: 0.75 });
+      const m = this.sm({ color: cols[Math.floor(Math.random() * cols.length)], roughness: 0.75 });
       if (alongZ) this.box(0.2, h, t, x0, y + h / 2, z + a + t / 2, m);
       else this.box(t, h, 0.2, x0 + a + t / 2, y + h / 2, z, m);
       a += t + 0.003;
@@ -471,7 +661,7 @@ export class Level17Builder {
     if (r < 0.35) {
       // A bag of crisps, crumpled
       const cols = [0xd82a1a, 0x2a6ad8, 0xe8c020, 0x2a9a3a];
-      const bag = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), new THREE.MeshStandardMaterial({ color: cols[Math.floor(Math.random() * 4)], roughness: 0.3, metalness: 0.4 }));
+      const bag = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), this.sm({ color: cols[Math.floor(Math.random() * 4)], roughness: 0.3, metalness: 0.4 }));
       bag.scale.set(1, 0.35, 1.4);
       bag.position.set(x, y + 0.03, z);
       bag.rotation.y = Math.random() * 6;
@@ -479,12 +669,12 @@ export class Level17Builder {
     } else if (r < 0.65) {
       // A can of something
       const cols = [0xc81a1a, 0x1a1a1a, 0x2a8a3a, 0xd8d8d8];
-      this.cyl(0.033, 0.033, 0.12, x, y + 0.06, z, new THREE.MeshStandardMaterial({ color: cols[Math.floor(Math.random() * 4)], roughness: 0.25, metalness: 0.7 }), { seg: 12 });
+      this.cyl(0.033, 0.033, 0.12, x, y + 0.06, z, this.sm({ color: cols[Math.floor(Math.random() * 4)], roughness: 0.25, metalness: 0.7 }), { seg: 12 });
     } else {
       // A box of doughnuts, open
-      this.box(0.3, 0.06, 0.3, x, y + 0.03, z, new THREE.MeshStandardMaterial({ color: 0xe8d8b8, roughness: 0.8 }));
+      this.box(0.3, 0.06, 0.3, x, y + 0.03, z, this.sm({ color: 0xe8d8b8, roughness: 0.8 }));
       for (let k = 0; k < 4; k++) {
-        const d = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.018, 6, 12), new THREE.MeshStandardMaterial({ color: [0xd87aa8, 0x6a3a1a, 0xe8c890][k % 3], roughness: 0.6 }));
+        const d = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.018, 6, 12), this.sm({ color: [0xd87aa8, 0x6a3a1a, 0xe8c890][k % 3], roughness: 0.6 }));
         d.rotation.x = Math.PI / 2;
         d.position.set(x - 0.07 + (k % 2) * 0.14, y + 0.075, z - 0.07 + Math.floor(k / 2) * 0.14);
         this.group.add(d);
@@ -510,11 +700,17 @@ export class Level17Builder {
   }
 
   /** Papers thrown about the floor round (x, z), radius r. */
+  private floorPapers: [number, number][] = [];
   private scatter(x: number, z: number, r: number, n: number): void {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const d = Math.sqrt(Math.random()) * r;
-      this.paper(x + Math.cos(a) * d, 0.006 + i * 0.0006, z + Math.sin(a) * d, Math.random() * 6);
+      const px = x + Math.cos(a) * d;
+      const pz = z + Math.sin(a) * d;
+      // Each one a sheet's thickness over every sheet it lies across
+      const under = this.floorPapers.filter(([qx, qz]) => Math.hypot(qx - px, qz - pz) < 0.34).length;
+      this.floorPapers.push([px, pz]);
+      this.paper(px, 0.004 + under * 0.0022, pz, Math.random() * 6);
     }
   }
 
@@ -557,7 +753,7 @@ export class Level17Builder {
     });
     const frame = this.box(w + 0.06, h + 0.06, 0.03, x, y, z, this.M.steel, { ry });
     void frame;
-    const face = this.plane(w, h, x, y, z, new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }), 0, ry);
+    const face = this.plane(w, h, x, y, z, this.sm({ map: t, roughness: 0.6 }), 0, ry);
     face.translateZ(0.017);
   }
 
@@ -571,7 +767,7 @@ export class Level17Builder {
       this.box(0.12, 0.02, 0.03, x + f.x * 1.06 + d.x, 0.26 + k * 0.32, z + f.z * 1.06 + d.z, this.M.steel, { ry });
       if (k === open) {
         this.box(0.4, 0.24, 0.3, x + f.x * 0.5 + d.x, 0.2 + k * 0.32, z + f.z * 0.5 + d.z, this.M.cardboard, { ry });
-        for (let j = 0; j < 4; j++) this.box(0.36, 0.22, 0.004, x + f.x * (0.2 + j * 0.15) + d.x, 0.26 + k * 0.32, z + f.z * (0.2 + j * 0.15) + d.z, new THREE.MeshStandardMaterial({ color: 0xd8c890, roughness: 0.9 }), { ry, rx: 0.1 });
+        for (let j = 0; j < 4; j++) this.box(0.36, 0.22, 0.004, x + f.x * (0.2 + j * 0.15) + d.x, 0.26 + k * 0.32, z + f.z * (0.2 + j * 0.15) + d.z, this.sm({ color: 0xd8c890, roughness: 0.9 }), { ry, rx: 0.1 });
       }
     }
   }
@@ -606,7 +802,7 @@ export class Level17Builder {
         } else if (r < 0.85) {
           const n = 3 + Math.floor(Math.random() * 6);
           for (let j = 0; j < n; j++) {
-            const m = new THREE.MeshStandardMaterial({ color: [0x1a3a7a, 0x7a1a1a, 0x2a2a2a, 0x3a6a3a][j % 4], roughness: 0.6 });
+            const m = this.sm({ color: [0x1a3a7a, 0x7a1a1a, 0x2a2a2a, 0x3a6a3a][j % 4], roughness: 0.6 });
             if (alongZ) this.box(0.28, 0.3, 0.05, x0, y + 0.165, z0 + a + j * 0.055, m);
             else this.box(0.05, 0.3, 0.28, x0 + a + j * 0.055, y + 0.165, z0, m);
           }
@@ -649,7 +845,7 @@ export class Level17Builder {
     const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 12), this.M.black);
     lens.rotation.x = Math.PI / 2 + 0.4;
     lens.position.set(0, -0.11, -0.35);
-    const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), new THREE.MeshStandardMaterial({ color: 0xff2a1a, emissive: 0xff2a1a, emissiveIntensity: 3 }));
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), this.sm({ color: 0xff2a1a, emissive: 0xff2a1a, emissiveIntensity: 3 }));
     led.position.set(0.035, -0.04, -0.33);
     g.add(arm, body, lens, led);
   }
@@ -666,7 +862,7 @@ export class Level17Builder {
     leaf.position.y = h / 2;
     leaf.userData.surface = 'metal';
     slab.add(leaf);
-    const win = new THREE.Mesh(new THREE.BoxGeometry(alongZ ? 0.07 : 0.24, 0.5, alongZ ? 0.24 : 0.07), new THREE.MeshStandardMaterial({ color: 0x1a2a30, roughness: 0.1, metalness: 0.5 }));
+    const win = new THREE.Mesh(new THREE.BoxGeometry(alongZ ? 0.07 : 0.24, 0.5, alongZ ? 0.24 : 0.07), this.sm({ color: 0x1a2a30, roughness: 0.1, metalness: 0.5 }));
     win.position.y = 1.5;
     slab.add(win);
     const handle = new THREE.Mesh(new THREE.BoxGeometry(alongZ ? 0.1 : 0.03, 0.3, alongZ ? 0.03 : 0.1), this.M.darkSteel);
@@ -691,7 +887,7 @@ export class Level17Builder {
       g.textAlign = 'center';
       g.fillText(label, 128, 68);
     });
-    const sm = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 });
+    const sm = this.sm({ map: t, roughness: 0.5 });
     for (const s of [-1, 1]) {
       const sign = this.plane(0.5, 0.19, 0, h + 0.2, 0, sm, 0, 0);
       if (alongZ) sign.position.set(c + s * 0.11, h + 0.2, mid);
@@ -708,6 +904,65 @@ export class Level17Builder {
         if (alongZ) slab.position.z = mid - off;
         else slab.position.x = mid - off;
         collider.disabled = k > 0.6;
+      }
+    };
+  }
+
+  /**
+   * A door in a wall along Z at x = c that's kicked in from the +x side: it
+   * comes off its hinges and goes down flat on the floor of the room at −x.
+   */
+  private kickDoor(c: number, a0: number, a1: number, label: string, h = 2.2): KickDoor {
+    const w = a1 - a0;
+    const mid = (a0 + a1) / 2;
+    const pivot = new THREE.Group();
+    pivot.position.set(c - 0.03, 0, mid);
+    this.group.add(pivot);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, w), this.M.steel);
+    leaf.position.set(0.03, h / 2, 0);
+    leaf.userData.surface = 'metal';
+    pivot.add(leaf);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.5, 0.24), this.sm({ color: 0x1a2a30, roughness: 0.1, metalness: 0.5 }));
+    win.position.set(0.03, 1.5, 0);
+    pivot.add(win);
+    for (const s of [-1, 1]) {
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.14), this.M.darkSteel);
+      handle.position.set(0.03 + s * 0.05, 1.05, w / 2 - 0.12);
+      pivot.add(handle);
+    }
+    // A kick plate along its foot
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.25, w - 0.04), this.M.darkSteel);
+    plate.position.set(0.03, 0.15, 0);
+    pivot.add(plate);
+    pivot.traverse((o) => this.live.add(o));
+    this.shootables.push(leaf);
+    this.occluders.push(leaf);
+    const collider: Collider = { box: new THREE.Box3(V(c - 0.08, 0, a0), V(c + 0.08, h, a1)) };
+    this.colliders.push(collider);
+    const t = canvas(256, 96, (g) => {
+      g.fillStyle = '#16181c';
+      g.fillRect(0, 0, 256, 96);
+      g.fillStyle = '#e8e8e0';
+      g.font = 'bold 50px Arial';
+      g.textAlign = 'center';
+      g.fillText(label, 128, 66);
+    });
+    const sm = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 });
+    for (const s of [-1, 1]) {
+      const sign = this.plane(0.62, 0.22, c + s * 0.11, h + 0.2, mid, sm, 0, s > 0 ? Math.PI / 2 : -Math.PI / 2);
+      void sign;
+    }
+    return {
+      pivot,
+      collider,
+      at: V(c, 0, mid),
+      fall: (k: number) => {
+        // Off the hinges first (a jump back into the room), then over, with a little bounce flat
+        const e = k < 0.82 ? Math.pow(k / 0.82, 1.7) : 1 - Math.sin(((k - 0.82) / 0.18) * Math.PI) * 0.04;
+        pivot.position.x = c - 0.03 - Math.min(1, k * 3) * 0.32;
+        pivot.rotation.z = (Math.PI / 2 - 0.035) * e;
+        pivot.position.y = Math.min(1, k * 3) * 0.02;
+        collider.disabled = k > 0.15;
       }
     };
   }
@@ -789,7 +1044,7 @@ export class Level17Builder {
     // A gauge, a valve wheel, the pipe up out of it
     const gauge = this.cyl(0.09, 0.09, 0.04, x, h * 0.55, z - r - 0.02, this.M.darkSteel, { rx: Math.PI / 2 });
     void gauge;
-    const face = this.plane(0.15, 0.15, x, h * 0.55, z - r - 0.045, new THREE.MeshStandardMaterial({ map: canvas(64, 64, (g) => {
+    const face = this.plane(0.15, 0.15, x, h * 0.55, z - r - 0.045, this.sm({ map: canvas(64, 64, (g) => {
       g.fillStyle = '#f0ece0';
       g.beginPath();
       g.arc(32, 32, 30, 0, Math.PI * 2);
@@ -842,7 +1097,7 @@ export class Level17Builder {
       void u;
       for (let j = 0; j < 4; j++) {
         if (Math.random() < 0.5) continue;
-        const led = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.005), new THREE.MeshStandardMaterial({ color: 0x000000, emissive: [0x2aff5a, 0x2a9aff, 0xffaa2a][j % 3], emissiveIntensity: 2.5 }));
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.005), this.sm({ color: 0x000000, emissive: [0x2aff5a, 0x2a9aff, 0xffaa2a][j % 3], emissiveIntensity: 2.5 }));
         const side = new THREE.Vector3(-0.22 + j * 0.03, 0, 0).applyAxisAngle(V(0, 1, 0), ry);
         led.position.set(x + f.x * 1.02 + side.x, 0.2 + k * 0.12, z + f.z * 1.02 + side.z);
         led.rotation.y = ry;
@@ -852,7 +1107,7 @@ export class Level17Builder {
   }
 
   private corpseBlood(x: number, z: number): void {
-    const m = new THREE.MeshStandardMaterial({ color: 0x4a0606, roughness: 0.15, transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+    const m = this.sm({ color: 0x4a0606, roughness: 0.15, transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
     const pool = this.plane(1.1 + Math.random() * 0.6, 0.8 + Math.random() * 0.5, x, 0.012, z, m, -Math.PI / 2, 0, Math.random() * 6);
     pool.renderOrder = 2;
   }
@@ -884,7 +1139,7 @@ export class Level17Builder {
       pane.colliderIndex = this.colliders.length;
       this.colliders.push({ box: new THREE.Box3(V(5.94, 1.0, a0), V(6.06, 2.5, a1)), glass: pane });
     }
-    const labDoor = this.door(true, 6, 3.6, 4.8, 'LAB 3');
+    const labDoor = this.kickDoor(6, 3.6, 4.8, 'LAB 3');
     // The receiver: a small pad, its rim glowing, four short coil posts, a hoop over it
     const RC = V(0, 0, 0);
     this.cyl(1.15, 1.25, 0.14, RC.x, 0.07, RC.z, M.darkSteel, { seg: 40 });
@@ -899,12 +1154,17 @@ export class Level17Builder {
       const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
       const px = RC.x + Math.cos(a) * 1.35;
       const pz = RC.z + Math.sin(a) * 1.35;
-      this.cyl(0.08, 0.1, 1.9, px, 0.95, pz, M.darkSteel, { seg: 12, solid: true });
-      for (let j = 0; j < 7; j++) this.cyl(0.11, 0.11, 0.06, px, 0.4 + j * 0.2, pz, M.copper, { seg: 12 });
+      this.cyl(0.07, 0.09, 1.3, px, 0.65, pz, M.darkSteel, { seg: 12, solid: true });
+      for (let j = 0; j < 5; j++) this.cyl(0.1, 0.1, 0.05, px, 0.3 + j * 0.2, pz, M.copper, { seg: 12 });
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.09, 14, 10), glow);
+      cap.position.set(px, 1.38, pz);
+      this.group.add(cap);
+      this.live.add(cap);
+      this.cyl(0.1, 0.07, 0.06, px, 1.31, pz, M.steel, { seg: 12 });
     }
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.035, 10, 48), M.steel);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.03, 8, 48), M.steel);
     ring.rotation.x = Math.PI / 2;
-    ring.position.set(RC.x, 2.62, RC.z);
+    ring.position.set(RC.x, 0.16, RC.z);
     this.group.add(ring);
     this.live.add(ring);
     // Lab benches along the north and west walls, a fume hood, a whiteboard
@@ -918,7 +1178,7 @@ export class Level17Builder {
     // Bench clutter: monitors, beakers, a microscope, a laptop face down, papers
     this.monitor(-2.6, 0.95, -5.5, Math.PI);
     this.monitor(1.4, 0.95, -5.5, Math.PI + 0.3);
-    for (let k = 0; k < 6; k++) this.cyl(0.04, 0.05, 0.14, -1.2 + k * 0.18, 1.02, -5.3, new THREE.MeshStandardMaterial({ color: 0xc8e8f0, transparent: true, opacity: 0.5, roughness: 0.05 }), { seg: 10 });
+    for (let k = 0; k < 6; k++) this.cyl(0.04, 0.05, 0.14, -1.2 + k * 0.18, 1.02, -5.3, this.sm({ color: 0xc8e8f0, transparent: true, opacity: 0.5, roughness: 0.05 }), { seg: 10 });
     this.box(0.32, 0.02, 0.24, 0.4, 0.96, -5.2, M.plastic, { ry: 0.6 });
     for (let k = 0; k < 8; k++) this.paper(-3 + Math.random() * 5, 0.96, -5.4 + (Math.random() - 0.5) * 0.4, Math.random() * 6);
     this.filingCabinet(-3.55, 4.9, Math.PI / 2, 2);
@@ -934,7 +1194,7 @@ export class Level17Builder {
     this.box(1.1, 0.5, 0.7, crateAt.x, 0.25, crateAt.z, M.green, { solid: true, ry: 0.15 });
     this.box(1.0, 0.04, 0.6, crateAt.x, 0.5, crateAt.z, M.black, { ry: 0.15 });
     this.box(1.1, 0.05, 0.7, crateAt.x + 0.1, 0.58, crateAt.z + 0.42, M.green, { ry: 0.15, rx: -1.1 });
-    const stencil = this.plane(0.7, 0.16, crateAt.x - 0.05, 0.3, crateAt.z + 0.36, new THREE.MeshStandardMaterial({ map: canvas(256, 64, (g) => {
+    const stencil = this.plane(0.7, 0.16, crateAt.x - 0.05, 0.3, crateAt.z + 0.36, this.sm({ map: canvas(256, 64, (g) => {
       g.fillStyle = '#2a5a3a';
       g.fillRect(0, 0, 256, 64);
       g.fillStyle = '#e8e0c0';
@@ -949,6 +1209,8 @@ export class Level17Builder {
       l.target.position.copy(crateAt);
       this.group.add(l, l.target);
       this.cyl(0.1, 0.16, 0.18, crateAt.x - 0.3, 2.45, crateAt.z + 0.3, M.darkSteel);
+      this.cyl(0.012, 0.012, 0.48, crateAt.x - 0.3, 2.78, crateAt.z + 0.3, M.darkSteel, { seg: 6 });
+      this.box(0.14, 0.03, 0.14, crateAt.x - 0.3, 2.985, crateAt.z + 0.3, M.darkSteel);
     }
     const uzis: THREE.Group[] = [];
     for (const s of [-1, 1]) {
@@ -961,13 +1223,13 @@ export class Level17Builder {
       uzis.push(u.group);
     }
     // Lights: two fittings, failing; a red emergency lamp over the door
-    this.light(-1.5, 3.0, -2.5, 5, 9, true);
-    this.light(2.5, 3.0, 2.0, 4, 8, true);
+    this.light(-1.5, 3.0, -2.5, 2.2, 8, true, 0xc8d8e8);
+    this.light(2.5, 3.0, 2.0, 1.6, 7, true, 0xc8d8e8);
     {
-      const e = new THREE.PointLight(0xff2a1a, 1.2, 6, 1.6);
+      const e = new THREE.PointLight(0xff2a1a, 1.7, 5.5, 1.6);
       e.position.set(5.6, 2.6, 4.2);
       this.group.add(e);
-      this.box(0.15, 0.08, 0.1, 5.85, 2.65, 4.2, new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 2 }));
+      this.box(0.15, 0.08, 0.1, 5.85, 2.65, 4.2, this.sm({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 2 }));
     }
     const corpses = [
       { pos: V(-1.8, 0, -3.6), yaw: 0.6 },
@@ -979,8 +1241,29 @@ export class Level17Builder {
 
     // ============ The main hallway: x 6..10, z −28..28
     this.room(6, -28, 10, 28, 3.0, M.hallFloor);
-    this.wallX(-28, 5.9, 10.1, 3.0, [], M.wallDark);
-    this.wallX(28, 5.9, 10.1, 3.0, [], M.wallDark);
+    this.wallX(-28, 5.9, 10.1, 3.0, [[7.2, 8.8, 0, 2.3]], M.wallDark);
+    this.wallX(28, 5.9, 10.1, 3.0, [[7.2, 8.8, 0, 2.3]], M.wallDark);
+    // The stairwells behind them: a landing, a flight going up, a rail, a lamp
+    const stairDoors: Door[] = [];
+    for (const s of [-1, 1]) {
+      const zA = s * 28;
+      const zB = s * 32;
+      this.room(6, Math.min(zA, zB), 10, Math.max(zA, zB), 3.0, M.concrete);
+      this.wallX(zB, 5.9, 10.1, 3.0, [], M.wallDark);
+      this.wallZ(6, Math.min(zA, zB), Math.max(zA, zB), 3.0, [], M.wallDark);
+      this.wallZ(10, Math.min(zA, zB), Math.max(zA, zB), 3.0, [], M.wallDark);
+      // The flight: up the east side, away from the door
+      for (let k = 0; k < 9; k++) {
+        const z = zA + s * (0.5 + k * 0.33);
+        this.box(1.5, 0.18 * (k + 1), 0.33, 9.2, 0.09 * (k + 1), z, M.concrete, { solid: k < 2 });
+        this.box(1.5, 0.025, 0.06, 9.2, 0.18 * (k + 1) + 0.012, z - s * 0.15, M.yellow);
+      }
+      this.pipeRun(V(8.4, 0.95, zA + s * 0.5), V(8.4, 2.55, zA + s * 3.4), 0.025, M.darkSteel);
+      for (const k of [0.5, 1.9, 3.3]) this.cyl(0.02, 0.02, 0.95 + (k - 0.5) * 0.55, 8.4, (0.95 + (k - 0.5) * 0.55) / 2, zA + s * k, M.darkSteel, { seg: 6 });
+      this.board(6.12, 1.8, zA + s * 2.0, Math.PI / 2, 0.9, 0.5, ['STAIRS', 'ROOF  ↑'], false);
+      this.light(7.4, 3.0, zA + s * 2.0, 3.2, 6, false, 0xe0e8ff);
+      stairDoors.push(this.door(false, zA, 7.2, 8.8, 'STAIRS'));
+    }
     this.wallZ(6, -28, -6, 3.0, [[-17, -15.8, 0, 2.2]]);
     this.wallZ(6, 6, 28, 3.0, [[13.4, 14.6, 0, 2.2]]);
     // Its east side: the B rooms' doors (B-7 his, at z −4)
@@ -991,28 +1274,19 @@ export class Level17Builder {
       [19.4, 20.6, 0, 2.2]
     ]);
     const b7Door = this.door(true, 10, -4.6, -3.4, 'B-7');
-    // The other B rooms: their doors stood open, a dark vestibule behind each (the crew go in)
-    const crewDoors: THREE.Vector3[] = [];
+    // The other B rooms: shut (somebody else's job)
     for (const [z, name] of [
       [-18, 'B-5'],
       [12, 'B-6'],
       [20, 'B-8']
-    ] as [number, string][]) {
-      const d = this.door(true, 10, z - 0.6, z + 0.6, name);
-      d.open(1);
-      this.room(10, z - 1.2, 12, z + 1.2, 2.6, M.carpet);
-      this.wallX(z - 1.2, 10, 12.1, 2.6);
-      this.wallX(z + 1.2, 10, 12.1, 2.6);
-      this.wallZ(12, z - 1.2, z + 1.2, 2.6, [], M.black);
-      crewDoors.push(V(11, 0, z));
-    }
+    ] as [number, string][]) this.door(true, 10, z - 0.6, z + 0.6, name);
     // Locked doors on the lab side (B-1, B-2)
     const b1 = this.door(true, 6, -17, -15.8, 'B-1');
     const b2 = this.door(true, 6, 13.4, 14.6, 'B-2');
     void b1;
     void b2;
     // Its lights (some failing), signs, an extinguisher, overturned tables for the fight, debris
-    for (let z = -24; z <= 24; z += 6) this.light(8, 3.0, z, 3.5, 9, z === -12 || z === 18);
+    for (let z = -24; z <= 24; z += 6) this.light(8, 3.0, z, 2.4, 8, z === -12 || z === 18 || z === 0, 0xffe2c0);
     for (const [z, ry] of [
       [19, Math.PI / 2],
       [-21, Math.PI / 2]
@@ -1030,7 +1304,7 @@ export class Level17Builder {
     this.room(10, -8, 17, -1, 2.6, M.carpet);
     this.wallX(-1, 10, 17.1, 2.6);
     // North wall: the vent at floor level, its grille lying in front of it
-    this.wallX(-8, 10, 17.1, 2.6, [[14.6, 15.6, 0, 1.18]]);
+    this.wallX(-8, 10, 17.1, 2.6, [[14.55, 15.65, 0, 1.23]]);
     this.grille(15.1, 0.03, -7.55, 1.0, 1.1, false, 0.2, true);
     // East wall: the door on to the corridor, jammed (a cabinet's fallen against it on the far side)
     this.wallZ(17, -8, -1, 2.6, [[-5, -3.8, 0, 2.2]]);
@@ -1038,7 +1312,7 @@ export class Level17Builder {
     void jam;
     // The monitor wall: the cameras' feeds
     const feeds = [0, 1, 2, 3, 4, 5].map((k) =>
-      new THREE.MeshStandardMaterial({
+      this.sm({
         map: canvas(256, 160, (g) => {
           g.fillStyle = '#0a0e10';
           g.fillRect(0, 0, 256, 160);
@@ -1074,7 +1348,10 @@ export class Level17Builder {
         roughness: 0.3
       })
     );
-    feeds.forEach((m, k) => this.monitor(11.0 + (k % 3) * 0.62, 0.78 + Math.floor(k / 3) * 0.42, -7.55, 0, m));
+    feeds.forEach((m, k) => this.monitor(11.0 + (k % 3) * 0.62, 0.795 + Math.floor(k / 3) * 0.42, -7.55, 0, m));
+    // (the top row on a steel shelf off the wall, on two brackets)
+    this.box(1.95, 0.03, 0.38, 11.62, 1.2, -7.69, this.M.darkSteel);
+    for (const x of [10.8, 12.45]) this.box(0.03, 0.18, 0.3, x, 1.1, -7.74, this.M.darkSteel);
     this.box(2.4, 0.06, 0.8, 11.6, 0.76, -7.3, M.deskTop, { solid: true });
     this.box(2.3, 0.72, 0.05, 11.6, 0.38, -6.95, M.darkSteel);
     this.desk(15.6, -3.0, Math.PI / 2);
@@ -1113,11 +1390,11 @@ export class Level17Builder {
     }
     // ============ H1 the service corridor: x 17..19, z −14..−2
     this.room(17, -14, 19, -2, 2.6, M.concrete);
-    this.wallZ(17, -14, -8, 2.6, [[-12.9, -11.9, 0, 1.18]]);
+    this.wallZ(17, -14, -8, 2.6, [[-12.95, -11.85, 0, 1.23]]);
     this.wallZ(19, -14, -2, 2.6);
     this.wallX(-2, 17, 19.1, 2.6);
     // On the far side of the jammed door: the cabinet that's fallen against it
-    this.box(0.5, 1.8, 0.9, 17.35, 0.4, -4.4, M.beige, { solid: true, rz: -1.2, surface: 'metal' });
+    this.box(0.5, 1.8, 0.9, 17.98, 0.77, -4.4, M.beige, { solid: true, rz: 0.9, surface: 'metal' });
     this.pipeRun(V(18.8, 2.3, -14), V(18.8, 2.3, -2), 0.07);
     this.pipeRun(V(18.6, 2.45, -14), V(18.6, 2.45, -2), 0.05, M.copper);
     this.light(18, 2.6, -8, 4.5, 7, true, 0xffe0b0);
@@ -1132,12 +1409,12 @@ export class Level17Builder {
     // East wall: its door to the boiler room (keycard: red), and above, the duct's way through
     this.wallZ(24, -26, -14, 4.2, [
       [-20.6, -19.4, 0, 2.2],
-      [-25.3, -24.3, 2.6, 3.8]
+      [-25.36, -24.24, 2.6, 3.98]
     ]);
     const keyDoor = this.door(true, 24, -20.6, -19.4, 'BOILER');
     void keyDoor;
     {
-      const r = this.box(0.12, 0.18, 0.04, 23.86, 1.3, -18.9, new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 1.6 }));
+      const r = this.box(0.12, 0.18, 0.04, 23.86, 1.3, -18.9, this.sm({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 1.6 }));
       r.rotation.y = -Math.PI / 2;
     }
     // The partition: low wall, glass over it, a gap in its middle
@@ -1192,7 +1469,7 @@ export class Level17Builder {
     this.camera(23.8, 2.5, -14.2, Math.PI * 0.75);
     // A water cooler, a printer and its paper everywhere
     this.cyl(0.16, 0.16, 0.95, 23.5, 0.475, -21.5, M.beige, { solid: true });
-    this.cyl(0.14, 0.14, 0.36, 23.5, 1.13, -21.5, new THREE.MeshStandardMaterial({ color: 0x7ab0e8, transparent: true, opacity: 0.6, roughness: 0.05 }));
+    this.cyl(0.14, 0.14, 0.36, 23.5, 1.13, -21.5, this.sm({ color: 0x7ab0e8, transparent: true, opacity: 0.6, roughness: 0.05 }));
     this.box(0.6, 0.45, 0.5, 19.6, 0.98, -25.5, M.beige);
     this.box(0.8, 0.75, 0.6, 19.6, 0.375, -25.5, M.darkSteel, { solid: true });
     this.scatter(19.6, -24.4, 1.3, 16);
@@ -1215,19 +1492,19 @@ export class Level17Builder {
     this.waypoints[this.waypoints.length - 3].links.push(this.waypoints.length - 1);
 
     // ============ The duct over the ceiling: up through the hatch, east, out over the boiler room
-    this.duct(22.3, 2.66, -25.3, 28.2, -24.3, 1.18, ['x1'], [22.3, -25.3, 23.3, -24.3]);
+    this.duct(22.3, 2.7, -25.3, 28.2, -24.3, 1.18, ['x1'], [22.3, -25.3, 23.3, -24.3]);
     // Its end, hanging out into the boiler room's air: the grille gone, the drop under it
     this.grille(28.6, 1.2, -24.8, 1.0, 1.0, true, 0, true);
     this.group.children[this.group.children.length - 1].position.set(28.9, 0.03, -23.6);
     for (const x of [23.2, 25.4, 27.4]) {
       const l = new THREE.PointLight(0xffc890, 1.6, 3.5, 1.6);
-      l.position.set(x, 3.4, -24.8);
+      l.position.set(x, 3.45, -24.8);
       this.group.add(l);
     }
     // Hangers off the boiler room's roof
     for (const x of [25, 27.5]) {
-      this.box(0.03, 0.4, 0.03, x, 4.0, -25.35, M.darkSteel);
-      this.box(0.03, 0.4, 0.03, x, 4.0, -24.25, M.darkSteel);
+      this.box(0.03, 0.27, 0.03, x, 4.065, -25.37, M.darkSteel);
+      this.box(0.03, 0.27, 0.03, x, 4.065, -24.23, M.darkSteel);
     }
 
     // ============ R3 the boiler room: x 24..34, z −26..−14, tall
@@ -1239,14 +1516,14 @@ export class Level17Builder {
     this.boiler(28.2, -18.3, 1.3, 3.0);
     this.boiler(31.6, -23.3, 1.2, 2.8);
     // Pipes everywhere: up the walls, along the roof, between the boilers
-    this.pipeRun(V(24.3, 3.6, -26), V(24.3, 3.6, -14), 0.11);
+    this.pipeRun(V(24.32, 2.38, -26), V(24.32, 2.38, -14), 0.1);
     this.pipeRun(V(33.7, 3.2, -26), V(33.7, 3.2, -14), 0.09, M.copper);
     this.pipeRun(V(28.2, 3.6, -18.3), V(31.6, 3.6, -23.3), 0.1);
-    this.pipeRun(V(24.3, 0.5, -15), V(33.7, 0.5, -15), 0.08, M.copper);
-    for (let x = 25; x < 34; x += 1.6) this.pipeRun(V(x, 0.2, -14.3), V(x, 4.1, -14.3), 0.05);
+    for (const x of [24.75, 28.4, 29.7, 31.7]) this.pipeRun(V(x, 0, -14.18), V(x, 4.2, -14.18), 0.05);
+    this.pipeRun(V(24.2, 3.3, -14.3), V(33.8, 3.3, -14.3), 0.07, M.copper);
     // A control panel, oil drums, a tool cart, a workbench
     this.box(1.4, 1.6, 0.4, 25.2, 0.8, -25.6, M.darkSteel, { solid: true, surface: 'metal' });
-    for (let k = 0; k < 6; k++) this.box(0.06, 0.06, 0.02, 24.8 + (k % 3) * 0.3, 1.1 + Math.floor(k / 3) * 0.3, -25.39, new THREE.MeshStandardMaterial({ color: 0x000000, emissive: [0x2aff5a, 0xff2a1a, 0xffaa2a][k % 3], emissiveIntensity: 2 }));
+    for (let k = 0; k < 6; k++) this.box(0.06, 0.06, 0.02, 24.8 + (k % 3) * 0.3, 1.1 + Math.floor(k / 3) * 0.3, -25.39, this.sm({ color: 0x000000, emissive: [0x2aff5a, 0xff2a1a, 0xffaa2a][k % 3], emissiveIntensity: 2 }));
     for (const [x, z] of [
       [33.3, -15],
       [32.7, -15.2],
@@ -1262,7 +1539,7 @@ export class Level17Builder {
       const fire = new THREE.PointLight(0xff6a1a, 4, 5, 1.6);
       fire.position.set(bx, 0.6, bz + r + 0.4);
       this.group.add(fire);
-      this.box(0.5, 0.35, 0.02, bx, 0.55, bz + r + 0.01, new THREE.MeshStandardMaterial({ color: 0x200800, emissive: 0xff5a10, emissiveIntensity: 2.2 }));
+      this.box(0.5, 0.35, 0.02, bx, 0.55, bz + r + 0.01, this.sm({ color: 0x200800, emissive: 0xff5a10, emissiveIntensity: 2.2 }));
     }
     this.wpChain([
       [25.6, -16],
@@ -1277,8 +1554,10 @@ export class Level17Builder {
     this.wallZ(35.6, -26, -3, 2.4, [], M.wallDark);
     this.wallZ(34, -14, -3, 2.4, [], M.wallDark);
     this.wallX(-26, 34, 35.7, 2.4, [], M.wallDark);
-    this.pipeRun(V(35.4, 2.1, -26), V(35.4, 2.1, -3), 0.08);
-    this.pipeRun(V(35.4, 1.7, -26), V(35.4, 1.7, -3), 0.05, M.copper);
+    this.pipeRun(V(35.4, 2.1, -26), V(35.4, 2.1, -3.6), 0.08);
+    this.pipeRun(V(35.4, 1.7, -26), V(35.4, 1.7, -3.7), 0.05, M.copper);
+    this.cyl(0.08, 0.08, 0.3, 35.4, 2.25, -3.6, M.pipe, { seg: 12 });
+    this.cyl(0.05, 0.05, 0.7, 35.4, 2.05, -3.7, M.copper, { seg: 12 });
     this.light(34.8, 2.4, -14, 4, 7, true, 0xffd0a0);
     this.light(34.8, 2.4, -22, 3, 6, false, 0xffd0a0);
 
@@ -1288,7 +1567,7 @@ export class Level17Builder {
     this.wallX(7, 24.9, 36.1, 2.8);
     this.wallZ(36, -3, 7, 2.8);
     // West wall: the door on, at the end of the last aisle, half behind a shelf pushed across it
-    this.wallZ(25, -3, 7, 2.8, [[5, 6.2, 0, 2.2]]);
+    this.wallZ(25, -3, 8.1, 2.8, [[5, 6.2, 0, 2.2]]);
     for (const z of [-0.6, 1.9, 4.4]) {
       this.shelving(26.6, z, 3.4, false);
       this.shelving(31.0, z, 4.2, false);
@@ -1316,37 +1595,132 @@ export class Level17Builder {
     ]);
     this.camera(35.8, 2.6, 6.8, Math.PI * 0.25);
 
-    // ============ R5 the server room and break room: x 17..25, z 0..8
-    this.room(17, 0, 25, 8, 2.7, M.lino);
+    // ============ R5 the security lounge: x 17..25, z 0..8. The night shift's room: the camera
+    // feeds on one wall, a couch and an armchair in front of them, the coffee, the guns racked
+    // (and lying about) — and its door shut on the records room
+    this.room(17, 0, 25, 8, 2.7, M.carpet);
     this.wallX(0, 16.9, 25.1, 2.7);
     this.wallX(8, 16.9, 25.1, 2.7);
-    this.wallZ(17, 0, 8, 2.7);
-    for (let k = 0; k < 4; k++) this.serverRack(18.2 + k * 1.0, 1.2, 0);
-    for (let k = 0; k < 3; k++) this.serverRack(18.7 + k * 1.0, 3.2, Math.PI);
-    // The break area: a vending machine, a fridge, a couch, a table with the night's pizza
-    this.box(0.9, 1.85, 0.75, 24.4, 0.925, 7.4, M.red, { solid: true, surface: 'metal' });
-    this.box(0.6, 1.2, 0.02, 24.4, 1.15, 7.0, new THREE.MeshStandardMaterial({ color: 0x1a2a30, emissive: 0x4a6a80, emissiveIntensity: 0.6, roughness: 0.1 }));
-    this.box(0.7, 1.75, 0.7, 23.3, 0.875, 7.45, M.beige, { solid: true, surface: 'metal' });
-    this.box(2.0, 0.45, 0.85, 19.2, 0.225, 7.4, M.fabric, { solid: true });
-    this.box(2.0, 0.5, 0.2, 19.2, 0.7, 7.75, M.fabric);
-    this.box(1.0, 0.04, 0.6, 20.8, 0.72, 5.6, M.wood, { solid: true });
-    for (const s of [-1, 1]) this.box(0.04, 0.7, 0.04, 20.8 + s * 0.45, 0.35, 5.6, M.darkSteel);
-    this.box(0.45, 0.04, 0.45, 20.6, 0.76, 5.5, M.cardboard);
-    this.box(0.45, 0.04, 0.45, 21.0, 0.8, 5.7, M.cardboard, { ry: 0.3 });
-    this.snack(20.4, 0.74, 5.8);
-    this.snack(21.2, 0.74, 5.4);
-    this.mug(20.9, 0.74, 5.9);
-    this.board(17.12, 1.6, 6.2, Math.PI / 2, 1.4, 0.9, ['KITCHEN RULES', '1. LABEL YOUR FOOD', '2. THE BOSS\'S YOGURT', '   IS THE BOSS\'S'], true);
-    this.light(20, 2.7, 2.2, 5.5, 9, false, 0xd8e8ff);
-    this.light(21, 2.7, 6.2, 5, 8, true, 0xfff0d0);
+    this.wallZ(17, 0, 8, 2.7, [], M.wallDark);
+    const loungeDoor = this.kickDoor(25, 5, 6.2, 'SECURITY');
+    // The monitor wall: two rows of three, in a steel frame, feeds the scene keeps moving
+    const loungeFeeds: Level17Data["lounge"]["feeds"] = [];
+    this.box(0.06, 1.62, 3.98, 17.13, 1.72, 3.6, M.black);
+    for (let k = 0; k < 6; k++) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 150;
+      const g = c.getContext('2d')!;
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      loungeFeeds.push({ tex, g, k });
+      drawFeed(g, k, 0);
+      tex.needsUpdate = true;
+      const scr = this.plane(1.22, 0.7, 17.17, 1.35 + Math.floor(k / 3) * 0.76, 2.3 + (k % 3) * 1.3, new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.9, roughness: 0.3 }), 0, Math.PI / 2);
+      this.live.add(scr);
+    }
+    // The console under it: keyboards, a phone, the radio base, the mugs
+    this.box(0.8, 0.05, 4.2, 17.55, 0.755, 3.6, M.deskTop, { solid: true });
+    this.box(0.04, 0.72, 4.1, 17.93, 0.37, 3.6, M.darkSteel);
+    this.box(0.7, 0.72, 0.04, 17.55, 0.37, 1.52, M.darkSteel);
+    this.box(0.7, 0.72, 0.04, 17.55, 0.37, 5.68, M.darkSteel);
+    for (const z of [2.3, 3.6, 4.9]) this.box(0.16, 0.02, 0.44, 17.78, 0.79, z, M.plastic);
+    this.phone(17.5, 0.78, 5.4, Math.PI / 2);
+    this.box(0.3, 0.12, 0.2, 17.45, 0.84, 1.85, M.black);
+    this.cyl(0.006, 0.006, 0.3, 17.4, 1.05, 1.82, M.black, { seg: 5 });
+    this.mug(17.7, 0.78, 3.0);
+    this.mug(17.68, 0.78, 4.35);
+    this.snack(17.6, 0.78, 2.7);
+    this.chair(18.62, 4.25, Math.PI / 2);
+    // The couch, facing the screens; the coffee table in front of it, the night's pizza on it
+    this.box(0.85, 0.42, 2.6, 21.0, 0.21, 2.3, M.fabric, { solid: true });
+    this.box(0.75, 0.1, 1.22, 20.97, 0.47, 1.67, M.fabric);
+    this.box(0.75, 0.1, 1.22, 20.97, 0.47, 2.93, M.fabric);
+    this.box(0.22, 0.62, 2.6, 21.33, 0.73, 2.3, M.fabric, { solid: true });
+    for (const z of [0.95, 3.65]) this.box(0.85, 0.62, 0.16, 21.0, 0.31, z, M.fabric, { solid: true });
+    this.box(0.7, 0.04, 1.4, 19.65, 0.42, 2.3, M.wood, { solid: true });
+    for (const [dx, dz] of [[-0.3, -0.65], [0.3, -0.65], [-0.3, 0.65], [0.3, 0.65]]) this.box(0.04, 0.4, 0.04, 19.65 + dx, 0.2, 2.3 + dz, M.darkSteel);
+    this.box(0.42, 0.04, 0.42, 19.6, 0.46, 2.75, M.cardboard, { ry: 0.2 });
+    this.box(0.4, 0.04, 0.4, 19.62, 0.5, 2.78, M.cardboard, { ry: 0.35 });
+    this.snack(19.75, 0.44, 1.8);
+    this.snack(19.45, 0.44, 2.55);
+    this.mug(19.85, 0.44, 2.1);
+    for (let k = 0; k < 7; k++) this.box(0.06, 0.003, 0.09, 19.5 + Math.random() * 0.3, 0.442 + k * 0.0035, 2.2 + Math.random() * 0.3, M.beige, { ry: Math.random() * 3 });
+    // The armchair in the corner, angled at the screens, a lamp behind it
+    const armYaw = 1.19;
+    this.armchair(19.35, 6.25, armYaw);
+    this.cyl(0.16, 0.2, 0.04, 18.1, 0.02, 7.45, M.darkSteel);
+    this.cyl(0.015, 0.015, 1.5, 18.1, 0.77, 7.45, M.darkSteel, { seg: 6 });
+    this.cyl(0.14, 0.2, 0.22, 18.1, 1.58, 7.45, M.beige, { seg: 14 });
+    // The gun rack on the north wall
+    this.box(2.0, 0.08, 0.16, 22.4, 0.3, 7.82, M.wood);
+    this.box(2.0, 0.06, 0.1, 22.4, 1.35, 7.85, M.wood);
+    this.box(2.1, 1.4, 0.03, 22.4, 0.95, 7.885, M.darkSteel);
+    const rackGuns: THREE.Group[] = [];
+    for (const x of [21.75, 22.4, 23.05]) {
+      const a = rackAK();
+      a.position.set(x, 0.36, 7.78);
+      a.rotation.set(Math.PI / 2 - 0.08, 0, 0);
+      this.group.add(a);
+      this.live.add(a);
+      rackGuns.push(a);
+    }
+    // The kitchenette in the south-east corner: counter, the coffee machine, the fridge
+    this.box(2.0, 0.9, 0.6, 24.0, 0.45, 0.32, M.beige, { solid: true });
+    this.box(2.04, 0.04, 0.64, 24.0, 0.92, 0.32, M.deskTop);
+    this.box(0.32, 0.42, 0.3, 24.35, 1.15, 0.3, M.black);
+    this.box(0.18, 0.02, 0.14, 24.35, 0.95, 0.42, M.darkSteel);
+    this.cyl(0.07, 0.06, 0.16, 24.35, 1.03, 0.36, this.sm({ color: 0x2a1408, roughness: 0.2, metalness: 0.2 }), { seg: 12 });
+    this.mug(23.75, 0.94, 0.3);
+    this.box(0.7, 1.75, 0.68, 22.55, 0.875, 0.36, M.beige, { solid: true, surface: 'metal' });
+    this.box(0.02, 0.5, 0.03, 22.86, 1.2, 0.71, M.steel);
+    this.board(17.15, 1.0, 6.6, Math.PI / 2, 0.9, 0.6, ['NIGHT SHIFT', 'NO NAPPING', 'R. — SHOOT ON SIGHT'], true);
+    // The dining table, a chair pushed back from it
+    this.box(1.2, 0.05, 0.8, 23.0, 0.745, 3.1, M.wood, { solid: true });
+    for (const [dx, dz] of [[-0.55, -0.35], [0.55, -0.35], [-0.55, 0.35], [0.55, 0.35]]) this.box(0.05, 0.72, 0.05, 23.0 + dx, 0.36, 3.1 + dz, M.darkSteel);
+    this.chair(23.0, 4.35, Math.PI);
+    this.snack(23.3, 0.77, 3.0);
+    this.mug(22.6, 0.77, 3.3);
+    // Cameras in the corners, a dim ceiling lamp; the screens' own glow does most of it
+    this.camera(17.2, 2.6, 0.2, -Math.PI * 0.25);
+    this.light(21.5, 2.7, 4.0, 2.6, 7, true, 0xffe8c8);
+    {
+      const glowL = new THREE.PointLight(0x7aa8ff, 3.2, 6.5, 1.6);
+      glowL.position.set(18.2, 1.7, 3.6);
+      this.group.add(glowL);
+      const lampL = new THREE.PointLight(0xffc888, 2.2, 4.5, 1.6);
+      lampL.position.set(18.1, 1.45, 7.3);
+      this.group.add(lampL);
+    }
     this.wpChain([
-      [24, 1],
-      [20.7, 2.2],
-      [18, 2.2],
-      [22, 6],
-      [18.4, 5.6]
-    ]);
-
+      [24.2, 5.6],
+      [22.0, 5.4],
+      [19.6, 4.4],
+      [18.8, 1.2],
+      [22.0, 1.4],
+      [24.0, 2.0]
+    ], true);
+    const tableGun = droppedAK();
+    tableGun.position.set(19.75, 0.43, 2.0);
+    tableGun.rotation.y = 0.3;
+    const diningGun = droppedAK();
+    diningGun.position.set(22.75, 0.77, 2.95);
+    diningGun.rotation.y = -1.3;
+    const consoleGun = rackAK();
+    consoleGun.position.set(17.62, 0.02, 6.0);
+    consoleGun.rotation.set(Math.PI / 2 - 0.25, 0, 0);
+    for (const g of [tableGun, diningGun, consoleGun]) {
+      this.group.add(g);
+      this.live.add(g);
+    }
+    const loungeGuards: LoungeGuard[] = [
+      { pos: V(20.42, 0, 1.67), yaw: Math.PI / 2, act: 'couch', gun: tableGun, gunAt: V(20.05, 0, 1.95) },
+      { pos: V(20.42, 0, 2.93), yaw: Math.PI / 2, act: 'dive', gun: null, gunAt: null },
+      { pos: V(18.95, 0, 6.05), yaw: armYaw, act: 'armchair', gun: rackGuns[1], gunAt: V(22.4, 0, 7.2) },
+      { pos: V(18.2, 0, 4.25), yaw: Math.PI / 2, act: 'console', gun: consoleGun, gunAt: V(18.0, 0, 6.05) },
+      { pos: V(24.2, 0, 1.05), yaw: 0, act: 'coffee', gun: null, gunAt: null },
+      { pos: V(23.0, 0, 3.92), yaw: 0, act: 'table', gun: diningGun, gunAt: V(22.75, 0, 3.75) }
+    ];
     // ---- The guards behind B-7, by room
     const guards: Level17Data['guards'] = [
       { pos: V(12.5, 0, -5.5), yaw: Math.PI * 0.7, room: 1 },
@@ -1368,12 +1742,6 @@ export class Level17Builder {
       { pos: V(33.2, 0, 3.1), yaw: Math.PI / 2, room: 4 },
       { pos: V(28.2, 0, 5.7), yaw: 0, room: 4 },
       { pos: V(34.6, 0, 5.7), yaw: Math.PI, room: 4 },
-      { pos: V(24, 0, 1.2), yaw: Math.PI / 2, room: 5 },
-      { pos: V(20.6, 0, 2.2), yaw: Math.PI / 2, room: 5 },
-      { pos: V(18, 0, 2.2), yaw: Math.PI, room: 5 },
-      { pos: V(22.3, 0, 6.0), yaw: 0.6, room: 5 },
-      { pos: V(18.5, 0, 5.6), yaw: -0.6, room: 5 },
-      { pos: V(20.2, 0, 4.2), yaw: 0, room: 5 }
     ];
     const rooms = [
       { name: 'HALL', box: new THREE.Box3(V(6, 0, -28), V(10, 3, 28)) },
@@ -1381,7 +1749,7 @@ export class Level17Builder {
       { name: 'OFFICES', box: new THREE.Box3(V(12, 0, -26), V(24, 3, -14)) },
       { name: 'BOILERS', box: new THREE.Box3(V(24, 0, -26), V(35.6, 4.5, -3)) },
       { name: 'RECORDS', box: new THREE.Box3(V(25, 0, -3), V(36, 3, 7)) },
-      { name: 'SERVERS', box: new THREE.Box3(V(17, 0, 0), V(25, 3, 8)) }
+      { name: 'SECURITY', box: new THREE.Box3(V(17, 0, 0), V(25, 3, 8)) }
     ];
 
     // ---- Everything that doesn't move, drawn as a few meshes (one per material)
@@ -1400,9 +1768,11 @@ export class Level17Builder {
       crate: { at: crateAt, uzis },
       labDoor,
       b7Door,
-      stuck: [V(17, 0, -4.4), V(24, 0, -20), V(6, 0, -16.4), V(6, 0, 14)],
+      stairs: { n: stairDoors[0], s: stairDoors[1] },
+      loungeDoor,
+      stuck: [V(17, 0, -4.4), V(24, 0, -20), V(6, 0, -16.4), V(6, 0, 14), V(10, 0, -18), V(10, 0, 12), V(10, 0, 20)],
       hatch: { stand: new THREE.Box3(V(22.1, 0.7, -25.3), V(23.5, 1.6, -24.3)), up: V(23.7, 2.67, -24.8), yaw: -Math.PI / 2 },
-      horde: { from: 27, to: -26, x: [6.8, 9.2], doors: crewDoors },
+      horde: { from: 30.5, to: -30.5, x: [7.3, 8.7], doors: [] },
       brief: { from: V(8.6, 0, 9), stand: V(7.4, 0, 5.4) },
       brawls: [
         { centre: V(8.2, 0, 9.5), yaw: 0.4 },
@@ -1412,7 +1782,9 @@ export class Level17Builder {
       guards,
       corpses,
       thrown: { from: V(21.2, 0, -22.6), to: V(19.0, 1.3, -14.25), pane: throwPane, trigger: new THREE.Box3(V(17, 0, -16.5), V(19.5, 3, -13.5)) },
-      rooms
+      rooms,
+      lounge: { guards: loungeGuards, feeds: loungeFeeds },
+      regionGroups: this.regionGroups
     };
   }
 
@@ -1421,26 +1793,51 @@ export class Level17Builder {
    * a few thousand boxes drawn in a few dozen calls. Shot at and seen past
    * as before (what was a shootable or an occluder still is: its merged mesh).
    */
+  private regionGroups = new Map<string, THREE.Group>();
+
   private bake(): void {
-    const byMat = new Map<THREE.Material, THREE.Mesh[]>();
+    // Each mesh to the region it lies wholly inside, or to the shared set (walls, floors, ceilings)
+    const shared = new THREE.Group();
+    for (const r of L17_REGIONS) {
+      const g = new THREE.Group();
+      g.name = r.name;
+      this.regionGroups.set(r.name, g);
+    }
+    const inner = L17_REGIONS.map((r) => r.box.clone().expandByScalar(0.02));
+    const bb = new THREE.Box3();
+    const byMat = new Map<string, { mat: THREE.Material; region: THREE.Group; list: THREE.Mesh[] }>();
     this.group.updateMatrixWorld(true);
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || this.live.has(m) || Array.isArray(m.material)) return;
       for (let p: THREE.Object3D | null = m.parent; p && p !== this.group; p = p.parent) if (this.live.has(p)) return;
       if ((m.material as THREE.Material).transparent || m.userData.glass || (m.material as THREE.MeshBasicMaterial).visible === false) return;
-      const list = byMat.get(m.material as THREE.Material) ?? [];
-      list.push(m);
-      byMat.set(m.material as THREE.Material, list);
+      bb.setFromObject(m);
+      const ri = inner.findIndex((b) => b.containsBox(bb));
+      const region = ri >= 0 ? this.regionGroups.get(L17_REGIONS[ri].name)! : shared;
+      const key = (m.material as THREE.Material).uuid + '|' + (ri >= 0 ? L17_REGIONS[ri].name : '*');
+      const e = byMat.get(key) ?? { mat: m.material as THREE.Material, region, list: [] };
+      e.list.push(m);
+      byMat.set(key, e);
     });
+    this.group.add(shared);
+    for (const g of this.regionGroups.values()) this.group.add(g);
     const shoot = new Set(this.shootables);
     const occl = new Set(this.occluders);
-    for (const [mat, list] of byMat) {
-      if (list.length < 2) continue;
+    for (const { mat, region, list } of byMat.values()) {
+      if (list.length < 2) {
+        // A one-off still goes to its region, so it's culled with it
+        const m = list[0];
+        if (region !== shared) region.attach(m);
+        continue;
+      }
       const groups: Record<'s' | 'so' | 'n', THREE.Mesh[]> = { s: [], so: [], n: [] };
       for (const m of list) groups[occl.has(m) ? 'so' : shoot.has(m) ? 's' : 'n'].push(m);
       for (const [k, ms] of Object.entries(groups) as ['s' | 'so' | 'n', THREE.Mesh[]][]) {
-        if (ms.length < 2) continue;
+        if (ms.length < 2) {
+          for (const m of ms) if (region !== shared) region.attach(m);
+          continue;
+        }
         const geos = ms.map((m) => {
           let g = m.geometry.clone().applyMatrix4(m.matrixWorld);
           if (g.index) g = g.toNonIndexed();
@@ -1460,7 +1857,7 @@ export class Level17Builder {
         }
         const mesh = new THREE.Mesh(merged, mat);
         if (surf) mesh.userData.surface = surf;
-        this.group.add(mesh);
+        region.add(mesh);
         if (k !== 'n') this.shootables.push(mesh);
         if (k === 'so') this.occluders.push(mesh);
       }

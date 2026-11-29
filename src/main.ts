@@ -33,6 +33,10 @@ import { DeathFx } from './fx/DeathFx';
 import { ACTIONS, Controls, FIXED, keyName } from './core/Controls';
 import { TOUCH } from './core/Touch';
 import { TouchControls } from './ui/TouchControls';
+import { patchCannon } from './core/cannonPatches';
+
+// cannon-es's trimesh octree visits every node on every query; prune it (see cannonPatches)
+patchCannon();
 
 /** Shared services handed to every scene. */
 export interface GameContext {

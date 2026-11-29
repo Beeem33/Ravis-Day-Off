@@ -7,7 +7,7 @@
  * One element for the whole game, made the first time it's wanted.
  */
 
-export type InventoryIcon = 'pistol' | 'shotgun' | 'quad' | 'rifle' | 'knife' | 'blaster';
+export type InventoryIcon = 'pistol' | 'shotgun' | 'quad' | 'rifle' | 'knife' | 'blaster' | 'uzi';
 
 export interface InventoryItem {
   /** The number key it's on. */
@@ -45,6 +45,10 @@ const ICONS: Record<InventoryIcon | 'grenade', string> = {
     '<circle cx="10" cy="20" r="3.2" fill="#5fd4ff"/>' +
     '<path d="M36 11v18M44 11v18M52 11v18M60 11v18" stroke="#000" stroke-width="1.6" opacity=".35"/>' +
     '<path d="M88 13c8-3 16 0 24 6M88 27c8 3 16 0 24-6M92 20h24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+  uzi:
+    // Two of them, one over the other, muzzles left: receiver, short barrel, the grip with its magazine
+    '<path d="M14 5h40l3 3v6H44l-2 3h-6l-1 11h-8l2-11H14z"/><path d="M6 8h9v3H6z"/><path d="M30 13h6v18h-6z" opacity=".85"/>' +
+    '<path d="M56 19h40l3 3v6H86l-2 3h-6l-1 9h-8l2-9H56z"/><path d="M48 22h9v3h-9z"/><path d="M72 27h6v13h-6z" opacity=".85"/>',
   grenade:
     '<path d="M10 13h8v-3h-3V7h10v3h-3v3c5 2 8 6 8 11 0 6-4 10-11 10S8 30 8 24c0-5 1-9 2-11z"/><path d="M25 8h8l3 10h-3l-2-7h-6z"/>'
 };

@@ -1,0 +1,2367 @@
+import * as THREE from 'three';
+import type { GameContext } from '../main';
+import { Events } from '../core/EventBus';
+import { Level17Builder, L17_REGIONS, regionAt, drawFeed, drawTV, type Level17Data, type Door, type KickDoor, type LoungeGuard, type Region, type RoomGuard, type PropKind } from '../environment/Level17Builder';
+import { Arsenal, loadoutFor } from '../entities/Arsenal';
+import { GrenadeThrow, Grenades } from '../entities/Grenades';
+import { hideInventory } from '../ui/InventoryUI';
+import { CombatScene } from './CombatScene';
+import { BloodDecalSystem } from '../fx/BloodDecalSystem';
+import { ParticleManager } from '../fx/ParticleManager';
+import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
+import { LightBudget } from '../fx/LightBudget';
+import { FPSPlayer } from '../entities/FPSPlayer';
+import { Enemy } from '../entities/Enemy';
+import { EnemyAI } from '../entities/EnemyAI';
+import { armWithAK } from '../entities/AkModel';
+import { Brawl, type FightHooks } from '../entities/Skirmish';
+import { DualUziViewmodel, type UziSide } from '../entities/DualUzis';
+import { DoorKickViewmodel } from '../entities/DoorKickViewmodel';
+import { grenade as grenadeModel } from '../environment/VanProps';
+import { FPSHUD } from '../ui/FPSHUD';
+import { DialogueBox } from '../ui/DialogueBox';
+
+/**
+ * Level 17 — THE B WING. Home through the receiver into a dead lab on the
+ * Collective's floor, the night his coworkers come for the boss: the horde
+ * past the glass, two Uzis in a crate, Sanjay kicking the door in (and very
+ * nearly shooting him), the fights up and down the hallway, and room B-7 —
+ * five tight rooms, the way through them his to find, and at the end of them
+ * the night shift's lounge with its door shut.
+ */
+
+const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+/** Each Uzi: rounds a second, a magazine. */
+const UZI_RATE = 20;
+const UZI_MAG = 32;
+/** A guard takes this many rounds to the body (one to the head). */
+const GUARD_HP = 3;
+/** The rooms of B-7 in the order he comes to them (room index into Level17Data.rooms): a checkpoint n is at the door of the nth. */
+const ORDER = [1, 2, 3, 4, 6, 7, 5];
+/** Each room's way in, as an index into Level17Data.kicks (in the order they're met): everything before it is kicked in at that checkpoint. */
+const ENTRY_KICK = [0, 3, 4, 6, 7, 8, 9];
+const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 'KEVIN', 'ARJUN', 'LEO', 'SAM'];
+
+type Stage = 'arrive' | 'guns' | 'kick' | 'brief' | 'hall' | 'b7' | 'end';
+
+interface Guard {
+  e: Enemy;
+  room: number;
+  hp: number;
+  ai: EnemyAI | null;
+}
+
+/** How one of the horde goes down the hall: firing, a fist in the air, the gun over his head, a grenade, roaring. */
+type RunRole = 'fire' | 'pump' | 'overhead' | 'grenade' | 'roar';
+
+interface Runner {
+  e: Enemy;
+  /** Seconds into the arrival before he comes through the stair door. */
+  at: number;
+  x: number;
+  speed: number;
+  fireT: number;
+  role: RunRole;
+  /** The grenade: 0 not yet, then its wind-up and throw (seconds into it). */
+  throwT: number;
+  gone: boolean;
+}
+
+/** Somebody on his way somewhere (a fight in the hall, the stairs): the points to go through, and what to do there. */
+interface Walker {
+  e: Enemy;
+  path: THREE.Vector3[];
+  speed: number;
+  done: () => void;
+}
+
+/** A thrown grenade on its way, and what happens when it lands. */
+interface Nade {
+  g: THREE.Group;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  t: number;
+  dur: number;
+  fuse: number;
+  boom: boolean;
+}
+
+/** A guard at his task, and then his scramble: from the door going in to the gun in his hands. */
+interface Tasker {
+  rg: RoomGuard;
+  gd: Guard;
+  special: 'armchair' | 'dive' | null;
+  phase: 'idle' | 'startle' | 'rise' | 'go' | 'grab' | 'unsling' | 'duck' | 'fight';
+  t: number;
+  delay: number;
+  path: THREE.Vector3[];
+  /** Carry/patrol: which point of his path he's walking to. */
+  walk: number;
+}
+
+/** A sheet of paper in the air (or on the floor where it came down). */
+interface Sheet {
+  p: THREE.Vector3;
+  v: THREE.Vector3;
+  r: THREE.Vector3;
+  w: THREE.Vector3;
+  life: number;
+  down: boolean;
+  ph: number;
+}
+
+export class Level17Scene extends CombatScene<Level17Data> {
+  private hud!: FPSHUD;
+  private dialogue!: DialogueBox;
+  private uzis!: DualUziViewmodel;
+  private doorKick!: DoorKickViewmodel;
+  private stage: Stage = 'arrive';
+  private t = 0;
+  private stageT = 0;
+  private beats = new Set<string>();
+  private dead = false;
+  private checkpoint: number;
+  private shake = 0;
+  private hemi!: THREE.HemisphereLight;
+  private lights!: LightBudget;
+  /** Muzzle flashes and blasts in the hallway (never reaching through into the lab). */
+  private hallFlash: THREE.PointLight[] = [];
+  private hallFlashNext = 0;
+  private regionNow: Region | null = null;
+  /** The torch on Sanjay's rifle as he comes through the door (made up front, only ever turned up and down). */
+  private torch!: THREE.SpotLight;
+  private torchGlow!: THREE.Sprite;
+  private torchOn = 0;
+  private seeing = new Set<string>();
+
+  private guards: Guard[] = [];
+  private guardOf = new Map<Enemy, Guard>();
+  private crew: Enemy[] = [];
+  private runners: Runner[] = [];
+  private walkers: Walker[] = [];
+  private nades: Nade[] = [];
+  /** Hidden for good (gone through a door, off up the stairs). */
+  private gone = new Set<Enemy>();
+  private sanjay: Enemy | null = null;
+  private brawls: { b: Brawl; crew: Enemy; guard: Enemy; t: number }[] = [];
+  private gunners: { e: Enemy; crew: boolean; t: number; on: boolean }[] = [];
+  private duel: { crew: Enemy; guard: Enemy; nade: THREE.Group; t: number; leg: number; from: THREE.Vector3; to: THREE.Vector3; done: boolean; on: number } | null = null;
+  private pooled = new Set<Enemy>();
+  private corpses: Enemy[] = [];
+  private thrown: Enemy | null = null;
+  private thrownT = -1;
+  private woken = new Set<number>();
+  private taskers: Tasker[] = [];
+  private props = new Map<Enemy, THREE.Object3D>();
+  private falling: { o: THREE.Object3D; v: THREE.Vector3; spin: number; floor: number }[] = [];
+  /** Each kick's fall, 0..1 (absent: not kicked), and where the boot goes on it. */
+  private kickK = new Map<KickDoor, number>();
+  private kickAim = new Map<KickDoor, THREE.Vector3>();
+  private pendingKick: KickDoor | null = null;
+  /** Each room's way in. */
+  private roomDoor = new Map<number, KickDoor>();
+  private arsenal!: Arsenal;
+  private nadeVm!: GrenadeThrow;
+  private grenades!: Grenades;
+  private sheets: Sheet[] = [];
+  private sheetNext = 0;
+  private paperMesh!: THREE.InstancedMesh;
+  private paperGrid = new Map<string, THREE.Vector3[]>();
+  private static tmpM = new THREE.Matrix4();
+  private static tmpQ = new THREE.Quaternion();
+  private static tmpE = new THREE.Euler();
+  private static one = new THREE.Vector3(1, 1, 1);
+  private static zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  private ambT = 3;
+  private steamT = 0;
+  private sparkT = 2;
+  private tvT = 0;
+  private feedT = 0;
+  private feedK = 0;
+  private labDoorK = -1;
+  /** Sanjay's kick and what follows it, timed from the kick. */
+  private sanjayT = 0;
+  /** The dialogue moving itself on (the briefing), and how long the current line's been out. */
+  private dlgAuto = false;
+  /** Taking the Uzis out of the crate: seconds into it, or −1 (the camera leans in to it). */
+  private pickT = -1;
+  private pickFrom = { yaw: 0, pitch: 0 };
+  /** The sight's red flash for a hit (seconds left), and the HUD's own crosshair. */
+  private hitFlash = 0;
+  private crosshairEl: HTMLElement | null = null;
+  private dlgHold = 0;
+  /** A thrower's arm (the grenade duel): seconds into the throw, by who's throwing. */
+  private throwT = new Map<Enemy, number>();
+  private static tmp = new THREE.Vector3();
+  /** Things to do a little later, on the scene's own clock (so a paused or stepped game keeps them in step). */
+  private timers: { at: number; fn: () => void }[] = [];
+  private later(s: number, fn: () => void): void {
+    this.timers.push({ at: this.t + s, fn });
+  }
+
+  // The guns
+  private ammo: Record<UziSide, number> = { l: UZI_MAG, r: UZI_MAG };
+  private cd: Record<UziSide, number> = { l: 0, r: 0 };
+  private heat = 0;
+  /** A reload under way: the mags go in when the viewmodel's animation ends. */
+  private reloadPending = false;
+  private reticle!: HTMLElement;
+  private ring!: HTMLElement;
+  private retFlash: Record<UziSide, number> = { l: 0, r: 0 };
+  private hasGuns = false;
+
+  // Doors
+  private doorK = new Map<Door, number>();
+  private doorOpening = new Set<Door>();
+  private promptOn: string | null = null;
+  private climbT = -1;
+  private climbFrom = new THREE.Vector3();
+
+  // UI
+  private ui!: HTMLElement;
+  private letterbox!: HTMLElement;
+  private objective!: HTMLElement;
+  private fadeEl!: HTMLElement;
+  private card!: HTMLElement;
+  private unsubs: (() => void)[] = [];
+  private clickHandler = (): void => this.onClick();
+  private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
+
+  constructor(ctx: GameContext, checkpoint = 0) {
+    super(ctx);
+    this.checkpoint = checkpoint;
+    this.enemyAim = 0.5;
+  }
+
+  // -------------------------------------------------------------- lifecycle
+
+  enter(): void {
+    const { bus, input, audio } = this.ctx;
+    this.scene.background = new THREE.Color(0x010203);
+    this.scene.fog = new THREE.Fog(0x010203, 9, 40);
+    this.level = new Level17Builder().build();
+    this.scene.add(this.level.group);
+    this.hemi = new THREE.HemisphereLight(0x8090a8, 0x101214, 0.06);
+    this.scene.add(this.hemi);
+    // The lamps: forty of them in the level, a handful of real lights handed round
+    this.lights = new LightBudget(this.scene, 12);
+    this.lights.adopt(this.level.group, (p) => L17_REGIONS.indexOf(regionAt(p) as Region));
+    for (let i = 0; i < 3; i++) {
+      const l = new THREE.PointLight(0xffc070, 0, 3, 2);
+      l.position.set(0, -80, 0);
+      this.scene.add(l);
+      this.hallFlash.push(l);
+    }
+    this.torch = new THREE.SpotLight(0xf4f0ff, 0, 16, 0.32, 0.45, 1.2);
+    this.torch.position.set(0, -80, 0);
+    this.scene.add(this.torch, this.torch.target);
+    {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d')!;
+      const r = g.createRadialGradient(32, 32, 0, 32, 32, 30);
+      r.addColorStop(0, 'rgba(255,255,255,1)');
+      r.addColorStop(0.25, 'rgba(235,240,255,0.6)');
+      r.addColorStop(1, 'rgba(200,210,255,0)');
+      g.fillStyle = r;
+      g.fillRect(0, 0, 64, 64);
+      this.torchGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
+      this.torchGlow.scale.setScalar(0.35);
+      this.scene.add(this.torchGlow);
+    }
+    this.world = this.createPhysicsWorld(this.level.colliders);
+    const L = this.level;
+    const start = this.startPose();
+    this.player = new FPSPlayer(start.pos, start.yaw, input, audio, bus);
+    this.ragdollOnDeath(() => null);
+    this.scene.add(this.player.camera);
+    this.particles = new ParticleManager(this.scene);
+    this.flashPool = new MuzzleFlashPool(this.scene);
+    Enemy.flashPool = this.flashPool;
+    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 240 });
+    this.setupTakedown();
+    this.uzis = new DualUziViewmodel(this.player.camera);
+    this.doorKick = new DoorKickViewmodel(this.player.camera);
+    this.doorKick.onImpact = () => {
+      if (this.pendingKick) this.kickIn(this.pendingKick);
+      this.pendingKick = null;
+    };
+    // His own guns too, and grenades: 1-3 and the wheel, 5 the Uzis, T a grenade
+    this.arsenal = new Arsenal(
+      {
+        player: this.player,
+        audio,
+        bus,
+        world: this.world,
+        particles: this.particles,
+        castBullet: (o, d) => {
+          const end = this.castBullet(o, d, null);
+          this.paperHit(end);
+          return end;
+        },
+        addDebris: (m, b) => this.addDebris(m, b),
+        dropMagazine: (p) => this.dropMagazine(p)
+      },
+      loadoutFor('hq'),
+      'rifle'
+    );
+    {
+      const a = this.arsenal;
+      a.shotgun.useQuad();
+      a.shells = 6;
+      a.grenades = 4;
+      a.equip('rifle', 1);
+    }
+    this.nadeVm = new GrenadeThrow(this.player.camera);
+    this.nadeVm.onPin = () => audio.grenadePin();
+    this.nadeVm.onRelease = (from) => {
+      const v = this.player.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(14).add(V(0, 3.4, 0)).add(this.player.velocity);
+      this.grenades.throw(from, v);
+      audio.punchSwish();
+    };
+    this.grenades = new Grenades(this.scene, () => this.level.colliders);
+    this.grenades.onExplode = (at) => this.explode(at);
+    this.grenades.onBounce = (at) => audio.grenadeBounce(at.distanceTo(this.player.position));
+    this.grenades.warm().forEach((o) => this.scene.add(o));
+    // Paper in the air: one instanced mesh, a ring of sheets
+    {
+      const n = 90;
+      this.paperMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.21, 0.297), Level17Builder.paperMaterial(), n);
+      this.paperMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.paperMesh.frustumCulled = false;
+      this.scene.add(this.paperMesh);
+      for (let i = 0; i < n; i++) {
+        this.sheets.push({ p: V(0, -50, 0), v: V(0, 0, 0), r: V(0, 0, 0), w: V(0, 0, 0), life: 0, down: true, ph: 0 });
+        this.paperMesh.setMatrixAt(i, Level17Scene.zero);
+      }
+      for (const s of L.paperSpots) {
+        const k = `${Math.floor(s.x)},${Math.floor(s.z)}`;
+        if (!this.paperGrid.has(k)) this.paperGrid.set(k, []);
+        this.paperGrid.get(k)!.push(s);
+      }
+    }
+
+    // The scientists, dead where they fell
+    L.corpses.forEach((c, i) => {
+      const e = new Enemy(c.pos, c.yaw, 20 + i, { name: 'SCIENTIST', civilian: true });
+      e.restyleCrew({ cap: false, glasses: i % 2 === 0 });
+      this.scene.add(e.root);
+      for (const p of e.parts) L.shootables.push(p);
+      e.die(c.pos.clone().add(V(0, 1.2, 0)), V(Math.cos(c.yaw), -0.3, Math.sin(c.yaw)).normalize(), this.world, i % 2 ? 'head' : 'torso');
+      this.corpses.push(e);
+    });
+    for (let f = 0; f < 120; f++) {
+      this.world.step(1 / 60);
+      for (const c of this.corpses) c.update(1 / 60);
+    }
+
+    // The guards behind B-7, each at his task (those in rooms already behind him at this checkpoint aren't there)
+    const firstRank = Math.max(1, this.checkpoint);
+    const rankOf = (room: number): number => ORDER.indexOf(room) + 1;
+    L.guards.forEach((g, i) => {
+      if (rankOf(g.room) >= firstRank) this.spawnTasker(g, i);
+    });
+    // The night shift in the lounge, feet up
+    L.lounge.guards.forEach((lg, i) => this.spawnTasker(this.loungeTask(lg), 60 + i, lg.act === 'armchair' ? 'armchair' : lg.act === 'dive' ? 'dive' : undefined));
+    // The ways in: where the boot goes on each, which room each is the door of
+    for (const kd of L.kicks) {
+      this.kickAim.set(kd, kd.kind === 'grille' ? kd.pivot.position.clone() : kd.at.clone().add(V(0, 1.1, 0)));
+      if (kd.room >= 0) this.roomDoor.set(kd.room, kd);
+    }
+    // The one who goes through the glass
+    if (this.checkpoint <= 2) {
+      const e = new Enemy(L.thrown.from, Math.PI, 40, { name: 'EC SECURITY' });
+      e.slingWeapon(true);
+      armWithAK(e);
+      this.scene.add(e.root);
+      for (const p of e.parts) L.shootables.push(p);
+      this.thrown = e;
+    }
+
+    this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
+    this.hud.show();
+    this.hud.setGrenades(this.arsenal.grenades);
+    this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
+    this.buildUI();
+    this.unsubs.push(
+      bus.on(Events.Resize, () => {
+        this.player.camera.aspect = window.innerWidth / window.innerHeight;
+        this.player.camera.updateProjectionMatrix();
+      }),
+      bus.on(Events.PlayerDied, () => {
+        this.dead = true;
+        this.uzis.shown = false;
+        this.setObjective('CLICK TO TRY AGAIN');
+      })
+    );
+    this.unsubs.push(
+      bus.on<{ lethal: boolean }>(Events.HitMarker, (h) => {
+        this.hitFlash = Math.max(this.hitFlash, h?.lethal ? 0.28 : 0.08);
+      })
+    );
+    document.body.dataset.level = '17';
+    this.crosshairEl = this.ctx.uiRoot.querySelector('.crosshair');
+    document.addEventListener('click', this.clickHandler);
+    document.addEventListener('keydown', this.keyHandler);
+    input.requestPointerLock();
+    document.body.dataset.gun = 'none';
+
+    if (this.checkpoint === 0) this.beginArrival();
+    else this.skipTo(this.checkpoint);
+  }
+
+  private addGuard(e: Enemy, room: number, hp: number): Guard {
+    this.scene.add(e.root);
+    for (const p of e.parts) this.level.shootables.push(p);
+    const gd: Guard = { e, room, hp, ai: null };
+    this.guards.push(gd);
+    this.guardOf.set(e, gd);
+    return gd;
+  }
+
+  /** Where he starts: on the receiver's pad, or at a checkpoint. */
+  private startPose(): { pos: THREE.Vector3; yaw: number } {
+    const L = this.level;
+    switch (this.checkpoint) {
+      case 1:
+        return { pos: V(7.6, 0, 4.2), yaw: 0 };
+      case 2:
+        return { pos: V(18, 0, -12.4), yaw: 0 };
+      case 3:
+        return { pos: V(22.7, 0.78, -24.55), yaw: -Math.PI / 2 };
+      case 4:
+        return { pos: V(34.8, 0, -4.4), yaw: Math.PI };
+      case 5:
+        return { pos: V(34.2, 0, 5.4), yaw: Math.PI };
+      case 6:
+        return { pos: V(26.6, 0, 15.6), yaw: Math.PI / 2 };
+      case 7:
+        return { pos: V(23.2, 0, 9.6), yaw: 0 };
+      default:
+        return { pos: L.spawn.pos.clone(), yaw: L.spawn.yaw };
+    }
+  }
+
+  /** A checkpoint: the guns in his hands, the doors behind him open, the hallway's fights going. */
+  private skipTo(cp: number): void {
+    const L = this.level;
+    this.takeGuns(true);
+    L.labDoor.fall(1);
+    this.labDoorK = 1;
+    // Everything on the way before this checkpoint's door is already kicked in
+    const upTo = ENTRY_KICK[Math.min(cp, ENTRY_KICK.length) - 1] ?? 0;
+    L.kicks.forEach((kd, i) => {
+      if (i < upTo) {
+        kd.fall(1);
+        this.kickK.set(kd, 1);
+      }
+    });
+    this.stage = cp >= 2 ? 'b7' : 'hall';
+    if (cp === 1) this.startHallway(true);
+    this.fadeIn(0.8);
+    this.setObjective('SEARCH ROOM B-7');
+  }
+
+  exit(): void {
+    for (const u of this.unsubs) u();
+    for (const g of this.guards) g.ai?.dispose();
+    document.removeEventListener('click', this.clickHandler);
+    document.removeEventListener('keydown', this.keyHandler);
+    this.hud.destroy();
+    this.dialogue.destroy();
+    this.ui.remove();
+    this.reticle.remove();
+    this.lights.dispose();
+    hideInventory();
+    delete document.body.dataset.gun;
+    delete document.body.dataset.level;
+    this.ctx.input.exitPointerLock();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+    });
+  }
+
+  // --------------------------------------------------------------------- UI
+
+  private buildUI(): void {
+    const el = document.createElement('div');
+    el.id = 'intro-ui';
+    el.innerHTML = `
+      <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
+      <div class="intro-objective"></div>`;
+    this.ctx.uiRoot.appendChild(el);
+    this.ui = el;
+    this.letterbox = el.querySelector('.intro-letterbox')!;
+    this.objective = el.querySelector('.intro-objective')!;
+    const fade = document.createElement('div');
+    fade.style.cssText = 'position:absolute;inset:0;background:#e8fbff;opacity:0;pointer-events:none;z-index:9;transition:opacity 1.2s';
+    el.appendChild(fade);
+    this.fadeEl = fade;
+    const card = document.createElement('div');
+    card.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#e8e8e0;font:700 34px/1.3 Arial,sans-serif;letter-spacing:.2em;opacity:0;transition:opacity 1.2s;pointer-events:none;z-index:10;text-shadow:0 0 12px #000';
+    card.innerHTML = '<div>LEVEL 17 COMPLETE</div><div style="font-size:15px;letter-spacing:.3em;color:#bfa874;margin-top:12px">THE BOSS IS GOING UP — TO BE CONTINUED</div>';
+    el.appendChild(card);
+    this.card = card;
+    // The Uzis' sight: a full ring that opens with the spread, a tick each side that jumps with
+    // that gun's shot, a pinprick in the middle
+    if (!document.getElementById('uzi-ret-css')) {
+      const s = document.createElement('style');
+      s.id = 'uzi-ret-css';
+      s.textContent = `
+        .uzi-ret{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:6;display:none}
+        .uzi-ret.on{display:block}
+        .uzi-ret i{position:absolute;border-radius:50%;border:2px solid rgba(255,255,255,.92);box-shadow:0 0 2px rgba(0,0,0,.9),inset 0 0 2px rgba(0,0,0,.9);transition:border-color .06s}
+        .uzi-ret i.hot{border-color:#ffc878}
+        .uzi-ret i.hit{border-color:#ff3131;box-shadow:0 0 6px #ff3131,inset 0 0 3px rgba(255,49,49,.6)}
+        body[data-level="17"] .hitmarker{display:none!important}
+        body[data-level="17"] .crosshair.hit span{background:#ff3131;box-shadow:0 0 5px #ff3131}
+        body[data-level="17"] .crosshair.hit .ch-ring{background:transparent;border-color:#ff3131}
+        body[data-gun="uzi"] .crosshair{display:none}`;
+      document.head.appendChild(s);
+    }
+    const r = document.createElement('div');
+    r.className = 'uzi-ret';
+    r.innerHTML = '<i></i>';
+    this.ctx.uiRoot.appendChild(r);
+    this.reticle = r;
+    this.ring = r.querySelector('i')!;
+  }
+
+  private setObjective(text: string): void {
+    if (this.objective.textContent === text) return;
+    this.objective.textContent = text;
+    this.objective.classList.remove('show');
+    void this.objective.offsetWidth;
+    if (text) this.objective.classList.add('show');
+  }
+
+  private fadeIn(s: number): void {
+    this.fadeEl.style.transition = 'none';
+    this.fadeEl.style.background = '#000';
+    this.fadeEl.style.opacity = '1';
+    void this.fadeEl.offsetWidth;
+    this.fadeEl.style.transition = `opacity ${s}s`;
+    this.fadeEl.style.opacity = '0';
+  }
+
+  private setPrompt(text: string | null): void {
+    if (text === this.promptOn) return;
+    this.promptOn = text;
+    this.hud.setPrompt(text);
+  }
+
+  // ------------------------------------------------------------- light and sight
+
+  /** A muzzle flash in the hall: the flare on the gun, but none of the shared flash light (it'd light the lab through the wall). */
+  private hallMuzzle(e: Enemy): void {
+    const fp = Enemy.flashPool;
+    Enemy.flashPool = null;
+    e.flashMuzzle();
+    Enemy.flashPool = fp;
+  }
+
+  /** One of the hallway's flash lights at `at`: kept on the hall's far side while he's in the lab, so none of it reaches through. */
+  private flashHall(at: THREE.Vector3, intensity = 6, reach = 3.2): void {
+    const l = this.hallFlash[this.hallFlashNext];
+    this.hallFlashNext = (this.hallFlashNext + 1) % this.hallFlash.length;
+    const inLab = this.regionNow?.name === 'lab';
+    l.position.copy(at);
+    if (inLab) {
+      l.position.x = Math.max(at.x, 8.7);
+      l.distance = Math.min(reach, 2.6);
+    } else l.distance = reach;
+    l.intensity = intensity;
+  }
+
+  /**
+   * What's drawn and lit from where the camera is: the regions seen from its
+   * region, the lamps in them, the people in them; the sky light for the room.
+   */
+  private updateSight(dt: number): void {
+    const eye = this.player.camera.position;
+    const r = regionAt(eye);
+    if (r) this.regionNow = r;
+    this.seeing.clear();
+    for (const n of this.regionNow?.see ?? L17_REGIONS.map((x) => x.name)) this.seeing.add(n);
+    for (const [name, g] of this.level.regionGroups) g.visible = this.seeing.has(name);
+    this.lights.update(dt, eye, (l) => l.tag < 0 || this.seeing.has(L17_REGIONS[l.tag].name));
+    for (const l of this.hallFlash) l.intensity *= Math.pow(0.002, dt);
+    // The fill: near nothing in the lab (it's lit by its failing lamps and the flashes past the glass)
+    const name = this.regionNow?.name ?? 'hall';
+    const want = name === 'lab' ? 0.05 : name === 'vent' || name === 'cduct' ? 0.1 : name === 'hall' ? 0.15 : 0.2;
+    this.hemi.intensity += (want - this.hemi.intensity) * Math.min(1, dt * 3);
+    // People: only those in regions that can be seen
+    const show = (e: Enemy): void => {
+      if (this.gone.has(e)) {
+        e.root.visible = false;
+        return;
+      }
+      const rr = regionAt(Level17Scene.tmp.copy(e.position).setY(1));
+      e.root.visible = !rr || this.seeing.has(rr.name);
+    };
+    for (const g of this.guards) show(g.e);
+    for (const e of this.crew) show(e);
+    for (const e of this.corpses) show(e);
+    if (this.thrown) show(this.thrown);
+    if (this.sanjay) show(this.sanjay);
+  }
+
+  // ------------------------------------------------------------- the arrival
+
+  /**
+   * Out of the receiver in a white flash, into the dark lab; a breath; then
+   * his head turns to the right, to the glass — and down the hallway past it
+   * comes the whole floor, his coworkers, out of the south stairs, running,
+   * firing up the hall, fists in the air, guns over their heads, a grenade
+   * lobbed on ahead. Then it's his.
+   */
+  private beginArrival(): void {
+    const p = this.player;
+    p.cinematic = true;
+    this.fadeEl.style.transition = 'none';
+    this.fadeEl.style.background = '#e8fbff';
+    this.fadeEl.style.opacity = '1';
+    void this.fadeEl.offsetWidth;
+    this.fadeEl.style.transition = 'opacity 1.6s';
+    this.fadeEl.style.opacity = '0';
+    this.ctx.audio.portalHum();
+    this.ctx.audio.revealSting();
+    const H = this.level.horde;
+    const roles: RunRole[] = ['fire', 'pump', 'overhead', 'fire', 'grenade', 'roar', 'pump', 'fire', 'overhead', 'grenade', 'fire', 'pump'];
+    for (let i = 0; i < roles.length; i++) {
+      const x = H.x[0] + ((i * 0.618) % 1) * (H.x[1] - H.x[0]);
+      const e = new Enemy(V(x, 0, H.from), 0, 60 + i, { name: CREW_NAMES[i % CREW_NAMES.length], civilian: true });
+      e.restyleCrew({ cap: i % 3 !== 0, glasses: i % 4 === 1 });
+      e.wearCrewKit();
+      e.setFurious();
+      armWithAK(e);
+      this.scene.add(e.root);
+      this.crew.push(e);
+      this.gone.add(e);
+      this.runners.push({ e, at: 0.6 + i * 0.42 + Math.random() * 0.15, x, speed: 5.4 + Math.random() * 1.0, fireT: Math.random() * 0.4, role: roles[i], throwT: 0, gone: false });
+    }
+  }
+
+  private updateArrival(dt: number): void {
+    void dt;
+    const p = this.player;
+    const T = this.stageT;
+    const yawFront = 0;
+    const yawRight = -Math.PI / 2 + 0.08;
+    const turn = THREE.MathUtils.smoothstep(T, 2.8, 4.0) - THREE.MathUtils.smoothstep(T, 10.0, 11.0);
+    p.yaw = yawFront + (yawRight - yawFront) * turn;
+    p.pitch = -0.05 + turn * 0.03;
+    if (this.beat('flick', 0.4)) this.ctx.audio.ventRattle(4);
+    if (this.beat('shout', 3.0)) this.ctx.audio.enemyShout(8);
+    if (T > 11.2) {
+      this.stage = 'guns';
+      this.stageT = 0;
+      p.cinematic = false;
+      this.setObjective('TAKE WHAT\'S IN THE CRATE');
+    }
+  }
+
+  /** The horde, down the hall south to north and on up the north stairs. */
+  private updateRunners(dt: number): void {
+    const H = this.level.horde;
+    const pp = this.player.position;
+    const T = this.t;
+    for (const r of this.runners) {
+      if (r.gone) continue;
+      const e = r.e;
+      if (this.stageT < r.at && this.stage === 'arrive') continue;
+      if (this.gone.has(e) && !r.gone) this.gone.delete(e);
+      e.position.z -= r.speed * dt;
+      e.position.x = r.x + Math.sin(T * 3 + r.at * 5) * 0.12;
+      e.faceToward(V(e.position.x, 0, e.position.z - 10), dt, 10);
+      e.setWalk(1);
+      e.setRun(true);
+      // What he's doing as he runs
+      const ph = T * 6 + r.at * 3;
+      switch (r.role) {
+        case 'pump': {
+          // The left fist punching the air, over and over
+          const k = 0.5 + 0.5 * Math.sin(ph * 1.1);
+          e.pose = { handL: V(-0.2, 1.72 + k * 0.38, -0.12 - k * 0.04), curl: 1 };
+          if (Math.sin(ph * 1.1) > 0.97) e.roar = 1;
+          break;
+        }
+        case 'overhead': {
+          // The rifle up over his head in both hands, shaken at the ceiling
+          const k = Math.sin(ph * 1.3) * 0.06;
+          e.pose = { handR: V(0.16, 1.98 + k, -0.06), handL: V(-0.2, 1.98 - k, -0.06), curl: 1 };
+          e.roar = Math.max(e.roar, 0.6);
+          break;
+        }
+        case 'grenade': {
+          // Pin out, an overhand lob on up the hall when he's past the lab's glass
+          if (r.throwT === 0 && e.position.z < 4) r.throwT = 0.001;
+          if (r.throwT > 0 && r.throwT < 0.75) {
+            r.throwT += dt;
+            const k = r.throwT;
+            if (k < 0.3) e.pose = { handL: V(-0.2, 1.6 + k * 0.6, 0.12 + k * 0.6), curl: 1 };
+            else if (k < 0.45) {
+              const f = (k - 0.3) / 0.15;
+              e.pose = { handL: V(-0.18, 1.78 + f * 0.25, 0.3 - f * 0.85), curl: 1 - f };
+              if (!this.beats.has(`nade${r.at}`)) {
+                this.beats.add(`nade${r.at}`);
+                this.throwNade(e.position.clone().add(V(-0.2, 1.9, -0.4)), V(7 + Math.random() * 2, 0.1, e.position.z - 14 - Math.random() * 4), 1.1);
+                this.ctx.audio.grenadePin();
+              }
+            } else e.pose = null;
+          } else if (r.throwT >= 0.75) e.pose = null;
+          break;
+        }
+        case 'roar':
+          e.roar = 0.6 + 0.4 * Math.abs(Math.sin(ph * 0.7));
+          break;
+        default:
+          e.pose = null;
+      }
+      if (r.role !== 'overhead' && r.role !== 'pump') e.roar = Math.max(0, e.roar - dt * 2);
+      // Firing up the hall as they run (the gun-over-the-head ones into the ceiling)
+      r.fireT -= dt;
+      if ((r.role === 'fire' || r.role === 'roar' || r.role === 'overhead') && r.fireT <= 0 && e.position.z < H.from - 3 && e.position.z > -26) {
+        r.fireT = r.role === 'overhead' ? 0.4 + Math.random() * 0.5 : 0.1 + Math.random() * 0.25;
+        const m = e.muzzleWorld();
+        const end = r.role === 'overhead' ? V(m.x + (Math.random() - 0.5), 3.0, m.z - 1 - Math.random() * 2) : V(e.position.x + (Math.random() - 0.5) * 2.5, 0.6 + Math.random() * 2, -27);
+        this.hallMuzzle(e);
+        this.flashHall(m, 7);
+        this.particles.tracer(m, end, 0xffe0b0);
+        this.ctx.audio.enemyGunshot(m.distanceTo(pp));
+        if (Math.random() < 0.3) this.particles.concreteChips(end, V(0, r.role === 'overhead' ? -1 : 0, 1), 0x9aa2b0);
+      }
+      if (Math.random() < dt * 0.7) this.ctx.audio.enemyShout(e.position.distanceTo(pp));
+      // Through the north stairs' door, and gone
+      if (e.position.z < H.to) {
+        r.gone = true;
+        this.gone.add(e);
+        e.pose = null;
+      }
+      e.update(dt);
+    }
+  }
+
+  /** A grenade lobbed from `from` to land at `to`, going off `fuse` seconds after it lands. */
+  private throwNade(from: THREE.Vector3, to: THREE.Vector3, fuse: number): void {
+    const g = grenadeModel();
+    this.scene.add(g);
+    g.position.copy(from);
+    this.nades.push({ g, from: from.clone(), to: to.clone(), t: 0, dur: 0.9 + from.distanceTo(to) * 0.03, fuse, boom: false });
+  }
+
+  private updateNades(dt: number): void {
+    const pp = this.player.position;
+    for (const n of this.nades) {
+      if (n.boom) continue;
+      n.t += dt;
+      const k = Math.min(1, n.t / n.dur);
+      n.g.position.lerpVectors(n.from, n.to, k);
+      n.g.position.y += Math.sin(k * Math.PI) * 2.0 * (1 - 0.3 * k);
+      n.g.rotation.x += dt * 11;
+      if (k >= 1 && !n.g.userData.bounced) {
+        n.g.userData.bounced = true;
+        this.ctx.audio.grenadeBounce(n.to.distanceTo(pp));
+      }
+      if (n.t > n.dur + n.fuse) {
+        n.boom = true;
+        n.g.visible = false;
+        const at = n.to.clone().setY(0.4);
+        this.particles.explosion(at, 2.6);
+        this.particles.sparks(at, V(0, 1, 0), 14);
+        this.flashHall(at.clone().setY(1.4), 22, 6);
+        this.ctx.audio.explosion(at.distanceTo(pp));
+        this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - at.distanceTo(pp) / 30, 0, 0.6));
+        this.decals.place('pool', V(at.x, 0.01, at.z), V(0, 1, 0), 1.4);
+      }
+    }
+  }
+
+  /** The stairwell doors at the hall's two ends: open while anyone's coming or going through them. */
+  private updateStairs(dt: number): void {
+    const L = this.level;
+    for (const d of [L.stairs.n, L.stairs.s]) {
+      let near = false;
+      for (const r of this.runners) if (!r.gone && !this.gone.has(r.e) && Math.abs(r.e.position.z - d.at.z) < 3.4) near = true;
+      for (const w of this.walkers) if (Math.abs(w.e.position.z - d.at.z) < 3.4 && Math.abs(w.e.position.x - d.at.x) < 2.5) near = true;
+      if (this.sanjay && Math.abs(this.sanjay.position.z - d.at.z) < 3.4) near = true;
+      const k = this.doorK.get(d) ?? 0;
+      const next = THREE.MathUtils.clamp(k + (near ? dt * 3 : -dt * 1.4), 0, 1);
+      if (next !== k) {
+        if (k === 0 && next > 0) this.ctx.audio.doorOpen();
+        this.setDoor(d, next);
+      }
+    }
+  }
+
+  /** Everyone on their way somewhere. */
+  private updateWalkers(dt: number): void {
+    for (let i = this.walkers.length - 1; i >= 0; i--) {
+      const w = this.walkers[i];
+      const e = w.e;
+      if (!e.alive) {
+        this.walkers.splice(i, 1);
+        continue;
+      }
+      const to = w.path[0];
+      const d = to.clone().sub(e.position).setY(0);
+      const len = d.length();
+      if (len < 0.15) {
+        w.path.shift();
+        if (!w.path.length) {
+          this.walkers.splice(i, 1);
+          e.setWalk(0);
+          e.setRun(false);
+          w.done();
+        }
+        continue;
+      }
+      e.position.addScaledVector(d.normalize(), Math.min(len, w.speed * dt));
+      e.faceToward(to, dt, 10);
+      e.setWalk(1);
+      e.setRun(w.speed > 3);
+      e.update(dt);
+    }
+  }
+
+  // ------------------------------------------------------------- the guns
+
+  /** Out of the crate and into his hands. */
+  private takeGuns(instant = false): void {
+    this.hasGuns = true;
+    this.uzis.shown = true;
+    this.arsenal.hasUzis = true;
+    this.arsenal.startWithSide('uzis');
+    if (instant) this.uzis.raise = 1;
+    else {
+      this.uzis.pickup();
+      this.pickT = 0;
+      this.player.cinematic = true;
+    }
+    document.body.dataset.gun = 'uzi';
+    this.reticle.classList.add('on');
+    if (!instant) {
+      this.ctx.audio.itemGet();
+      this.later(0.78, () => this.ctx.audio.slideRack());
+      this.later(0.86, () => this.ctx.audio.slideRack());
+    } else {
+      for (const u of this.level.crate.uzis) u.visible = false;
+    }
+    this.updateAmmoHud();
+  }
+
+  private updateAmmoHud(): void {
+    this.hud.setAmmo(this.ammo.l + this.ammo.r, UZI_MAG * 2, this.uzis.reloadT >= 0, 'R RELOAD');
+  }
+
+  /** LMB the left Uzi, RMB the right, both together both: twenty rounds a second each. */
+  private updateGuns(dt: number, canFire: boolean): void {
+    const { input } = this.ctx;
+    for (const s of ['l', 'r'] as UziSide[]) {
+      this.cd[s] -= dt;
+      this.retFlash[s] = Math.max(0, this.retFlash[s] - dt * 8);
+    }
+    // (fresh mags in first, the frame the animation ends, before anything asks for another reload)
+    if (this.reloadPending && this.uzis.reloadT < 0) this.finishReload();
+    const reloading = this.uzis.reloadT >= 0;
+    if (canFire && !reloading && input.wasPressed('KeyR') && (this.ammo.l < UZI_MAG || this.ammo.r < UZI_MAG)) this.reload();
+    const want: Record<UziSide, boolean> = { l: canFire && input.mouseHeld, r: canFire && input.rightHeld };
+    let firing = false;
+    for (const s of ['l', 'r'] as UziSide[]) {
+      if (!want[s] || reloading) continue;
+      firing = true;
+      while (this.cd[s] <= 0) {
+        if (this.ammo[s] <= 0) {
+          this.reload();
+          break;
+        }
+        this.cd[s] += 1 / UZI_RATE;
+        this.fireOne(s);
+      }
+    }
+    if (!firing) for (const s of ['l', 'r'] as UziSide[]) this.cd[s] = Math.max(this.cd[s], 0);
+    this.heat = firing ? Math.min(1, this.heat + dt * 1.6) : Math.max(0, this.heat - dt * 3);
+    // The sight: the ring out with the spread (and a breath wider each shot), the ticks with each gun's kick
+    const R = 17 + this.heat * 14 + Math.max(this.retFlash.l, this.retFlash.r) * 3;
+    const st = this.ring.style;
+    st.width = st.height = `${R * 2}px`;
+    st.left = st.top = `${-R - 2}px`;
+    this.ring.classList.toggle('hot', this.retFlash.l > 0.3 || this.retFlash.r > 0.3);
+  }
+
+  private fireOne(s: UziSide): void {
+    const p = this.player;
+    const { audio, bus } = this.ctx;
+    this.uzis.fire(s);
+    this.retFlash[s] = 1;
+    this.ammo[s]--;
+    // Spread: tight from still, opening up as the stream goes on and as he moves
+    const sp = 0.01 + this.heat * 0.035 + Math.min(1, p.currentSpeed / 6.6) * 0.025;
+    const dir = p.camera.getWorldDirection(new THREE.Vector3());
+    dir.x += (Math.random() - 0.5) * sp * 2;
+    dir.y += (Math.random() - 0.5) * sp * 2;
+    dir.z += (Math.random() - 0.5) * sp * 2;
+    dir.normalize();
+    const end = this.castBullet(p.eyePosition(), dir, null);
+    this.paperHit(end);
+    const muzzle = this.uzis.muzzleWorld(s);
+    if (this.ammo[s] % 2 === 0) this.particles.tracer(muzzle, end, 0xffd9a0);
+    this.flashPool.flash(muzzle, 7);
+    audio.uziShot(s === 'l' ? -0.4 : 0.4);
+    bus.emit(Events.Sound, { position: p.position.clone(), radius: 30, kind: 'gunshot' });
+    // The kick: a little up, a little out to that gun's side
+    p.pitch += 0.0022 + Math.random() * 0.0012;
+    p.yaw += (s === 'l' ? 1 : -1) * 0.0007 + (Math.random() - 0.5) * 0.0012;
+    this.shake = Math.max(this.shake, 0.06);
+    this.updateAmmoHud();
+  }
+
+  private reload(): void {
+    if (this.uzis.reloadT >= 0) return;
+    this.uzis.startReload();
+    this.reloadPending = true;
+    const a = this.ctx.audio;
+    const R = DualUziViewmodel.RELOAD * 1000;
+    window.setTimeout(() => a.magStrike(), R * 0.07);
+    window.setTimeout(() => a.magStrike(), R * 0.5);
+    window.setTimeout(() => a.magStrike(), R * 0.54);
+    window.setTimeout(() => a.boltBack(), R * 0.68);
+    window.setTimeout(() => a.boltForward(), R * 0.8);
+    this.updateAmmoHud();
+  }
+
+  private finishReload(): void {
+    this.reloadPending = false;
+    this.ammo.l = UZI_MAG;
+    this.ammo.r = UZI_MAG;
+    this.updateAmmoHud();
+  }
+
+  // ------------------------------------------------------------- doors and the hatch
+
+  private setDoor(d: Door, k: number): void {
+    this.doorK.set(d, k);
+    d.open(k);
+  }
+
+  private updateDoors(dt: number): void {
+    for (const d of this.doorOpening) {
+      const k = Math.min(1, (this.doorK.get(d) ?? 0) + dt * 1.6);
+      this.setDoor(d, k);
+      if (k >= 1) this.doorOpening.delete(d);
+    }
+    // The kicked-in doors going down
+    if (this.labDoorK >= 0 && this.labDoorK < 1) {
+      this.labDoorK = Math.min(1, this.labDoorK + dt * 2.4);
+      this.level.labDoor.fall(this.labDoorK);
+      if (this.labDoorK >= 1) this.doorDown(this.level.labDoor);
+    }
+    for (const [kd, k0] of this.kickK) {
+      if (k0 >= 1) continue;
+      const k = Math.min(1, k0 + dt * (kd.kind === 'door' ? 2.6 : 2.2));
+      this.kickK.set(kd, k);
+      kd.fall(k);
+      if (k >= 1) {
+        if (kd.kind === 'door') this.doorDown(kd);
+        else {
+          this.ctx.audio.magStrike();
+          this.ctx.audio.ventRattle(kd.at.distanceTo(this.player.position));
+        }
+      }
+    }
+  }
+
+  /** A kicked door hitting the floor flat. */
+  private doorDown(d: KickDoor): void {
+    const pp = this.player.position;
+    const at = d.at.clone().addScaledVector(d.n, -1.1).setY(0.05);
+    this.ctx.audio.bodyThud(at.distanceTo(pp));
+    this.ctx.audio.stairDoorBang();
+    this.particles.concreteChips(at, V(0, 1, 0), 0x8a8a84);
+    this.particles.concreteChips(at.clone().add(V(0.6, 0, 0)), V(0, 1, 0), 0x8a8a84);
+    this.shake = Math.max(this.shake, THREE.MathUtils.clamp(0.5 - at.distanceTo(pp) / 20, 0, 0.4));
+  }
+
+  /** What E would do where he is now (the crate, a door, the hatch, a door that won't open), and doing it. */
+  private updateUse(): void {
+    const { input } = this.ctx;
+    const p = this.player;
+    const L = this.level;
+    if (!p.alive || p.cinematic || this.climbT >= 0 || this.doorKick.engaged) {
+      this.setPrompt(null);
+      return;
+    }
+    const eye = p.camera.position;
+    const look = p.camera.getWorldDirection(new THREE.Vector3());
+    const facing = (at: THREE.Vector3, r: number): boolean => {
+      const to = at.clone().sub(eye);
+      const d = to.length();
+      return d < r && to.normalize().dot(look) > 0.55;
+    };
+    let prompt: string | null = null;
+    let act: (() => void) | null = null;
+    if (!this.hasGuns && facing(L.crate.at.clone().add(V(0, 0.5, 0)), 2.2)) {
+      prompt = '[ E ] TAKE THEM';
+      act = () => {
+        this.takeGuns();
+        this.stage = 'kick';
+        this.stageT = 0;
+        this.setObjective('');
+      };
+    } else if (this.hasGuns && (this.stage === 'hall' || this.stage === 'b7') && this.kickable(facing)) {
+      const kd = this.kickable(facing)!;
+      prompt = kd.kind === 'door' ? '[ E ] KICK IT IN' : '[ E ] KICK IT OUT';
+      act = () => {
+        this.pendingKick = kd;
+        this.doorKick.start();
+        this.ctx.audio.effortGrunt(0.6);
+        if (kd === L.b7Door) {
+          this.stage = 'b7';
+          this.setObjective('');
+        }
+      };
+    } else if (L.hatch.stand.containsPoint(p.position.clone().add(V(0, 0.1, 0)))) {
+      prompt = '[ E ] CLIMB UP';
+      act = () => this.climb();
+    } else {
+      for (const s of L.stuck) {
+        if (facing(s.clone().add(V(0, 1.1, 0)), 1.7)) {
+          prompt = '[ E ] OPEN';
+          act = () => {
+            this.ctx.audio.ventRattle(0);
+            this.ctx.audio.stairDoorBang();
+            this.shake = Math.max(this.shake, 0.1);
+            this.hud.setPrompt('IT WON\'T BUDGE');
+            this.promptOn = 'IT WON\'T BUDGE';
+          };
+          break;
+        }
+      }
+    }
+    if (this.promptOn === 'IT WON\'T BUDGE' && prompt === '[ E ] OPEN') prompt = 'IT WON\'T BUDGE';
+    this.setPrompt(prompt);
+    if (act && input.wasPressed('KeyE')) act();
+  }
+
+  /** The door or grille in front of him (from its kicking side), not yet kicked in. */
+  private kickable(facing: (at: THREE.Vector3, r: number) => boolean): KickDoor | null {
+    const pp = this.player.position;
+    for (const kd of this.level.kicks) {
+      if (this.kickK.has(kd) || kd === this.pendingKick) continue;
+      const aim = this.kickAim.get(kd)!;
+      if (Level17Scene.tmp.copy(pp).sub(kd.at).setY(0).dot(kd.n) < 0.05) continue;
+      if (facing(aim, kd.kind === 'door' ? 2.0 : 1.6)) return kd;
+    }
+    return null;
+  }
+
+  /** A lounge guard as a guard at a task. */
+  private loungeTask(lg: LoungeGuard): RoomGuard {
+    const task = ({ couch: 'watch', dive: 'watch', armchair: 'watch', console: 'type', coffee: 'drink', table: 'eat' } as const)[lg.act];
+    return { pos: lg.pos, yaw: lg.yaw, room: 5, task, sit: lg.act !== 'coffee', gun: lg.gun, gunAt: lg.gunAt, prop: lg.act === 'coffee' ? 'mug' : undefined, look: lg.act === 'table' || lg.act === 'coffee' ? undefined : V(17.2, 1.7, 3.6) };
+  }
+
+  /** Up through the hatch from the desk: hands up on its rim, hauled up into the duct, crouched. */
+  private climb(): void {
+    this.climbT = 0;
+    this.climbFrom.copy(this.player.position);
+    this.player.cinematic = true;
+    this.ctx.audio.effortGrunt(0.8);
+    this.ctx.audio.ventRattle(0);
+  }
+
+  private updateClimb(dt: number): void {
+    if (this.climbT < 0) return;
+    const p = this.player;
+    const H = this.level.hatch;
+    this.climbT += dt;
+    const k = THREE.MathUtils.smoothstep(this.climbT, 0, 0.9);
+    p.position.lerpVectors(this.climbFrom, H.up, k);
+    p.position.y = THREE.MathUtils.lerp(this.climbFrom.y, H.up.y, THREE.MathUtils.smoothstep(this.climbT, 0, 0.6));
+    p.pitch = THREE.MathUtils.lerp(0.6, -0.1, k);
+    p.yaw += (H.yaw - p.yaw) * Math.min(1, dt * 4);
+    p.crouching = true;
+    (p as unknown as { height: number }).height = 1.05;
+    p.velocity.set(0, 0, 0);
+    if (this.climbT > 1.0) {
+      this.climbT = -1;
+      p.cinematic = false;
+      this.ctx.audio.ventRattle(0);
+    }
+  }
+
+  // ------------------------------------------------------------- the door coming in
+
+  /**
+   * The guns in his hands: running feet in the hall, past the glass; the lab
+   * door kicked in off its hinges; Sanjay through it with his rifle on Ravi,
+   * a breath from pulling the trigger — and then it's Ravi. The briefing,
+   * where he stands; then he's off up the north stairs, and the hallway's
+   * fights have started.
+   */
+  private updateKick(dt: number): void {
+    const L = this.level;
+    const p = this.player;
+    const T = this.stageT;
+    const door = L.labDoor.at;
+    if (this.beat('sanjay', 0.9)) {
+      const e = new Enemy(V(8.4, 0, -7), Math.PI, 6, { name: 'SANJAY', civilian: true });
+      e.restyleCrew({});
+      e.wearCrewKit();
+      e.setSerious();
+      armWithAK(e);
+      this.scene.add(e.root);
+      this.sanjay = e;
+      this.ctx.audio.enemyShout(10);
+      this.walkers.push({ e, path: [V(8.0, 0, 1.5), V(7.15, 0, door.z)], speed: 5.6, done: () => this.beats.add('atDoor') });
+    }
+    const e = this.sanjay;
+    if (!e) return;
+    // At the door: the kick
+    if (this.beats.has('atDoor') && !this.beats.has('kicked')) {
+      if (!this.beats.has('windup')) {
+        this.beats.add('windup');
+        this.sanjayT = 0;
+      }
+      this.sanjayT += dt;
+      const k = this.sanjayT;
+      e.faceToward(door, dt, 20);
+      e.pose = { liftR: Math.min(1, k / 0.22), lean: -0.15 * Math.min(1, k / 0.22) };
+      if (k > 0.26) {
+        this.beats.add('kicked');
+        this.sanjayT = 0;
+        this.labDoorK = 0;
+        this.ctx.audio.kickImpact();
+        this.ctx.audio.stairDoorBang();
+        this.shake = Math.max(this.shake, 0.45);
+        this.particles.concreteChips(door.clone().add(V(0, 1.1, 0)), V(-1, 0, 0), 0x8a8a84);
+        // He's frozen where he stands, the camera on the door
+        p.cinematic = true;
+            this.startHallway(false);
+        e.pose = { liftR: 0.4 };
+      }
+      e.update(dt);
+      return;
+    }
+    if (!this.beats.has('kicked')) {
+      e.update(dt);
+      return;
+    }
+    this.sanjayT += dt;
+    const k = this.sanjayT;
+    // Ravi's eyes to the doorway, then to the man in it
+    const look = (at: THREE.Vector3, rate: number): void => {
+      const tp = at.clone().sub(p.camera.position);
+      let dy = Math.atan2(-tp.x, -tp.z) - p.yaw;
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      p.yaw += dy * Math.min(1, dt * rate);
+      p.pitch += (Math.atan2(tp.y, Math.hypot(tp.x, tp.z)) - p.pitch) * Math.min(1, dt * rate);
+    };
+    look(e.position.clone().add(V(0, 1.55, 0)), k < 0.4 ? 7 : 4);
+    if (k < 0.25) {
+      e.pose = { liftR: 0.4 * (1 - k / 0.25) };
+    } else if (k < 0.9) {
+      // In through it, the rifle up on him
+      e.pose = null;
+      const to = V(5.2, 0, door.z);
+      const d = to.clone().sub(e.position).setY(0);
+      if (d.length() > 0.05) e.position.addScaledVector(d.normalize(), Math.min(d.length(), 3.5 * dt));
+      e.setWalk(d.length() > 0.05 ? 0.7 : 0);
+      e.setAiming(true);
+      e.faceToward(p.position, dt, 12);
+      if (k > 0.45 && !this.beats.has('freeze')) {
+        this.beats.add('freeze');
+        e.speaking = true;
+        this.dlgAuto = true;
+        this.dialogue.play(
+          [
+            { speaker: 'SANJAY', text: 'HANDS UP! ...Oh — wait. It\'s you, Ravi.', pitch: 0.92 },
+            { speaker: 'SANJAY', text: 'Where have you been? I need you to search B-7.', pitch: 0.92 }
+          ],
+          () => this.briefed(e)
+        );
+      }
+    } else if (k < 1.6) {
+      // The rifle on him, held
+      e.setAiming(true);
+      e.setWalk(0);
+      e.faceToward(p.position, dt, 8);
+      const aim = p.camera.position.clone().sub(e.eyePosition());
+      e.setAimPitch(Math.atan2(aim.y, Math.hypot(aim.x, aim.z)));
+    } else if (!this.beats.has('talk')) {
+      // It's Ravi. The gun comes down.
+      this.beats.add('talk');
+      e.setAiming(false);
+      e.setHeadLook(p.camera.position);
+    }
+    if (!this.walkers.some((w) => w.e === e)) e.update(dt);
+    this.updateTorch(dt, e);
+  }
+
+  /** Into the crate for them: a lean in, the guns gone from the foam as his hands get there, and up again. */
+  private updatePickup(dt: number): void {
+    if (this.pickT < 0) return;
+    const p = this.player;
+    if (this.pickT === 0) this.pickFrom = { yaw: p.yaw, pitch: p.pitch };
+    this.pickT += dt;
+    const k = this.pickT;
+    const c = this.level.crate.at.clone().add(V(0, 0.45, 0)).sub(p.camera.position);
+    const down = Math.atan2(c.y, Math.hypot(c.x, c.z));
+    const lean = THREE.MathUtils.smoothstep(k, 0, 0.3) - THREE.MathUtils.smoothstep(k, 0.45, 1.0);
+    const base = THREE.MathUtils.lerp(this.pickFrom.pitch, -0.05, THREE.MathUtils.smoothstep(k, 0.3, 1.0));
+    p.pitch = THREE.MathUtils.lerp(base, down, lean);
+    if (k > 0.2) for (const u of this.level.crate.uzis) u.visible = false;
+    if (k >= 1.05) {
+      this.pickT = -1;
+      p.cinematic = false;
+    }
+  }
+
+  /** The briefing over: Ravi's again, and Sanjay's off up the north stairs. */
+  private briefed(e: Enemy): void {
+    const p = this.player;
+    const door = this.level.labDoor.at;
+    this.dlgAuto = false;
+    if (!this.beats.has('talk')) {
+      this.beats.add('talk');
+      e.setAiming(false);
+    }
+    p.cinematic = false;
+    this.stage = 'hall';
+    this.stageT = 0;
+    this.setObjective('SEARCH ROOM B-7');
+    this.reachCheckpoint(1);
+    e.speaking = false;
+    e.setHeadLook(null);
+    this.beats.add('talked');
+    this.walkers.push({
+      e,
+      path: [V(6.9, 0, door.z), V(8.0, 0, 2), V(8.0, 0, -27.2), V(8.0, 0, -31)],
+      speed: 5.4,
+      done: () => {
+        this.gone.add(e);
+        this.sanjay = null;
+      }
+    });
+  }
+
+  private updateTorch(dt: number, e: Enemy): void {
+    const want = !this.beats.has('kicked') || this.beats.has('talked') ? 0 : this.beats.has('talk') ? 0.3 : 1;
+    this.torchOn += (want - this.torchOn) * Math.min(1, dt * 8);
+    const m = e.muzzleWorld(Level17Scene.tmp);
+    this.torch.position.copy(m);
+    // Along the rifle's line (the muzzle out from the eye), or at Ravi while it's on him
+    const aim = this.beats.has('talk') ? e.forwardDir(new THREE.Vector3()).setY(-0.35).add(m) : this.player.camera.position.clone().add(V(0, -0.15, 0));
+    this.torch.target.position.copy(aim);
+    this.torch.target.updateMatrixWorld();
+    this.torch.intensity = 26 * this.torchOn;
+    this.torchGlow.position.copy(m);
+    (this.torchGlow.material as THREE.SpriteMaterial).opacity = this.torchOn * (this.beats.has('talk') ? 0.4 : 1);
+  }
+
+  // ------------------------------------------------------------- the hallway's fights
+
+  /**
+   * Up and down the hall: two crewmen in fistfights with guards, a grenade
+   * going back and forth, the two ends shooting it out. They come running in
+   * through the stairwell doors to it (or, at a checkpoint, are already at it).
+   */
+  private startHallway(immediate: boolean): void {
+    const L = this.level;
+    if (this.beats.has('hall')) return;
+    this.beats.add('hall');
+    const north = V(8.0, 0, -30.5);
+    const south = V(8.0, 0, 30.5);
+    const through = (from: THREE.Vector3): THREE.Vector3 => V(from.x, 0, Math.sign(from.z) * 26.8);
+    const run = (e: Enemy, from: THREE.Vector3, to: THREE.Vector3, delay: number, done: () => void): void => {
+      if (immediate) {
+        e.position.copy(to);
+        done();
+        return;
+      }
+      e.position.copy(from);
+      this.gone.add(e);
+      this.later(delay, () => {
+        this.gone.delete(e);
+        this.walkers.push({ e, path: [through(from), to], speed: 5.2 + Math.random() * 0.6, done });
+      });
+    };
+    const hooks: FightHooks = {
+      thrown: () => this.ctx.audio.punchSwish(),
+      landed: (_a, victim, at, dir, head) => {
+        this.ctx.audio.distantPunch(at.distanceTo(this.player.position), head);
+        this.particles.bloodSpray(at, dir, false, 0, 0.995);
+        victim.flinch(0.6);
+      },
+      fire: () => {}
+    };
+    L.brawls.forEach((b, i) => {
+      const guard = new Enemy(north.clone(), 0, 80 + i, { name: 'EC SECURITY' });
+      armWithAK(guard);
+      const crew = new Enemy(south.clone(), Math.PI, 90 + i, { name: CREW_NAMES[(i + 3) % CREW_NAMES.length], civilian: true });
+      crew.restyleCrew({ cap: i === 0 });
+      crew.wearCrewKit();
+      crew.setFurious();
+      for (const e of [guard, crew]) this.scene.add(e.root);
+      for (const p of guard.parts) L.shootables.push(p);
+      this.crew.push(crew, guard);
+      let arrived = 0;
+      const meet = (): void => {
+        if (++arrived < 2) return;
+        this.brawls.push({ b: new Brawl(guard, crew, b.centre, b.yaw, hooks), crew, guard, t: 7 + i * 5 });
+      };
+      run(guard, north, b.centre.clone().add(V(0, 0, -0.7)), 0.3 + i * 0.8, meet);
+      run(crew, south, b.centre.clone().add(V(0, 0, 0.7)), 0.5 + i * 1.1, meet);
+    });
+    // The far ends: two guards behind their table, shooting it out with two crew behind theirs
+    for (const [x, z, crewSide] of [
+      [7.2, -23.6, false],
+      [9.0, -24.4, false],
+      [7.1, 21.6, true],
+      [9.1, 22.4, true]
+    ] as [number, number, boolean][]) {
+      const e = new Enemy(crewSide ? south.clone() : north.clone(), crewSide ? Math.PI : 0, crewSide ? 70 + x : 50 + x, crewSide ? { name: 'CREW', civilian: true } : { name: 'EC SECURITY' });
+      if (crewSide) {
+        e.restyleCrew({});
+        e.wearCrewKit();
+      }
+      armWithAK(e);
+      this.scene.add(e.root);
+      this.crew.push(e);
+      if (!crewSide) for (const p of e.parts) L.shootables.push(p);
+      const gn = { e, crew: crewSide, t: Math.random(), on: false };
+      this.gunners.push(gn);
+      run(e, crewSide ? south : north, V(x, 0, z), 0.1 + Math.random() * 0.8, () => {
+        e.setKneeling(true);
+        e.faceToward(V(x, 0, crewSide ? -30 : 30), 1, 100);
+        gn.on = true;
+      });
+    }
+    // The grenade: crew at the south table, a guard at the north one
+    const dc = new Enemy(south.clone(), Math.PI, 99, { name: 'TOMMY', civilian: true });
+    dc.restyleCrew({ cap: false });
+    dc.wearCrewKit();
+    const dg = new Enemy(north.clone(), 0, 98, { name: 'EC SECURITY' });
+    armWithAK(dg);
+    for (const e of [dc, dg]) {
+      this.scene.add(e.root);
+      this.crew.push(e);
+    }
+    for (const p of dg.parts) L.shootables.push(p);
+    const nade = grenadeModel();
+    nade.visible = false;
+    this.scene.add(nade);
+    const duel = { crew: dc, guard: dg, nade, t: 0, leg: -1, from: new THREE.Vector3(), to: new THREE.Vector3(), done: false, on: 0 };
+    this.duel = duel;
+    const ready = (e: Enemy): void => {
+      e.setKneeling(true);
+      duel.on++;
+    };
+    run(dc, south, L.duel.crew.clone(), 1.4, () => ready(dc));
+    run(dg, north, L.duel.guard.clone(), 1.0, () => ready(dg));
+  }
+
+  private updateHallway(dt: number): void {
+    if (!this.beats.has('hall')) return;
+    const pp = this.player.position;
+    // Far from it (deep in B-7): leave it be
+    if (pp.x > 16) return;
+    for (const br of this.brawls) {
+      if (br.b.done) continue;
+      br.b.update(dt);
+      br.crew.update(dt);
+      br.guard.update(dt);
+      br.t -= dt;
+      if (!br.guard.alive) {
+        br.b.end();
+        continue;
+      }
+      if (br.t <= 0) {
+        // The crewman puts him down
+        br.b.end();
+        const dir = br.guard.position.clone().sub(br.crew.position).setY(0.25).normalize();
+        this.killEnemy(br.guard, br.guard.position.clone().add(V(0, 1.5, 0)), dir, false, true, 'head', 1.8, { wound: false });
+        this.ctx.audio.punchImpact(true);
+      }
+    }
+    // The shoot-out at the ends
+    for (const g of this.gunners) {
+      if (!g.on) continue;
+      g.e.update(dt);
+      if (!g.e.alive) continue;
+      g.t -= dt;
+      if (g.t > 0) continue;
+      g.t = 0.25 + Math.random() * 0.6;
+      const targets = this.gunners.filter((o) => o.crew !== g.crew && o.e.alive && o.on);
+      const tgt = targets[Math.floor(Math.random() * targets.length)];
+      const at = tgt ? tgt.e.position.clone().add(V((Math.random() - 0.5) * 1.6, 0.6 + Math.random() * 1.2, (g.crew ? 1 : -1) * 1.6)) : V(8, 1.2, g.crew ? -26 : 26);
+      g.e.faceToward(at, 1, 100);
+      this.hallMuzzle(g.e);
+      const m = g.e.muzzleWorld();
+      this.flashHall(m, 6);
+      this.particles.tracer(m, at, 0xffe0b0);
+      this.particles.concreteChips(at, V(0, 0, g.crew ? 1 : -1), 0x9aa2b0);
+      this.ctx.audio.enemyGunshot(m.distanceTo(pp));
+    }
+    this.updateDuel(dt);
+  }
+
+  /**
+   * The grenade: Tommy lobs it up the hall at the guard behind the north
+   * table; he snatches it up and throws it back; Tommy throws it straight
+   * back again — and it goes off at the guard's feet.
+   */
+  private updateDuel(dt: number): void {
+    const D = this.duel;
+    if (!D || D.done || D.on < 2) return;
+    D.crew.update(dt);
+    D.guard.update(dt);
+    D.t += dt;
+    const legs: [number, Enemy, Enemy][] = [
+      [1.5, D.crew, D.guard],
+      [5.0, D.guard, D.crew],
+      [8.4, D.crew, D.guard]
+    ];
+    const pp = this.player.position;
+    for (let i = 0; i < legs.length; i++) {
+      const [at, by, to] = legs[i];
+      if (D.leg < i && D.t >= at) {
+        if (!by.alive) {
+          D.done = true;
+          D.nade.visible = false;
+          return;
+        }
+        D.leg = i;
+        D.from.copy(by.position).add(V(0, 1.4, 0));
+        D.to.copy(to.position).add(V((Math.random() - 0.5) * 0.6, 0.1, (by === D.crew ? 1 : -1) * 0.8));
+        D.nade.visible = true;
+        this.ctx.audio.grenadePin();
+        if (i > 0) this.ctx.audio.enemyShout(by.position.distanceTo(pp));
+        by.faceToward(to.position, 1, 100);
+        this.throwT.set(by, 0);
+      }
+    }
+    // The thrower's arm: back, then over
+    for (const e of [D.crew, D.guard]) {
+      const t0 = this.throwT.get(e);
+      if (t0 === undefined || t0 < 0) continue;
+      const k = t0 + dt;
+      this.throwT.set(e, k);
+      if (k < 0.22) e.pose = { handL: V(-0.18, 1.5 + k * 1.5, 0.2), curl: 1 };
+      else if (k < 0.4) e.pose = { handL: V(-0.15, 1.85, 0.2 - (k - 0.22) * 4), curl: 0.2 };
+      else {
+        e.pose = null;
+        this.throwT.set(e, -1);
+      }
+    }
+    if (D.leg >= 0) {
+      const at = legs[D.leg][0];
+      const k = Math.min(1, (D.t - at) / 1.6);
+      D.nade.position.lerpVectors(D.from, D.to, k);
+      D.nade.position.y += Math.sin(k * Math.PI) * 3.2;
+      D.nade.rotation.x += dt * 12;
+      if (k >= 1 && !this.beats.has(`bounce${D.leg}`)) {
+        this.beats.add(`bounce${D.leg}`);
+        this.ctx.audio.grenadeBounce(D.to.distanceTo(pp));
+      }
+    }
+    // The last one: it goes off
+    if (D.leg === 2 && D.t > 8.4 + 2.2) {
+      D.done = true;
+      D.nade.visible = false;
+      const at = D.to.clone().setY(0.4);
+      this.particles.explosion(at, 3.2);
+      this.particles.sparks(at, V(0, 1, 0), 18);
+      this.flashHall(at.clone().setY(1.4), 24, 6);
+      this.ctx.audio.explosion(at.distanceTo(pp));
+      this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - at.distanceTo(pp) / 30, 0, 0.8));
+      if (D.guard.alive) {
+        const dir = D.guard.position.clone().sub(at).setY(0.8).normalize();
+        this.killEnemy(D.guard, D.guard.position.clone().add(V(0, 1.0, 0)), dir, false, false, 'torso', 4.5);
+        D.guard.launch(dir.clone().multiplyScalar(7).add(V(0, 5, 0)));
+      }
+      this.decals.place('pool', V(at.x, 0.01, at.z), V(0, 1, 0), 1.6);
+    }
+  }
+
+  // ------------------------------------------------------------- B-7
+
+  /** A room's guards come for him when he comes into it (or shoots into it). */
+  private updateRooms(): void {
+    const p = this.player.position;
+    const L = this.level;
+    void p;
+    if (this.thrownT >= 0) {
+      this.thrownT += 1 / 60;
+      if (!this.beats.has('slam') && (this.thrownT > 0.9 || this.thrown!.corpseBase().z > L.thrown.to.z - 0.75)) {
+        this.beats.add('slam');
+        this.ctx.audio.bodyThud(0);
+        this.ctx.audio.punchImpact(true);
+        this.shake = Math.max(this.shake, 0.5);
+        this.decals.place('blood', L.thrown.to.clone(), V(0, 0, -1), 1.3, V(0.3, -1, 0), 1.6);
+        this.spatter(L.thrown.to.clone().add(V(0, 0, -0.2)), V(0, -0.2, 1), true);
+      }
+    }
+  }
+
+  /** The room's door is in (or he's shot into it): everyone in it scrambles. */
+  private wakeRoom(i: number): void {
+    if (this.woken.has(i)) return;
+    this.woken.add(i);
+    for (const s of this.taskers) {
+      if (s.rg.room !== i || s.phase !== 'idle') continue;
+      s.phase = 'startle';
+      s.t = 0;
+    }
+    this.later(0.25, () => this.ctx.audio.enemyShout(4));
+    this.later(0.6, () => this.ctx.audio.enemyShout(6));
+  }
+
+  /** On him, and staying on him: no wandering, no standing about. */
+  private hunt(g: Guard, gap: [number, number] = [0.65, 1.05]): void {
+    g.ai = this.makeAI(g.e);
+    const box = this.level.rooms[g.room]?.box;
+    g.ai.hunt(this.player.position, gap, box ? () => box.containsPoint(V(this.player.position.x, 1, this.player.position.z)) : null);
+  }
+
+  /** Through the partition from the far side, fast, and into the wall by the door: nobody to be seen. */
+  private throwGuard(): void {
+    if (!this.thrown || this.thrownT >= 0) return;
+    const e = this.thrown;
+    const L = this.level;
+    this.thrownT = 0;
+    const dir = L.thrown.to.clone().sub(e.position.clone().add(V(0, 1.2, 0))).normalize();
+    this.killEnemy(e, e.position.clone().add(V(0, 1.2, 0)), dir, false, false, 'torso', 3);
+    // Off his feet (whoever has him has him up at chest height), clear of the low wall and the desks,
+    // and then straight at the wall: aimed a little high for the drop on the way
+    e.hurl(L.thrown.to, 17, 0.45, 4);
+    const crossing = V(e.position.x + dir.x * ((L.thrown.pane.group.position.z - e.position.z) / dir.z), 1.5, L.thrown.pane.group.position.z);
+    if (!L.thrown.pane.broken) this.shatterPane(L.thrown.pane, crossing, dir);
+    this.ctx.audio.glassShatter(crossing.distanceTo(this.player.position));
+    this.ctx.audio.enemyScream(0.8);
+  }
+
+  // ------------------------------------------------------------- the rooms' people, at their tasks
+
+  /**
+   * One of a room's guards, at whatever he's doing when Ravi kicks the door
+   * in: sat at a desk, reading in the aisle, at the vending machine, asleep
+   * on a pallet. His gun's slung, or put down near him. Nobody shoots before
+   * their door goes in.
+   */
+  private spawnTasker(rg: RoomGuard, i: number, special?: 'armchair' | 'dive'): void {
+    const e = new Enemy(rg.pos, rg.yaw, 120 + i, { name: 'EC SECURITY' });
+    armWithAK(e);
+    const armour = i % 5 === 2;
+    if (armour) e.wearArmour();
+    const gd = this.addGuard(e, rg.room, GUARD_HP + (armour ? 2 : 0));
+    if (rg.gun) e.hideWeapon();
+    else if (rg.task !== 'patrol') e.slingWeapon(true);
+    if (rg.sit) e.setSitting(true, true);
+    e.setCalm();
+    if (rg.prop) {
+      const prop = this.makeProp(rg.prop);
+      e.holdProp(prop, 0.03, rg.prop === 'clipboard' || rg.prop === 'paper' ? 'L' : 'R');
+      this.props.set(e, prop);
+    }
+    const t: Tasker = { rg, gd, special: special ?? null, phase: 'idle', t: Math.random() * 10, delay: 0.15 + Math.random() * 0.55, path: [], walk: 0 };
+    this.taskers.push(t);
+    this.poseTask(t, 0);
+  }
+
+  /** What he's holding at his task: made of a few boxes, held in his hand. */
+  private makeProp(kind: PropKind): THREE.Object3D {
+    const g = new THREE.Group();
+    const m = (c: number, r = 0.6, em = 0): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: c, roughness: r, emissive: em });
+    const b = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material): void => {
+      const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      o.position.set(x, y, z);
+      g.add(o);
+    };
+    switch (kind) {
+      case 'book':
+        b(0.16, 0.22, 0.02, -0.08, 0, 0, m(0xf0ead8, 0.9));
+        b(0.16, 0.22, 0.02, 0.08, 0, 0, m(0xf0ead8, 0.9));
+        b(0.34, 0.235, 0.012, 0, 0, 0.014, m([0x7a1a1a, 0x1a3a6a, 0x2a5a2a][Math.floor(Math.random() * 3)], 0.7));
+        g.rotation.x = -0.4;
+        break;
+      case 'mug':
+        g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 12), m([0xd8d2c4, 0x2a4a7a, 0xa01a14][Math.floor(Math.random() * 3)], 0.4)));
+        break;
+      case 'phone':
+        b(0.06, 0.2, 0.04, 0, 0, 0, m(0x141518, 0.4));
+        break;
+      case 'clipboard':
+      case 'paper':
+        b(kind === 'paper' ? 0.42 : 0.23, kind === 'paper' ? 0.3 : 0.32, 0.008, 0, 0, 0, m(kind === 'paper' ? 0xe8e4d8 : 0x8a6a4a, 0.8));
+        if (kind === 'clipboard') b(0.21, 0.28, 0.004, 0, -0.01, 0.006, m(0xf4f0e6, 0.9));
+        break;
+      case 'tray':
+        b(0.42, 0.02, 0.3, 0, 0, 0, m(0x2a2c30, 0.5));
+        b(0.18, 0.02, 0.18, -0.06, 0.02, 0, m(0xd8d2c4, 0.5));
+        b(0.12, 0.03, 0.12, -0.06, 0.04, 0, m(0xc8a040, 0.8));
+        g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.1, 10), m(0xc81a1a, 0.3)));
+        g.children[g.children.length - 1].position.set(0.12, 0.06, 0);
+        break;
+      case 'box':
+        b(0.45, 0.32, 0.38, 0, 0, 0, m(0xa47a4a, 0.9));
+        b(0.46, 0.05, 0.39, 0, 0.0, 0, m(0xc8b890, 0.9));
+        break;
+      case 'cig':
+        g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.08, 5), m(0xf4f0e6, 0.8)));
+        b(0.01, 0.01, 0.01, 0, 0.04, 0, m(0x200000, 0.5, 0xff5a10));
+        break;
+      case 'torch':
+        g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.2, 10), m(0x1a1a1a, 0.4)));
+        b(0.03, 0.005, 0.03, 0, 0.1, 0, m(0xffffff, 0.2, 0xfff4d0));
+        break;
+    }
+    return g;
+  }
+
+  private static _hl = new THREE.Vector3();
+  /** A point in the world, in his own frame (for a hand to go to it). */
+  private local(e: Enemy, p: THREE.Vector3): THREE.Vector3 {
+    e.root.updateMatrixWorld();
+    return e.root.worldToLocal(p.clone());
+  }
+
+  /**
+   * His task, posed for this moment: the hands where the task has them, the
+   * head on what he's doing, walking it if it's a walking task.
+   */
+  private poseTask(t: Tasker, dt: number): void {
+    const e = t.gd.e;
+    const rg = t.rg;
+    const T = (t.t += dt);
+    const s = rg.sit ? -0.42 : 0;
+    const wave = (f: number, ph = 0): number => Math.sin(T * f + ph);
+    const up = (f: number): number => Math.max(0, Math.sin(T * f));
+    const look = rg.look ?? null;
+    let pose: NonNullable<Enemy['pose']> | null = null;
+    if (t.special === 'armchair') {
+      pose = { handR: V(0.1, 1.72 + s, 0.08), handL: V(-0.1, 1.72 + s, 0.08), curl: 0.2, lean: 0.15 };
+    } else
+      switch (rg.task) {
+        case 'watch':
+          pose = { handR: V(0.15, 1.02 + s, -0.3), handL: V(-0.15, 1.0 + s, -0.28), curl: 0.3 };
+          break;
+        case 'type':
+          pose = { handR: V(0.16, 1.22 + s + Math.abs(wave(13)) * 0.015, -0.42), handL: V(-0.16, 1.22 + s + Math.abs(wave(11, 1)) * 0.015, -0.42), curl: 0.15 };
+          break;
+        case 'phone':
+          pose = { handR: V(0.13, 1.6, -0.06), handL: V(-0.13, 1.0, -0.08), curl: 0.85, head: new THREE.Euler(0.05, 0, 0.15) };
+          e.speaking = up(0.7) > 0.2;
+          break;
+        case 'drink':
+          pose = { handR: up(0.45) > 0.85 ? V(0.06, 1.5 + s, -0.16) : V(0.12, 1.15 + s, -0.3), handL: V(-0.12, 1.0 + s, -0.1), curl: 0.8 };
+          break;
+        case 'chat':
+          pose = { handR: V(0.2 + wave(2.3) * 0.05, 1.18 + s + wave(3.1) * 0.08, -0.34), handL: V(-0.16, 1.02 + s, -0.18), curl: 0.3 };
+          e.speaking = wave(0.6, rg.pos.x) > 0;
+          break;
+        case 'read':
+          pose = { handR: V(0.1, 1.22 + s, -0.32), handL: V(-0.1, 1.22 + s, -0.32), curl: 0.6 };
+          if (wave(0.3) > 0.96) pose.handL = V(-0.02, 1.3 + s, -0.33);
+          break;
+        case 'browse':
+          pose = { handR: V(0.15, 1.6 + wave(0.9) * 0.15, -0.48), handL: V(-0.1, 1.02, -0.12), curl: 0.4 };
+          break;
+        case 'clipboard':
+          pose = { handL: V(-0.1, 1.2, -0.3), handR: V(0.04 + wave(7) * 0.01, 1.24, -0.31), curl: 0.6 };
+          break;
+        case 'valve': {
+          // Both hands on the wheel, turning it a quarter at a time
+          const c = look ?? e.position.clone().add(V(0, 1.2, -0.5));
+          const a = T * 1.1;
+          const hR = this.local(e, c.clone().add(V(Math.cos(a) * 0.14, Math.sin(a) * 0.14, 0)));
+          const hL = this.local(e, c.clone().add(V(Math.cos(a + Math.PI) * 0.14, Math.sin(a + Math.PI) * 0.14, 0)));
+          pose = { handR: hR, handL: hL, curl: 0.9, lean: -0.08 };
+          break;
+        }
+        case 'inspect':
+          pose = { crouch: 0.75, handR: V(0.12, 0.85, -0.45 + wave(0.8) * 0.05), handL: V(-0.15, 0.7, -0.35), curl: 0.8 };
+          break;
+        case 'smoke':
+          pose = { handR: up(0.35) > 0.9 ? V(0.04, 1.52 + s, -0.12) : V(0.18, 1.12 + s, -0.16), handL: V(-0.16, 1.0 + s, -0.04), curl: 0.6, lean: rg.sit ? 0 : 0.06 };
+          break;
+        case 'eat':
+          pose = { handR: up(0.8) > 0.8 ? V(0.08, 1.48 + s, -0.18) : V(0.15, 1.2 + s, -0.4), handL: V(-0.15, 1.2 + s, -0.38), curl: 0.5 };
+          break;
+        case 'queue':
+          pose = { handR: V(0.18, 1.05, -0.32), handL: V(-0.18, 1.05, -0.32), curl: 0.7 };
+          if (wave(0.25) > 0.95) e.faceToward(e.position.clone().add(V(-1, 0, 0.3)), dt, 2);
+          break;
+        case 'vend':
+          pose = { handR: V(0.1, 1.3 + (Math.floor(T * 1.5) % 3) * 0.06, -0.5), handL: V(-0.12, 1.0, -0.1), curl: 0.5 };
+          break;
+        case 'tv':
+          pose = { handR: V(-0.06, 1.27, -0.16), handL: V(0.07, 1.24, -0.14), curl: 0.5 };
+          break;
+        case 'stack': {
+          const k = up(0.6);
+          pose = { handR: V(0.2, 1.05 + k * 0.45, -0.32 - k * 0.12), handL: V(-0.2, 1.05 + k * 0.45, -0.32 - k * 0.12), curl: 0.7 };
+          break;
+        }
+        case 'nap':
+          pose = { handR: V(0.12, 0.98 + s, -0.25), handL: V(-0.12, 0.98 + s, -0.22), curl: 0.2, head: new THREE.Euler(0.65, 0, 0.25) };
+          break;
+        case 'carry':
+        case 'patrol': {
+          // There and back along his path
+          const path = rg.path!;
+          const to = path[t.walk % path.length];
+          const d = to.clone().sub(e.position).setY(0);
+          if (d.length() < 0.15) t.walk++;
+          else {
+            e.position.addScaledVector(d.normalize(), Math.min(d.length(), (rg.task === 'patrol' ? 1.25 : 1.05) * dt));
+            e.faceToward(to, dt, 4);
+          }
+          e.setWalk(0.45);
+          if (rg.task === 'carry') pose = { handR: V(0.2, 1.05, -0.32), handL: V(-0.2, 1.05, -0.32), curl: 0.7 };
+          break;
+        }
+      }
+    if (pose) e.pose = pose;
+    if (look && rg.task !== 'valve') e.setHeadLook(look);
+    // The prop rides his hand; a mug or a cig goes where his hand does
+  }
+
+  /** The boot lands on a door or a grille: down it goes, and the room behind it wakes. */
+  private kickIn(kd: KickDoor): void {
+    if ((this.kickK.get(kd) ?? -1) >= 0) return;
+    this.kickK.set(kd, 0);
+    const at = this.kickAim.get(kd)!;
+    const { audio } = this.ctx;
+    audio.kickImpact();
+    if (kd.kind === 'door') audio.stairDoorBang();
+    else {
+      audio.ventRattle(0);
+      audio.magStrike();
+    }
+    this.shake = Math.max(this.shake, kd.kind === 'door' ? 0.6 : 0.35);
+    this.particles.concreteChips(at, kd.n.clone().negate(), 0x8a8a84);
+    this.particles.dust(at.clone().addScaledVector(kd.n, -0.6), 0.8, 0.6);
+    if (kd.room >= 0) {
+      this.wakeRoom(kd.room);
+      // Dying in there puts him back at this door, the room as it was
+      const rank = ORDER.indexOf(kd.room) + 1;
+      if (rank > this.checkpoint) this.checkpoint = rank;
+      // The offices: and, as the door goes, a man comes through the glass
+      if (kd.room === 2 && this.thrown) this.later(0.45, () => this.throwGuard());
+      if (kd.room === 5) this.setObjective('');
+    }
+  }
+
+  /**
+   * Each of them, from his task to his gun: a start, a look at the door,
+   * whatever was in his hand dropped; up out of the seat; to his gun where
+   * he left it and a grab at it, or his own off his back — some down behind
+   * something first. Then they're hunting him.
+   */
+  private updateTaskers(dt: number): void {
+    for (const s of this.taskers) {
+      const e = s.gd.e;
+      if (!e.alive) {
+        this.dropProp(e);
+        continue;
+      }
+      if (s.phase === 'fight') continue;
+      if (s.phase === 'idle') {
+        if (e.root.visible || s.rg.task === 'patrol' || s.rg.task === 'carry') {
+          this.poseTask(s, dt);
+          e.update(dt);
+        }
+        continue;
+      }
+      const door = this.roomDoor.get(s.rg.room)?.at ?? this.player.position;
+      s.t += dt;
+      switch (s.phase) {
+        case 'startle':
+          e.setHeadLook(door.clone().add(V(0, 1.4, 0)));
+          e.speaking = false;
+          if (s.t < dt * 1.5) {
+            e.flinch(0.7);
+            e.setScared();
+          }
+          if (s.t > s.delay * 0.5) this.dropProp(e);
+          if (s.t >= s.delay) {
+            s.t = 0;
+            if (s.rg.task === 'patrol') {
+              this.fight(s);
+              break;
+            }
+            if (s.rg.sit) {
+              e.setSitting(false);
+              e.pose = s.special === 'armchair' ? { lean: -0.2 } : null;
+              s.phase = 'rise';
+            } else {
+              e.pose = null;
+              this.afterRise(s);
+            }
+          }
+          break;
+        case 'rise':
+          if (e.standing || s.t > 0.55) {
+            s.t = 0;
+            e.pose = null;
+            this.afterRise(s);
+          }
+          break;
+        case 'go': {
+          const to = s.path[0];
+          const d = to.clone().sub(e.position).setY(0);
+          if (d.length() < 0.12) {
+            s.path.shift();
+            if (!s.path.length) {
+              s.t = 0;
+              e.setWalk(0);
+              e.setRun(false);
+              s.phase = s.special === 'dive' ? 'duck' : 'grab';
+            }
+          } else {
+            e.position.addScaledVector(d.normalize(), Math.min(d.length(), 4.4 * dt));
+            e.faceToward(to, dt, 14);
+            e.setWalk(1);
+            e.setRun(true);
+          }
+          break;
+        }
+        case 'grab': {
+          const gun = s.rg.gun!;
+          const reach = gun.getWorldPosition(new THREE.Vector3());
+          e.faceToward(reach, dt, 14);
+          const k = Math.sin(Math.min(1, s.t / 0.42) * Math.PI);
+          const low = reach.y < 0.6;
+          e.pose = { crouch: low ? k * 0.6 : k * 0.2, handR: V(0.12, low ? 0.9 - k * 0.3 : 0.95, -0.3 - k * 0.25), curl: 0.6 };
+          if (s.t > 0.21 && gun.visible) {
+            gun.visible = false;
+            e.showWeapon();
+            this.ctx.audio.magStrike();
+          }
+          if (s.t > 0.42) this.fight(s);
+          break;
+        }
+        case 'unsling':
+          e.faceToward(door, dt, 10);
+          if (s.t > 0.3) {
+            e.slingWeapon(false);
+            this.fight(s);
+          }
+          break;
+        case 'duck':
+          // Down behind whatever's nearest, the gun off his back, then up
+          e.pose = { crouch: 0.85 };
+          e.faceToward(door, dt, 8);
+          if (s.t > 0.5) e.slingWeapon(false);
+          if (s.t > 1.0) {
+            e.pose = null;
+            this.fight(s);
+          }
+          break;
+      }
+      e.update(dt);
+    }
+    // What they dropped, falling
+    for (let i = this.falling.length - 1; i >= 0; i--) {
+      const f = this.falling[i];
+      f.v.y -= 9.8 * dt;
+      f.o.position.addScaledVector(f.v, dt);
+      f.o.rotation.x += f.spin * dt;
+      f.o.rotation.z += f.spin * 0.6 * dt;
+      if (f.o.position.y <= f.floor) {
+        f.o.position.y = f.floor;
+        this.ctx.audio.magStrike();
+        this.falling.splice(i, 1);
+      }
+    }
+  }
+
+  /** On his feet: for his gun where he left it, or his own off his back (some get down first). */
+  private afterRise(s: Tasker): void {
+    const e = s.gd.e;
+    if (s.special === 'dive') {
+      s.path = [V(20.12, 0, 2.3)];
+      s.phase = 'go';
+    } else if (s.rg.gun && s.rg.gunAt) {
+      s.path = [s.rg.gunAt.clone()];
+      s.phase = 'go';
+    } else if (Math.random() < 0.35) {
+      s.phase = 'duck';
+    } else s.phase = 'unsling';
+    e.setHeadLook(null);
+  }
+
+  /** Whatever's in his hand, let go of: off out of it, to the floor. */
+  private dropProp(e: Enemy): void {
+    const o = this.props.get(e);
+    if (!o) return;
+    this.props.delete(e);
+    o.updateWorldMatrix(true, false);
+    const p = o.getWorldPosition(new THREE.Vector3());
+    const q = o.getWorldQuaternion(new THREE.Quaternion());
+    this.scene.attach(o);
+    o.position.copy(p);
+    o.quaternion.copy(q);
+    this.falling.push({ o, v: V((Math.random() - 0.5) * 1.5, 1.2, (Math.random() - 0.5) * 1.5), spin: (Math.random() - 0.5) * 12, floor: 0.03 });
+  }
+
+  private fight(s: Tasker): void {
+    s.phase = 'fight';
+    const e = s.gd.e;
+    e.pose = null;
+    e.setHeadLook(null);
+    e.setSerious();
+    e.speaking = false;
+    e.slingWeapon(false);
+    this.hunt(s.gd, s.rg.room === 5 ? [0.8, 1.25] : [0.7, 1.1]);
+  }
+
+  private makeAI(e: Enemy): EnemyAI {
+    return new EnemyAI(e, {
+      player: this.player,
+      waypoints: this.level.waypoints,
+      occluders: this.level.occluders,
+      colliders: this.level.colliders,
+      bus: this.ctx.bus,
+      audio: this.ctx.audio,
+      enemyFire: (x) => this.enemyFire(x)
+    });
+  }
+
+  private reachCheckpoint(n: number): void {
+    n = Math.min(4, n);
+    if (n > this.checkpoint) this.checkpoint = n;
+  }
+
+  /** The lounge quiet: Sanjay on the radio — the boss isn't on this floor. */
+  private updateEnd(): void {
+    if (this.stage === 'end' || !this.player.alive) return;
+    if (!this.woken.has(5)) return;
+    if (this.guards.some((g) => g.room === 5 && g.e.alive)) return;
+    this.stage = 'end';
+    this.stageT = 0;
+    this.setObjective('');
+    this.ctx.audio.radioChirp(0);
+    window.setTimeout(() => {
+      this.dialogue.play(
+        [
+          { speaker: 'SANJAY (RADIO)', text: 'Ravi — it\'s Sanjay. He\'s not in the B rooms. None of them.', pitch: 0.92 },
+          { speaker: 'SANJAY (RADIO)', text: 'Somebody saw him on the stairs — he\'s going up. The roof. His jet!', pitch: 0.92 },
+          { speaker: 'SANJAY (RADIO)', text: 'Get up there. We\'re right behind you.', pitch: 0.92 }
+        ],
+        () => {
+          this.fadeEl.style.transition = 'opacity 1.4s';
+          this.fadeEl.style.background = '#000';
+          this.fadeEl.style.opacity = '1';
+          window.setTimeout(() => (this.card.style.opacity = '1'), 1200);
+          window.setTimeout(() => this.ctx.bus.emit(Events.Level17Complete), 6500);
+        }
+      );
+    }, 900);
+  }
+
+  // ------------------------------------------------------------- deaths
+
+  protected absorbHit(enemy: Enemy, point: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null, part: string): boolean {
+    const g = this.guardOf.get(enemy);
+    if (!g || shooter !== null || part === 'head') return false;
+    g.hp--;
+    if (g.hp <= 0) return false;
+    // Hit, still up: he jerks, he bleeds, he's angrier
+    enemy.flinch(1);
+    this.spatter(point, dir, false);
+    this.ctx.audio.fleshHit();
+    this.ctx.bus.emit(Events.HitMarker, { lethal: false });
+    this.wakeRoom(g.room);
+    return true;
+  }
+
+  protected killEnemy(
+    enemy: Enemy,
+    point: THREE.Vector3,
+    dir: THREE.Vector3,
+    byPlayer: boolean,
+    headshot: boolean,
+    hitPart?: string,
+    impulseScale = 1,
+    opts: { wound?: boolean; keepWeapon?: boolean } = {}
+  ): void {
+    if (!enemy.alive) return;
+    enemy.pose = null;
+    // (the Uzis throw a man about: every round in a stream is a shove)
+    enemy.die(point, dir, this.world, hitPart === 'head' ? 'head' : 'torso', byPlayer ? impulseScale * 1.4 : impulseScale, opts);
+    if (byPlayer) this.ctx.bus.emit(Events.HitMarker, { lethal: true });
+    const g = this.guardOf.get(enemy);
+    if (g) {
+      g.ai?.dispose();
+      g.ai = null;
+    }
+    this.ctx.bus.emit(Events.EnemyKilled, { name: enemy.name, remaining: 0, headshot, by: byPlayer ? 'RAVI' : 'THE CREW' });
+  }
+
+  // ------------------------------------------------------------- the frame
+
+  update(dt: number, _time: number): void {
+    const { input } = this.ctx;
+    const p = this.player;
+    const a = this.arsenal;
+    this.t += dt;
+    this.stageT += dt;
+    for (let i = this.timers.length - 1; i >= 0; i--) {
+      if (this.timers[i].at > this.t) continue;
+      const fn = this.timers[i].fn;
+      this.timers.splice(i, 1);
+      fn();
+    }
+    const playable = p.alive && !this.dead && this.stage !== 'arrive' && this.stage !== 'end';
+    if (playable && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
+    // The bars and the frozen camera only while a cutscene actually has him (they can't be left on)
+    const cut = this.stage === 'arrive' || (this.stage === 'kick' && this.beats.has('kicked') && !this.beats.has('talked'));
+    if (!cut && this.climbT < 0 && this.pickT < 0 && p.cinematic) p.cinematic = false;
+    this.updatePickup(dt);
+    this.letterbox.classList.toggle('open', !cut);
+    const free = playable && !cut && input.pointerLocked && this.climbT < 0 && this.pickT < 0;
+
+    // The knife, F, as everywhere
+    const grab = this.guards.filter((g) => g.e.alive && g.ai).map((g) => g.e);
+    this.stepTakedown(dt, grab, free && !a.reloading && this.uzis.reloadT < 0 && !this.doorKick.engaged && !this.nadeVm.busy, (on) => this.hud.setTakedownHint(on));
+    // T: a grenade, if he's got one
+    if (input.wasPressed('KeyT') && free && this.hasGuns && !this.inTakedown && !this.doorKick.engaged && !this.nadeVm.busy && !a.reloading && this.uzis.reloadT < 0) {
+      if (a.takeGrenade()) {
+        this.nadeVm.start();
+        this.hud.setGrenades(a.grenades);
+      } else this.ctx.audio.dryFire();
+    }
+    // The guns: his own (1-3, the wheel) or the Uzis (5); stowed until he's taken the Uzis
+    const busy = !this.hasGuns || cut || this.inTakedown || this.doorKick.engaged || this.nadeVm.busy || this.climbT >= 0;
+    a.preUpdate(dt, input, { canSwitch: free && this.hasGuns, busy });
+    const uzisOut = a.knifeActive && a.side === 'uzis';
+    const aiming = !busy && !uzisOut && input.rightHeld && free && !a.reloading && !a.switching;
+    p.aiming = aiming;
+
+    if (this.stage === 'arrive') this.updateArrival(dt);
+    p.update(dt, this.level.colliders);
+    this.holdTakedown();
+    this.doorKick.update(dt);
+    this.doorKick.applyCamera(p);
+    this.updateClimb(dt);
+    this.updateRunners(dt);
+    this.updateNades(dt);
+    if (this.stage === 'kick' || this.sanjay) this.updateKick(dt);
+    this.updateWalkers(dt);
+    this.updateStairs(dt);
+    this.updateHallway(dt);
+    this.updateRooms();
+    this.updateTaskers(dt);
+    this.updateUse();
+    this.updateDoors(dt);
+    this.updateEnd();
+
+    // Everyone in B-7 (those out of sight and not yet after him aren't animated)
+    for (const g of this.guards) {
+      g.ai?.update(dt);
+      if (!g.ai && g.e.alive) continue;
+      this.tick(g.e, dt);
+    }
+    if (this.thrown) this.tick(this.thrown, dt);
+    for (const c of this.corpses) if (c.root.visible || !c.settled) c.update(dt);
+    this.updateSight(dt);
+
+    // Firing: the Uzis, or whichever of his own is in his hands
+    const canFire = free && this.hasGuns && !busy && !this.dialogue.isActive && this.stage !== 'kick';
+    this.uzis.shown = uzisOut && a.knifeStow < 0.6 && !busy && p.alive;
+    this.updateGuns(dt, canFire && uzisOut && a.knifeStow < 0.15);
+    const speed = p.currentSpeed;
+    this.uzis.update(dt, { dx: 0, dy: 0 }, this.t * (5 + speed * 1.4), speed);
+    a.updateViewmodels(dt, aiming);
+    if (!uzisOut && !a.knifeWanted) {
+      const fired = a.updateFire(dt, input, canFire, (r, m, re) => this.hud.setAmmo(r, m, re));
+      if (fired) this.ctx.bus.emit(Events.Sound, { position: p.position.clone(), radius: 30, kind: 'gunshot' });
+      if (!a.switching) this.hud.setAmmo(...a.ammoReadout());
+    } else if (uzisOut) this.updateAmmoHud();
+    this.hud.setAmmoShown(this.hasGuns);
+    this.hud.setAiming(a.aimBlend > 0.5);
+    this.nadeVm.update(dt);
+    this.updateGrenades(dt);
+    this.reticle.classList.toggle('on', uzisOut && this.uzis.raise > 0.5 && p.alive && !this.inTakedown);
+    this.hitFlash = Math.max(0, this.hitFlash - dt);
+    this.ring.classList.toggle('hit', this.hitFlash > 0);
+    this.crosshairEl?.classList.toggle('hit', this.hitFlash > 0);
+
+    // The camera: the sights' zoom, the takedown's lens, and the shake
+    const targetFov = 74 - 10 * this.takedownCinema - a.zoomFov;
+    this.hud.setCinematic(this.takedownCinema > 0.5);
+    if (Math.abs(p.camera.fov - targetFov) > 0.01) {
+      p.camera.fov = targetFov;
+      p.camera.updateProjectionMatrix();
+    }
+    if (this.shake > 0) {
+      p.camera.position.x += (Math.random() - 0.5) * this.shake * 0.06;
+      p.camera.position.y += (Math.random() - 0.5) * this.shake * 0.06;
+      this.shake = Math.max(0, this.shake - dt * 3);
+    }
+    // The lounge's camera feeds, one redrawn every tenth of a second while they can be seen
+    this.feedT += dt;
+    if (this.feedT > 0.1 && this.seeing.has('lounge')) {
+      this.feedT = 0;
+      const f = this.level.lounge.feeds[this.feedK++ % this.level.lounge.feeds.length];
+      drawFeed(f.g, f.k, this.t);
+      f.tex.needsUpdate = true;
+    }
+    this.updateLife(dt);
+    this.updatePapers(dt);
+    for (const f of this.level.flickering) f.update(dt);
+    this.dialogue.update(dt);
+    // A line played straight through: on to the next a beat after it's all out
+    if (this.dlgAuto && this.dialogue.isActive && !this.dialogue.typing) {
+      this.dlgHold += dt;
+      if (this.dlgHold > 1.15) {
+        this.dlgHold = 0;
+        this.dialogue.advance();
+      }
+    } else this.dlgHold = 0;
+    this.hud.setHealth(p.health, p.regenProgress);
+    for (const g of this.level.glassPanes) g.update(dt);
+    this.updateDebris(dt);
+    this.decals.update(dt);
+    this.particles.update(dt);
+    this.flashPool.update(dt);
+    this.world.step(1 / 60, dt, 3);
+    input.endFrame();
+  }
+
+  // ------------------------------------------------------------- grenades
+
+  /** A grenade going off: everyone near it down, those further off flinching, the room woken. */
+  private explode(at0: THREE.Vector3): void {
+    const at = at0.clone();
+    if (at.y < 0.3) at.y = 0.3;
+    const p = this.player;
+    this.particles.explosion(at, 3.2);
+    this.particles.sparks(at, V(0, 1, 0), 18);
+    this.flashHall(at.clone().setY(1.4), 24, 7);
+    const dist = at.distanceTo(p.camera.position);
+    this.ctx.audio.explosion(dist);
+    this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - dist / 30, 0, 1));
+    this.decals.place('pool', V(at.x, 0.01, at.z), V(0, 1, 0), 1.6);
+    this.paperHit(at, 14);
+    for (const g of this.guards) {
+      const e = g.e;
+      if (!e.alive) continue;
+      const d = Math.hypot(e.position.x - at.x, e.position.z - at.z);
+      if (d > 6) continue;
+      if (d > 4) {
+        e.flinch(1);
+        continue;
+      }
+      const away = V(e.position.x - at.x, 0, e.position.z - at.z);
+      if (away.lengthSq() < 1e-4) away.set(1, 0, 0);
+      away.normalize();
+      this.killEnemy(e, e.position.clone().add(V(0, 1.0, 0)), away.clone().setY(0.6).normalize(), true, false, 'torso', 4);
+      e.launch(away.multiplyScalar(6 - d).add(V(0, 4, 0)));
+    }
+    const rr = regionAt(at);
+    const room = this.level.rooms.findIndex((r) => r.box.containsPoint(V(at.x, 1, at.z)));
+    if (room > 0 && rr) this.wakeRoom(room);
+    const pd = Math.hypot(p.position.x - at.x, p.position.z - at.z);
+    if (pd < 3.2 && p.alive) {
+      p.hit('A GRENADE', at);
+      if (pd < 2) p.hit('A GRENADE', at);
+    }
+  }
+
+  private updateGrenades(dt: number): void {
+    const a = this.arsenal;
+    const p = this.player;
+    if (p.alive) {
+      const room = 6 - a.grenades;
+      if (room > 0) {
+        const n = this.grenades.pickUp(p.position, room);
+        if (n > 0) {
+          a.addGrenades(n);
+          this.hud.setGrenades(a.grenades);
+          this.ctx.audio.itemGet();
+        }
+      }
+    }
+    this.grenades.update(dt);
+  }
+
+  // ------------------------------------------------------------- the place alive
+
+  /**
+   * The rest of the floor going on round him: the hallway's beacons turning,
+   * the fighting elsewhere in the building, steam out of a valve in the
+   * boiler room, a broken fitting spitting sparks, the canteen telly, the
+   * warehouse lamps swinging on their cables.
+   */
+  private updateLife(dt: number): void {
+    const L = this.level;
+    const pp = this.player.position;
+    for (const [i, b] of L.beacons.entries()) {
+      const a = this.t * 4.2 + i * 1.7;
+      b.spin.rotation.y = a;
+      b.light.intensity = 0.4 + 2.4 * Math.pow(Math.max(0, Math.cos(a)), 4);
+    }
+    // Far off: the rest of the floor's fight
+    this.ambT -= dt;
+    if (this.ambT <= 0 && this.stage !== 'arrive') {
+      this.ambT = 1.5 + Math.random() * 4;
+      const r = Math.random();
+      const far = 34 + Math.random() * 30;
+      if (r < 0.6) {
+        const n = 2 + Math.floor(Math.random() * 6);
+        for (let k = 0; k < n; k++) this.later(k * (0.08 + Math.random() * 0.06), () => this.ctx.audio.enemyGunshot(far));
+      } else if (r < 0.75) this.ctx.audio.explosion(far + 10);
+      else if (r < 0.9) this.ctx.audio.enemyShout(far * 0.7);
+      else this.ctx.audio.glassShatter(far);
+    }
+    // Steam, sparks, while they can be seen
+    this.steamT -= dt;
+    if (this.steamT <= 0) {
+      this.steamT = 0.12;
+      if (this.seeing.has('boil')) for (const s of L.steam) this.particles.smokeColumn(s, 0.25, 0.25);
+    }
+    this.sparkT -= dt;
+    if (this.sparkT <= 0) {
+      this.sparkT = 1.2 + Math.random() * 3.5;
+      if (this.seeing.has('h1'))
+        for (const s of L.sparks) {
+          this.particles.electricSparks(s, 8);
+          this.flashHall(s, 2.5, 2.5);
+          if (s.distanceTo(pp) < 14) this.ctx.audio.ventRattle(s.distanceTo(pp));
+        }
+    }
+    if (this.seeing.has('canteen')) {
+      this.tvT -= dt;
+      if (this.tvT <= 0) {
+        this.tvT = 0.2;
+        drawTV(L.tv.g, this.t);
+        L.tv.tex.needsUpdate = true;
+      }
+    }
+    if (this.seeing.has('stores')) for (const [i, o] of L.sway.entries()) {
+      o.rotation.x = Math.sin(this.t * 0.9 + i) * 0.05;
+      o.rotation.z = Math.sin(this.t * 0.7 + i * 2.1) * 0.04;
+    }
+  }
+
+  // ------------------------------------------------------------- paper
+
+  /**
+   * Shot into paperwork: sheets thrown up off the desk, the floor, out of the
+   * binders, tumbling and see-sawing down. A few dozen at once at most, one
+   * draw call; they lie where they land a while, then go.
+   */
+  private paperHit(at: THREE.Vector3, n = 0): void {
+    if (!n) {
+      // Near any paper?
+      const key = (x: number, z: number): string => `${Math.floor(x)},${Math.floor(z)}`;
+      let near = 0;
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dz = -1; dz <= 1; dz++)
+          for (const s of this.paperGrid.get(key(at.x + dx, at.z + dz)) ?? []) if (s.distanceToSquared(at) < 0.8 * 0.8) near++;
+      if (!near) return;
+      n = Math.min(8, 2 + Math.floor(Math.random() * 3) + Math.floor(near / 2));
+    }
+    for (let i = 0; i < n; i++) {
+      const sh = this.sheets[this.sheetNext];
+      this.sheetNext = (this.sheetNext + 1) % this.sheets.length;
+      sh.p.copy(at).add(V((Math.random() - 0.5) * 0.3, 0.05 + Math.random() * 0.1, (Math.random() - 0.5) * 0.3));
+      const out = n > 6 ? 5 : 2.2;
+      sh.v.set((Math.random() - 0.5) * out, 1.8 + Math.random() * 2.4, (Math.random() - 0.5) * out);
+      sh.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      sh.w.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 14);
+      sh.life = 18 + Math.random() * 8;
+      sh.down = false;
+      sh.ph = Math.random() * 6;
+    }
+  }
+
+  private updatePapers(dt: number): void {
+    const m = Level17Scene.tmpM;
+    const q = Level17Scene.tmpQ;
+    const e = Level17Scene.tmpE;
+    const one = Level17Scene.one;
+    let live = 0;
+    for (let i = 0; i < this.sheets.length; i++) {
+      const s = this.sheets[i];
+      if (s.life <= 0) {
+        this.paperMesh.setMatrixAt(i, Level17Scene.zero);
+        continue;
+      }
+      live++;
+      s.life -= dt;
+      if (!s.down) {
+        // Up, then the slow see-saw down: air on a flat sheet
+        s.v.y = Math.max(s.v.y - 9.8 * dt, -0.55);
+        s.v.x *= Math.pow(0.25, dt);
+        s.v.z *= Math.pow(0.25, dt);
+        if (s.v.y < 0) {
+          s.v.x += Math.cos(this.t * 4 + s.ph) * dt * 1.6;
+          s.v.z += Math.sin(this.t * 3.3 + s.ph) * dt * 1.6;
+        }
+        s.p.addScaledVector(s.v, dt);
+        s.r.x += s.w.x * dt;
+        s.r.y += s.w.y * dt;
+        s.r.z += s.w.z * dt;
+        s.w.multiplyScalar(Math.pow(0.4, dt));
+        if (s.p.y <= 0.006) {
+          s.p.y = 0.006 + (i % 7) * 0.0015;
+          s.down = true;
+          s.r.set(-Math.PI / 2, 0, Math.random() * 6);
+        }
+      }
+      const fade = Math.min(1, s.life / 1.5);
+      e.set(s.r.x, s.r.y, s.r.z);
+      q.setFromEuler(e);
+      one.setScalar(fade);
+      m.compose(s.p, q, one);
+      this.paperMesh.setMatrixAt(i, m);
+    }
+    this.paperMesh.count = this.sheets.length;
+    this.paperMesh.visible = live > 0;
+    this.paperMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** One true the first frame past  /** One true the first frame past `at` seconds into the stage. */
+  private beat(name: string, at: number): boolean {
+    if (this.beats.has(name) || this.stageT < at) return false;
+    this.beats.add(name);
+    return true;
+  }
+
+  private tick(e: Enemy, dt: number): void {
+    e.update(dt);
+    if (!e.alive && e.settled && !this.pooled.has(e)) {
+      this.pooled.add(e);
+      this.poolUnder(e);
+    }
+  }
+
+  // ---------------------------------------------------------------- input
+
+  private onClick(): void {
+    if (this.dead) {
+      this.ctx.bus.emit(Events.RestartLevel17, { checkpoint: this.checkpoint });
+      return;
+    }
+    if (this.dialogue.isActive) this.dialogue.advance();
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (this.dead) {
+      if (e.code === 'Escape') this.ctx.bus.emit(Events.ReturnToMenu);
+      else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.ctx.bus.emit(Events.RestartLevel17, { checkpoint: this.checkpoint });
+      return;
+    }
+    if (this.dialogue.isActive && (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE')) this.dialogue.advance();
+  }
+
+  render(renderer: THREE.WebGLRenderer): void {
+    this.warmUp(renderer, this.player.camera);
+    renderer.render(this.scene, this.player.camera);
+  }
+}

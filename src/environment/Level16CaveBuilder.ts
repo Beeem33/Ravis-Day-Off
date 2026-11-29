@@ -4,6 +4,7 @@ import type { Collider } from './OfficeLevelBuilder';
 import { makeCanvas } from './Level8Builder';
 import { triplanar, fbm, type Level16Data } from './Level16Builder';
 import { wetFlesh } from '../entities/AlienCreatures';
+import { furnishStation, airlock, RECEIVER, type StationAnim } from './Level16Station';
 
 /**
  * Level16CaveBuilder — Level 16, part 2: the cave.
@@ -36,7 +37,8 @@ const PATH: [number, number, number][] = [
   [-8, -3, -96],
   [-11, -3.2, -110],
   [-3, -3.6, -124],
-  [0, -3.8, -142]
+  [0, -3.8, -142],
+  [0, -3.8, -147.2]
 ];
 /** Where it opens out: a chamber's middle (along the curve's z) and how wide. */
 const CHAMBERS = [
@@ -44,7 +46,18 @@ const CHAMBERS = [
   { z: -82, w: 10, h: 10 },
   { z: -142, w: 13, h: 14 }
 ];
-export const CAVE_PORTAL = new THREE.Vector3(0, -3.8, -146);
+/**
+ * The way back: a station room like the one he arrived in, cut into the rock
+ * past the last cavern, its door opening on to the cave. Its receiver is the
+ * portal home. In the room's own frame it's the arrival station exactly
+ * (x −4..4, z 131..138), turned round to face back up the cave.
+ */
+export const RETURN_ROOM = { x0: -4.2, x1: 4.2, z0: -154.7, z1: -147.4, y: -3.8, h: 3.2 };
+/** Room frame → world: turned half round about its middle (local z 134.5 at world z −151). */
+const RZ = -151;
+const roomToWorld = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(-x, RETURN_ROOM.y + y, RZ - (z - 134.5));
+export const CAVE_PORTAL = roomToWorld(RECEIVER.x, 0, RECEIVER.z);
+const inRoom = (x: number, z: number): boolean => x > RETURN_ROOM.x0 && x < RETURN_ROOM.x1 && z > RETURN_ROOM.z0 && z < RETURN_ROOM.z1 + 0.3;
 
 interface Sample {
   p: THREE.Vector3;
@@ -123,6 +136,7 @@ function nearest(x: number, z: number): { s: Sample; d: number; i: number } {
 
 /** The floor's height at (x, z) as if it ran on under the walls (no step up the rock). */
 export function caveFloor(x: number, z: number): number {
+  if (inRoom(x, z)) return RETURN_ROOM.y;
   const { s } = nearest(x, z);
   return s.p.y + fbm(x * 0.35, z * 0.35) * 0.08;
 }
@@ -141,6 +155,7 @@ export function caveRoof(x: number, z: number): number {
 
 /** The floor at (x, z); up the wall, somewhere he can't stand. */
 export function caveGround(x: number, z: number): number {
+  if (inRoom(x, z)) return RETURN_ROOM.y;
   const { s, d } = nearest(x, z);
   const f = s.p.y + fbm(x * 0.35, z * 0.35) * 0.08;
   return d < s.w * 0.7 ? f : f + 12;
@@ -148,6 +163,7 @@ export function caveGround(x: number, z: number): number {
 
 /** Inside the rock: past the wall at that height, or above the roof. */
 export function caveSolid(x: number, y: number, z: number): boolean {
+  if (inRoom(x, z)) return y > RETURN_ROOM.y + RETURN_ROOM.h;
   const { s, d } = nearest(x, z);
   const yy = y - (s.p.y + s.h * 0.45);
   if (yy > s.h * 0.55 - 0.1) return true;
@@ -171,6 +187,16 @@ export function caveNormal(x: number, y: number, z: number): THREE.Vector3 {
 
 /** Kept inside the walls (`r` his own radius): true if he had to be moved. */
 export function caveConfine(p: THREE.Vector3, r: number): boolean {
+  // In the station room (its walls stop him; anything else is kept off them)
+  if (inRoom(p.x, p.z) || (p.z < RETURN_ROOM.z1 + 0.3 && Math.abs(p.x) < 0.9)) {
+    if (p.z > RETURN_ROOM.z1 - 0.2) return false;
+    const x = THREE.MathUtils.clamp(p.x, RETURN_ROOM.x0 + r, RETURN_ROOM.x1 - r);
+    const z = THREE.MathUtils.clamp(p.z, RETURN_ROOM.z0 + r, RETURN_ROOM.z1);
+    const moved = x !== p.x || z !== p.z;
+    p.x = x;
+    p.z = z;
+    return moved;
+  }
   const { s, d } = nearest(p.x, p.z);
   const max = s.w * 0.66 - r;
   if (d <= max) return false;
@@ -185,6 +211,8 @@ export function caveConfine(p: THREE.Vector3, r: number): boolean {
 export interface CaveExtras {
   /** The rock's surface as triangles (the walls, roof and floor as drawn): what loose bodies hit. */
   caveTri: { pos: Float32Array; idx: Uint32Array };
+  /** The return station: its three buttons (world), its idle animation, the portal's own light column. */
+  ret: { buttons: { at: THREE.Vector3; mat: THREE.MeshStandardMaterial; cap: THREE.Mesh }[]; anim: StationAnim; column: THREE.Mesh; padGlow: THREE.MeshBasicMaterial; light: THREE.PointLight; local: (p: THREE.Vector3) => THREE.Vector3 };
   eggs: { mesh: THREE.Group; at: THREE.Vector3; eaten: boolean }[];
   drips: { top: THREE.Vector3; floor: number; t: number; every: number }[];
   packs: { trigger: number; at: { x: number; z: number }[] }[];
@@ -205,7 +233,7 @@ export class Level16CaveBuilder {
     const drips = this.buildDrips();
     this.buildGlow();
     const holes = this.buildHoles();
-    const portal = this.buildPortal();
+    const { portal, ret } = this.buildReturnStation();
     const dummyMat = (u: Record<string, { value: unknown }>): THREE.ShaderMaterial => new THREE.ShaderMaterial({ uniforms: u });
     const far = new THREE.Vector3(0, -999, 999);
     this.buildCocoons();
@@ -243,6 +271,7 @@ export class Level16CaveBuilder {
       caveGate: { box: new THREE.Box3(far.clone(), far.clone()), disabled: true },
       groundFog: dummyMat({ uT: { value: 0 }, uScale: { value: 1 }, uAlpha: { value: 0 } }),
       caveTri: this.caveTri,
+      ret,
       eggs,
       drips,
       packs: holes
@@ -339,10 +368,25 @@ export class Level16CaveBuilder {
     const mesh = chunks[0];
     // The far end shut with rock; the near end the light of outside
     const last = rings[rings.length - 1];
-    const cap = new THREE.Mesh(new THREE.CircleGeometry(Math.max(last.w, last.h) * 1.2, 32), this.rock);
-    cap.position.copy(last.p).add(new THREE.Vector3(0, last.h * 0.45, 0)).addScaledVector(last.t, 0.5);
-    cap.lookAt(cap.position.clone().sub(last.t));
-    this.group.add(cap);
+    {
+      // (a hole in it the size of the station room's front, which closes it)
+      const R0 = Math.max(last.w, last.h) * 1.3;
+      const cy = last.p.y + last.h * 0.45;
+      const sh = new THREE.Shape();
+      sh.absarc(0, 0, R0, 0, Math.PI * 2, false);
+      const hole = new THREE.Path();
+      const y0 = RETURN_ROOM.y - 0.15 - cy;
+      const y1 = RETURN_ROOM.y + RETURN_ROOM.h + 0.25 - cy;
+      hole.moveTo(-4.35, y0);
+      hole.lineTo(-4.35, y1);
+      hole.lineTo(4.35, y1);
+      hole.lineTo(4.35, y0);
+      hole.closePath();
+      sh.holes.push(hole);
+      const cap = new THREE.Mesh(new THREE.ShapeGeometry(sh, 40), this.rock);
+      cap.position.set(0, cy, RETURN_ROOM.z1 + 0.06);
+      this.group.add(cap);
+    }
     const first = rings[0];
     const sky = new THREE.Mesh(new THREE.CircleGeometry(Math.max(first.w, first.h) * 1.3, 32), new THREE.MeshBasicMaterial({ color: 0x2a1a40, toneMapped: false }));
     sky.position.copy(first.p).add(new THREE.Vector3(0, first.h * 0.45, 0)).addScaledVector(first.t, -0.4);
@@ -777,48 +821,133 @@ export class Level16CaveBuilder {
     return out;
   }
 
-  /** The exit portal, in the middle of the last cavern: the same ring on its plinth. */
-  private buildPortal(): Level16Data['portal'] {
-    const y = caveGround(CAVE_PORTAL.x, CAVE_PORTAL.z);
+  /**
+   * The station room cut into the rock past the last cavern: the arrival
+   * station again (its receiver, console, jars, the lot), its airlock standing
+   * open on to the cave. Three buttons on a post by the pad bring the receiver
+   * up: a column of light in the hoop. That's the way home.
+   */
+  private buildReturnStation(): { portal: Level16Data['portal']; ret: CaveExtras['ret'] } {
+    const outer = new THREE.Group();
+    outer.position.set(0, RETURN_ROOM.y, RZ);
+    outer.rotation.y = Math.PI;
     const g = new THREE.Group();
-    g.position.set(CAVE_PORTAL.x, y, CAVE_PORTAL.z);
-    this.group.add(g);
-    const metal = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.35, metalness: 0.8 });
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, 0.5, 40), metal);
-    plinth.position.y = 0.25;
-    g.add(plinth);
-    for (const s of [-1, 1]) {
-      const up = new THREE.Mesh(new THREE.BoxGeometry(0.5, 5.5, 0.7), metal);
-      up.position.set(s * 2.9, 2.9, 0);
-      g.add(up);
+    g.position.z = -134.5;
+    outer.add(g);
+    this.group.add(outer);
+    const x0 = -4;
+    const x1 = 4;
+    const z0 = 131;
+    const z1 = 138;
+    const h = RETURN_ROOM.h;
+    // Solid boxes in the room's frame, as world boxes for him
+    const solid = (ax: number, ay: number, az: number, bx: number, by: number, bz: number): void => {
+      const a = roomToWorld(ax, ay, az);
+      const b = roomToWorld(bx, by, bz);
+      this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.min(a.z, b.z)), new THREE.Vector3(Math.max(a.x, b.x), Math.max(a.y, b.y), Math.max(a.z, b.z))) });
+    };
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xb8bcb8, roughness: 0.6, metalness: 0.2 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2e3338, roughness: 0.5, metalness: 0.6 });
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x30353a, roughness: 0.55, metalness: 0.6 });
+    const box = (w: number, hh: number, d: number, x: number, y: number, z: number, m: THREE.Material, isSolid = false): THREE.Mesh => {
+      const o = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), m);
+      o.position.set(x, y, z);
+      g.add(o);
+      if (isSolid) solid(x - w / 2, y - hh / 2, z - d / 2, x + w / 2, y + hh / 2, z + d / 2);
+      return o;
+    };
+    box(x1 - x0, 0.1, z1 - z0, 0, -0.03, (z0 + z1) / 2, floorMat);
+    box(x1 - x0 + 0.4, 0.15, z1 - z0 + 0.4, 0, h + 0.075, (z0 + z1) / 2, wallMat);
+    box(0.2, h, z1 - z0, x0 - 0.1, h / 2, (z0 + z1) / 2, wallMat, true);
+    box(0.2, h, z1 - z0, x1 + 0.1, h / 2, (z0 + z1) / 2, wallMat, true);
+    box(x1 - x0 + 0.4, h, 0.2, 0, h / 2, z1 + 0.1, wallMat, true);
+    box(3.0, h, 0.2, x0 + 1.5, h / 2, z0 - 0.1, wallMat, true);
+    box(3.0, h, 0.2, x1 - 1.5, h / 2, z0 - 0.1, wallMat, true);
+    box(2.0, h - 2.5, 0.2, 0, 2.5 + (h - 2.5) / 2, z0 - 0.1, wallMat, true);
+    for (let x = x0 + 1; x < x1; x += 2) box(0.06, h, 0.04, x, h / 2, z1 - 0.02, dark);
+    for (let z = z0 + 1; z < z1; z += 2) {
+      box(0.04, h, 0.06, x0 + 0.02, h / 2, z, dark);
+      box(0.04, h, 0.06, x1 - 0.02, h / 2, z, dark);
     }
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.25, 16, 64), metal);
-    ring.position.y = 3.0;
-    g.add(ring);
+    // Its door, standing open on to the cave
+    const door = airlock(g, solid, { z0, h });
+    door.open(1);
+    const furn = furnishStation(g, solid, { x0, x1, z0, z1, h });
+    solid(RECEIVER.x - 1.05, -0.1, RECEIVER.z - 1.05, RECEIVER.x + 1.05, 0.122, RECEIVER.z + 1.05);
+    // A cold light in it, after the dark of the cave
+    const light = new THREE.PointLight(0xdfeeff, 5, 10, 1.4);
+    light.position.copy(roomToWorld(0, h - 0.4, 134.5));
+    this.group.add(light);
+    // ---- The receiver brought up: a column of light in the hoop, the pad glowing under it
     const disc = new THREE.ShaderMaterial({
-      uniforms: { uT: { value: 0 }, uK: { value: 0.25 } },
+      uniforms: { uT: { value: 0 }, uK: { value: 0 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `
         uniform float uT; uniform float uK; varying vec2 vUv;
-        float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float n(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
-          return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
         void main(){
-          vec2 p = vUv * 2.0 - 1.0; float r = length(p); if (r > 1.0) discard;
-          float a = atan(p.y, p.x); float sw = a + 3.0 / (r + 0.3) - uT * 1.4;
-          float v = n(vec2(cos(sw), sin(sw)) * 2.5 + vec2(r * 4.0 - uT, 0.0));
-          vec3 c = mix(vec3(0.05, 0.15, 0.3), vec3(0.6, 0.95, 1.0), smoothstep(0.3, 0.9, v));
-          c += vec3(0.8, 1.0, 1.0) * pow(1.0 - r, 5.0);
-          gl_FragColor = vec4(c * (0.3 + uK), smoothstep(1.0, 0.85, r) * (0.4 + 0.6 * uK));
+          float band = 0.5 + 0.5 * sin(vUv.y * 30.0 - uT * 6.0 + sin(vUv.x * 18.85) * 2.0);
+          float edge = smoothstep(0.0, 0.15, vUv.y) * smoothstep(1.0, 0.75, vUv.y);
+          vec3 c = mix(vec3(0.2, 0.6, 1.0), vec3(0.85, 1.0, 1.0), band);
+          gl_FragColor = vec4(c, edge * (0.15 + 0.75 * band) * uK);
         }`,
       transparent: true,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide
     });
-    const dm = new THREE.Mesh(new THREE.CircleGeometry(2.3, 48), disc);
-    dm.position.y = 3.0;
-    g.add(dm);
-    return { group: g, disc, at: new THREE.Vector3(CAVE_PORTAL.x, y + 0.5, CAVE_PORTAL.z) };
+    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, RECEIVER.h, 32, 1, true), disc);
+    column.position.set(RECEIVER.x, RECEIVER.h / 2 + 0.12, RECEIVER.z);
+    g.add(column);
+    const padGlow = new THREE.MeshBasicMaterial({ color: 0x6ae0ff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+    const pg = new THREE.Mesh(new THREE.CircleGeometry(1.0, 40), padGlow);
+    pg.rotation.x = -Math.PI / 2;
+    pg.position.set(RECEIVER.x, 0.14, RECEIVER.z);
+    g.add(pg);
+    const plight = new THREE.PointLight(0x6ae0ff, 0, 8, 1.4);
+    plight.position.copy(roomToWorld(RECEIVER.x, 1.4, RECEIVER.z));
+    this.group.add(plight);
+    // ---- The three buttons, on a post by the pad: red, until each is pressed
+    const post = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.4, metalness: 0.7 });
+    const yellow = new THREE.MeshStandardMaterial({ color: 0xd8b21c, roughness: 0.55 });
+    const PX = -2.3;
+    const PZ = 135.6;
+    box(0.5, 1.05, 0.4, PX, 0.525, PZ, post, true);
+    const top = box(0.62, 0.08, 0.5, PX, 1.09, PZ, yellow);
+    top.rotation.x = 0.0;
+    const buttons: CaveExtras['ret']['buttons'] = [];
+    for (let i = 0; i < 3; i++) {
+      const mat = new THREE.MeshStandardMaterial({ color: 0x5a0a08, emissive: 0xff2a1a, emissiveIntensity: 1.1, roughness: 0.4 });
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.05, 18), mat);
+      const bz = PZ - 0.15 + i * 0.15;
+      cap.position.set(PX, 1.16, bz);
+      g.add(cap);
+      buttons.push({ at: roomToWorld(PX, 1.16, bz), mat, cap });
+    }
+    // A plate over them
+    {
+      const c = makeCanvas(256, 96);
+      const x = c.getContext('2d')!;
+      x.fillStyle = '#111';
+      x.fillRect(0, 0, 256, 96);
+      x.fillStyle = '#f2c400';
+      x.font = 'bold 22px monospace';
+      x.fillText('RETURN  //  K09-A > EARTH', 10, 34);
+      x.font = '16px monospace';
+      x.fillStyle = '#9ad8ff';
+      x.fillText('PWR   SYNC   GATE', 40, 72);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.19), new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.5 }));
+      plate.position.set(PX + 0.26, 0.85, PZ);
+      plate.rotation.y = Math.PI / 2;
+      g.add(plate);
+    }
+    void furn.pad;
+    const at = CAVE_PORTAL.clone();
+    return {
+      portal: { group: outer, disc, at },
+      ret: { buttons, anim: furn.anim, column, padGlow, light: plight, local: (p) => { g.updateWorldMatrix(true, false); return g.worldToLocal(p.clone()); } }
+    };
   }
 
   /** The tracker's map: the passage drawn from above. */

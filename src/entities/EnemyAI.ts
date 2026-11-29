@@ -121,6 +121,27 @@ export class EnemyAI {
     this.usesCover = false;
   }
 
+  /**
+   * Hunting him from now until one of them is dead: he always knows where Ravi
+   * is, sees him whichever way he's facing (a wall still hides him), never
+   * stands down to look around or wander off, and keeps pushing in to get a
+   * line on him whenever he's out of sight. `fireGap` the seconds between shots.
+   */
+  hunt(at: THREE.Vector3, fireGap: [number, number] = [0.7, 1.1], chase: (() => boolean) | null = null): void {
+    this.relentless = true;
+    this.fireGap = fireGap;
+    this.chase = chase;
+    this.alert(at);
+    this.reactionTimer = REACTION_TIME * (0.4 + Math.random() * 0.5);
+  }
+  private relentless = false;
+  /** Whether a hunter can go after him from here (he's in the same room): if not, he holds, gun on the way he went. */
+  private chase: (() => boolean) | null = null;
+  private fireGap: [number, number] = [1.05, 1.65];
+  private nextShot(): number {
+    return this.fireGap[0] + Math.random() * (this.fireGap[1] - this.fireGap[0]);
+  }
+
   // ---------------------------------------------------------------- senses
 
   private nearestWaypoint(): number {
@@ -183,10 +204,12 @@ export class EnemyAI {
     if (dist > VISION_RADIUS) return false;
     toPlayer.normalize();
 
-    // Horizontal cone check against facing
-    const fwd = this.enemy.forwardDir(new THREE.Vector3());
-    const flat = new THREE.Vector3(toPlayer.x, 0, toPlayer.z).normalize();
-    if (fwd.angleTo(flat) > VISION_HALF_ANGLE) return false;
+    // Horizontal cone check against facing (a hunter has eyes in the back of his head)
+    if (!this.relentless) {
+      const fwd = this.enemy.forwardDir(new THREE.Vector3());
+      const flat = new THREE.Vector3(toPlayer.x, 0, toPlayer.z).normalize();
+      if (fwd.angleTo(flat) > VISION_HALF_ANGLE) return false;
+    }
 
     // Raycast against occluding geometry (glass intentionally excluded)
     this.raycaster.set(eye, toPlayer);
@@ -226,6 +249,12 @@ export class EnemyAI {
       this.awareness = Math.min(1, this.awareness + dt * rate);
     } else {
       this.awareness = Math.max(0, this.awareness - dt * 0.25);
+    }
+
+    // Hunting: always in the fight, always knowing where he is
+    if (this.relentless) {
+      if (this.state !== 'attack') this.enterAttack();
+      this.lastKnownPlayerPos.copy(player.position);
     }
 
     switch (this.state) {
@@ -443,8 +472,18 @@ export class EnemyAI {
       }
       this.fireTimer -= dt;
       if (this.fireTimer <= 0) {
-        this.fireTimer = 1.05 + Math.random() * 0.6;
+        this.fireTimer = this.nextShot();
         this.deps.enemyFire(enemy);
+      }
+    } else if (this.relentless) {
+      // Out of sight: straight in after him, to wherever he is now, gun up (or, if he's
+      // left the room, holding on the way he went)
+      this.lostSightTimer += dt;
+      enemy.setAiming(true);
+      if (!this.chase || this.chase()) this.moveToward(player.position, INVESTIGATE_SPEED * 1.25, dt, 1.2);
+      else {
+        enemy.setWalk(0);
+        enemy.faceToward(player.position, dt, 5);
       }
     } else {
       this.lostSightTimer += dt;
@@ -519,7 +558,7 @@ export class EnemyAI {
         }
         this.fireTimer -= dt;
         if (seen && this.fireTimer <= 0) {
-          this.fireTimer = 0.95 + Math.random() * 0.5;
+          this.fireTimer = this.relentless ? this.nextShot() : 0.95 + Math.random() * 0.5;
           this.deps.enemyFire(enemy);
         }
         if (this.coverTimer <= 0) {

@@ -68,6 +68,12 @@
     /* Plain white dot — the arms are kept in the markup but hidden */
     .ch-t, .ch-b, .ch-l, .ch-r { display: none; }
     .ch-dot { width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%; }
+    /* A ring for the guns that want one: the AK a small one (no dot), the shotguns a wide thin one round a pinprick */
+    .crosshair .ch-ring { display: none; background: transparent; border-radius: 50%; border: 1.6px solid #fff; box-shadow: 0 0 3px rgba(0,0,0,0.9), inset 0 0 2px rgba(0,0,0,0.7); }
+    body[data-gun="rifle"] .ch-ring { display: block; width: 13px; height: 13px; left: -8.1px; top: -8.1px; }
+    body[data-gun="rifle"] .ch-dot { display: none; }
+    body[data-gun="shotgun"] .ch-ring, body[data-gun="quad"] .ch-ring { display: block; width: 52px; height: 52px; left: -26.6px; top: -26.6px; border-width: 1.1px; opacity: 0.9; }
+    body[data-gun="shotgun"] .ch-dot, body[data-gun="quad"] .ch-dot { width: 2px; height: 2px; left: -1px; top: -1px; }
     .hitmarker {
       position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0;
     }

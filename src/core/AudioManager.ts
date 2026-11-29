@@ -569,6 +569,16 @@ export class AudioManager {
     this.noise(0.6, 'bandpass', 420, 0.16, true, 0.7);
   }
 
+  /** An Uzi: a short hard crack, a little thinner than a pistol, panned to the hand it's in. */
+  uziShot(pan = 0): void {
+    if (!this.ctx) return;
+    const v = 0.75 + Math.random() * 0.1;
+    this.noise(0.035, 'highpass', 3000 + Math.random() * 600, 0.42 * v);
+    this.noise(0.11, 'lowpass', 900, 0.55 * v);
+    void pan;
+    this.tone('square', 190 + Math.random() * 30, 60, 0.07, 0.22 * v);
+  }
+
   /** The fresh mag's spine hitting the release paddle. */
   magStrike(): void {
     this.tone('square', 1300, 500, 0.03, 0.14);

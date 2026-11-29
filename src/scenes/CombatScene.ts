@@ -412,6 +412,9 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
    * roll — distance, your speed and crouching all make you harder to hit —
    * and a miss is cast as a real bullet so it can break things behind you.
    */
+  /** How well this level's enemies shoot: their chance to hit him, scaled. */
+  protected enemyAim = 1;
+
   protected enemyFire(enemy: Enemy): void {
     const { audio, bus } = this.ctx;
     const player = this.player;
@@ -423,7 +426,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     const muzzle = enemy.muzzleWorld();
     const speedFactor = Math.min(1, player.currentSpeed / 6.6);
     let hitChance = 0.65 - dist * 0.03 - speedFactor * 0.3 - (player.crouching ? 0.12 : 0);
-    hitChance = THREE.MathUtils.clamp(hitChance, 0.1, 0.9);
+    hitChance = THREE.MathUtils.clamp(hitChance, 0.1, 0.9) * this.enemyAim;
 
     if (Math.random() < hitChance && player.alive) {
       const target = player.eyePosition().add(

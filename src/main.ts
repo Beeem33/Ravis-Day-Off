@@ -23,6 +23,7 @@ import { Level14Scene } from './scenes/Level14Scene';
 import { Level15Scene } from './scenes/Level15Scene';
 import { Level16Scene } from './scenes/Level16Scene';
 import { Level19Scene } from './scenes/Level19Scene';
+import { Level17Scene } from './scenes/Level17Scene';
 import { Level19SkyScene } from './scenes/Level19SkyScene';
 import { FPSPlayer } from './entities/FPSPlayer';
 import { HitmanVisual } from './entities/HitmanVisual';
@@ -32,6 +33,10 @@ import { DeathFx } from './fx/DeathFx';
 import { ACTIONS, Controls, FIXED, keyName } from './core/Controls';
 import { TOUCH } from './core/Touch';
 import { TouchControls } from './ui/TouchControls';
+import { patchCannon } from './core/cannonPatches';
+
+// cannon-es's trimesh octree visits every node on every query; prune it (see cannonPatches)
+patchCannon();
 
 /** Shared services handed to every scene. */
 export interface GameContext {
@@ -173,7 +178,14 @@ bus.on(Events.Level19Complete, () => {
   engine.setScene(new MainMenuScene(ctx));
 });
 bus.on(Events.Level16Complete, () => {
-  // The end of the line, for now: back to the menu
+  // Home through the receiver: Level 17
+  engine.setScene(new Level17Scene(ctx), 'LEVEL 17 — THE B WING', { cover: '#e8fbff' });
+});
+bus.on<{ checkpoint?: number }>(Events.RestartLevel17, (p) => {
+  engine.setScene(new Level17Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 17 — THE B WING');
+});
+bus.on(Events.Level17Complete, () => {
+  // To be continued: back to the menu
   engine.setScene(new MainMenuScene(ctx));
 });
 bus.on(Events.RestartLevel7, () => {
@@ -218,6 +230,7 @@ const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> =
   level15: () => ({ scene: new Level15Scene(ctx), title: 'LEVEL 15 — THE PORTAL ROOM' }),
   level16: () => ({ scene: new Level16Scene(ctx), title: 'LEVEL 16 — THE FAR SIDE' }),
   level16b: () => ({ scene: new Level16Scene(ctx, 0, 2), title: 'LEVEL 16 PART 2 — THE CAVE' }),
+  level17: () => ({ scene: new Level17Scene(ctx), title: 'LEVEL 17 — THE B WING' }),
   level19: () => ({ scene: new Level19Scene(ctx), title: 'LEVEL 19 — THE FLYING LOUNGE' }),
   level19b: () => ({ scene: new Level19SkyScene(ctx), title: 'LEVEL 19 PART 2 — FREEFALL' })
 };

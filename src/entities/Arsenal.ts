@@ -104,8 +104,10 @@ export class Arsenal {
    * which was asked for — one goes away before the other comes up.
    */
   hasBlaster = false;
-  side: 'knife' | 'blaster' = 'knife';
-  sideWant: 'knife' | 'blaster' = 'knife';
+  /** Level 17's pair of Uzis, in the side slot (5) instead of the blaster: the scene draws and fires them. */
+  hasUzis = false;
+  side: 'knife' | 'blaster' | 'uzis' = 'knife';
+  sideWant: 'knife' | 'blaster' | 'uzis' = 'knife';
   /**
    * The quad-barrel's pressure shot (right mouse, where a level turns it on):
    * no pellets, all gas — it throws him the opposite way to where he's
@@ -231,6 +233,16 @@ export class Arsenal {
     return this.knifeWanted || this.knifeActive || this.wanted !== this.active || this.held.stow > 0.1;
   }
 
+  /** The side slot's `s` in his hands at once (the guns put away): the Uzis, just picked up, say. */
+  startWithSide(s: 'knife' | 'blaster' | 'uzis'): void {
+    this.knifeWanted = true;
+    this.knifeActive = true;
+    this.sideWant = s;
+    this.side = s;
+    this.knifeStow = 0;
+    for (const v of this.all) v.stow = 1;
+  }
+
   /** The knife in his hand from the start, the guns put away. */
   startWithKnife(): void {
     this.hasKnife = true;
@@ -248,6 +260,7 @@ export class Arsenal {
     if (this.owned.has('rifle')) items.push({ key: 3, icon: 'rifle', name: 'AK-47' });
     if (this.hasKnife) items.push({ key: 4, icon: 'knife', name: 'KARAMBIT' });
     if (this.hasBlaster) items.push({ key: 5, icon: 'blaster', name: 'ALIEN BLASTER' });
+    else if (this.hasUzis) items.push({ key: 5, icon: 'uzi', name: 'DUAL UZIS' });
     const want = this.knifeWanted ? (this.sideWant === 'knife' ? 4 : 5) : this.wanted === 'pistol' ? 1 : this.wanted === 'shotgun' ? 2 : 3;
     return { items, active: items.findIndex((i) => i.key === want) };
   }
@@ -261,7 +274,7 @@ export class Arsenal {
   private select(key: number): void {
     if (key === 4 || key === 5) {
       this.knifeWanted = true;
-      this.sideWant = key === 4 ? 'knife' : 'blaster';
+      this.sideWant = key === 4 ? 'knife' : this.hasBlaster ? 'blaster' : 'uzis';
     } else {
       this.knifeWanted = false;
       this.wanted = key === 1 ? 'pistol' : key === 2 ? 'shotgun' : 'rifle';
@@ -291,6 +304,9 @@ export class Arsenal {
    * scene sets the stows itself and nothing moves here.
    */
   preUpdate(dt: number, input: InputManager, o: { canSwitch: boolean; busy: boolean; hold?: boolean }): void {
+    // What's in his hands, for the crosshair (its shape is the stylesheet's: a dot, a small ring, a wide one)
+    const gun = this.knifeActive ? (this.side === 'uzis' ? 'uzi' : 'knife') : this.active === 'shotgun' && this.shotgun.isQuad ? 'quad' : this.active;
+    if (document.body.dataset.gun !== gun) document.body.dataset.gun = gun;
     if (o.hold) return;
     const held = this.held;
     // The canister refills whatever he's doing
@@ -313,7 +329,7 @@ export class Arsenal {
         this.select(4);
         picked = true;
       }
-      if (this.hasBlaster && input.wasPressed('Digit5')) {
+      if ((this.hasBlaster || this.hasUzis) && input.wasPressed('Digit5')) {
         this.select(5);
         picked = true;
       }

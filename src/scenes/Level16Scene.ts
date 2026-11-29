@@ -415,6 +415,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private acidHeat = 0;
   /** The cave lamp's next stutter (s); below 0 it's stuttering. */
   private lampFlicker = 8;
+  /** The return station: how many of its three buttons he's pressed, how far up the receiver is, its prompt. */
+  private buttonsDone = 0;
+  private portalPower = 0;
+  private retPrompt = false;
+  private retHinted = false;
   private acidSpent = 0;
   private acidIdle = 0;
   private spentHinted = false;
@@ -510,7 +515,13 @@ export class Level16Scene extends CombatScene<Level16Data> {
       const C = L as Level16Data & Partial<CaveExtras>;
       if (C.caveTri) {
         const rock = new CANNON.Body({ mass: 0, shape: new CANNON.Trimesh(Array.from(C.caveTri.pos), Array.from(C.caveTri.idx)) });
+        rock.collisionFilterGroup = HoundRagdoll.ROCK;
         this.world.addBody(rock);
+        // A limb starting clear of the rock may touch it; one that starts in it (a leg into a fold) mustn't
+        HoundRagdoll.clear = (p) => {
+          const a = caveOffAxis(p.x, p.z);
+          return a.d < a.w * 0.9 && p.y > caveFloor(p.x, p.z) - 0.05 && p.y < caveRoof(p.x, p.z) - 0.5;
+        };
       }
     }
     // Lighter gravity out here for everything that falls, as for him
@@ -2285,6 +2296,18 @@ export class Level16Scene extends CombatScene<Level16Data> {
             if (next.clone().sub(g).dot(d) < 0) next.copy(g);
           }
         }
+        if (hd instanceof Crawler) {
+          // A crawler on the end, curled up: kept off the floor, under the roof (its legs fold up over
+          // it to about here), and in off the walls
+          const fl = W.floorY(next.x, next.z);
+          next.y = Math.max(next.y, fl + 0.25);
+          if (hd.roofAt.distanceToSquared(next) > 0.1) {
+            hd.roofY = this.roofOver(next.x, next.z, fl);
+            hd.roofAt.copy(next);
+          }
+          next.y = Math.min(next.y, Math.max(fl + 0.25, hd.roofY - 1.5));
+          W.confine(next, 0.95);
+        }
         g.copy(next);
         this.holdVel.subVectors(g, this.holdPrev).divideScalar(Math.max(dt, 1e-4));
         if (hit) this.slamHeld(hd, hit, vIn, mv.normalize());
@@ -2328,6 +2351,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (h instanceof Crawler) {
       // Torn off the roof, or off him
       if (this.seizedBy === h) this.endSeize(false);
+      // Off the roof: down clear of it first (the right way up its legs would be in the rock)
+      if (h.mode === 'ceiling' || h.mode === 'drop') h.group.position.y = Math.min(h.group.position.y, h.roofY - 1.6);
       h.mode = 'floor';
       h.roll = 0;
       h.armTarget = 0;
@@ -4046,6 +4071,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   private updatePortal(dt: number): void {
     const P = this.level.portal;
+    if (this.part === 2) {
+      this.updateReturn(dt);
+      return;
+    }
     const on = this.harvested;
     const u = P.disc.uniforms;
     u.uT.value = this.t;
@@ -4058,6 +4087,62 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (!on || this.phase !== 'play' || !this.player.alive) return;
     const d = Math.hypot(this.player.position.x - P.at.x, this.player.position.z - P.at.z);
     if (d < 2.3) this.finish();
+  }
+
+  /**
+   * The station room at the end of the cave: its three buttons (E, in turn)
+   * bring the receiver up, a column of light in its hoop; once it's up, onto
+   * the pad and he's gone.
+   */
+  private updateReturn(dt: number): void {
+    const C = this.level as Level16Data & Partial<CaveExtras>;
+    const R = C.ret;
+    const P = this.level.portal;
+    const p = this.player;
+    if (!R) return;
+    R.anim.update(this.t, dt, R.local(p.camera.position), p.camera);
+    const u = P.disc.uniforms;
+    u.uT.value = this.t;
+    this.portalPower += (this.buttonsDone / 3 - this.portalPower) * Math.min(1, dt * 1.2);
+    const k = this.portalPower;
+    u.uK.value = k * k * (0.85 + 0.15 * Math.sin(this.t * 7));
+    R.padGlow.opacity = k * 0.55;
+    R.light.intensity = k * 9 + (k > 0.95 ? Math.sin(this.t * 5) * 1.5 : 0);
+    this.portalLight.intensity = 0;
+    const play = this.phase === 'play' && p.alive;
+    if (play && !this.retHinted && p.position.z < -140) {
+      this.retHinted = true;
+      this.hint('A DOOR IN THE ROCK — AND LIGHT BEHIND IT', 5);
+    }
+    // The next button: near it, looking at it
+    let near = false;
+    if (play && this.buttonsDone < 3) {
+      const b = R.buttons[this.buttonsDone];
+      const to = b.at.clone().sub(p.camera.position);
+      const d = to.length();
+      near = d < 1.6 && to.normalize().dot(p.camera.getWorldDirection(new THREE.Vector3())) > 0.75;
+      if (near && this.ctx.input.wasPressed('KeyE')) {
+        b.mat.color.setHex(0x0a3a10);
+        b.mat.emissive.setHex(0x2aff5a);
+        b.cap.position.y -= 0.018;
+        this.buttonsDone++;
+        this.ctx.audio.clink();
+        this.ctx.audio.chargeBeep(this.buttonsDone === 3);
+        this.shake = Math.max(this.shake, 0.15);
+        if (this.buttonsDone === 3) {
+          this.ctx.audio.portalHum();
+          this.later(1.2, () => this.hint('THE RECEIVER IS UP — ON TO THE PAD', 5));
+        }
+        near = this.buttonsDone < 3;
+      }
+    }
+    if (near !== this.retPrompt) {
+      this.retPrompt = near;
+      this.hud.setPrompt(near ? '[ E ] PRESS' : null);
+    }
+    if (!play || this.portalPower < 0.9) return;
+    const d = Math.hypot(p.position.x - P.at.x, p.position.z - P.at.z);
+    if (d < 0.95) this.finish();
   }
 
   /**

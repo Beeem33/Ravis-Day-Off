@@ -47,6 +47,7 @@ export class FPSHUD {
         <span class="ch-t"></span><span class="ch-b"></span>
         <span class="ch-l"></span><span class="ch-r"></span>
         <span class="ch-dot"></span>
+        <span class="ch-ring"></span>
       </div>
       <div class="hitmarker">
         <span class="hm1"></span><span class="hm2"></span>

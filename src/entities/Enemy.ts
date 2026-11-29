@@ -62,6 +62,9 @@ export class Enemy {
   /** Jointed ragdoll pieces once dead. */
   private ragdoll: { body: CANNON.Body; container: THREE.Group }[] = [];
   private ragdollByName = new Map<string, CANNON.Body>();
+  /** While a hurl is in the air, the limb speed cap is lifted to its speed. */
+  private hurlT = 0;
+  private hurlCap = 9;
   private gunBody: CANNON.Body | null = null;
   /** Picks the suit/hair/tie look. */
   private variant: number;
@@ -1387,6 +1390,11 @@ export class Enemy {
   /** Stop drawing whatever is in his hands — it has gone to somebody else. */
   hideWeapon(): void {
     this.rifle.visible = false;
+  }
+
+  /** Back in his hands after hideWeapon(): he's picked his gun up. */
+  showWeapon(): void {
+    if (!this.rifleDropped) this.rifle.visible = true;
   }
 
   private slung = false;
@@ -3103,13 +3111,16 @@ export class Enemy {
       if (!this.ragdoll.some((r) => r.body.sleepState !== CANNON.Body.SLEEPING)) return;
     }
     this.deadTimer += dt;
+    this.hurlT -= dt;
 
     // Every limb's visual tracks its own physics body
     let speed = 0;
     for (const { body, container } of this.ragdoll) {
       // Cap limb speed: a huge impulse can tunnel a thin arm into a wall and jam it
+      // (a hurled body gets its flight first)
+      const cap = this.hurlT > 0 ? this.hurlCap : 9;
       const v = body.velocity.length();
-      if (v > 9) body.velocity.scale(9 / v, body.velocity);
+      if (v > cap) body.velocity.scale(cap / v, body.velocity);
       container.position.set(body.position.x, body.position.y, body.position.z);
       container.quaternion.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
       speed += v + body.angularVelocity.length() * 0.5;
@@ -3156,6 +3167,32 @@ export class Enemy {
   /** One part of his ragdoll (head, torso, …), if he has one: where it is. */
   ragdollPart(name: string): CANNON.Body | null {
     return this.ragdollByName.get(name) ?? null;
+  }
+
+  /**
+   * Throw the (freshly ragdolled) body: lifted `lift` off the floor, then flung at `target` at `speed`,
+   * aimed high enough for gravity `g` to bring it in level, tumbling; `legsUp` kicks his legs up after
+   * him so he goes flat, head first.
+   */
+  hurl(target: THREE.Vector3, speed: number, lift = 0, legsUp = 0, g = 19): void {
+    const torso = this.ragdollByName.get('torso');
+    if (!torso) return;
+    this.hurlCap = speed + 1;
+    const from = new THREE.Vector3(torso.position.x, torso.position.y + lift, torso.position.z);
+    const fly = target.clone().sub(from);
+    const t = fly.length() / speed;
+    const v = fly.normalize().multiplyScalar(speed);
+    v.y += 0.5 * g * t;
+    this.hurlT = t + 0.1;
+    for (const [name, body] of this.ragdollByName) {
+      const low = name.startsWith('leg') || name.startsWith('shin') || name.startsWith('foot');
+      body.position.y += lift;
+      // (the legs go up as the top half goes down: he turns flat without rising)
+      const up = name.startsWith('head') || name.startsWith('torso') || name.startsWith('arm') || name.startsWith('fore');
+      body.velocity.set(v.x, v.y + (low ? legsUp : up ? -legsUp * 0.55 : 0), v.z);
+      body.angularVelocity.set((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2);
+      body.wakeUp();
+    }
   }
 
   launch(v: THREE.Vector3): void {

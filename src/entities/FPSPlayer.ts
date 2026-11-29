@@ -270,8 +270,9 @@ export class FPSPlayer {
     this.pitch -= dy * this.sensitivity * FPSPlayer.lookScale * (FPSPlayer.invertY ? -1 : 1);
     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch));
 
-    // ---- Crouch (with headroom check before standing)
-    const wantCrouch = !this.swimming && (input.isDown('ControlLeft') || input.isDown('KeyC'));
+    // ---- Crouch (with headroom check before standing). C only, not Ctrl as well: held with W, Ctrl+W is the
+    // browser's close-the-tab, and no page is allowed to stop it (a player who wants Ctrl can still bind it)
+    const wantCrouch = !this.swimming && input.isDown('KeyC');
     if (wantCrouch) {
       this.crouching = true;
     } else if (this.crouching) {
@@ -413,8 +414,8 @@ export class FPSPlayer {
     let tz = (-cos * cp * fwd - sin * strafe) * SWIM;
     let ty = Math.sin(this.pitch) * fwd * SWIM;
     if (input.isDown('Space')) ty += 2.4;
-    if (input.isDown('KeyC') || input.isDown('ControlLeft')) ty -= 2.4;
-    if (!fwd && !strafe && !input.isDown('Space') && !input.isDown('KeyC') && !input.isDown('ControlLeft')) ty = 0.25;
+    if (input.isDown('KeyC')) ty -= 2.4;
+    if (!fwd && !strafe && !input.isDown('Space') && !input.isDown('KeyC')) ty = 0.25;
     const len = Math.hypot(tx, tz);
     if (len > SWIM) {
       tx *= SWIM / len;

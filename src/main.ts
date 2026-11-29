@@ -385,6 +385,12 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
       bus.emit(Events.ReturnToMenu);
     }
   };
+  // In a level, closing the tab asks first (a stray Ctrl+W, say): the browser won't let a page stop it outright
+  window.addEventListener('beforeunload', (e) => {
+    if (!inLevel()) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
   engine.onSceneChange = () => {
     setPaused(false);
     // A restart, or the menu: the death's grey, silence and song all go

@@ -58,8 +58,9 @@ export class InputManager {
       }
       // Keep browser shortcuts from stealing game keys while locked: crouching
       // on Ctrl while pressing D / S / R / A etc. would otherwise bookmark,
-      // save, reload or select-all. (Ctrl+W / Ctrl+T can't be blocked by a page;
-      // the level scene puts up a leave-page prompt for those.)
+      // save, reload or select-all. Ctrl+W / Ctrl+T / Ctrl+N only reach the page
+      // at all under the keyboard lock (fullscreen: see requestPointerLock); out
+      // of it, a level puts up the leave-page prompt for them.
       if (this.pointerLocked && (e.ctrlKey || e.altKey || e.metaKey || ['Space', 'Tab', 'F1', 'F3', 'F5'].includes(e.code))) {
         e.preventDefault();
       }
@@ -103,6 +104,12 @@ export class InputManager {
       this.pointerLocked = locked;
       if (locked) this.hideLockHint();
       if (lost) {
+        if (this.toFullscreen) {
+          // Dropped by the switch into fullscreen: take it straight back
+          this.codeExit = false;
+          this.lockMouse();
+          return;
+        }
         const byUser = !this.codeExit;
         this.onPointerLockLost?.();
         if (byUser) this.onUserUnlock?.();
@@ -132,6 +139,39 @@ export class InputManager {
     this.lockHint = null;
   }
 
+  /**
+   * Fullscreen, and the keys the browser would otherwise keep for itself
+   * held for the game: W (so Ctrl+W, crouch-walking, is a crouch-walk and
+   * not the tab closing), T, N and Tab. Only possible in fullscreen, and only
+   * where the browser has the Keyboard Lock API (Chrome, Edge); Esc is left
+   * alone, so it still lets go of the mouse (the pause) and leaves fullscreen.
+   */
+  private toFullscreen = false;
+
+  private holdKeys(): void {
+    const kb = (navigator as { keyboard?: { lock?: (codes?: string[]) => Promise<void> } }).keyboard;
+    if (!kb?.lock || new URLSearchParams(location.search).has('nofs')) return;
+    const lock = (): void => {
+      kb.lock!(['KeyW', 'KeyT', 'KeyN', 'Tab']).catch(() => {});
+    };
+    if (document.fullscreenElement) {
+      lock();
+      return;
+    }
+    const de = document.documentElement;
+    if (!de.requestFullscreen) return;
+    // (the switch can drop the mouse for a moment: that's not him letting go, so no pause)
+    this.toFullscreen = true;
+    window.setTimeout(() => (this.toFullscreen = false), 1500);
+    de.requestFullscreen({ navigationUI: 'hide' })
+      .then(() => {
+        lock();
+        // (going fullscreen can drop a capture that was asked for in the same click)
+        if (!this.pointerLocked) this.lockMouse();
+      })
+      .catch(() => {});
+  }
+
   requestPointerLock(): void {
     if (this.pointerLocked) return;
     // A phone has no mouse to capture: "locked" just means the touch controls
@@ -140,6 +180,14 @@ export class InputManager {
       this.pointerLocked = true;
       return;
     }
+    // Into the game properly: the mouse first (fullscreen uses up the click), then fullscreen, with
+    // Ctrl+W and friends kept from the browser
+    const gesture = (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
+    this.lockMouse();
+    if (gesture) this.holdKeys();
+  }
+
+  private lockMouse(): void {
     // If the click was real and the browser still refuses, the site's
     // pointer-lock permission is blocked — worth telling the player.
     const hadGesture =

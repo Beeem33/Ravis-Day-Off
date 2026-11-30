@@ -88,6 +88,21 @@ function buildGrid(t: CANNON.Trimesh): Grid {
 }
 
 export function patchCannon(): void {
+  // ---- The solver: nothing to solve between two bodies that can't move. A settled corpse's ragdoll
+  // joints are a dozen equations each, put to the solver every step (ten iterations of them) though
+  // both their bodies are asleep and won't integrate a thing: a few lab corpses cost more than the
+  // rest of the world. A body that's shot or landed on wakes, and its joints are back in the solve.
+  const SP = CANNON.Solver.prototype as unknown as { addEquation(eq: CANNON.Equation): void; __stillSkip?: boolean };
+  if (!SP.__stillSkip) {
+    SP.__stillSkip = true;
+    const still = (b: CANNON.Body): boolean => b.sleepState === CANNON.Body.SLEEPING || b.type === CANNON.Body.STATIC;
+    SP.addEquation = function (this: CANNON.Solver, eq: CANNON.Equation): void {
+      if (!eq.enabled || eq.bi.isTrigger || eq.bj.isTrigger) return;
+      if (still(eq.bi) && still(eq.bj)) return;
+      this.equations.push(eq);
+    };
+  }
+
   // ---- The octree: prune the subtrees a query misses
   const probe = new CANNON.Trimesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2]);
   let proto: Record<string, unknown> | null = Object.getPrototypeOf((probe as unknown as { tree: object }).tree);

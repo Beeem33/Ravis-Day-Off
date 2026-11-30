@@ -247,6 +247,36 @@ export class FPSHUD {
     this.ammoEl.classList.toggle('reloading', reloading);
   }
 
+  /**
+   * Two guns, two magazines (the dual Uzis): each gun's rounds side by side,
+   * left and right, the empty one in red; blinks while the pair reloads.
+   */
+  setAmmoPair(l: number, r: number, magSize: number, reloading: boolean, label = 'R RELOAD'): void {
+    if (!this.ammoEl) {
+      this.ammoEl = document.createElement('div');
+      this.ammoEl.className = 'hud-ammo';
+      this.hud.appendChild(this.ammoEl);
+    }
+    const head = `pair|${label}`;
+    if (this.shownLabel !== head || this.shownMagSize !== magSize) {
+      this.shownMagSize = magSize;
+      this.shownLabel = head;
+      this.ammoEl.innerHTML = `<div class="rounds"><span class="ap-l"></span><span style="opacity:.45;font-size:.7em;margin:0 .35em;vertical-align:.12em">|</span><span class="ap-r"></span></div><div>L / R &nbsp;·&nbsp; ${magSize} EACH &nbsp;·&nbsp; ${label}</div>`;
+      this.shownAmmo = '';
+    }
+    const key = `pair|${l}|${r}|${reloading}`;
+    if (key === this.shownAmmo) return;
+    this.shownAmmo = key;
+    const side = (el: HTMLElement, n: number): void => {
+      el.textContent = reloading ? '--' : String(n);
+      el.style.color = reloading ? '' : n <= 0 ? '#ff3b2a' : n <= 5 ? '#ff9a5a' : '';
+    };
+    side(this.ammoEl.querySelector('.ap-l') as HTMLElement, l);
+    side(this.ammoEl.querySelector('.ap-r') as HTMLElement, r);
+    this.ammoEl.classList.remove('low');
+    this.ammoEl.classList.toggle('reloading', reloading);
+  }
+
   private pressureEl: HTMLElement | null = null;
   private shownPressure = '';
 

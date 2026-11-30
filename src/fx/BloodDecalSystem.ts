@@ -269,8 +269,53 @@ export class BloodDecalSystem {
 
   /** Out of the scene (a projected one's own geometry freed). */
   private drop(m: THREE.Mesh): void {
-    this.scene.remove(m);
+    m.removeFromParent();
     if (m.geometry !== this.geo) m.geometry.dispose();
+  }
+
+  /**
+   * Everything on a surface that's about to move (a door kicked in off its
+   * hinges): every splat, hole, pool and drip whose centre is inside `box`
+   * is lifted off the world and put on `parent`, where it stays, so it goes
+   * down with the door instead of hanging where the door was.
+   */
+  adopt(box: THREE.Box3, parent: THREE.Object3D): number {
+    parent.updateWorldMatrix(true, false);
+    const m = new THREE.Matrix4();
+    const p = new THREE.Vector3();
+    let n = 0;
+    for (const [mat, pool] of this.pools) {
+      let changed = false;
+      for (let i = 0; i < pool.used; i++) {
+        pool.im.getMatrixAt(i, m);
+        p.setFromMatrixPosition(m);
+        if (m.elements[0] === 0 && m.elements[5] === 0) continue;
+        if (!box.containsPoint(p)) continue;
+        const mesh = new THREE.Mesh(this.geo, mat);
+        m.decompose(mesh.position, mesh.quaternion, mesh.scale);
+        mesh.renderOrder = pool.im.renderOrder;
+        parent.attach(mesh);
+        pool.im.setMatrixAt(i, BloodDecalSystem.ZERO);
+        changed = true;
+        n++;
+      }
+      if (changed) pool.im.instanceMatrix.needsUpdate = true;
+    }
+    for (const d of this.decals) {
+      if (d.parent !== this.scene || !box.containsPoint(d.position)) continue;
+      parent.attach(d);
+      const g = this.growing.findIndex((x) => x.mesh === d);
+      if (g >= 0) this.growing.splice(g, 1);
+      n++;
+    }
+    for (const d of this.drips) {
+      if (d.mesh.parent !== this.scene || !box.containsPoint(d.mesh.position)) continue;
+      d.maxLength = d.length;
+      parent.attach(d.mesh);
+      parent.attach(d.bead);
+      n++;
+    }
+    return n;
   }
 
   /**

@@ -126,6 +126,8 @@ export const L17_REGIONS: Region[] = [
   R('stores', 12.0, -0.5, 8.0, 25.0, 4.7, 24.0, ['canteen', 'lounge']),
   R('lounge', 17.0, -0.5, 0.0, 25.0, 2.8, 8.0, ['stores'])
 ];
+/** How far out from a canteen table's centre line its stools are (a man sat at one is on one). */
+const L17_STOOL = 0.74;
 /** The region a point is in (ducts before rooms), or null between them. */
 export function regionAt(p: THREE.Vector3): Region | null {
   for (const r of L17_REGIONS) if (r.box.containsPoint(p)) return r;
@@ -889,11 +891,28 @@ export class Level17Builder {
     return g;
   }
 
-  /** A canteen table: its top, its legs, six stools, and the leavings of the meals at it. */
-  private canteenTable(x: number, z: number): void {
+  /** A canteen table: its top, its legs, six stools tucked in along its sides, a condiment set, and the leavings of the meals at it. */
+  private canteenTable(x: number, z: number, knocked = -1): void {
     this.box(2.4, 0.05, 0.9, x, 0.75, z, this.M.deskTop, { solid: true });
+    // A steel edge round the top
+    for (const s of [-1, 1]) this.box(2.42, 0.03, 0.012, x, 0.75, z + s * 0.456, this.M.steel);
     for (const [dx, dz] of [[-1.05, -0.35], [1.05, -0.35], [-1.05, 0.35], [1.05, 0.35]]) this.box(0.05, 0.72, 0.05, x + dx, 0.36, z + dz, this.M.darkSteel);
-    for (const dz of [-0.95, 0.95]) for (const dx of [-0.8, 0, 0.8]) {
+    let n = 0;
+    for (const dz of [-L17_STOOL, L17_STOOL]) for (const dx of [-0.8, 0, 0.8]) {
+      // (one kicked over when the floor emptied in a hurry)
+      if (n++ === knocked) {
+        const g = new THREE.Group();
+        g.position.set(x + dx + 0.15, 0.18, z + dz * 1.45);
+        g.rotation.set(Math.PI / 2, 0, 0.6);
+        this.group.add(g);
+        const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 14), this.sm({ color: 0xb83a2a, roughness: 0.5 }));
+        seat.position.y = 0.22;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.44, 6), this.M.darkSteel);
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.02, 12), this.M.darkSteel);
+        foot.position.y = -0.22;
+        g.add(seat, post, foot);
+        continue;
+      }
       this.cyl(0.18, 0.18, 0.05, x + dx, 0.46, z + dz, this.sm({ color: 0xb83a2a, roughness: 0.5 }), { seg: 14 });
       this.cyl(0.025, 0.025, 0.44, x + dx, 0.22, z + dz, this.M.darkSteel, { seg: 6 });
       this.cyl(0.14, 0.16, 0.02, x + dx, 0.01, z + dz, this.M.darkSteel, { seg: 12 });
@@ -910,27 +929,85 @@ export class Level17Builder {
       if (Math.random() < 0.6) this.paper(tx + 0.25, 0.78, tz - 0.1, Math.random() * 6);
     }
     if (Math.random() < 0.5) this.snack(x + (Math.random() - 0.5) * 1.6, 0.775, z + (Math.random() - 0.5) * 0.5);
+    // The condiments in the middle: ketchup, mustard, salt and pepper, the napkins
+    const cx = x + 0.38;
+    this.cyl(0.028, 0.032, 0.16, cx, 0.855, z - 0.04, this.sm({ color: 0xb8140e, roughness: 0.35 }), { seg: 10 });
+    this.cyl(0.012, 0.02, 0.03, cx, 0.95, z - 0.04, this.sm({ color: 0xf0f0ea, roughness: 0.4 }), { seg: 8 });
+    this.cyl(0.028, 0.032, 0.16, cx + 0.08, 0.855, z - 0.04, this.sm({ color: 0xe0b81a, roughness: 0.35 }), { seg: 10 });
+    this.cyl(0.012, 0.02, 0.03, cx + 0.08, 0.95, z - 0.04, this.sm({ color: 0xf0f0ea, roughness: 0.4 }), { seg: 8 });
+    this.cyl(0.018, 0.018, 0.07, cx + 0.03, 0.81, z + 0.06, this.sm({ color: 0xe8e8e4, roughness: 0.3, metalness: 0.2 }), { seg: 8 });
+    this.cyl(0.018, 0.018, 0.07, cx + 0.08, 0.81, z + 0.06, this.sm({ color: 0x2a2a2c, roughness: 0.3, metalness: 0.2 }), { seg: 8 });
+    this.box(0.1, 0.11, 0.07, cx - 0.12, 0.83, z + 0.03, this.M.steel);
+    this.box(0.085, 0.02, 0.055, cx - 0.12, 0.895, z + 0.03, this.sm({ color: 0xf6f4ee, roughness: 0.9 }));
   }
 
-  /** A vending machine against a wall, facing `ry`: its lit front, the rows behind the glass. */
-  private vending(x: number, z: number, ry: number, col: number): void {
+  /**
+   * A cold cabinet facing `ry` against a wall (the vending machines, the
+   * drinks fridge): a hollow shell with its lit back panel, wire shelves and
+   * what's on them, behind a glass front you can see them through.
+   */
+  private cooler(x: number, z: number, ry: number, o: { w: number; h: number; d: number; body: number; glow: number; rows: number; cols: number; cans: boolean; panel: boolean }): void {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = ry;
     this.group.add(g);
-    const p = (w: number, h: number, d: number, px: number, py: number, pz: number, m: THREE.Material): void => {
+    const p = (w: number, h: number, d: number, px: number, py: number, pz: number, m: THREE.Material): THREE.Mesh => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
       mesh.position.set(px, py, pz);
       g.add(mesh);
+      return mesh;
     };
-    p(1.0, 1.9, 0.8, 0, 0.95, 0, this.sm({ color: col, roughness: 0.4, metalness: 0.2 }));
-    p(0.62, 1.3, 0.02, -0.12, 1.15, -0.41, this.sm({ color: 0x0a1418, emissive: 0x9ac8ff, emissiveIntensity: 0.45, roughness: 0.1 }));
-    for (let r = 0; r < 5; r++) for (let c = 0; c < 4; c++) p(0.1, 0.16, 0.06, -0.33 + c * 0.14, 0.62 + r * 0.24, -0.38, this.sm({ color: [0xe8c020, 0xc81a1a, 0x2a8a3a, 0xf0f0f0, 0x6a2aa8][(r + c) % 5], roughness: 0.5 }));
-    p(0.16, 0.5, 0.03, 0.34, 1.3, -0.41, this.M.black);
-    p(0.5, 0.14, 0.04, -0.12, 0.25, -0.41, this.M.black);
+    const { w, h, d } = o;
+    const body = this.sm({ color: o.body, roughness: 0.4, metalness: 0.2 });
+    // The shell: back, sides, top, the plinth
+    p(w, h, 0.04, 0, h / 2, d / 2 - 0.02, body);
+    for (const s of [-1, 1]) p(0.05, h, d, s * (w / 2 - 0.025), h / 2, 0, body);
+    p(w, 0.08, d, 0, h - 0.04, 0, body);
+    p(w, 0.12, d, 0, 0.06, 0, this.M.black);
+    // The window: its opening (to the side of the coin panel on a vending machine)
+    const ww = o.panel ? w - 0.34 : w - 0.1;
+    const wx = o.panel ? -0.12 : 0;
+    const top = h - 0.1;
+    const bot = o.panel ? 0.5 : 0.14;
+    // The lit back of the cabinet, the shelves and what's on them
+    p(ww, top - bot, 0.01, wx, (top + bot) / 2, d / 2 - 0.05, this.sm({ color: 0x101820, emissive: o.glow, emissiveIntensity: 0.55, roughness: 0.6 }));
+    const cols = [0xe8c020, 0xc81a1a, 0x2a8a3a, 0xf0f0f0, 0x6a2aa8, 0x1a6ad8, 0xe86a1a];
+    for (let r = 0; r < o.rows; r++) {
+      const y = bot + 0.04 + (r * (top - bot - 0.06)) / o.rows;
+      p(ww - 0.02, 0.012, d - 0.12, wx, y, 0.01, this.M.steel);
+      for (let c = 0; c < o.cols; c++) {
+        const px = wx - ww / 2 + (ww / o.cols) * (c + 0.5);
+        const m = this.sm({ color: cols[(r * 3 + c) % cols.length], roughness: o.cans ? 0.3 : 0.5, metalness: o.cans ? 0.6 : 0 });
+        for (const pz of [-0.12, 0.06]) {
+          if (o.cans) {
+            const can = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.12, 10), m);
+            can.position.set(px, y + 0.066, pz);
+            g.add(can);
+          } else p((ww / o.cols) * 0.7, 0.15, 0.05, px, y + 0.081, pz, m);
+        }
+      }
+    }
+    // The vending machine's coin panel and slot, and the tray at the bottom it drops into
+    if (o.panel) {
+      p(0.26, h - 0.4, 0.04, w / 2 - 0.18, h / 2 + 0.1, -d / 2 + 0.02, this.M.black);
+      p(0.16, 0.22, 0.01, w / 2 - 0.18, 1.35, -d / 2 - 0.005, this.sm({ color: 0x0a1a10, emissive: 0x2aff6a, emissiveIntensity: 0.6 }));
+      for (let k = 0; k < 4; k++) for (let j = 0; j < 3; j++) p(0.03, 0.03, 0.01, w / 2 - 0.23 + j * 0.05, 1.12 - k * 0.05, -d / 2 - 0.005, this.M.steel);
+      p(w - 0.1, 0.38, 0.04, 0, 0.31, -d / 2 + 0.02, body);
+      p(0.5, 0.14, 0.02, -0.12, 0.25, -d / 2, this.M.black);
+    } else {
+      // The fridge door's frame and handle
+      for (const s of [-1, 1]) p(0.04, h - 0.2, 0.03, s * (w / 2 - 0.03), h / 2, -d / 2, this.M.steel);
+      p(0.025, 0.4, 0.04, w / 2 - 0.08, h * 0.55, -d / 2 - 0.03, this.M.steel);
+    }
     g.updateMatrixWorld(true);
+    // The glass: see-through, a faint cold sheen
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(ww, top - bot), new THREE.MeshStandardMaterial({ color: 0xbfe0ff, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0.2, depthWrite: false }));
+    glass.position.set(wx, (top + bot) / 2, -d / 2 + 0.005);
+    glass.rotation.y = Math.PI;
+    g.add(glass);
+    glass.userData.glass = true;
     this.colliders.push({ box: new THREE.Box3().setFromObject(g) });
-    for (const c of g.children) this.shootables.push(c);
+    for (const c of g.children) if (c !== glass) this.shootables.push(c);
   }
 
   /** A run of pallet racking from x0 along +x at z: uprights, beams, pallets and what's on them. */
@@ -2297,7 +2374,7 @@ export class Level17Builder {
     for (const x of [30.75, 35.25]) for (const z of [11.8, 15.0]) this.span(x - 0.25, 0, z - 0.25, x + 0.25, 3.2, z + 0.25, M.wallDark);
     const tableAt: [number, number][] = [];
     for (const x of [28.5, 33, 37.5]) for (const z of [10.2, 13.4, 16.4]) tableAt.push([x, z]);
-    for (const [x, z] of tableAt) this.canteenTable(x, z);
+    tableAt.forEach(([x, z], i) => this.canteenTable(x, z, i === 1 ? 4 : i === 6 ? 0 : -1));
     // The serving counter along the north wall: steel, the sneeze glass, the trays of food under heat lamps
     this.box(9.0, 0.92, 0.85, 32.5, 0.46, 19.85, M.steel, { solid: true, surface: 'metal' });
     this.box(9.1, 0.04, 0.95, 32.5, 0.94, 19.85, M.darkSteel);
@@ -2310,17 +2387,30 @@ export class Level17Builder {
     for (const x of [28.1, 36.9]) this.cyl(0.015, 0.015, 0.9, x, 1.42, 19.6, M.steel, { seg: 6 });
     this.box(8.9, 0.05, 0.35, 32.5, 1.92, 19.95, M.darkSteel);
     this.board(32.5, 2.45, 20.88, Math.PI, 3.0, 0.6, ['TODAY: CURRY · CHIPS · THE USUAL'], false);
-    // Tray stack and the cutlery at the end, the drinks fridge, the coffee station by the door
-    for (let k = 0; k < 6; k++) this.box(0.45, 0.02, 0.35, 27.2, 0.96 + k * 0.025, 19.9, M.plastic);
-    this.box(0.9, 1.9, 0.7, 26.0, 0.95, 20.4, M.black, { solid: true, surface: 'metal' });
-    this.box(0.8, 1.6, 0.02, 26.0, 1.0, 20.04, this.sm({ color: 0x0a1a24, emissive: 0x6ab0ff, emissiveIntensity: 0.5, roughness: 0.1 }));
-    for (let k = 0; k < 4; k++) for (let j = 0; j < 5; j++) this.cyl(0.035, 0.035, 0.13, 25.75 + j * 0.12, 0.35 + k * 0.42, 20.2, this.sm({ color: [0xc81a1a, 0x1a1a1a, 0x2a8a3a, 0xd8a81a][(k + j) % 4], roughness: 0.3, metalness: 0.6 }), { seg: 8 });
+    // The sneeze glass over the food, on its two posts
+    {
+      const sneeze = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 0.42), new THREE.MeshStandardMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.18, roughness: 0.05, metalness: 0.2, depthWrite: false, side: THREE.DoubleSide }));
+      sneeze.position.set(32.5, 1.5, 19.47);
+      sneeze.rotation.x = -0.35;
+      sneeze.userData.glass = true;
+      this.group.add(sneeze);
+      this.box(8.8, 0.02, 0.03, 32.5, 1.7, 19.54, M.steel);
+    }
+    // The tray and cutlery stand at the counter's end: a steel trolley, the trays stacked on it, the cutlery caddy
+    this.box(0.62, 0.04, 0.5, 27.25, 0.88, 19.9, M.steel, { solid: true, surface: 'metal' });
+    this.box(0.62, 0.04, 0.5, 27.25, 0.3, 19.9, M.steel);
+    for (const [dx, dz] of [[-0.28, -0.22], [0.28, -0.22], [-0.28, 0.22], [0.28, 0.22]]) this.box(0.03, 0.88, 0.03, 27.25 + dx, 0.44, 19.9 + dz, M.darkSteel);
+    for (let k = 0; k < 9; k++) this.box(0.45, 0.02, 0.35, 27.18 + (k % 2) * 0.01, 0.91 + k * 0.022, 19.88, M.plastic);
+    this.box(0.16, 0.1, 0.24, 27.42, 0.95, 19.72, M.steel);
+    for (let k = 0; k < 3; k++) for (let j = 0; j < 4; j++) this.box(0.006, 0.1, 0.004, 27.37 + k * 0.05, 1.02, 19.63 + j * 0.05, this.sm({ color: 0xc8ccd2, roughness: 0.25, metalness: 0.9 }), { rz: (Math.random() - 0.5) * 0.3 });
+    // The drinks fridge, lit, its cans behind the glass
+    this.cooler(25.95, 20.45, 0, { w: 0.9, h: 1.95, d: 0.75, body: 0x1a1c20, glow: 0x9ad0ff, rows: 4, cols: 5, cans: true, panel: false });
     this.box(2.2, 0.9, 0.6, 27.6, 0.45, 7.45, M.wood, { solid: true });
     this.box(0.35, 0.5, 0.35, 27.0, 1.15, 7.45, M.black);
     this.box(0.35, 0.5, 0.35, 27.6, 1.15, 7.45, M.steel);
     for (let k = 0; k < 5; k++) this.mug(28.0 + k * 0.12, 0.9, 7.5);
     // The vending machines on the east wall, the TV over the far end
-    for (const [z, col] of [[9.0, 0xc81a1a], [10.2, 0x1a4ac8]] as [number, number][]) this.vending(40.5, z, Math.PI / 2, col);
+    for (const [z, col] of [[9.0, 0xc81a1a], [10.2, 0x1a4ac8]] as [number, number][]) this.cooler(40.5, z, Math.PI / 2, { w: 1.0, h: 1.9, d: 0.8, body: col, glow: 0xcfe4ff, rows: 5, cols: 4, cans: false, panel: true });
     const tvC = document.createElement('canvas');
     tvC.width = 256;
     tvC.height = 144;
@@ -2337,18 +2427,26 @@ export class Level17Builder {
     // Bins, a mop and its bucket, the wet floor sign, plants, a clock
     for (const [x, z] of [[25.6, 12.4], [40.4, 18.6]]) this.cyl(0.25, 0.22, 0.75, x, 0.375, z, M.darkSteel, { seg: 14, solid: true });
     this.cyl(0.2, 0.18, 0.3, 38.8, 0.15, 8.2, M.yellow, { seg: 12 });
-    this.cyl(0.012, 0.012, 1.3, 38.9, 0.75, 8.15, M.wood, { seg: 5, rz: 0.2 });
+    this.cyl(0.17, 0.17, 0.01, 38.8, 0.24, 8.2, this.sm({ color: 0x6a6a5a, roughness: 0.2 }), { seg: 12 });
+    this.box(0.08, 0.06, 0.1, 38.55, 0.33, 8.2, M.darkSteel);
+    this.cyl(0.012, 0.012, 1.3, 38.67, 0.74, 8.2, M.wood, { seg: 5, rz: 0.2 });
+    this.cyl(0.06, 0.09, 0.14, 38.8, 0.17, 8.2, this.sm({ color: 0xd8d0b8, roughness: 0.95 }), { seg: 8, rz: 0.2 });
     {
       const sgn = new THREE.Group();
       sgn.position.set(37.8, 0, 8.5);
       this.group.add(sgn);
       for (const s of [-1, 1]) {
         const p = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.62, 0.01), M.yellow);
+        // (an A: the two boards meeting at the top, splayed at the foot)
         p.position.set(0, 0.3, s * 0.1);
-        p.rotation.x = s * 0.28;
+        p.rotation.x = -s * 0.28;
         sgn.add(p);
       }
     }
+    // A tray dropped on the floor by the door, its dinner across the tiles
+    this.box(0.42, 0.02, 0.3, 33.1, 0.01, 8.6, M.plastic, { ry: 0.7 });
+    this.cyl(0.11, 0.1, 0.015, 33.5, 0.008, 8.9, M.beige, { seg: 14 });
+    this.cyl(0.16, 0.16, 0.003, 33.3, 0.002, 9.05, this.sm({ color: 0x8a4a1a, roughness: 0.2 }), { seg: 12 });
     this.plantPot(25.6, 7.6);
     this.plantPot(40.4, 20.4);
     this.cyl(0.18, 0.18, 0.03, 25.12, 2.5, 13.0, M.black, { rz: Math.PI / 2 });
@@ -2442,13 +2540,13 @@ export class Level17Builder {
       { pos: at(26.1, 5.7), yaw: face(26.1, 5.7, 27.2, 4.4), room: 4, task: 'clipboard', gun: null, gunAt: null, prop: 'clipboard' },
       { pos: at(27.0, -2.0), yaw: -Math.PI / 2, room: 4, task: 'carry', gun: null, gunAt: null, prop: 'box', path: [at(27.0, -2.0), at(33.0, -2.0)] },
       // R6 the canteen: eating, reading the paper, the queue at the counter, the vending machine, the telly
-      { pos: at(27.7, 10.75), yaw: 0, room: 6, task: 'eat', sit: true, gun: gp(28.3, 0.77, 10.05, 0.2), gunAt: at(28.45, 10.85) },
-      { pos: at(33.8, 12.85), yaw: Math.PI, room: 6, task: 'eat', sit: true, gun: null, gunAt: null },
-      { pos: at(32.2, 12.85), yaw: Math.PI, room: 6, task: 'chat', sit: true, gun: null, gunAt: null },
-      { pos: at(37.5, 16.95), yaw: 0, room: 6, task: 'read', sit: true, gun: gp(36.8, 0.77, 16.3, -0.5), gunAt: at(36.7, 16.95), prop: 'paper' },
+      { pos: at(27.7, 10.2 + L17_STOOL), yaw: 0, room: 6, task: 'eat', sit: true, gun: gp(28.3, 0.77, 10.05, 0.2), gunAt: at(28.45, 11.2) },
+      { pos: at(33.8, 13.4 - L17_STOOL), yaw: Math.PI, room: 6, task: 'eat', sit: true, gun: null, gunAt: null },
+      { pos: at(32.2, 13.4 - L17_STOOL), yaw: Math.PI, room: 6, task: 'chat', sit: true, gun: null, gunAt: null },
+      { pos: at(37.5, 16.4 + L17_STOOL), yaw: 0, room: 6, task: 'read', sit: true, gun: gp(36.8, 0.77, 16.3, -0.5), gunAt: at(36.7, 17.4), prop: 'paper' },
       { pos: at(31.0, 18.85), yaw: Math.PI, room: 6, task: 'queue', gun: null, gunAt: null, prop: 'tray' },
       { pos: at(32.3, 18.6), yaw: Math.PI, room: 6, task: 'queue', gun: null, gunAt: null, prop: 'tray' },
-      { pos: at(40.0, 9.0), yaw: -Math.PI / 2, room: 6, task: 'vend', gun: null, gunAt: null },
+      { pos: at(39.55, 9.0), yaw: -Math.PI / 2, room: 6, task: 'vend', gun: null, gunAt: null },
       { pos: at(38.9, 15.2), yaw: -Math.PI / 2, room: 6, task: 'tv', gun: null, gunAt: null, look: V(40.9, 2.1, 15.2) },
       // R7 the stores: at the forklift, carrying, a smoke on a pallet, the racks, stacking, asleep
       { pos: at(22.2, 22.3), yaw: face(22.2, 22.3, 23.0, 21.4), room: 7, task: 'clipboard', gun: null, gunAt: null, prop: 'clipboard' },

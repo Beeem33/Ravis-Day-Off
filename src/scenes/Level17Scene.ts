@@ -145,7 +145,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private sanjay: Enemy | null = null;
   private brawls: { b: Brawl; crew: Enemy; guard: Enemy; t: number }[] = [];
   private gunners: { e: Enemy; crew: boolean; t: number; on: boolean }[] = [];
-  private duel: { crew: Enemy; guard: Enemy; nade: THREE.Group; t: number; leg: number; from: THREE.Vector3; to: THREE.Vector3; done: boolean; on: number } | null = null;
+  /** Each of the hall's crewmen and the guard he's up against: when the guard's down, the crewman's free. */
+  private hallPairs: { crew: Enemy; guard: Enemy; freed: boolean }[] = [];
+  /** A crewman whose fight's over: a fist in the air, then off back down the hall (seconds into it). */
+  private cheers: { e: Enemy; t: number; at: THREE.Vector3 }[] = [];
+  /** Everyone animated this frame (so nobody's stepped twice, and nobody in the hall is left frozen). */
+  private animated = new Set<Enemy>();
+  private duel: { crew: Enemy; guard: Enemy; nade: THREE.Group; t: number; leg: number; from: THREE.Vector3; to: THREE.Vector3; done: boolean; on: number; fizz: number } | null = null;
   private pooled = new Set<Enemy>();
   private corpses: Enemy[] = [];
   private thrown: Enemy | null = null;
@@ -160,6 +166,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private pendingKick: KickDoor | null = null;
   /** Each room's way in. */
   private roomDoor = new Map<number, KickDoor>();
+  /** "regionA|regionB" → the one door between them (no window, no vent): until it's kicked in, neither sees the other. */
+  private gates = new Map<string, KickDoor>();
   private arsenal!: Arsenal;
   private nadeVm!: GrenadeThrow;
   private grenades!: Grenades;
@@ -202,6 +210,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
   // The guns
   private ammo: Record<UziSide, number> = { l: UZI_MAG, r: UZI_MAG };
   private cd: Record<UziSide, number> = { l: 0, r: 0 };
+  /** Each trigger held last frame (a pull on an empty gun clicks once, not every frame). */
+  private held: Record<UziSide, boolean> = { l: false, r: false };
   private heat = 0;
   /** A reload under way: the mags go in when the viewmodel's animation ends. */
   private reloadPending = false;
@@ -243,10 +253,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.scene.add(this.level.group);
     this.hemi = new THREE.HemisphereLight(0x8090a8, 0x101214, 0.06);
     this.scene.add(this.hemi);
-    // The lamps: forty of them in the level, a handful of real lights handed round
-    this.lights = new LightBudget(this.scene, 12);
+    // The lamps: forty of them in the level, a handful of real lights handed round (every real light is paid for on every pixel)
+    this.lights = new LightBudget(this.scene, 8);
     this.lights.adopt(this.level.group, (p) => L17_REGIONS.indexOf(regionAt(p) as Region));
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const l = new THREE.PointLight(0xffc070, 0, 3, 2);
       l.position.set(0, -80, 0);
       this.scene.add(l);
@@ -367,6 +377,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
     for (const kd of L.kicks) {
       this.kickAim.set(kd, kd.kind === 'grille' ? kd.pivot.position.clone() : kd.at.clone().add(V(0, 1.1, 0)));
       if (kd.room >= 0) this.roomDoor.set(kd.room, kd);
+      // A door that's the only way between two regions shuts each off from the other until it's in
+      // (the grilles are see-through, and the lab has its glass on the hall)
+      if (kd.kind !== 'door') continue;
+      const a = regionAt(kd.at.clone().addScaledVector(kd.n, 0.6).setY(1));
+      const b = regionAt(kd.at.clone().addScaledVector(kd.n, -0.6).setY(1));
+      if (!a || !b || a === b || a.name === 'lab' || b.name === 'lab') continue;
+      this.gates.set(`${a.name}|${b.name}`, kd);
+      this.gates.set(`${b.name}|${a.name}`, kd);
     }
     // The one who goes through the glass
     if (this.checkpoint <= 2) {
@@ -583,7 +601,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const r = regionAt(eye);
     if (r) this.regionNow = r;
     this.seeing.clear();
-    for (const n of this.regionNow?.see ?? L17_REGIONS.map((x) => x.name)) this.seeing.add(n);
+    const here = this.regionNow?.name ?? '';
+    for (const n of this.regionNow?.see ?? L17_REGIONS.map((x) => x.name)) {
+      // A room through a door that's still shut can't be seen from here: none of it drawn, lit or animated
+      const shut = this.gates.get(`${here}|${n}`);
+      if (shut && !this.kickK.has(shut)) continue;
+      this.seeing.add(n);
+    }
     for (const [name, g] of this.level.regionGroups) g.visible = this.seeing.has(name);
     this.lights.update(dt, eye, (l) => l.tag < 0 || this.seeing.has(L17_REGIONS[l.tag].name));
     for (const l of this.hallFlash) l.intensity *= Math.pow(0.002, dt);
@@ -598,7 +622,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
         return;
       }
       const rr = regionAt(Level17Scene.tmp.copy(e.position).setY(1));
-      e.root.visible = !rr || this.seeing.has(rr.name);
+      // (and nobody past the fog: at that range he's a black shape on black)
+      e.root.visible = (!rr || this.seeing.has(rr.name)) && Level17Scene.tmp.setY(eye.y).distanceToSquared(eye) < 34 * 34;
     };
     for (const g of this.guards) show(g.e);
     for (const e of this.crew) show(e);
@@ -739,7 +764,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.gone.add(e);
         e.pose = null;
       }
-      e.update(dt);
+      this.anim(e, dt);
     }
   }
 
@@ -821,7 +846,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       e.faceToward(to, dt, 10);
       e.setWalk(1);
       e.setRun(w.speed > 3);
-      e.update(dt);
+      this.anim(e, dt);
     }
   }
 
@@ -852,7 +877,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
   }
 
   private updateAmmoHud(): void {
-    this.hud.setAmmo(this.ammo.l + this.ammo.r, UZI_MAG * 2, this.uzis.reloadT >= 0, 'R RELOAD');
+    this.hud.setAmmoPair(this.ammo.l, this.ammo.r, UZI_MAG, this.uzis.reloadT >= 0, 'R RELOADS BOTH');
+  }
+
+  /** An empty gun's trigger: the click, the sight's tick on that side flashes red, the empty gun shown. */
+  private dryClick(s: UziSide): void {
+    this.ctx.audio.dryFire();
+    this.uzis.dry(s);
+    this.cd[s] = Math.max(this.cd[s], 0.2);
   }
 
   /** LMB the left Uzi, RMB the right, both together both: twenty rounds a second each. */
@@ -864,16 +896,35 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
     // (fresh mags in first, the frame the animation ends, before anything asks for another reload)
     if (this.reloadPending && this.uzis.reloadT < 0) this.finishReload();
-    const reloading = this.uzis.reloadT >= 0;
-    if (canFire && !reloading && input.wasPressed('KeyR') && (this.ammo.l < UZI_MAG || this.ammo.r < UZI_MAG)) this.reload();
+    let reloading = this.uzis.reloadT >= 0;
+    // R: both guns, always, however much is left in either
+    if (canFire && !reloading && input.wasPressed('KeyR') && (this.ammo.l < UZI_MAG || this.ammo.r < UZI_MAG)) {
+      this.reload();
+      reloading = true;
+    }
     const want: Record<UziSide, boolean> = { l: canFire && input.mouseHeld, r: canFire && input.rightHeld };
+    this.uzis.triggers.l = want.l;
+    this.uzis.triggers.r = want.r;
+    // Both dry and a trigger pulled: that's a reload (one dry, the other still shoots on)
+    if (!reloading && (want.l || want.r) && this.ammo.l <= 0 && this.ammo.r <= 0) {
+      this.reload();
+      reloading = true;
+    }
     let firing = false;
     for (const s of ['l', 'r'] as UziSide[]) {
+      const pulled = want[s] && !this.held[s];
+      this.held[s] = want[s];
       if (!want[s] || reloading) continue;
+      if (this.ammo[s] <= 0) {
+        // That one's empty: a click on the pull, and nothing
+        if (pulled) this.dryClick(s);
+        continue;
+      }
       firing = true;
       while (this.cd[s] <= 0) {
         if (this.ammo[s] <= 0) {
-          this.reload();
+          // Run dry mid-stream: the bolt slams home on nothing
+          this.dryClick(s);
           break;
         }
         this.cd[s] += 1 / UZI_RATE;
@@ -922,12 +973,17 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.uzis.startReload();
     this.reloadPending = true;
     const a = this.ctx.audio;
-    const R = DualUziViewmodel.RELOAD * 1000;
-    window.setTimeout(() => a.magStrike(), R * 0.07);
-    window.setTimeout(() => a.magStrike(), R * 0.5);
-    window.setTimeout(() => a.magStrike(), R * 0.54);
-    window.setTimeout(() => a.boltBack(), R * 0.68);
-    window.setTimeout(() => a.boltForward(), R * 0.8);
+    // On the viewmodel's beats: the empties out, the fresh pair slammed home, then each knob
+    // dragged back on the other gun's sight and let go
+    const R = DualUziViewmodel.RELOAD;
+    const B = DualUziViewmodel.BEAT;
+    this.later(R * B.drop, () => a.magStrike());
+    this.later(R * B.slam, () => a.magStrike());
+    this.later(R * (B.slam + 0.025), () => a.magStrike());
+    this.later(R * (B.hookR + 0.02), () => a.boltBack());
+    this.later(R * B.rackR, () => a.boltForward());
+    this.later(R * (B.hookL + 0.02), () => a.boltBack());
+    this.later(R * B.rackL, () => a.boltForward());
     this.updateAmmoHud();
   }
 
@@ -1138,7 +1194,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.particles.concreteChips(door.clone().add(V(0, 1.1, 0)), V(-1, 0, 0), 0x8a8a84);
         // He's frozen where he stands, the camera on the door
         p.cinematic = true;
-            this.startHallway(false);
+        this.startHallway(false);
         e.pose = { liftR: 0.4 };
       }
       e.update(dt);
@@ -1146,6 +1202,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
     if (!this.beats.has('kicked')) {
       e.update(dt);
+      return;
+    }
+    // The briefing's over: he's off up the hall on his own (his walk moves and animates him), and
+    // Ravi's view is Ravi's again — nothing here turns it after him any more
+    if (this.beats.has('talked')) {
+      if (!this.walkers.some((w) => w.e === e)) e.update(dt);
+      this.updateTorch(dt, e);
       return;
     }
     this.sanjayT += dt;
@@ -1308,9 +1371,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.crew.push(crew, guard);
       let arrived = 0;
       const meet = (): void => {
-        if (++arrived < 2) return;
+        // (the guard shot on his way in: there's no fight to have)
+        if (++arrived < 2 || !guard.alive || !crew.alive) return;
         this.brawls.push({ b: new Brawl(guard, crew, b.centre, b.yaw, hooks), crew, guard, t: 7 + i * 5 });
       };
+      this.hallPairs.push({ crew, guard, freed: false });
       run(guard, north, b.centre.clone().add(V(0, 0, -0.7)), 0.3 + i * 0.8, meet);
       run(crew, south, b.centre.clone().add(V(0, 0, 0.7)), 0.5 + i * 1.1, meet);
     });
@@ -1349,10 +1414,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.crew.push(e);
     }
     for (const p of dg.parts) L.shootables.push(p);
+    this.hallPairs.push({ crew: dc, guard: dg, freed: false });
     const nade = grenadeModel();
     nade.visible = false;
     this.scene.add(nade);
-    const duel = { crew: dc, guard: dg, nade, t: 0, leg: -1, from: new THREE.Vector3(), to: new THREE.Vector3(), done: false, on: 0 };
+    const duel = { crew: dc, guard: dg, nade, t: 0, leg: -1, from: new THREE.Vector3(), to: new THREE.Vector3(), done: false, on: 0, fizz: 0 };
     this.duel = duel;
     const ready = (e: Enemy): void => {
       e.setKneeling(true);
@@ -1370,8 +1436,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
     for (const br of this.brawls) {
       if (br.b.done) continue;
       br.b.update(dt);
-      br.crew.update(dt);
-      br.guard.update(dt);
+      this.anim(br.crew, dt);
+      this.anim(br.guard, dt);
       br.t -= dt;
       if (!br.guard.alive) {
         br.b.end();
@@ -1385,14 +1451,28 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.ctx.audio.punchImpact(true);
       }
     }
+    // A crewman whose guard is down (put down by him, or by Ravi), and who isn't still on his way in: free
+    for (const hp of this.hallPairs) {
+      if (hp.freed || hp.guard.alive || !hp.crew.alive || this.walkers.some((w) => w.e === hp.crew)) continue;
+      // (the grenade man sees his duel out first: it's still going off)
+      if (this.duel && hp.crew === this.duel.crew && !this.duel.done) continue;
+      hp.freed = true;
+      this.freeCrew(hp.crew, hp.guard.position);
+    }
     // The shoot-out at the ends
     for (const g of this.gunners) {
       if (!g.on) continue;
-      g.e.update(dt);
+      this.anim(g.e, dt);
       if (!g.e.alive) continue;
       g.t -= dt;
       if (g.t > 0) continue;
       g.t = 0.25 + Math.random() * 0.6;
+      if (!this.gunners.some((o) => o.crew !== g.crew && o.e.alive)) {
+        // Nobody left alive at the other end: up off his knee, and that's his fight done
+        g.on = false;
+        if (g.crew) this.freeCrew(g.e, V(8, 0, -24));
+        continue;
+      }
       const targets = this.gunners.filter((o) => o.crew !== g.crew && o.e.alive && o.on);
       const tgt = targets[Math.floor(Math.random() * targets.length)];
       const at = tgt ? tgt.e.position.clone().add(V((Math.random() - 0.5) * 1.6, 0.6 + Math.random() * 1.2, (g.crew ? 1 : -1) * 1.6)) : V(8, 1.2, g.crew ? -26 : 26);
@@ -1405,6 +1485,61 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.ctx.audio.enemyGunshot(m.distanceTo(pp));
     }
     this.updateDuel(dt);
+    this.updateCheers(dt);
+    // Everyone else out there still moves: the dead fall and settle (and bleed), the living breathe
+    for (const e of this.crew) {
+      if (this.animated.has(e) || this.gone.has(e)) continue;
+      if (e.alive && !e.root.visible) continue;
+      this.tick(e, dt);
+      this.animated.add(e);
+    }
+  }
+
+  /** Step one of them, once a frame however many things want him stepped. */
+  private anim(e: Enemy, dt: number): void {
+    if (this.animated.has(e)) return;
+    this.animated.add(e);
+    this.tick(e, dt);
+  }
+
+  /** His fight's over: a look at the man on the floor, a fist up, and off back down the hall to the south stairs. */
+  private freeCrew(e: Enemy, at: THREE.Vector3): void {
+    if (this.cheers.some((c) => c.e === e)) return;
+    e.pose = null;
+    e.poseCurl = null;
+    e.setKneeling(false);
+    e.setAiming(false);
+    e.setWalk(0);
+    e.setRun(false);
+    this.cheers.push({ e, t: 0, at: at.clone() });
+    if (Math.random() < 0.7) this.later(0.3, () => this.ctx.audio.enemyShout(e.position.distanceTo(this.player.position)));
+  }
+
+  private updateCheers(dt: number): void {
+    for (let i = this.cheers.length - 1; i >= 0; i--) {
+      const c = this.cheers[i];
+      const e = c.e;
+      c.t += dt;
+      if (c.t < 1.3) {
+        // On his feet, looking at what he's done, a fist in the air
+        e.faceToward(c.at, dt, 6);
+        const k = THREE.MathUtils.smoothstep(c.t, 0.25, 0.5) * (1 - THREE.MathUtils.smoothstep(c.t, 1.0, 1.3));
+        e.pose = k > 0.01 ? { handR: V(0.2, 1.3 + k * 0.6, -0.1 - k * 0.05), curl: 1 } : null;
+        e.roar = Math.max(e.roar, k * 0.8);
+        this.anim(e, dt);
+        continue;
+      }
+      // Then away down the hall and through the south stairs' door
+      this.cheers.splice(i, 1);
+      e.pose = null;
+      const x = e.position.x < 8 ? 7.0 : 9.0;
+      this.walkers.push({
+        e,
+        path: [V(x, 0, e.position.z + 0.5), V(x, 0, 26.8), V(8.0, 0, 30.5)],
+        speed: 4.6 + Math.random() * 0.8,
+        done: () => this.gone.add(e)
+      });
+    }
   }
 
   /**
@@ -1414,9 +1549,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
    */
   private updateDuel(dt: number): void {
     const D = this.duel;
-    if (!D || D.done || D.on < 2) return;
-    D.crew.update(dt);
-    D.guard.update(dt);
+    if (!D || D.done) return;
+    // (the guard shot before they're both down behind their tables: no duel)
+    if (D.on < 2) {
+      if (!D.guard.alive && D.leg < 0) D.done = true;
+      return;
+    }
+    this.anim(D.crew, dt);
+    this.anim(D.guard, dt);
     D.t += dt;
     const legs: [number, Enemy, Enemy][] = [
       [1.5, D.crew, D.guard],
@@ -1428,9 +1568,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
       const [at, by, to] = legs[i];
       if (D.leg < i && D.t >= at) {
         if (!by.alive) {
-          D.done = true;
-          D.nade.visible = false;
-          return;
+          // Whoever was to throw it back is down: it goes off where it lies, by him
+          if (D.leg < 0) {
+            D.done = true;
+            D.nade.visible = false;
+            return;
+          }
+          if (!D.fizz) D.fizz = D.t + 0.6;
+          break;
         }
         D.leg = i;
         D.from.copy(by.position).add(V(0, 1.4, 0));
@@ -1466,8 +1611,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.ctx.audio.grenadeBounce(D.to.distanceTo(pp));
       }
     }
-    // The last one: it goes off
-    if (D.leg === 2 && D.t > 8.4 + 2.2) {
+    // The last one (or one nobody's left to throw back): it goes off
+    if ((D.leg === 2 && D.t > 8.4 + 2.2) || (D.fizz > 0 && D.t > D.fizz)) {
       D.done = true;
       D.nade.visible = false;
       const at = D.to.clone().setY(0.4);
@@ -1476,10 +1621,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.flashHall(at.clone().setY(1.4), 24, 6);
       this.ctx.audio.explosion(at.distanceTo(pp));
       this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - at.distanceTo(pp) / 30, 0, 0.8));
-      if (D.guard.alive) {
-        const dir = D.guard.position.clone().sub(at).setY(0.8).normalize();
-        this.killEnemy(D.guard, D.guard.position.clone().add(V(0, 1.0, 0)), dir, false, false, 'torso', 4.5);
-        D.guard.launch(dir.clone().multiplyScalar(7).add(V(0, 5, 0)));
+      // (him, or what's left of him if Ravi got to him first)
+      const live = D.guard.alive;
+      const where = live ? D.guard.position.clone() : D.guard.corpseBase();
+      if (live || where.clone().setY(0).distanceTo(at.clone().setY(0)) < 3) {
+        const dir = where.clone().sub(at).setY(0.8).normalize();
+        if (live) this.killEnemy(D.guard, D.guard.position.clone().add(V(0, 1.0, 0)), dir, false, false, 'torso', 4.5);
+        D.guard.launch(dir.clone().multiplyScalar(live ? 7 : 4).add(V(0, live ? 5 : 3, 0)));
       }
       this.decals.place('pool', V(at.x, 0.01, at.z), V(0, 1, 0), 1.6);
     }
@@ -1562,7 +1710,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     e.setCalm();
     if (rg.prop) {
       const prop = this.makeProp(rg.prop);
-      e.holdProp(prop, 0.03, rg.prop === 'clipboard' || rg.prop === 'paper' ? 'L' : 'R');
+      // A tray or a box is carried level in both hands (poseTask keeps it between them); the rest is in a fist
+      if (rg.prop === 'tray' || rg.prop === 'box') e.root.add(prop);
+      else e.holdProp(prop, 0.03, rg.prop === 'clipboard' || rg.prop === 'paper' ? 'L' : 'R');
       this.props.set(e, prop);
     }
     const t: Tasker = { rg, gd, special: special ?? null, phase: 'idle', t: Math.random() * 10, delay: 0.15 + Math.random() * 0.55, path: [], walk: 0 };
@@ -1701,7 +1851,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
           break;
         case 'stack': {
           const k = up(0.6);
-          pose = { handR: V(0.2, 1.05 + k * 0.45, -0.32 - k * 0.12), handL: V(-0.2, 1.05 + k * 0.45, -0.32 - k * 0.12), curl: 0.7 };
+          pose = { handR: V(0.235, 1.05 + k * 0.45, -0.32 - k * 0.12), handL: V(-0.235, 1.05 + k * 0.45, -0.32 - k * 0.12), curl: 0.7 };
           break;
         }
         case 'nap':
@@ -1719,19 +1869,30 @@ export class Level17Scene extends CombatScene<Level17Data> {
             e.faceToward(to, dt, 4);
           }
           e.setWalk(0.45);
-          if (rg.task === 'carry') pose = { handR: V(0.2, 1.05, -0.32), handL: V(-0.2, 1.05, -0.32), curl: 0.7 };
+          if (rg.task === 'carry') pose = { handR: V(0.235, 1.05, -0.32), handL: V(-0.235, 1.05, -0.32), curl: 0.7 };
           break;
         }
       }
     if (pose) e.pose = pose;
     if (look && rg.task !== 'valve') e.setHeadLook(look);
-    // The prop rides his hand; a mug or a cig goes where his hand does
+    // The prop rides his hand; a mug or a cig goes where his hand does. A tray or a box sits level
+    // between his two hands: the tray on his palms, its near edge in them; the box held by its sides
+    const prop = this.props.get(e);
+    if (prop && prop.parent === e.root && pose?.handR && pose.handL) {
+      prop.position.copy(pose.handR).add(pose.handL).multiplyScalar(0.5);
+      if (rg.prop === 'tray') prop.position.add(Level17Scene.trayAt);
+      else prop.position.z -= 0.02;
+    }
   }
+  private static trayAt = new THREE.Vector3(0, 0.025, -0.09);
 
   /** The boot lands on a door or a grille: down it goes, and the room behind it wakes. */
   private kickIn(kd: KickDoor): void {
     if ((this.kickK.get(kd) ?? -1) >= 0) return;
     this.kickK.set(kd, 0);
+    // The blood and the bullet holes on it go down with it (not left hanging in the doorway)
+    kd.pivot.updateWorldMatrix(true, true);
+    this.decals.adopt(new THREE.Box3().setFromObject(kd.pivot).expandByScalar(0.04), kd.pivot);
     const at = this.kickAim.get(kd)!;
     const { audio } = this.ctx;
     audio.kickImpact();
@@ -2009,6 +2170,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const a = this.arsenal;
     this.t += dt;
     this.stageT += dt;
+    this.animated.clear();
     for (let i = this.timers.length - 1; i >= 0; i--) {
       if (this.timers[i].at > this.t) continue;
       const fn = this.timers[i].fn;

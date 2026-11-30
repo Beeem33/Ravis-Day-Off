@@ -3,17 +3,23 @@ import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js';
 
 export type DecalKind = 'blood' | 'bullethole' | 'pool';
 
+/** A run of blood down a wall: one instance of the strip and one of the bead at its foot. */
 interface Drip {
-  mesh: THREE.Mesh;
-  bead: THREE.Mesh;
+  idx: number;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  w: number;
   length: number;
   maxLength: number;
   speed: number;
-  life: number;
 }
 
+/** A pool spreading out: its instance, where it is, how big it gets. */
 interface Growing {
-  mesh: THREE.Mesh;
+  pool: THREE.Material;
+  idx: number;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
   target: THREE.Vector3; // final scale
   t: number;
   duration: number;
@@ -53,8 +59,19 @@ export class BloodDecalSystem {
   /** Every placement in order (for the warm-up's mark and trim). */
   private log: ({ m: THREE.Mesh } | { pool: THREE.Material; idx: number })[] = [];
   private static ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+  /**
+   * Drips are instanced too (a strip and a bead each, two instanced meshes
+   * for all of them); as meshes of their own a wall shot up made hundreds of
+   * lit draw calls, and the level got slower the longer the fight went on.
+   */
   private drips: Drip[] = [];
+  private dripIM: THREE.InstancedMesh | null = null;
+  private beadIM: THREE.InstancedMesh | null = null;
+  private dripNext = 0;
   private growing: Growing[] = [];
+  private static tmpM = new THREE.Matrix4();
+  private static tmpS = new THREE.Vector3();
+  private static tmpP = new THREE.Vector3();
   private geo = new THREE.PlaneGeometry(1, 1);
   private dripGeo: THREE.PlaneGeometry;
   private max = 900; // blood stays for the whole shift; only the very oldest is recycled past this
@@ -87,13 +104,17 @@ export class BloodDecalSystem {
     // Drip strip anchored at its TOP so scaling Y grows it downward
     this.dripGeo = new THREE.PlaneGeometry(1, 1);
     this.dripGeo.translate(0, -0.5, 0);
+    this.ensureDrips();
   }
 
-  /** Lit: wet blood gets a soft sheen from its roughness. Unlit: flat colour. */
-  private material(roughness: number, params: THREE.MeshBasicMaterialParameters): THREE.Material {
-    return this.lit
-      ? new THREE.MeshStandardMaterial({ ...params, roughness, metalness: 0 })
-      : new THREE.MeshBasicMaterial(params);
+  /**
+   * Lit: shaded by the lights like the surface under it (Lambert: a wall
+   * sprayed over and over is layer on layer of these, each shaded per pixel
+   * by every light, and the physical model cost two and a half times as much
+   * for a sheen nobody saw in the dark). Unlit: flat colour.
+   */
+  private material(_roughness: number, params: THREE.MeshBasicMaterialParameters): THREE.Material {
+    return this.lit ? new THREE.MeshLambertMaterial(params) : new THREE.MeshBasicMaterial(params);
   }
 
   private makeMaterial(canvas: HTMLCanvasElement, roughness: number): THREE.Material {
@@ -250,7 +271,7 @@ export class BloodDecalSystem {
   }
 
   /** Into its texture's instanced pool (made on first use). */
-  private instance(mat: THREE.Material, mesh: THREE.Mesh): void {
+  private instance(mat: THREE.Material, mesh: THREE.Mesh): number {
     let p = this.pools.get(mat);
     if (!p) {
       const cap = mat === this.holeMat ? 700 : 220;
@@ -264,12 +285,14 @@ export class BloodDecalSystem {
       this.pools.set(mat, p);
     }
     mesh.updateMatrix();
-    p.im.setMatrixAt(p.next, mesh.matrix);
-    this.log.push({ pool: mat, idx: p.next });
+    const idx = p.next;
+    p.im.setMatrixAt(idx, mesh.matrix);
+    this.log.push({ pool: mat, idx });
     p.next = (p.next + 1) % p.cap;
     p.used = Math.min(p.cap, p.used + 1);
     p.im.count = p.used;
     p.im.instanceMatrix.needsUpdate = true;
+    return idx;
   }
 
   /** Out of the scene (a projected one's own geometry freed). */
@@ -301,6 +324,8 @@ export class BloodDecalSystem {
         mesh.renderOrder = pool.im.renderOrder;
         parent.attach(mesh);
         pool.im.setMatrixAt(i, BloodDecalSystem.ZERO);
+        const g = this.growing.findIndex((x) => x.pool === mat && x.idx === i);
+        if (g >= 0) this.growing.splice(g, 1);
         changed = true;
         n++;
       }
@@ -309,15 +334,28 @@ export class BloodDecalSystem {
     for (const d of this.decals) {
       if (d.parent !== this.scene || !box.containsPoint(d.position)) continue;
       parent.attach(d);
-      const g = this.growing.findIndex((x) => x.mesh === d);
-      if (g >= 0) this.growing.splice(g, 1);
       n++;
     }
-    for (const d of this.drips) {
-      if (d.mesh.parent !== this.scene || !box.containsPoint(d.mesh.position)) continue;
-      d.maxLength = d.length;
-      parent.attach(d.mesh);
-      parent.attach(d.bead);
+    // Drips: lifted out of their instances as meshes of their own, on the door
+    for (let i = this.drips.length - 1; i >= 0; i--) {
+      const d = this.drips[i];
+      if (!box.containsPoint(d.pos)) continue;
+      const strip = new THREE.Mesh(this.dripGeo, this.dripMat);
+      strip.position.copy(d.pos);
+      strip.quaternion.copy(d.quat);
+      strip.scale.set(d.w, Math.max(0.001, d.length), 1);
+      const bead = new THREE.Mesh(this.geo, this.dripMat);
+      bead.position.copy(d.pos).y -= d.length;
+      bead.quaternion.copy(d.quat);
+      bead.scale.setScalar(d.w * 1.8);
+      strip.renderOrder = bead.renderOrder = 3;
+      this.scene.add(strip, bead);
+      parent.attach(strip);
+      parent.attach(bead);
+      this.dripIM!.setMatrixAt(d.idx, BloodDecalSystem.ZERO);
+      this.beadIM!.setMatrixAt(d.idx, BloodDecalSystem.ZERO);
+      this.dripIM!.instanceMatrix.needsUpdate = this.beadIM!.instanceMatrix.needsUpdate = true;
+      this.drips.splice(i, 1);
       n++;
     }
     return n;
@@ -389,24 +427,19 @@ export class BloodDecalSystem {
     // Keep it on the face it hit
     if (surface && !this.clipToSurface(mesh, n, surface, mesh.scale.x, mesh.scale.y)) return;
 
-    // Holes and splats into their instanced pools; pools (they spread) as meshes of their own
+    // Holes, splats and pools into their instanced pools
     if (kind !== 'pool') {
       this.instance(mat, mesh);
       if (kind === 'blood' && Math.abs(n.y) < 0.5) this.spawnDrips(mesh, n, surface);
       return;
     }
-    mesh.renderOrder = 2;
-    this.scene.add(mesh);
-    this.decals.push(mesh);
-    this.log.push({ m: mesh });
-    if (this.decals.length > this.max) this.drop(this.decals.shift()!);
-
-    // Pools seep outward instead of appearing fully formed
-    if (kind === 'pool') {
-      const target = mesh.scale.clone();
-      mesh.scale.multiplyScalar(0.08);
-      this.growing.push({ mesh, target, t: 0, duration: 5 + Math.random() * 3 });
-    }
+    // Pools seep outward instead of appearing fully formed (their instance grown in update)
+    const target = mesh.scale.clone();
+    mesh.scale.multiplyScalar(0.08);
+    const idx = this.instance(mat, mesh);
+    const prev = this.growing.findIndex((x) => x.pool === mat && x.idx === idx);
+    if (prev >= 0) this.growing.splice(prev, 1);
+    this.growing.push({ pool: mat, idx, pos: mesh.position.clone(), quat: mesh.quaternion.clone(), target, t: 0, duration: 5 + Math.random() * 3 });
   }
 
   private spawnDrips(decal: THREE.Mesh, n: THREE.Vector3, surface?: THREE.Object3D): void {
@@ -419,11 +452,12 @@ export class BloodDecalSystem {
       const box = new THREE.Box3().setFromObject(surface);
       if (!box.isEmpty()) floorLimit = box.min.y + 0.01;
     }
+    this.ensureDrips();
     for (let i = 0; i < count; i++) {
-      if (this.drips.length >= this.maxDrips) {
-        const old = this.drips.shift()!;
-        this.scene.remove(old.mesh, old.bead);
-      }
+      const idx = this.dripNext;
+      this.dripNext = (this.dripNext + 1) % this.maxDrips;
+      const old = this.drips.findIndex((d) => d.idx === idx);
+      if (old >= 0) this.drips.splice(old, 1);
       const w = 0.008 + Math.random() * 0.012;
       const start = decal.position
         .clone()
@@ -431,50 +465,71 @@ export class BloodDecalSystem {
         .addScaledVector(up, (Math.random() - 0.5) * decal.scale.y * 0.3)
         .addScaledVector(n, 0.004);
       const maxLen = Math.min(0.15 + Math.random() * 0.45, Math.max(0.05, start.y - floorLimit));
-      const mesh = new THREE.Mesh(this.dripGeo, this.dripMat);
-      mesh.position.copy(start);
       // Face along the normal with local Y pointing world-up so the strip hangs down
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-      const localY = new THREE.Vector3(0, 1, 0).applyQuaternion(mesh.quaternion);
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+      const localY = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
       const ang = Math.atan2(localY.clone().cross(up).dot(n), localY.dot(up));
-      mesh.rotateZ(ang);
-      mesh.scale.set(w, 0.001, 1);
-      mesh.renderOrder = 3;
-      this.scene.add(mesh);
-      const bead = new THREE.Mesh(this.geo, this.dripMat);
-      bead.quaternion.copy(mesh.quaternion);
-      bead.scale.setScalar(w * 1.8);
-      bead.position.copy(start);
-      bead.renderOrder = 3;
-      this.scene.add(bead);
-      this.drips.push({
-        mesh,
-        bead,
-        length: 0,
-        maxLength: maxLen,
-        speed: 0.02 + Math.random() * 0.05, // m/s — slow
-        life: 40 + Math.random() * 20
-      });
+      quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), ang));
+      const d: Drip = { idx, pos: start, quat, w, length: 0, maxLength: maxLen, speed: 0.02 + Math.random() * 0.05 };
+      this.drips.push(d);
+      this.dripIM!.count = Math.max(this.dripIM!.count, idx + 1);
+      this.beadIM!.count = this.dripIM!.count;
+      this.setDrip(d);
     }
+  }
+
+  /** The drips' two instanced meshes (made up front, so the scene's warm-up compiles their material). */
+  private ensureDrips(): void {
+    if (this.dripIM) return;
+    const mk = (g: THREE.BufferGeometry): THREE.InstancedMesh => {
+      const im = new THREE.InstancedMesh(g, this.dripMat, this.maxDrips);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      for (let k = 0; k < this.maxDrips; k++) im.setMatrixAt(k, BloodDecalSystem.ZERO);
+      im.count = 0;
+      im.frustumCulled = false;
+      im.renderOrder = 3;
+      this.scene.add(im);
+      return im;
+    };
+    this.dripIM = mk(this.dripGeo);
+    this.beadIM = mk(this.geo);
+  }
+
+  /** A drip's strip and bead, as long as it's run so far. */
+  private setDrip(d: Drip): void {
+    const M = BloodDecalSystem.tmpM;
+    const S = BloodDecalSystem.tmpS;
+    M.compose(d.pos, d.quat, S.set(d.w, Math.max(0.001, d.length), 1));
+    this.dripIM!.setMatrixAt(d.idx, M);
+    const P = BloodDecalSystem.tmpP.copy(d.pos);
+    P.y -= d.length;
+    M.compose(P, d.quat, S.setScalar(d.w * 1.8));
+    this.beadIM!.setMatrixAt(d.idx, M);
+    this.dripIM!.instanceMatrix.needsUpdate = true;
+    this.beadIM!.instanceMatrix.needsUpdate = true;
   }
 
   /** Advance drips and spreading pools. Call once per frame. */
   update(dt: number): void {
+    // (a drip that's run its length is done with: nothing more to do for it each frame)
     for (let i = this.drips.length - 1; i >= 0; i--) {
       const d = this.drips[i];
-      if (d.length < d.maxLength) {
-        // Slows as it runs and thins out
-        d.length = Math.min(d.maxLength, d.length + d.speed * dt * (1 - 0.5 * (d.length / d.maxLength)));
-        d.mesh.scale.y = d.length;
-        d.bead.position.copy(d.mesh.position).add(new THREE.Vector3(0, -d.length, 0));
-      }
+      // Slows as it runs and thins out
+      d.length = Math.min(d.maxLength, d.length + d.speed * dt * (1 - 0.5 * (d.length / d.maxLength)));
+      this.setDrip(d);
+      if (d.length >= d.maxLength) this.drips.splice(i, 1);
     }
+    const M = BloodDecalSystem.tmpM;
+    const S = BloodDecalSystem.tmpS;
     for (let i = this.growing.length - 1; i >= 0; i--) {
       const g = this.growing[i];
       g.t += dt;
       const k = Math.min(1, g.t / g.duration);
       const e = 1 - Math.pow(1 - k, 2.2); // fast start, long tail
-      g.mesh.scale.set(g.target.x * (0.08 + 0.92 * e), g.target.y * (0.08 + 0.92 * e), 1);
+      const p = this.pools.get(g.pool)!;
+      M.compose(g.pos, g.quat, S.set(g.target.x * (0.08 + 0.92 * e), g.target.y * (0.08 + 0.92 * e), 1));
+      p.im.setMatrixAt(g.idx, M);
+      p.im.instanceMatrix.needsUpdate = true;
       if (k >= 1) this.growing.splice(i, 1);
     }
   }

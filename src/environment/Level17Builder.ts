@@ -50,7 +50,65 @@ export interface Boiler {
   blown: boolean;
 }
 
+/**
+ * A specimen tank in the lab: a glass column of glowing fluid on a steel
+ * plinth, something from the far side floating in it. Shot, the glass goes,
+ * the fluid floods out across the floor and what was in it comes out with it.
+ */
+export interface Vat {
+  /** Its glass and its fluid (both shootable), the plinth's top, the cap's underside, its radius. */
+  glass: THREE.Mesh;
+  liquid: THREE.Mesh;
+  at: THREE.Vector3;
+  base: number;
+  top: number;
+  r: number;
+  kind: 'hound' | 'spider';
+  color: number;
+  collider: Collider;
+  broken: boolean;
+  /** The lamp lighting it from inside (dimmed when it's drained). */
+  lamp: THREE.PointLight;
+}
+
+/** A canteen table, its stools and everything on it: blown up, it all goes (see Level17Data.tagged). */
+export interface Table {
+  at: THREE.Vector3;
+  tag: string;
+  colliders: Collider[];
+  gone: boolean;
+}
+
+/** A bit of the baked level that can be taken out again: a run of vertices in a merged mesh, or a mesh of its own. */
+export interface Tagged {
+  mesh: THREE.Mesh;
+  start: number;
+  count: number;
+}
+
+/** The forklift: driven in through the roller door from the bay outside, and the door. */
+export interface Forklift {
+  group: THREE.Group;
+  /** Where the driver sits (in its own frame), and its half-size (x, z) round its middle. */
+  seat: THREE.Vector3;
+  half: THREE.Vector2;
+  centre: THREE.Vector3;
+  wheels: THREE.Mesh[];
+  forks: THREE.Object3D;
+  /** The roller door: its curtain (rolls up into the drum), the opening's collider. */
+  door: THREE.Group;
+  doorBox: THREE.Box3;
+}
+
 export interface Level17Data {
+  /** The lab's specimen tanks. */
+  vats: Vat[];
+  /** The canteen's tables, and every baked piece of each (and anything else tagged). */
+  tables: Table[];
+  tagged: Map<string, Tagged[]>;
+  /** The canteen's ceiling vent: its grille, and the hole it covers. */
+  vent: { grille: THREE.Group; at: THREE.Vector3 };
+  forklift: Forklift;
   group: THREE.Group;
   colliders: Collider[];
   shootables: THREE.Object3D[];
@@ -152,7 +210,7 @@ export const L17_REGIONS: Region[] = [
   R('h2', 34.0, -0.5, -26.0, 35.6, 2.5, -3.0, ['boil', 'rec']),
   R('rec', 25.0, -0.5, -3.0, 36.0, 2.9, 7.0, ['h2', 'canteen']),
   R('canteen', 25.0, -0.5, 7.0, 41.0, 3.3, 21.0, ['rec', 'stores']),
-  R('stores', 12.0, -0.5, 8.0, 25.0, 4.7, 24.0, ['canteen', 'lounge']),
+  R('stores', 12.0, -0.5, 8.0, 25.0, 4.7, 31.2, ['canteen', 'lounge']),
   R('lounge', 17.0, -0.5, 0.0, 25.0, 2.8, 8.0, ['stores'])
 ];
 /** How far out from a canteen table's centre line its stools are (a man sat at one is on one). */
@@ -957,7 +1015,16 @@ export class Level17Builder {
   }
 
   /** A canteen table: its top, its legs, six stools tucked in along its sides, a condiment set, and the leavings of the meals at it. */
+  private tables: Table[] = [];
   private canteenTable(x: number, z: number, knocked = -1): void {
+    const tag = 'table' + this.tables.length;
+    const n0 = this.group.children.length;
+    const c0 = this.colliders.length;
+    this.canteenTableParts(x, z, knocked);
+    for (const o of this.group.children.slice(n0)) o.userData.tag = tag;
+    this.tables.push({ at: V(x, 0, z), tag, colliders: this.colliders.slice(c0), gone: false });
+  }
+  private canteenTableParts(x: number, z: number, knocked: number): void {
     this.box(2.4, 0.05, 0.9, x, 0.75, z, this.M.deskTop, { solid: true });
     // A steel edge round the top
     for (const s of [-1, 1]) this.box(2.42, 0.03, 0.012, x, 0.75, z + s * 0.456, this.M.steel);
@@ -1114,11 +1181,14 @@ export class Level17Builder {
   }
 
   /** A forklift parked at (x, z), its forks towards `ry`. */
-  private forklift(x: number, z: number, ry: number): void {
+  private forklift(x: number, z: number, ry: number): Omit<Forklift, 'door' | 'doorBox'> {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = ry;
     this.group.add(g);
+    this.live.add(g);
+    this.toRegionNamed.push([g, 'stores']);
+    const wheels: THREE.Mesh[] = [];
     const yel = this.sm({ color: 0xe8b21c, roughness: 0.45, metalness: 0.2 });
     const p = (w: number, h: number, dd: number, px: number, py: number, pz: number, m: THREE.Material): void => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, dd), m);
@@ -1141,10 +1211,42 @@ export class Level17Builder {
       w.rotation.z = Math.PI / 2;
       w.position.set(wx, r, wz);
       g.add(w);
+      wheels.push(w);
+      // (a hub on each, so they're seen to turn)
+      const hub = new THREE.Mesh(new THREE.BoxGeometry(0.24, r * 1.2, 0.08), yel);
+      w.add(hub);
     }
-    g.updateMatrixWorld(true);
-    this.colliders.push({ box: new THREE.Box3().setFromObject(g) });
-    for (const c of g.children) this.shootables.push(c);
+    // A beacon on its roof, a steering wheel, the levers
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 10), this.sm({ color: 0x603000, emissive: 0xff8a1a, emissiveIntensity: 2.0 }));
+    beacon.position.set(0.4, 3.18, 0.6);
+    g.add(beacon);
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.018, 6, 16), this.M.black);
+    wheel.position.set(0, 1.45, -0.05);
+    wheel.rotation.x = -1.0;
+    g.add(wheel);
+    for (const s of [-1, 1]) {
+      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.02), this.M.black);
+      lever.position.set(0.25 + s * 0.05, 1.3, -0.25);
+      g.add(lever);
+    }
+    // The forks and their carriage ride on the mast (one piece, so they can go up)
+    const forks = new THREE.Group();
+    g.add(forks);
+    for (const c of [...g.children]) {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh) continue;
+      const p = m.position;
+      if ((Math.abs(p.z + 1.45) < 0.01 && Math.abs(p.y - 0.1) < 0.01) || (Math.abs(p.z + 0.85) < 0.01 && Math.abs(p.y - 0.3) < 0.01)) forks.attach(m);
+    }
+    g.traverse((o) => {
+      this.live.add(o);
+      if ((o as THREE.Mesh).isMesh) {
+        this.shootables.push(o);
+        o.userData.surface = 'metal';
+        o.userData.noDecal = true;
+      }
+    });
+    return { group: g, seat: V(0, 1.19, 0.35), half: new THREE.Vector2(0.62, 1.7), centre: V(0, 0, -0.4), wheels, forks };
   }
 
   /** Crates stacked at (x, z), n of them, a little askew. */
@@ -1358,46 +1460,237 @@ export class Level17Builder {
     }
   }
 
-  private board(x: number, y: number, z: number, ry: number, w: number, h: number, lines: string[], cork = false): void {
-    const t = canvas(512, Math.round((512 * h) / w), (g) => {
-      const H = g.canvas.height;
-      g.fillStyle = cork ? '#a8804a' : '#f4f4f0';
-      g.fillRect(0, 0, 512, H);
-      grain(g, 512, H, cork ? 4000 : 400, cork ? 0.3 : 0.05);
-      if (cork) {
-        const cols = ['#f8f0a0', '#f8c0c0', '#c0e0f8', '#ffffff'];
-        for (let i = 0; i < 9; i++) {
+  /**
+   * A sign or a board on the wall, drawn to fit its words: `cork` a notice
+   * board of pinned notes; `white` a whiteboard in marker; `sign` a printed
+   * blue sign; `exit` a green one; `notice` a printed notice with a red head;
+   * `menu` the canteen's chalkboard (a line "DISH|PRICE" sets out a price);
+   * `hazard` yellow and black. Every line's sized down until it fits.
+   */
+  private board(x: number, y: number, z: number, ry: number, w: number, h: number, lines: string[], style: boolean | 'cork' | 'white' | 'sign' | 'exit' | 'notice' | 'menu' | 'hazard' = false): void {
+    const kind = style === true ? 'cork' : style === false ? 'sign' : style;
+    const W = 1024;
+    const H = Math.max(160, Math.round((W * h) / w));
+    const seed = lines.join('').split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+    let rs = seed;
+    const rnd = (): number => ((rs = (rs * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const fit = (g: CanvasRenderingContext2D, text: string, size: number, maxW: number, font = 'Arial', weight = 'bold'): number => {
+      let s = size;
+      g.font = `${weight} ${s}px ${font}`;
+      while (s > 10 && g.measureText(text).width > maxW) {
+        s -= 2;
+        g.font = `${weight} ${s}px ${font}`;
+      }
+      return s;
+    };
+    const t = canvas(W, H, (g) => {
+      g.textBaseline = 'middle';
+      if (kind === 'cork') {
+        g.fillStyle = '#a8804a';
+        g.fillRect(0, 0, W, H);
+        grain(g, W, H, 9000, 0.3);
+        g.strokeStyle = '#5a3a1a';
+        g.lineWidth = 18;
+        g.strokeRect(0, 0, W, H);
+        // The heading on a card pinned at the top, then the rest each on a note of its own, scattered
+        const notes = ['#f8f0a0', '#f8c0c0', '#c0e0f8', '#ffffff', '#d8f8c0'];
+        lines.forEach((l, i) => {
           g.save();
-          g.translate(30 + Math.random() * 420, 20 + Math.random() * (H - 100));
-          g.rotate((Math.random() - 0.5) * 0.3);
-          g.fillStyle = cols[i % 4];
-          g.fillRect(0, 0, 70 + Math.random() * 30, 60 + Math.random() * 40);
-          g.fillStyle = 'rgba(30,30,40,0.6)';
-          for (let k = 0; k < 4; k++) g.fillRect(6, 12 + k * 10, 40 + Math.random() * 40, 2);
+          const nw = i === 0 ? W * 0.62 : W * (0.36 + rnd() * 0.1);
+          const nh = i === 0 ? H * 0.22 : H * 0.2;
+          const nx = i === 0 ? W * 0.19 : 40 + ((i - 1) % 2) * W * 0.48 + rnd() * 40;
+          const ny = i === 0 ? 30 : 60 + H * 0.24 + Math.floor((i - 1) / 2) * H * 0.3 + rnd() * 20;
+          g.translate(nx + nw / 2, ny + nh / 2);
+          g.rotate((rnd() - 0.5) * 0.12);
+          g.fillStyle = 'rgba(0,0,0,0.25)';
+          g.fillRect(-nw / 2 + 6, -nh / 2 + 8, nw, nh);
+          g.fillStyle = i === 0 ? '#ffffff' : notes[i % notes.length];
+          g.fillRect(-nw / 2, -nh / 2, nw, nh);
+          g.fillStyle = '#1a1a2a';
+          g.textAlign = 'center';
+          fit(g, l, nh * 0.42, nw - 30, 'Arial', i === 0 ? 'bold' : 'normal');
+          g.fillText(l, 0, 0);
           g.fillStyle = '#c01a1a';
           g.beginPath();
-          g.arc(35, 6, 4, 0, Math.PI * 2);
+          g.arc(0, -nh / 2 + 10, 9, 0, Math.PI * 2);
           g.fill();
           g.restore();
+        });
+        // A few more notes with nothing legible on them
+        for (let i = 0; i < 4; i++) {
+          g.save();
+          g.translate(W * (0.08 + rnd() * 0.8), H * (0.55 + rnd() * 0.35));
+          g.rotate((rnd() - 0.5) * 0.3);
+          g.fillStyle = notes[(i + 2) % notes.length];
+          g.fillRect(-50, -40, 100, 80);
+          g.fillStyle = 'rgba(30,30,40,0.5)';
+          for (let k = 0; k < 4; k++) g.fillRect(-38, -24 + k * 14, 40 + rnd() * 30, 3);
+          g.restore();
         }
-      }
-      g.fillStyle = cork ? '#1a1a1a' : '#1a3a8a';
-      g.font = 'bold 30px Arial';
-      lines.forEach((l, i) => g.fillText(l, 24, 50 + i * 40));
-      if (!cork) {
-        g.strokeStyle = '#c01a1a';
+      } else if (kind === 'white') {
+        g.fillStyle = '#f6f7f4';
+        g.fillRect(0, 0, W, H);
+        // Old marker ghosted into it, wiped off
+        g.fillStyle = 'rgba(120,130,150,0.07)';
+        for (let i = 0; i < 14; i++) g.fillRect(rnd() * W, rnd() * H, 80 + rnd() * 260, 8 + rnd() * 18);
+        g.strokeStyle = '#9aa0a8';
+        g.lineWidth = 22;
+        g.strokeRect(0, 0, W, H);
+        const ink = ['#1a3a9a', '#141414', '#b81a1a', '#1a7a3a'];
+        const lh = (H - 80) / Math.max(3, lines.length + 1);
+        lines.forEach((l, i) => {
+          g.fillStyle = ink[i % ink.length];
+          g.textAlign = 'left';
+          fit(g, l, Math.min(lh * 0.7, 64), W * 0.64, 'Comic Sans MS, Marker Felt, Arial', 'bold');
+          g.save();
+          g.translate(50, 60 + lh * (i + 0.5));
+          g.rotate((rnd() - 0.5) * 0.03);
+          g.fillText(l, 0, 0);
+          g.restore();
+          if (i === 0) {
+            g.fillRect(50, 60 + lh * 0.95, Math.min(W * 0.6, g.measureText(l).width), 5);
+          }
+        });
+        // In the space at its right: a sketch that's to do with what's written (a circled thing and arrows, or a tally)
+        g.strokeStyle = '#b81a1a';
+        g.lineWidth = 6;
+        const cx = W * 0.84;
+        const cy = H * 0.45;
+        if (seed % 2) {
+          g.beginPath();
+          g.ellipse(cx, cy, W * 0.09, H * 0.16, 0.2, 0, Math.PI * 2);
+          g.stroke();
+          g.beginPath();
+          g.moveTo(cx - W * 0.13, cy + H * 0.32);
+          g.lineTo(cx - W * 0.06, cy + H * 0.14);
+          g.lineTo(cx - W * 0.09, cy + H * 0.16);
+          g.stroke();
+          g.fillStyle = '#b81a1a';
+          g.textAlign = 'center';
+          fit(g, '!!', H * 0.2, W * 0.1);
+          g.fillText('!!', cx, cy);
+        } else {
+          g.strokeStyle = '#141414';
+          for (let k = 0; k < 7; k++) {
+            g.beginPath();
+            g.moveTo(cx - 70 + k * 18, cy - 50);
+            g.lineTo(cx - 70 + k * 18 + (k === 4 ? -90 : 0), cy + 50);
+            g.stroke();
+          }
+        }
+        // The tray along its foot, a marker in it
+        g.fillStyle = '#8a9098';
+        g.fillRect(0, H - 22, W, 22);
+        g.fillStyle = '#1a3a9a';
+        g.fillRect(W * 0.7, H - 34, 90, 14);
+      } else if (kind === 'menu') {
+        // The canteen's chalkboard: a dark board in a wooden frame, chalk writing, prices along the right
+        g.fillStyle = '#1c2420';
+        g.fillRect(0, 0, W, H);
+        g.fillStyle = 'rgba(255,255,255,0.035)';
+        for (let i = 0; i < 40; i++) g.fillRect(rnd() * W, rnd() * H, 60 + rnd() * 200, 6 + rnd() * 20);
+        g.strokeStyle = '#6a4424';
+        g.lineWidth = 26;
+        g.strokeRect(0, 0, W, H);
+        const lh = (H - 60) / (lines.length + 0.4);
+        lines.forEach((l, i) => {
+          const [dish, price] = l.split('|');
+          const yy = 34 + lh * (i + 0.7);
+          if (i === 0) {
+            g.fillStyle = '#f4d86a';
+            g.textAlign = 'center';
+            fit(g, dish, lh * 0.8, W * 0.5, 'Georgia, serif', 'bold italic');
+            g.fillText(dish, W / 2, yy);
+            g.fillRect(W / 2 - 150, yy + lh * 0.38, 300, 3);
+            return;
+          }
+          g.fillStyle = '#eceae2';
+          g.textAlign = 'left';
+          fit(g, dish, lh * 0.6, W * 0.6, 'Georgia, serif', 'bold');
+          g.fillText(dish, 60, yy);
+          const dw = g.measureText(dish).width;
+          if (price) {
+            g.textAlign = 'right';
+            g.fillStyle = '#9ad8f4';
+            g.fillText('£' + price, W - 60, yy);
+            const pw = g.measureText('£' + price).width;
+            g.fillStyle = 'rgba(236,234,226,0.5)';
+            for (let xx = 60 + dw + 20; xx < W - 60 - pw - 20; xx += 16) g.fillRect(xx, yy + lh * 0.15, 5, 5);
+          }
+        });
+        // A doodle of a steaming cup in the corner
+        g.strokeStyle = '#eceae2';
         g.lineWidth = 4;
+        g.strokeRect(60, 30, 44, 34);
         g.beginPath();
-        g.moveTo(300, 60);
-        g.lineTo(460, 140);
-        g.lineTo(380, 220);
+        g.arc(107, 47, 10, -Math.PI / 2, Math.PI / 2);
         g.stroke();
-        g.strokeRect(330, 160, 120, 80);
+      } else {
+        // Printed signs
+        const pal: Record<string, { bg: string; fg: string; band?: string }> = {
+          sign: { bg: '#163a7a', fg: '#ffffff' },
+          exit: { bg: '#127a3a', fg: '#ffffff' },
+          notice: { bg: '#f4f2ea', fg: '#1a1a1a', band: '#b81a1a' },
+          hazard: { bg: '#f2c81a', fg: '#141414' }
+        };
+        const c = pal[kind] ?? pal.sign;
+        g.fillStyle = c.bg;
+        g.fillRect(0, 0, W, H);
+        grain(g, W, H, 600, 0.04);
+        let top = 0;
+        let bot = H;
+        if (kind === 'hazard') {
+          // Black and yellow stripes along the top and bottom
+          const sh = H * 0.16;
+          for (const yy of [0, H - sh]) {
+            g.save();
+            g.beginPath();
+            g.rect(0, yy, W, sh);
+            g.clip();
+            g.fillStyle = '#141414';
+            for (let xx = -sh; xx < W + sh; xx += 70) {
+              g.beginPath();
+              g.moveTo(xx, yy + sh);
+              g.lineTo(xx + 35, yy + sh);
+              g.lineTo(xx + 35 + sh, yy);
+              g.lineTo(xx + sh, yy);
+              g.fill();
+            }
+            g.restore();
+          }
+          top = sh;
+          bot = H - sh;
+        }
+        if (c.band) {
+          g.fillStyle = c.band;
+          g.fillRect(0, 0, W, H * 0.3);
+        } else if (kind !== 'hazard') {
+          g.strokeStyle = c.fg;
+          g.lineWidth = 8;
+          g.strokeRect(18, 18, W - 36, H - 36);
+        }
+        const n = lines.length;
+        lines.forEach((l, i) => {
+          g.textAlign = 'center';
+          if (c.band && i === 0) {
+            g.fillStyle = '#ffffff';
+            fit(g, l, H * 0.2, W - 80);
+            g.fillText(l, W / 2, H * 0.15);
+            return;
+          }
+          g.fillStyle = c.fg;
+          const y0 = c.band ? H * 0.3 : top;
+          const k = c.band ? n - 1 : n;
+          const j = c.band ? i - 1 : i;
+          const lh = (bot - y0) / k;
+          fit(g, l, Math.min(lh * (i === 0 ? 0.62 : 0.48), 150), W - 90);
+          g.fillText(l, W / 2, y0 + lh * (j + 0.5));
+        });
       }
     });
-    const frame = this.box(w + 0.06, h + 0.06, 0.03, x, y, z, this.M.steel, { ry });
+    const frame = this.box(w + 0.06, h + 0.06, 0.03, x, y, z, kind === 'menu' ? this.M.wood : this.M.steel, { ry });
     void frame;
-    const face = this.plane(w, h, x, y, z, this.sm({ map: t, roughness: 0.6 }), 0, ry);
+    const face = this.plane(w, h, x, y, z, this.sm({ map: t, roughness: kind === 'white' ? 0.25 : 0.6 }), 0, ry);
     face.translateZ(0.017);
   }
 
@@ -2033,6 +2326,164 @@ export class Level17Builder {
     this.box(0.04, 0.03, 0.75, 5.86, 1.1, 0.0, M.darkSteel);
   }
 
+  /**
+   * A specimen tank at (x, z): a steel plinth with a lit ring, a glass
+   * column of glowing fluid, a cap and its pipes up into the ceiling, a lamp
+   * inside. The scene floats what's in it (`kind`) and breaks it.
+   */
+  private vats: Vat[] = [];
+  private vat(x: number, z: number, kind: 'hound' | 'spider', color: number): void {
+    const M = this.M;
+    const r = 0.78;
+    const base = 0.36;
+    const top = 2.18;
+    this.cyl(r + 0.12, r + 0.16, base, x, base / 2, z, M.darkSteel, { seg: 28 });
+    this.cyl(r + 0.03, r + 0.03, 0.035, x, base + 0.017, z, this.sm({ color: 0x0a0a0a, emissive: color, emissiveIntensity: 1.6 }), { seg: 28 });
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2;
+      this.cyl(0.022, 0.022, 0.03, x + Math.cos(a) * (r + 0.09), base + 0.015, z + Math.sin(a) * (r + 0.09), M.steel, { seg: 6 });
+    }
+    this.cyl(r + 0.1, r + 0.14, 0.26, x, top + 0.13, z, M.steel, { seg: 28 });
+    this.cyl(r + 0.03, r + 0.03, 0.03, x, top - 0.005, z, M.darkSteel, { seg: 28 });
+    for (const s of [-1, 1]) this.cyl(0.05, 0.05, 2.6 - (top + 0.26), x + s * 0.35, (top + 0.26 + 2.6) / 2, z + 0.1, M.pipe, { seg: 8 });
+    this.cyl(0.09, 0.09, 0.12, x, top + 0.32, z, M.copper, { seg: 12 });
+    // Four steel ribs up the glass
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+      this.box(0.045, top - base, 0.045, x + Math.cos(a) * (r + 0.025), (base + top) / 2, z + Math.sin(a) * (r + 0.025), M.steel);
+    }
+    // Its plate on the plinth's front
+    this.board(x, 0.19, z + r + 0.165, 0, 0.56, 0.17, [kind === 'hound' ? 'K09-A · HOUND · H-01' : 'K09-A · BROOD · S-05'], 'sign');
+    const glass = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r, top - base, 36, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0xd8f4ff, transparent: true, opacity: 0.16, roughness: 0.04, metalness: 0.3, depthWrite: false, side: THREE.DoubleSide })
+    );
+    glass.position.set(x, (base + top) / 2, z);
+    glass.renderOrder = 2;
+    const lg = new THREE.CylinderGeometry(r - 0.025, r - 0.025, 1, 30);
+    lg.translate(0, 0.5, 0);
+    const liquid = new THREE.Mesh(lg, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.32, transparent: true, opacity: 0.4, roughness: 0.1, depthWrite: false }));
+    liquid.position.set(x, base, z);
+    liquid.scale.y = top - base - 0.14;
+    liquid.renderOrder = 1;
+    this.group.add(glass, liquid);
+    this.live.add(glass);
+    this.live.add(liquid);
+    this.toRegion.push(glass, liquid);
+    this.shootables.push(glass, liquid);
+    const lamp = new THREE.PointLight(color, 2.4, 4.5, 1.6);
+    lamp.position.set(x, 1.1, z);
+    this.group.add(lamp);
+    const collider: Collider = { box: new THREE.Box3(V(x - r - 0.16, 0, z - r - 0.16), V(x + r + 0.16, top + 0.26, z + r + 0.16)) };
+    this.colliders.push(collider);
+    const v: Vat = { glass, liquid, at: V(x, 0, z), base, top, r, kind, color, collider, broken: false, lamp };
+    glass.userData.vat = v;
+    liquid.userData.vat = v;
+    glass.userData.noDecal = true;
+    liquid.userData.noDecal = true;
+    this.vats.push(v);
+  }
+
+  /** A tall glass-fronted cabinet on the west wall at z, `len` long: shelves of specimen jars behind the glass. */
+  private specimenCabinet(x: number, z: number, len: number): void {
+    const M = this.M;
+    const d = 0.46;
+    const h = 2.0;
+    const cx = x + d / 2 - 0.2;
+    // The carcass: back, sides, top, plinth (the front is the glass)
+    this.box(0.03, h, len, x - 0.2, h / 2, z, M.beige);
+    for (const s of [-1, 1]) this.box(d, h, 0.03, cx, h / 2, z + s * len / 2, M.beige);
+    this.box(d, 0.05, len, cx, h, z, M.beige);
+    this.box(d, 0.12, len, cx, 0.06, z, M.darkSteel);
+    this.colliders.push({ box: new THREE.Box3(V(x - 0.22, 0, z - len / 2), V(x - 0.2 + d, h, z + len / 2)) });
+    const jarMats = [0x6ab89a, 0xb8a86a, 0x8ab0c8, 0xa8c86a].map((c) => this.sm({ color: c, roughness: 0.12, metalness: 0.25, emissive: c, emissiveIntensity: 0.08 }));
+    const things = [this.sm({ color: 0x8a3a5a, roughness: 0.3 }), this.sm({ color: 0xe8dfc2, roughness: 0.4 }), this.sm({ color: 0x4a2a3a, roughness: 0.3 })];
+    for (let k = 0; k < 4; k++) {
+      const y = 0.14 + k * 0.46;
+      this.box(d - 0.04, 0.025, len - 0.04, cx, y, z, M.steel);
+      if (k === 3) continue;
+      // Jars along the shelf, something pale or pink in each, a label on each
+      let a = -len / 2 + 0.16;
+      let i = 0;
+      while (a < len / 2 - 0.12) {
+        const jr = 0.06 + ((i * 7 + k * 3) % 4) * 0.012;
+        const jh = 0.2 + ((i * 5 + k) % 3) * 0.05;
+        const jx = cx + 0.02;
+        const jz = z + a;
+        this.cyl(jr, jr, jh, jx, y + 0.0125 + jh / 2, jz, jarMats[(i + k) % 4], { seg: 12 });
+        this.cyl(jr + 0.008, jr + 0.008, 0.03, jx, y + jh + 0.027, jz, M.black, { seg: 12 });
+        const thing = new THREE.Mesh(new THREE.SphereGeometry(jr * 0.62, 10, 8), things[(i + k * 2) % 3]);
+        thing.scale.set(1, 1.4, 0.8);
+        thing.position.set(jx + jr * 0.5, y + 0.0125 + jh * 0.45, jz);
+        this.group.add(thing);
+        this.box(0.004, jh * 0.35, jr * 1.2, jx + jr + 0.002, y + 0.0125 + jh * 0.4, jz, M.beige);
+        a += jr * 2 + 0.06;
+        i++;
+      }
+    }
+    // The two glass doors, and their steel edges and handles
+    for (const s of [-1, 1]) {
+      const pw = len / 2 - 0.04;
+      const pane = new BreakableGlass(pw, 1.7, 'z');
+      pane.group.position.set(x - 0.2 + d + 0.01, 1.0, z + (s * len) / 4);
+      this.group.add(pane.group);
+      this.shootables.push(pane.mesh);
+      this.glassPanes.push(pane);
+      this.box(0.025, 1.74, 0.025, x - 0.2 + d + 0.01, 1.0, z + s * 0.015, M.steel);
+      this.box(0.03, 0.2, 0.03, x - 0.2 + d + 0.04, 1.05, z + s * 0.08, M.steel);
+    }
+  }
+
+  /** A biohazard (or warning) sign: yellow, the black trefoil, two lines under it. */
+  private hazardSign(x: number, y: number, z: number, ry: number, l1: string, l2: string): void {
+    const t = canvas(384, 512, (g) => {
+      g.fillStyle = '#f2c81a';
+      g.fillRect(0, 0, 384, 512);
+      g.strokeStyle = '#141414';
+      g.lineWidth = 12;
+      g.strokeRect(14, 14, 356, 484);
+      // The trefoil: three rings round a centre, cut through, a ring round them
+      g.fillStyle = '#141414';
+      const cx = 192;
+      const cy = 190;
+      for (let k = 0; k < 3; k++) {
+        const a = -Math.PI / 2 + (k * Math.PI * 2) / 3;
+        g.beginPath();
+        g.arc(cx + Math.cos(a) * 52, cy + Math.sin(a) * 52, 56, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.fillStyle = '#f2c81a';
+      for (let k = 0; k < 3; k++) {
+        const a = -Math.PI / 2 + (k * Math.PI * 2) / 3;
+        g.beginPath();
+        g.arc(cx + Math.cos(a) * 66, cy + Math.sin(a) * 66, 38, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.beginPath();
+      g.arc(cx, cy, 22, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#141414';
+      g.lineWidth = 14;
+      g.beginPath();
+      g.arc(cx, cy, 70, 0, Math.PI * 2);
+      g.stroke();
+      g.fillStyle = '#141414';
+      g.beginPath();
+      g.arc(cx, cy, 14, 0, Math.PI * 2);
+      g.fill();
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      for (const [l, yy, s] of [[l1, 375, 52], [l2, 440, 30]] as [string, number, number][]) {
+        let fs = s;
+        g.font = `bold ${fs}px Arial`;
+        while (g.measureText(l).width > 330 && fs > 12) g.font = `bold ${(fs -= 2)}px Arial`;
+        g.fillText(l, 192, yy);
+      }
+    });
+    const p = this.plane(0.36, 0.48, x, y, z, this.sm({ map: t, roughness: 0.5 }), 0, ry);
+    p.translateZ(0.012);
+  }
+
   private corpseBlood(x: number, z: number): void {
     const m = this.sm({ color: 0x4a0606, roughness: 0.15, transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
     const pool = this.plane(1.1 + Math.random() * 0.6, 0.8 + Math.random() * 0.5, x, 0.012, z, m, -Math.PI / 2, 0, Math.random() * 6);
@@ -2101,7 +2552,7 @@ export class Level17Builder {
     }
     this.box(0.8, 0.06, 3.0, -3.4, 0.92, 2.0, M.darkSteel, { solid: true });
     this.box(0.7, 0.86, 2.9, -3.4, 0.45, 2.0, M.beige, { solid: true });
-    this.board(-3.88, 1.75, -2.2, Math.PI / 2, 2.2, 1.1, ['RECEIVER 3 — RECALIBRATE', 'K09-A LINK: UNSTABLE', 'DO NOT STAND ON PAD']);
+    this.board(-3.88, 1.75, -2.2, Math.PI / 2, 2.2, 1.1, ['RECEIVER 3 — RECALIBRATE', 'K09-A LINK: UNSTABLE', 'DO NOT STAND ON PAD'], 'white');
     // Bench clutter: monitors, beakers, a microscope, a laptop face down, papers
     this.monitor(-2.6, 0.95, -5.5, 0);
     this.monitor(1.4, 0.95, -5.5, -0.3);
@@ -2218,7 +2669,7 @@ export class Level17Builder {
       }
       this.pipeRun(V(8.4, 0.95, zA + s * 0.5), V(8.4, 2.55, zA + s * 3.4), 0.025, M.darkSteel);
       for (const k of [0.5, 1.9, 3.3]) this.cyl(0.02, 0.02, 0.95 + (k - 0.5) * 0.55, 8.4, (0.95 + (k - 0.5) * 0.55) / 2, zA + s * k, M.darkSteel, { seg: 6 });
-      this.board(6.12, 1.8, zA + s * 2.0, Math.PI / 2, 0.9, 0.5, ['STAIRS', 'ROOF  ↑'], false);
+      this.board(6.12, 1.8, zA + s * 2.0, Math.PI / 2, 0.9, 0.5, ['STAIRS', 'ROOF ↑'], 'exit');
       this.light(7.4, 3.0, zA + s * 2.0, 3.2, 6, false, 0xe0e8ff);
       stairDoors.push(this.door(false, zA, 7.2, 8.8, 'STAIRS'));
     }
@@ -2256,7 +2707,7 @@ export class Level17Builder {
     this.scatter(8, 15, 2, 10);
     this.scatter(8, -14, 2, 10);
     // A sign down the hall
-    this.board(9.88, 2.2, 2, -Math.PI / 2, 1.4, 0.4, ['B ROOMS  →  B-5 … B-8'], false);
+    this.board(9.88, 2.2, 2, -Math.PI / 2, 1.4, 0.4, ['B ROOMS', 'B-5 — B-8  →'], 'sign');
 
     // ============ B-7, R1 the security office: x 10..17, z −8..−1
     this.room(10, -8, 17, -1, 2.6, M.carpet);
@@ -2358,8 +2809,10 @@ export class Level17Builder {
     this.box(0.4, 0.6, 0.4, 18.6, 0.3, -6, M.cardboard, { solid: true });
     this.box(0.4, 0.4, 0.4, 18.6, 0.8, -6, M.cardboard, { solid: true, ry: 0.4 });
 
-    // ============ R2 the offices: x 12..24, z −26..−14; the glass partition across at z −20
-    this.room(12, -26, 24, -14, 2.6, M.carpet, [[22.3, -25.3, 23.3, -24.3]]);
+    // ============ R2 the specimen lab: x 12..24, z −26..−14; the observation glass across at z −20.
+    // In front of the glass, the two tanks (the hound, the spiders) and their consoles; behind it the
+    // dissection table, the specimen cabinet, the cold store, the paperwork
+    this.room(12, -26, 24, -14, 2.6, M.labFloor, [[22.3, -25.3, 23.3, -24.3]]);
     this.wallX(-14, 11.9, 24.1, 2.6, [[17.4, 18.6, 0, 2.2]]);
     const officeDoor = this.kickDoor('x', -14, 17.4, 18.6, 'B-7.2', -1, 2);
     this.wallX(-26, 11.9, 24.1, 2.6);
@@ -2375,7 +2828,11 @@ export class Level17Builder {
       const r = this.box(0.12, 0.18, 0.04, 23.86, 1.3, -18.9, this.sm({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 1.6 }));
       r.rotation.y = -Math.PI / 2;
     }
-    // The partition: low wall, glass over it, a gap in its middle
+    // White tiled walls to shoulder height all round, a steel kick strip
+    const labTile = this.sm({ color: 0xdfe6e4, roughness: 0.3 });
+    for (const [x0, z0, x1, z1] of [[12.1, -25.9, 12.13, -14.1], [23.87, -25.9, 23.9, -21.0], [23.87, -19.0, 23.9, -14.1], [12.1, -25.93, 23.9, -25.9], [12.1, -14.13, 17.3, -14.1], [18.7, -14.13, 23.9, -14.1]] as [number, number, number, number][])
+      this.span(x0, 0, z0, x1, 1.5, z1, labTile, false);
+    // The observation glass: a low wall, glass over it, a gap in its middle
     for (const [a0, a1] of [
       [12.1, 17.2],
       [18.8, 23.9]
@@ -2388,66 +2845,137 @@ export class Level17Builder {
       this.glassPanes.push(pane);
       pane.colliderIndex = this.colliders.length;
       this.colliders.push({ box: new THREE.Box3(V(a0, 0.9, -20.06), V(a1, 2.4, -19.94)), glass: pane });
+      this.box(a1 - a0, 0.05, 0.12, (a0 + a1) / 2, 2.42, -20, M.steel);
     }
     const throwPane = this.glassPanes[this.glassPanes.length - 1];
-    // Cubicles: desks in rows with partitions, chairs, the clutter of the place
-    for (const [x, z, ry] of [
-      [14, -16.2, 0],
-      [16, -16.2, 0],
-      [20.5, -16.2, 0],
-      [22.5, -17.5, Math.PI / 2],
-      [14, -22.3, Math.PI],
-      [16.2, -22.3, Math.PI],
-      [20, -22.6, Math.PI],
-      [13.2, -25.2, 0]
-    ] as [number, number, number][]) {
-      this.desk(x, z, ry);
-      this.chair(x + 0.1, z + (ry === 0 ? 0.6 : ry === Math.PI ? -0.6 : 0), ry + Math.PI + (Math.random() - 0.5) * 0.8);
+    // ---- The tanks
+    this.vat(14.4, -17.0, 'hound', 0x2affb0);
+    this.vat(21.6, -17.0, 'spider', 0xffb02a);
+    // Their consoles against the observation wall: a desk of instruments each, its screen on the tank
+    for (const [x, col] of [[14.7, 0x2affb0], [22.6, 0xffb02a]] as [number, number][]) {
+      this.desk(x, -19.5, 0, 1.4, 0.7, false);
+      this.monitor(x - 0.2, 0.76, -19.65, 0, this.sm({ color: 0x0a1a14, emissive: col, emissiveIntensity: 0.35, roughness: 0.3 }));
+      this.box(0.5, 0.04, 0.18, x - 0.2, 0.78, -19.3, M.plastic);
+      // A bank of dials and switches along its back
+      for (let k = 0; k < 4; k++) this.cyl(0.035, 0.035, 0.02, x + 0.25 + (k % 2) * 0.12, 0.79, -19.7 + Math.floor(k / 2) * 0.1, M.black, { seg: 10 });
+      this.box(0.06, 0.03, 0.04, x + 0.5, 0.79, -19.65, this.sm({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 1.2 }));
+      this.box(0.06, 0.03, 0.04, x + 0.5, 0.79, -19.55, this.sm({ color: 0x003000, emissive: 0x2aff4a, emissiveIntensity: 1.2 }));
+      this.chair(x + 0.1, -18.95, Math.PI + (Math.random() - 0.5) * 0.5);
+      for (let k = 0; k < 2; k++) this.paper(x - 0.55 + k * 0.15, 0.765 + k * 0.002, -19.35, Math.random() * 6);
     }
-    for (const [x0, z, len] of [
-      [13, -17, 4],
-      [13, -21.5, 4.2]
-    ] as [number, number, number][]) {
-      this.span(x0, 0, z - 0.03, x0 + len, 1.25, z + 0.03, M.fabric, false);
-      this.shootables[this.shootables.length - 1].userData.pierce = true;
+    // Hoses from each tank's foot across the floor to the wall
+    for (const [x, z, wx] of [[14.4, -17.0, 12.15], [21.6, -17.0, 23.85]] as [number, number, number][]) {
+      const s = Math.sign(wx - x);
+      this.pipeRun(V(x + s * 0.85, 0.06, z + 0.3), V(wx, 0.06, z + 0.3), 0.045, M.black);
+      this.pipeRun(V(x + s * 0.85, 0.06, z - 0.3), V(wx, 0.06, z - 0.3), 0.035, this.sm({ color: 0x1a6a3a, roughness: 0.5 }));
+      this.pipeRun(V(wx, 0.06, z + 0.3), V(wx, 1.6, z + 0.3), 0.045, M.black);
+      this.box(0.1, 0.4, 0.5, wx - s * 0.05, 1.8, z, M.darkSteel);
+    }
+    // ---- The way in: biohazard signs either side of the door, a whiteboard of notes on the tanks
+    this.hazardSign(16.7, 1.55, -14.12, Math.PI, 'BIOHAZARD', 'SPECIMENS — LEVEL 3');
+    this.hazardSign(19.3, 1.55, -14.12, Math.PI, 'NO ENTRY', 'WITHOUT CLEARANCE');
+    this.board(12.12, 1.65, -16.4, Math.PI / 2, 2.1, 1.0, ['K09-A FAUNA — TANK 1', 'HOUND: SEDATED, DO NOT TAP', 'GLASS', 'TANK 2: BROOD (x5) FED 0300'], 'white');
+    this.board(23.88, 1.6, -16.0, -Math.PI / 2, 1.2, 0.85, ['CLEAN ROOM', 'GLOVES', 'MASKS ON', 'NO FOOD'], true);
+    // An eyewash station and a hazard bin by the door
+    this.box(0.3, 0.4, 0.12, 13.0, 1.3, -14.2, this.sm({ color: 0x1a8a3a, roughness: 0.5 }));
+    this.cyl(0.06, 0.05, 0.05, 12.92, 1.08, -14.25, M.yellow, { seg: 10 });
+    this.cyl(0.06, 0.05, 0.05, 13.08, 1.08, -14.25, M.yellow, { seg: 10 });
+    this.cyl(0.22, 0.2, 0.6, 16.2, 0.3, -14.5, M.yellow, { seg: 14, solid: true });
+    this.cyl(0.23, 0.23, 0.04, 16.2, 0.62, -14.5, M.red, { seg: 14 });
+    // ---- Behind the glass: the dissection table under its lamp, something from the far side open on it
+    this.box(2.0, 0.06, 0.9, 15.3, 0.9, -23.4, M.steel, { solid: true, surface: 'metal' });
+    this.box(2.04, 0.04, 0.04, 15.3, 0.94, -22.95, M.steel);
+    this.box(2.04, 0.04, 0.04, 15.3, 0.94, -23.85, M.steel);
+    this.cyl(0.08, 0.12, 0.86, 15.3, 0.43, -23.4, M.steel, { seg: 12 });
+    this.box(1.0, 0.04, 0.5, 15.3, 0.02, -23.4, M.darkSteel);
+    {
+      // A piece of a hound, opened up: wet flesh, a row of ribs, its glow
+      const flesh = this.sm({ color: 0x8a3a5a, roughness: 0.25, metalness: 0.05 });
+      const s = new THREE.Mesh(new THREE.SphereGeometry(0.3, 18, 12), flesh);
+      s.scale.set(1.6, 0.45, 0.9);
+      s.position.set(15.2, 1.03, -23.4);
+      this.group.add(s);
+      for (let k = 0; k < 6; k++) this.box(0.025, 0.12, 0.42, 14.9 + k * 0.1, 1.08, -23.4, M.beige, { rx: Math.PI / 2 - 0.4 });
+      this.cyl(0.08, 0.08, 0.02, 15.55, 1.12, -23.35, this.sm({ color: 0x30ff9a, emissive: 0x2aff8a, emissiveIntensity: 1.2 }), { seg: 10 });
+      // The instruments on a tray beside it
+      this.box(0.5, 0.02, 0.3, 16.55, 0.94, -23.5, M.steel);
+      for (let k = 0; k < 5; k++) this.box(0.015, 0.006, 0.22, 16.4 + k * 0.07, 0.955, -23.5, this.sm({ color: 0xd0d4da, roughness: 0.2, metalness: 0.9 }), { ry: (Math.random() - 0.5) * 0.2 });
+      // The lamp over it on its arm from the ceiling
+      this.cyl(0.02, 0.02, 0.8, 15.3, 2.2, -23.4, M.steel, { seg: 6 });
+      this.cyl(0.32, 0.36, 0.08, 15.3, 1.8, -23.4, M.beige, { seg: 20 });
+      this.cyl(0.28, 0.28, 0.01, 15.3, 1.755, -23.4, M.lamp, { seg: 20 });
+    }
+    // ---- The specimen cabinet on the west wall: glass doors, shelves of jars, things in them
+    this.specimenCabinet(12.32, -21.9, 2.6);
+    this.filingCabinet(12.35, -24.0, Math.PI / 2, 1);
+    this.filingCabinet(12.35, -24.65, Math.PI / 2);
+    // ---- The cold store against the south wall: a tall steel freezer, frost at its seals, its read-out
+    this.box(1.3, 2.1, 0.75, 17.6, 1.05, -25.55, this.sm({ color: 0xd8dcdc, roughness: 0.35, metalness: 0.4 }), { solid: true, surface: 'metal' });
+    this.box(0.02, 1.9, 0.02, 17.6, 1.05, -25.17, M.darkSteel);
+    for (const s of [-1, 1]) this.box(0.04, 0.5, 0.05, 17.6 + s * 0.1, 1.15, -25.15, M.steel);
+    this.box(0.3, 0.12, 0.02, 17.6, 1.75, -25.17, this.sm({ color: 0x001a10, emissive: 0x2aff8a, emissiveIntensity: 1.0 }));
+    this.board(18.6, 1.6, -25.13, Math.PI, 0.5, 0.35, ['−80°C', 'SAMPLES'], 'notice');
+    // The desk by the cold store: the log, the paperwork piled up, the specimen labels
+    this.desk(20.2, -25.4, Math.PI, 1.6, 0.75, true);
+    this.scatter(20.2, -24.3, 1.0, 9);
+    this.box(0.3, 0.3, 0.3, 19.6, 0.9, -25.55, M.cardboard);
+    this.books(20.7, 0.76, -25.55, Math.PI, 5);
+    // ---- A centrifuge and a rack of sample tubes on a trolley, by the glass
+    this.box(0.7, 0.04, 0.5, 20.4, 0.82, -21.0, M.steel);
+    this.box(0.7, 0.04, 0.5, 20.4, 0.3, -21.0, M.steel);
+    for (const [dx, dz] of [[-0.32, -0.22], [0.32, -0.22], [-0.32, 0.22], [0.32, 0.22]]) this.box(0.03, 0.82, 0.03, 20.4 + dx, 0.41, -21.0 + dz, M.darkSteel);
+    this.cyl(0.2, 0.22, 0.28, 20.25, 0.98, -21.0, M.beige, { seg: 18 });
+    this.cyl(0.16, 0.16, 0.02, 20.25, 1.13, -21.0, this.sm({ color: 0x1a2a2a, roughness: 0.2 }), { seg: 18 });
+    for (let k = 0; k < 8; k++) this.cyl(0.012, 0.012, 0.1, 20.5 + (k % 4) * 0.04, 0.9, -21.1 + Math.floor(k / 4) * 0.05, this.sm({ color: [0x2affb0, 0xffb02a, 0xc8ff6a][k % 3], transparent: true, opacity: 0.75, roughness: 0.1 }), { seg: 6 });
+    // A gurney with a sheet over something long, a tag on its toe
+    this.box(1.9, 0.05, 0.7, 21.6, 0.8, -22.9, M.steel, { solid: true, surface: 'metal' });
+    for (const [dx, dz] of [[-0.85, -0.3], [0.85, -0.3], [-0.85, 0.3], [0.85, 0.3]]) this.box(0.03, 0.8, 0.03, 21.6 + dx, 0.4, -22.9 + dz, M.darkSteel);
+    {
+      const sheet = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 1.2, 6, 14), this.sm({ color: 0xe8ece8, roughness: 0.9 }));
+      sheet.rotation.z = Math.PI / 2;
+      sheet.scale.set(1, 1, 0.75);
+      sheet.position.set(21.6, 0.96, -22.9);
+      this.group.add(sheet);
+      this.box(0.08, 0.04, 0.003, 22.55, 0.95, -22.75, M.beige, { rx: 0.3 });
     }
     // The corner desk under the open hatch (the way on), its chair pushed back, a box on it to step from
     this.desk(22.8, -24.8, Math.PI, 1.4, 0.8, false);
     this.chair(21.4, -23.4, 0.8, true);
-    // An archive box beside it: a step up on to the desk
     this.box(0.5, 0.4, 0.45, 22.45, 0.2, -24.0, M.cardboard, { solid: true });
-    // The hatch itself: its panel hanging down off one hinge
     this.box(1.0, 0.03, 1.0, 22.3, 2.15, -24.8, M.ceiling, { rz: Math.PI / 2 - 0.25 });
-    this.board(12.1, 1.5, -18, Math.PI / 2, 2.0, 1.0, ['Q3 TARGETS', 'CALL VOLUME ↓ 12%', 'MORALE: ???'], false);
-    this.board(23.88, 1.5, -15.6, -Math.PI / 2, 1.4, 0.9, ['TEAM B'], true);
-    this.filingCabinet(12.35, -24.0, Math.PI / 2, 1);
-    this.filingCabinet(12.35, -23.4, Math.PI / 2);
-    this.plantPot(23.4, -14.6);
-    this.plantPot(12.5, -14.6);
     this.camera(23.8, 2.5, -14.2, Math.PI * 0.75);
-    // A water cooler, a printer and its paper everywhere
-    this.cyl(0.16, 0.16, 0.95, 23.5, 0.475, -21.5, M.beige, { solid: true });
-    this.cyl(0.14, 0.14, 0.36, 23.5, 1.13, -21.5, this.sm({ color: 0x7ab0e8, transparent: true, opacity: 0.6, roughness: 0.05 }));
-    this.box(0.6, 0.45, 0.5, 19.6, 0.98, -25.5, M.beige);
-    this.box(0.8, 0.75, 0.6, 19.6, 0.375, -25.5, M.darkSteel, { solid: true });
-    this.scatter(19.6, -24.4, 1.3, 16);
+    // A coffee machine on a cabinet by the glass (somebody's always here)
+    this.box(0.6, 0.85, 0.5, 23.55, 0.425, -21.6, M.beige, { solid: true });
+    this.box(0.35, 0.45, 0.32, 23.6, 1.08, -21.6, M.black);
+    this.box(0.04, 0.06, 0.04, 23.42, 1.0, -21.6, M.steel);
+    this.mug(23.45, 0.85, -21.85);
+    this.mug(23.62, 0.85, -21.32);
+    // Lab lights: four long cold-white fittings, steady
     for (const [x, z] of [
-      [15, -18],
-      [21, -18],
-      [15, -24],
-      [21, -24]
+      [15, -17.2],
+      [21, -17.2],
+      [15, -23.4],
+      [20.5, -23.4]
     ])
-      this.light(x, 2.6, z, 5.5, 8, Math.random() < 0.35);
-    this.wpChain([
-      [18, -15],
-      [14.5, -18.5],
-      [21.5, -18.5],
-      [18, -20],
-      [15, -23.8],
-      [21, -24]
-    ]);
-    this.waypoints[this.waypoints.length - 1].links.push(this.waypoints.length - 3);
-    this.waypoints[this.waypoints.length - 3].links.push(this.waypoints.length - 1);
+      this.light(x, 2.6, z, 5.0, 8, false, 0xe8f4ff);
+    {
+      const w0 = this.wp(18, -15.2);
+      const w1 = this.wp(16.4, -15.4);
+      const w2 = this.wp(16.6, -18.4);
+      const w3 = this.wp(18, -19.3);
+      const w4 = this.wp(19.6, -15.4);
+      const w5 = this.wp(19.4, -18.4);
+      const w6 = this.wp(18, -20.8);
+      const w7 = this.wp(14.6, -21.6);
+      const w8 = this.wp(17.4, -24.4);
+      const w9 = this.wp(20.4, -24.0);
+      const w10 = this.wp(19.2, -21.8);
+      const link = (a: number, b: number): void => {
+        this.waypoints[a].links.push(b);
+        this.waypoints[b].links.push(a);
+      };
+      for (const [a, b] of [[w0, w1], [w1, w2], [w2, w3], [w0, w4], [w4, w5], [w5, w3], [w3, w6], [w6, w7], [w7, w8], [w8, w9], [w9, w10], [w10, w6]]) link(a, b);
+    }
 
     // ============ The duct over the ceiling: up through the hatch, east, out over the boiler room
     this.duct(22.3, 2.7, -25.3, 28.2, -24.3, 1.18, ['x1'], [22.3, -25.3, 23.3, -24.3]);
@@ -2529,7 +3057,7 @@ export class Level17Builder {
       this.shelving(26.6, z, 3.4, false);
       this.shelving(31.0, z, 4.2, false);
     }
-    this.board(35.88, 1.5, 0, -Math.PI / 2, 1.6, 1.0, ['RECORDS — B WING', 'RETENTION: FOREVER'], false);
+    this.board(35.88, 1.5, 0, -Math.PI / 2, 1.6, 1.0, ['RECORDS — B WING', 'RETENTION: FOREVER', 'NO FOOD OR DRINK'], 'notice');
     this.box(0.5, 0.4, 0.4, 30.0, 0.2, 3.1, M.cardboard, { solid: true, ry: 0.5 });
     this.scatter(30.3, 3.2, 1.4, 14);
     this.scatter(33.2, -1.8, 1.0, 8);
@@ -2699,54 +3227,141 @@ export class Level17Builder {
       // A blind half down in the first
       if (a0 === CW[0][0]) for (let k = 0; k < 9; k++) this.box(0.02, 0.03, a1 - a0 - 0.06, 40.83, 2.5 - k * 0.055, (a0 + a1) / 2, M.beige, { rz: 0.5 });
     }
-    // Outside: the city at night, far off, and the sky over it (out of the bake, culled with the canteen)
+    // Outside: the city at night, built (towers with their windows lit, the street far below with its
+    // lamps and traffic, this building's own face under the windows), the sky behind it all. Out of
+    // the bake, culled with the canteen; a handful of meshes in all
     {
-      const t = canvas(1024, 512, (g) => {
-        const sky = g.createLinearGradient(0, 0, 0, 512);
-        sky.addColorStop(0, '#04060c');
-        sky.addColorStop(0.55, '#0c1226');
-        sky.addColorStop(0.78, '#2a2034');
-        sky.addColorStop(1, '#120c10');
-        g.fillStyle = sky;
-        g.fillRect(0, 0, 1024, 512);
-        for (let i = 0; i < 140; i++) {
-          g.fillStyle = `rgba(255,255,255,${0.2 + Math.random() * 0.6})`;
-          g.fillRect(Math.random() * 1024, Math.random() * 220, 1.5, 1.5);
-        }
-        // Two rows of towers, the far ones bluer, windows lit at random
-        for (const [base, hmin, hmax, shade, lit] of [[420, 60, 170, '#0c0e18', 0.18], [512, 90, 260, '#06070c', 0.32]] as [number, number, number, string, number][]) {
-          let x = -20;
-          while (x < 1040) {
-            const w = 30 + Math.random() * 70;
-            const h = hmin + Math.random() * (hmax - hmin);
-            g.fillStyle = shade;
-            g.fillRect(x, base - h, w, h + 4);
-            for (let wy = base - h + 8; wy < base - 6; wy += 9)
-              for (let wx = x + 4; wx < x + w - 4; wx += 7)
-                if (Math.random() < lit) {
-                  g.fillStyle = Math.random() < 0.8 ? 'rgba(255,214,140,0.85)' : 'rgba(160,200,255,0.8)';
-                  g.fillRect(wx, wy, 3, 4);
-                }
-            if (Math.random() < 0.3) {
-              g.fillStyle = '#ff2a1a';
-              g.fillRect(x + w / 2, base - h - 4, 3, 3);
+      const STREET = -16;
+      // Windows: one texture of a facade, 8 floors by 8 bays, lit at random; repeated up each tower
+      const win = canvas(256, 256, (g) => {
+        g.fillStyle = '#0a0c12';
+        g.fillRect(0, 0, 256, 256);
+        for (let fy = 0; fy < 8; fy++)
+          for (let fx = 0; fx < 8; fx++) {
+            const r = Math.random();
+            g.fillStyle = r < 0.3 ? `rgba(255,${200 + Math.floor(Math.random() * 40)},140,0.95)` : r < 0.4 ? 'rgba(170,205,255,0.9)' : r < 0.45 ? 'rgba(255,240,220,0.6)' : '#141822';
+            g.fillRect(fx * 32 + 6, fy * 32 + 8, 20, 18);
+            if (r < 0.45 && Math.random() < 0.4) {
+              g.fillStyle = 'rgba(0,0,0,0.35)';
+              g.fillRect(fx * 32 + 6, fy * 32 + 8, 20, 6 + Math.random() * 10);
             }
-            x += w + Math.random() * 12;
+          }
+        // Floor lines
+        g.fillStyle = '#05060a';
+        for (let fy = 0; fy < 8; fy++) g.fillRect(0, fy * 32, 256, 3);
+      });
+      win.wrapS = win.wrapT = THREE.RepeatWrapping;
+      win.anisotropy = 8;
+      const towers: THREE.BufferGeometry[] = [];
+      const tower = (x: number, z: number, w: number, d: number, h: number, base = STREET): void => {
+        const g = new THREE.BoxGeometry(w, h, d);
+        const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+        // Faces: +x, −x, +y, −y, +z, −z (four corners each); a bay every 4m, a floor every 3.5m
+        const ox = Math.floor(Math.random() * 8) / 8;
+        const oy = Math.floor(Math.random() * 8) / 8;
+        for (let f = 0; f < 6; f++) {
+          const across = f < 2 ? d : w;
+          for (let k = 0; k < 4; k++) {
+            const i = f * 4 + k;
+            if (f === 2 || f === 3) uv.setXY(i, 0.01, 0.01);
+            else uv.setXY(i, ox + (uv.getX(i) * across) / 2.4 / 8, oy + (uv.getY(i) * h) / 3.2 / 8);
           }
         }
-      });
-      const city = new THREE.Mesh(new THREE.PlaneGeometry(44, 22), new THREE.MeshBasicMaterial({ map: t, fog: false }));
-      // (its skyline at eye height: he's up on the B floor, looking across at the towers)
-      city.position.set(52, 6.9, 14);
-      city.rotation.y = -Math.PI / 2;
+        g.translate(x, base + h / 2, z);
+        towers.push(g);
+        // A red light on top of some
+        if (h > 40 && Math.random() < 0.6) towers.push(new THREE.BoxGeometry(0.8, 0.8, 0.8).translate(x, base + h + 0.4, z));
+      };
+      // Across the street: a row close in, then the towers behind, then the far skyline
+      for (let z = -30; z < 70; z += 13 + Math.random() * 6) tower(76 + Math.random() * 5, z, 8 + Math.random() * 5, 9 + Math.random() * 4, 14 + Math.random() * 24);
+      for (let z = -60; z < 100; z += 15 + Math.random() * 10) tower(104 + Math.random() * 14, z, 14 + Math.random() * 10, 14 + Math.random() * 8, 40 + Math.random() * 70);
+      for (let z = -140; z < 180; z += 22 + Math.random() * 16) tower(170 + Math.random() * 40, z, 20 + Math.random() * 14, 20, 60 + Math.random() * 110);
+      const winMat = new THREE.MeshBasicMaterial({ map: win, fog: false });
+      const city = new THREE.Mesh(mergeGeometries(towers.map((g) => (g.index ? g.toNonIndexed() : g)), false)!, winMat);
       this.group.add(city);
       this.live.add(city);
       this.toRegionNamed.push([city, 'canteen']);
-      // The building's face either side of the windows, seen at an angle through them
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(14, 3.4), M.wallDark);
-      face.position.set(41.11, 1.6, 14);
-      face.rotation.y = Math.PI / 2;
-      void face;
+      // The street down below: dark road, pavements, the lamps along it, cars' lights going by
+      const street = canvas(256, 1024, (g) => {
+        g.fillStyle = '#0c0d10';
+        g.fillRect(0, 0, 256, 1024);
+        g.fillStyle = '#1a1b20';
+        g.fillRect(0, 0, 40, 1024);
+        g.fillRect(216, 0, 40, 1024);
+        g.fillStyle = 'rgba(230,220,180,0.55)';
+        for (let y = 0; y < 1024; y += 64) g.fillRect(126, y, 4, 34);
+        // Pools of lamp-light on it
+        for (let y = 40; y < 1024; y += 128)
+          for (const x of [40, 216]) {
+            const r = g.createRadialGradient(x, y, 0, x, y, 70);
+            r.addColorStop(0, 'rgba(255,190,110,0.45)');
+            r.addColorStop(1, 'rgba(255,190,110,0)');
+            g.fillStyle = r;
+            g.fillRect(x - 70, y - 70, 140, 140);
+          }
+      });
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(40, 240), new THREE.MeshBasicMaterial({ map: street, fog: false }));
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(61, STREET, 20);
+      const glow = new THREE.MeshBasicMaterial({ color: 0xffd8a0, fog: false });
+      const lamps: THREE.BufferGeometry[] = [];
+      for (let z = -100; z < 140; z += 16)
+        for (const x of [43, 73.5]) {
+          lamps.push(new THREE.BoxGeometry(0.12, 6, 0.12).translate(x, STREET + 3, z));
+          lamps.push(new THREE.BoxGeometry(0.5, 0.18, 0.3).translate(x + (x < 50 ? 0.6 : -0.6), STREET + 6, z));
+        }
+      const lampPosts = new THREE.Mesh(mergeGeometries(lamps, false)!, glow);
+      // Cars: pairs of lights, white coming, red going, strung along the lanes (the scene slides them)
+      const carGeo: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < 14; i++) {
+        const lane = i % 2;
+        const z = -100 + Math.random() * 240;
+        const x = lane ? 56.5 : 65.5;
+        for (const s of [-1, 1]) carGeo.push(new THREE.BoxGeometry(0.35, 0.25, 0.1).translate(x + s * 0.6, STREET + 0.6, z));
+      }
+      const cars = new THREE.Mesh(mergeGeometries(carGeo, false)!, new THREE.MeshBasicMaterial({ color: 0xfff0d0, fog: false }));
+      cars.userData.cars = true;
+      // This building's own face under the windows, and the next floors' windows down it
+      const face = canvas(256, 512, (g) => {
+        g.fillStyle = '#1a1c22';
+        g.fillRect(0, 0, 256, 512);
+        for (let fy = 0; fy < 8; fy++) {
+          g.fillStyle = fy % 3 === 1 ? 'rgba(255,214,150,0.5)' : '#0c0e14';
+          g.fillRect(20, fy * 64 + 18, 216, 30);
+        }
+      });
+      face.wrapS = face.wrapT = THREE.RepeatWrapping;
+      face.repeat.set(4, 2);
+      const wall = new THREE.Mesh(new THREE.PlaneGeometry(60, 19), new THREE.MeshBasicMaterial({ map: face, fog: false }));
+      wall.rotation.y = Math.PI / 2;
+      wall.position.set(41.3, STREET + 9.5 - 0.5, 14);
+      // The sky: dark to the top, the city's glow at the bottom, stars
+      const skyT = canvas(1024, 512, (g) => {
+        const sky = g.createLinearGradient(0, 0, 0, 512);
+        sky.addColorStop(0, '#03050a');
+        sky.addColorStop(0.55, '#0a1022');
+        sky.addColorStop(0.85, '#2a1e30');
+        sky.addColorStop(1, '#3a2630');
+        g.fillStyle = sky;
+        g.fillRect(0, 0, 1024, 512);
+        for (let i = 0; i < 220; i++) {
+          g.fillStyle = `rgba(255,255,255,${0.2 + Math.random() * 0.6})`;
+          g.fillRect(Math.random() * 1024, Math.random() * 280, 1.5, 1.5);
+        }
+        g.fillStyle = 'rgba(230,236,255,0.9)';
+        g.beginPath();
+        g.arc(760, 90, 18, 0, Math.PI * 2);
+        g.fill();
+      });
+      const sky = new THREE.Mesh(new THREE.PlaneGeometry(900, 360), new THREE.MeshBasicMaterial({ map: skyT, fog: false, depthWrite: false }));
+      sky.rotation.y = -Math.PI / 2;
+      sky.position.set(320, 120, 20);
+      sky.renderOrder = -1;
+      for (const o of [road, lampPosts, cars, wall, sky]) {
+        this.group.add(o);
+        this.live.add(o);
+        this.toRegionNamed.push([o, 'canteen']);
+      }
     }
     this.wallZ(25, 6.9, 21.1, 3.2, [[15, 16.2, 0, 2.2]]);
     const canteenDoor = this.kickDoor('x', 7, 33.6, 34.8, 'CANTEEN', 1, 6);
@@ -2767,7 +3382,7 @@ export class Level17Builder {
     }
     for (const x of [28.1, 36.9]) this.cyl(0.015, 0.015, 0.9, x, 1.42, 19.6, M.steel, { seg: 6 });
     this.box(8.9, 0.05, 0.35, 32.5, 1.92, 19.95, M.darkSteel);
-    this.board(32.5, 2.45, 20.88, Math.PI, 3.0, 0.6, ['TODAY: CURRY · CHIPS · THE USUAL'], false);
+    this.board(32.5, 2.62, 20.88, Math.PI, 2.6, 0.72, ['TODAY', 'CHICKEN CURRY|3.50', 'CHIPS|1.20', 'SOUP OF THE DAY|2.00', 'THE USUAL|2.80'], 'menu');
     // The sneeze glass over the food, on its two posts
     {
       const sneeze = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 0.42), new THREE.MeshStandardMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.18, roughness: 0.05, metalness: 0.2, depthWrite: false, side: THREE.DoubleSide }));
@@ -2836,7 +3451,42 @@ export class Level17Builder {
     this.board(25.12, 1.65, 10.2, Math.PI / 2, 1.2, 0.8, ['STAFF NOTICE', 'WASH YOUR CUPS', 'BOSS: NO-ONE IN', 'AFTER 2AM'], true);
     this.scatter(30.5, 14.5, 1.5, 8);
     this.scatter(36, 11, 1.2, 6);
-    for (const [x, z] of [[28.5, 10.2], [33, 13.4], [37.5, 16.4], [28.5, 16.4], [37.5, 10.2], [33, 18.6]]) this.light(x, 3.2, z, 4.2, 9, Math.random() < 0.25, 0xfff0dc);
+    // The lights: a fitting over every table (and the counter), steady; only four of them real lights,
+    // spread to light the room evenly (the scene lifts the fill in here too)
+    for (const x of [28.5, 33, 37.5]) for (const z of [10.2, 13.4, 16.4, 19.0]) {
+      this.box(1.4, 0.05, 0.36, x, 3.17, z, M.lamp);
+      this.box(1.46, 0.03, 0.42, x, 3.19, z, M.darkSteel);
+    }
+    for (const [x, z] of [[29.4, 11.0], [36.6, 11.0], [29.4, 17.2], [36.6, 17.2]]) {
+      const l = new THREE.PointLight(0xfff2e0, 6.0, 12, 1.4);
+      l.position.set(x, 2.9, z);
+      this.group.add(l);
+    }
+    // A vent in the ceiling over the aisle between the tables: its grille (it comes down), the duct's dark mouth over it
+    const ventAt = V(33, 3.2, 11.8);
+    {
+      this.box(0.78, 0.02, 0.78, ventAt.x, 3.195, ventAt.z, M.black);
+      this.box(0.86, 0.03, 0.06, ventAt.x, 3.185, ventAt.z - 0.42, M.darkSteel);
+      this.box(0.86, 0.03, 0.06, ventAt.x, 3.185, ventAt.z + 0.42, M.darkSteel);
+      this.box(0.06, 0.03, 0.86, ventAt.x - 0.42, 3.185, ventAt.z, M.darkSteel);
+      this.box(0.06, 0.03, 0.86, ventAt.x + 0.42, 3.185, ventAt.z, M.darkSteel);
+    }
+    const ventGrille = new THREE.Group();
+    {
+      const parts: THREE.BufferGeometry[] = [];
+      for (const s of [-1, 1]) {
+        parts.push(new THREE.BoxGeometry(0.76, 0.025, 0.04).translate(0, 0, s * 0.36));
+        parts.push(new THREE.BoxGeometry(0.04, 0.025, 0.76).translate(s * 0.36, 0, 0));
+      }
+      for (let k = -3; k <= 3; k++) parts.push(new THREE.BoxGeometry(0.7, 0.012, 0.03).rotateX(0.6).translate(0, 0, k * 0.095));
+      const m = new THREE.Mesh(mergeGeometries(parts, false)!, this.sm({ color: 0xb8bcc0, roughness: 0.5, metalness: 0.6 }));
+      ventGrille.add(m);
+      ventGrille.position.set(ventAt.x, 3.165, ventAt.z);
+      this.group.add(ventGrille);
+      this.live.add(ventGrille);
+      this.live.add(m);
+      this.toRegionNamed.push([ventGrille, 'canteen']);
+    }
     this.wpChain([
       [34.2, 8.2],
       [31, 11.8],
@@ -2850,7 +3500,7 @@ export class Level17Builder {
     // ============ R7 the stores: x 12..25, z 8..24, tall, the warehouse under the B wing
     this.room(12, 8, 25, 24, 4.6, M.epoxy);
     this.wallX(8, 11.9, 25.1, 4.6, [[22.6, 23.8, 0, 2.2]], M.wallDark);
-    this.wallX(24, 11.9, 25.1, 4.6, [], M.wallDark);
+    this.wallX(24, 11.9, 25.1, 4.6, [[16.1, 20.3, 0, 3.6]], M.wallDark);
     this.wallZ(12, 8, 24, 4.6, [], M.wallDark);
     this.wallZ(25, 21, 24.1, 4.6, [], M.wallDark);
     const storesDoor = this.kickDoor('z', 25, 15, 16.2, 'STORES', -1, 7);
@@ -2858,14 +3508,50 @@ export class Level17Builder {
     this.span(24.9, 3.2, 7.9, 25.1, 4.6, 21.1, M.wallDark);
     // Pallet racking: three runs, orange uprights, blue beams, three levels of pallets
     for (const z of [12, 16, 20]) this.palletRack(13.6, z, 7.8);
-    // The roller door on the north wall, shut; the yellow lines of the walkway
-    this.box(4.2, 3.6, 0.12, 18.2, 1.8, 23.88, M.steel);
-    for (let k = 0; k < 18; k++) this.box(4.2, 0.03, 0.03, 18.2, 0.15 + k * 0.2, 23.8, M.darkSteel);
-    this.box(4.6, 0.3, 0.3, 18.2, 3.75, 23.82, M.darkSteel);
-    this.board(21.2, 2.6, 23.92, Math.PI, 1.6, 0.5, ['BAY 2 — NO PARKING'], false);
+    // The roller door on the north wall: its curtain of slats hung from the drum over it (the scene rolls it up)
+    const rollDoor = new THREE.Group();
+    {
+      const parts: THREE.BufferGeometry[] = [new THREE.BoxGeometry(4.2, 3.6, 0.06).translate(0, -1.8, 0)];
+      for (let k = 0; k < 18; k++) parts.push(new THREE.BoxGeometry(4.2, 0.03, 0.03).translate(0, -0.1 - k * 0.2, -0.05));
+      parts.push(new THREE.BoxGeometry(4.2, 0.1, 0.1).translate(0, -3.55, -0.02));
+      const curtain = new THREE.Mesh(mergeGeometries(parts, false)!, M.steel);
+      curtain.userData.surface = 'metal';
+      rollDoor.add(curtain);
+      rollDoor.position.set(18.2, 3.6, 24.0);
+      this.group.add(rollDoor);
+      this.live.add(rollDoor);
+      this.live.add(curtain);
+      this.toRegionNamed.push([rollDoor, 'stores']);
+      this.shootables.push(curtain);
+      this.occluders.push(curtain);
+    }
+    this.box(4.6, 0.36, 0.42, 18.2, 3.8, 23.86, M.darkSteel);
+    for (const s of [-1, 1]) this.box(0.12, 3.6, 0.18, 18.2 + s * 2.16, 1.8, 23.92, M.darkSteel);
+    this.box(0.16, 0.24, 0.1, 15.7, 1.4, 23.86, M.yellow);
+    this.box(0.05, 0.05, 0.02, 15.7, 1.45, 23.8, this.sm({ color: 0x003000, emissive: 0x2aff4a, emissiveIntensity: 1.2 }));
+    this.box(0.05, 0.05, 0.02, 15.7, 1.35, 23.8, this.sm({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 1.2 }));
+    // Hazard stripes on the floor under it
+    for (let k = 0; k < 9; k++) this.box(0.22, 0.004, 0.4, 16.3 + k * 0.48, 0.003, 23.6, k % 2 ? M.black : M.yellow, { ry: 0.6 });
+    // The loading bay outside it: concrete, a lamp, a pallet or two, its own shutter to the yard shut
+    this.room(15.3, 24.1, 21.1, 31, 4.6, M.concrete);
+    this.wallZ(15.3, 24.1, 31, 4.6, [], M.wallDark);
+    this.wallZ(21.1, 24.1, 31, 4.6, [], M.wallDark);
+    this.wallX(31, 15.2, 21.2, 4.6, [], M.wallDark);
+    this.box(4.8, 3.8, 0.1, 18.2, 1.9, 30.9, M.steel);
+    for (let k = 0; k < 19; k++) this.box(4.8, 0.03, 0.03, 18.2, 0.12 + k * 0.2, 30.84, M.darkSteel);
+    this.crateStack(16.0, 29.9, 2);
+    for (let k = 0; k < 2; k++) this.box(1.2, 0.12, 1.0, 20.3, 0.06 + k * 0.12, 29.6, M.wood, { solid: k === 0 });
+    for (const x of [15.4, 21.0]) this.box(0.02, 1.0, 6.8, x, 0.5, 27.6, M.yellow);
+    {
+      const l = new THREE.PointLight(0xffc080, 4.5, 9, 1.5);
+      l.position.set(18.2, 4.0, 27.5);
+      this.group.add(l);
+      this.box(0.6, 0.08, 0.3, 18.2, 4.55, 27.5, M.lamp);
+    }
+    this.board(21.2, 2.6, 23.92, Math.PI, 1.6, 0.5, ['BAY 2', 'KEEP CLEAR — DOOR IN USE'], 'hazard');
     for (const [x0, z0, x1, z1] of [[21.9, 8.4, 22.0, 23.6], [24.4, 8.4, 24.5, 23.6], [13.0, 13.8, 21.6, 13.9], [13.0, 17.8, 21.6, 17.9]]) this.box(x1 - x0, 0.004, z1 - z0, (x0 + x1) / 2, 0.002, (z0 + z1) / 2, M.yellow);
-    // The forklift, the crates and pallets for cover, drums, the gas cage
-    this.forklift(23.0, 21.4, Math.PI / 2);
+    // The forklift out in the bay (driven in through the roller door), the crates and pallets for cover, drums, the gas cage
+    const forklift = this.forklift(18.2, 28.6, 0);
     this.crateStack(18.0, 9.4, 3);
     this.crateStack(23.4, 11.2, 2);
     this.crateStack(14.0, 22.6, 4);
@@ -2901,13 +3587,15 @@ export class Level17Builder {
       { pos: at(11.6, -6.85), yaw: 0, room: 1, task: 'watch', sit: true, gun: gp(12.55, 0.8, -7.25, 0.4), gunAt: at(12.45, -6.6), look: V(11.6, 1.2, -7.6) },
       { pos: at(15.25, -3.2), yaw: -Math.PI / 2, room: 1, task: 'type', sit: true, gun: null, gunAt: null },
       { pos: at(13.2, -2.0), yaw: face(13.2, -2.0, 12.5, -1.2), room: 1, task: 'phone', gun: null, gunAt: null, prop: 'phone' },
-      // R2 offices: two at their desks, two talking in the aisle, one at the cooler, one at the printer
-      { pos: at(16.1, -16.02), yaw: 0, room: 2, task: 'type', sit: true, gun: gp(16.55, 0.77, -16.45, 1.2), gunAt: at(16.65, -15.55) },
-      { pos: at(20.6, -16.02), yaw: 0, room: 2, task: 'type', sit: true, gun: null, gunAt: null },
-      { pos: at(14.6, -18.6), yaw: face(14.6, -18.6, 15.5, -18.9), room: 2, task: 'chat', gun: null, gunAt: null },
-      { pos: at(15.5, -18.9), yaw: face(15.5, -18.9, 14.6, -18.6), room: 2, task: 'chat', gun: null, gunAt: null, prop: 'mug' },
-      { pos: at(23.0, -21.5), yaw: -Math.PI / 2, room: 2, task: 'drink', gun: null, gunAt: null, prop: 'mug' },
-      { pos: at(19.6, -24.75), yaw: 0, room: 2, task: 'clipboard', gun: null, gunAt: null, prop: 'paper' },
+      // R2 the lab: one at each tank's console, one writing up the hound, two talking by the brood,
+      // one at the coffee, one at the cold store's paperwork
+      { pos: at(14.8, -18.95), yaw: 0, room: 2, task: 'type', sit: true, gun: gp(15.25, 0.77, -19.55, 1.2), gunAt: at(15.5, -18.85) },
+      { pos: at(22.7, -18.95), yaw: 0, room: 2, task: 'type', sit: true, gun: null, gunAt: null },
+      { pos: at(16.0, -18.1), yaw: face(16.0, -18.1, 14.4, -17.0), room: 2, task: 'clipboard', gun: null, gunAt: null, prop: 'clipboard', look: V(14.4, 1.3, -17.0) },
+      { pos: at(19.6, -16.5), yaw: face(19.6, -16.5, 20.1, -17.4), room: 2, task: 'chat', gun: null, gunAt: null },
+      { pos: at(20.1, -17.4), yaw: face(20.1, -17.4, 19.6, -16.5), room: 2, task: 'chat', gun: null, gunAt: null, prop: 'mug' },
+      { pos: at(23.0, -21.6), yaw: -Math.PI / 2, room: 2, task: 'drink', gun: null, gunAt: null, prop: 'mug' },
+      { pos: at(20.2, -24.6), yaw: 0, room: 2, task: 'clipboard', gun: null, gunAt: null, prop: 'paper' },
       // R3 the boilers: the valve, the panel, a smoke by the wall, the pipes, a brew at the bench; H2's walker
       { pos: at(29.6, -19.85), yaw: face(29.6, -19.85, 29.11, -19.24), room: 3, task: 'valve', gun: null, gunAt: null, look: V(29.11, 1.2, -19.24) },
       { pos: at(25.3, -24.9), yaw: face(25.3, -24.9, 25.2, -25.6), room: 3, task: 'clipboard', gun: null, gunAt: null, prop: 'clipboard' },
@@ -2931,8 +3619,8 @@ export class Level17Builder {
       { pos: at(39.55, 9.0), yaw: -Math.PI / 2, room: 6, task: 'vend', gun: null, gunAt: null },
       { pos: at(38.9, 15.2), yaw: -Math.PI / 2, room: 6, task: 'tv', gun: null, gunAt: null, look: V(40.9, 2.1, 15.2) },
       // R7 the stores: at the forklift, carrying, a smoke on a pallet, the racks, stacking, asleep
-      { pos: at(22.2, 22.3), yaw: face(22.2, 22.3, 23.0, 21.4), room: 7, task: 'clipboard', gun: null, gunAt: null, prop: 'clipboard' },
-      { pos: at(22.25, 9.6), yaw: Math.PI, room: 7, task: 'carry', gun: null, gunAt: null, prop: 'box', path: [at(22.25, 9.6), at(22.25, 13.6)] },
+      { pos: at(15.4, 21.3), yaw: face(15.4, 21.3, 14.0, 22.6), room: 7, task: 'clipboard', gun: null, gunAt: null, prop: 'clipboard' },
+      { pos: at(22.1, 9.6), yaw: Math.PI, room: 7, task: 'carry', gun: null, gunAt: null, prop: 'box', path: [at(22.1, 9.6), at(22.1, 13.6)] },
       { pos: at(14.5, 9.1), yaw: Math.PI, room: 7, task: 'smoke', sit: true, gun: gp(15.3, 0.02, 8.4, 0.4, true), gunAt: at(15.2, 9.0), prop: 'cig' },
       { pos: at(17.5, 14.6), yaw: Math.PI, room: 7, task: 'browse', gun: null, gunAt: null, look: V(17.5, 1.6, 16) },
       { pos: at(19.6, 18.6), yaw: Math.PI, room: 7, task: 'stack', gun: null, gunAt: null, prop: 'box', look: V(19.6, 1.5, 20) },
@@ -2941,7 +3629,7 @@ export class Level17Builder {
     const rooms = [
       { name: 'HALL', box: new THREE.Box3(V(6, 0, -28), V(10, 3, 28)) },
       { name: 'SECURITY', box: new THREE.Box3(V(10, 0, -8), V(17, 3, -1)) },
-      { name: 'OFFICES', box: new THREE.Box3(V(12, 0, -26), V(24, 3, -14)) },
+      { name: 'LAB B-7.2', box: new THREE.Box3(V(12, 0, -26), V(24, 3, -14)) },
       { name: 'BOILERS', box: new THREE.Box3(V(24, 0, -26), V(35.6, 4.5, -3)) },
       { name: 'RECORDS', box: new THREE.Box3(V(25, 0, -3), V(36, 3, 7)) },
       { name: 'SECURITY', box: new THREE.Box3(V(17, 0, 0), V(25, 3, 8)) },
@@ -3014,6 +3702,11 @@ export class Level17Builder {
       steam: [V(31.6 + 0.5, 3.1, -23.3 + 0.9), V(24.35, 2.38, -17.0)],
       sparks: [V(18.0, 2.5, -8.0)],
       regionGroups: this.regionGroups,
+      vent: { grille: ventGrille, at: ventAt },
+      forklift: { ...forklift, door: rollDoor, doorBox: new THREE.Box3(V(16.1, 0, 23.85), V(20.3, 3.6, 24.15)) },
+      vats: this.vats,
+      tables: this.tables,
+      tagged: this.tagged,
       computers: this.computers,
       food: this.foodMeshes,
       boilers: this.boilers
@@ -3026,6 +3719,17 @@ export class Level17Builder {
    * as before (what was a shootable or an occluder still is: its merged mesh).
    */
   private regionGroups = new Map<string, THREE.Group>();
+
+  /** What's been tagged in the bake, by tag: each piece's merged mesh and its run of vertices in it. */
+  private tagged = new Map<string, Tagged[]>();
+  private tagOf(m: THREE.Object3D): string | undefined {
+    for (let p: THREE.Object3D | null = m; p && p !== this.group; p = p.parent) if (p.userData.tag) return p.userData.tag as string;
+    return undefined;
+  }
+  private tagPiece(tag: string, t: Tagged): void {
+    if (!this.tagged.has(tag)) this.tagged.set(tag, []);
+    this.tagged.get(tag)!.push(t);
+  }
 
   private bake(): void {
     // Each mesh to the region it lies wholly inside, or to the shared set (walls, floors, ceilings)
@@ -3061,15 +3765,22 @@ export class Level17Builder {
         // A one-off still goes to its region, so it's culled with it
         const m = list[0];
         if (region !== shared) region.attach(m);
+        const tag = this.tagOf(m);
+        if (tag) this.tagPiece(tag, { mesh: m, start: 0, count: -1 });
         continue;
       }
       const groups: Record<'s' | 'so' | 'n', THREE.Mesh[]> = { s: [], so: [], n: [] };
       for (const m of list) groups[occl.has(m) ? 'so' : shoot.has(m) ? 's' : 'n'].push(m);
       for (const [k, ms] of Object.entries(groups) as ['s' | 'so' | 'n', THREE.Mesh[]][]) {
         if (ms.length < 2) {
-          for (const m of ms) if (region !== shared) region.attach(m);
+          for (const m of ms) {
+            if (region !== shared) region.attach(m);
+            const tag = this.tagOf(m);
+            if (tag) this.tagPiece(tag, { mesh: m, start: 0, count: -1 });
+          }
           continue;
         }
+        const tags = ms.map((m) => this.tagOf(m));
         const geos = ms.map((m) => {
           let g = m.geometry.clone().applyMatrix4(m.matrixWorld);
           if (g.index) g = g.toNonIndexed();
@@ -3079,6 +3790,13 @@ export class Level17Builder {
         });
         const merged = mergeGeometries(geos, false);
         if (!merged) continue;
+        const pieces: [string, number, number][] = [];
+        let off = 0;
+        geos.forEach((g, i) => {
+          const n = g.getAttribute('position').count;
+          if (tags[i]) pieces.push([tags[i]!, off, n]);
+          off += n;
+        });
         const surf = ms[0].userData.surface;
         for (const m of ms) {
           m.removeFromParent();
@@ -3088,6 +3806,7 @@ export class Level17Builder {
           if (j >= 0) this.occluders.splice(j, 1);
         }
         const mesh = new THREE.Mesh(merged, mat);
+        for (const [tag, start, count] of pieces) this.tagPiece(tag, { mesh, start, count });
         if (surf) mesh.userData.surface = surf;
         region.add(mesh);
         if (k !== 'n') this.shootables.push(mesh);

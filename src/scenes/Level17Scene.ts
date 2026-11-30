@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { Level17Builder, L17_REGIONS, regionAt, drawFeed, drawTV, type Level17Data, type Door, type KickDoor, type LoungeGuard, type Region, type RoomGuard, type PropKind, type Computer, type Boiler } from '../environment/Level17Builder';
+import { Level17Builder, L17_REGIONS, regionAt, drawFeed, drawTV, type Level17Data, type Door, type KickDoor, type LoungeGuard, type Region, type RoomGuard, type PropKind, type Computer, type Boiler, type Vat, type Table } from '../environment/Level17Builder';
+import type { Collider } from '../environment/OfficeLevelBuilder';
+import { Hound } from '../entities/AlienCreatures';
+import { Spiderling, SpiderlingRagdoll } from '../entities/Spiderling';
+import { HoundRagdoll } from '../entities/HoundRagdoll';
 import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { GrenadeThrow, Grenades } from '../entities/Grenades';
 import { hideInventory } from '../ui/InventoryUI';
@@ -20,7 +24,9 @@ import { DualUziViewmodel, type UziSide } from '../entities/DualUzis';
 import { DoorKickViewmodel } from '../entities/DoorKickViewmodel';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { AlienBlaster } from '../entities/AlienBlaster';
-import { GlowShots, KIND_GLOW } from '../entities/AlienCreatures';
+import { GlowShots, KIND_GLOW, Droplets } from '../entities/AlienCreatures';
+import { GrabTongue } from '../entities/GrabTongue';
+import { puddleMaterial } from '../fx/AcidPuddle';
 import { grenade as grenadeModel } from '../environment/VanProps';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
@@ -56,6 +62,42 @@ const FIGHT_LEVEL = 0.75;
 const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 'KEVIN', 'ARJUN', 'LEO', 'SAM'];
 
 type Stage = 'arrive' | 'guns' | 'kick' | 'brief' | 'hall' | 'b7' | 'end';
+
+/** The grabber: how far out a man's held, and how hard he has to hit a wall to be hurt by it, or killed. */
+const HOLD_OUT = 3.4;
+const HELD_R = 0.42;
+const SLAM_HURT = 4.5;
+const SLAM_KILL = 14;
+/** Where a held man's chest is over his feet. */
+const CHEST = 1.15;
+const ACID = KIND_GLOW.acid;
+const ACID_GREEN = new THREE.Color(0x8cff2a);
+const ACID_GLOW = new THREE.Color(0x2f8a08);
+
+/** A man off the grabber: flying, down on his back, or getting up. */
+interface Flyer {
+  g: Guard;
+  phase: 'fly' | 'down' | 'up';
+  t: number;
+  /** His middle, and how it's moving. */
+  at: THREE.Vector3;
+  v: THREE.Vector3;
+  /** Tipped back this far (rad, about his own side to side); how fast it's turning. */
+  tilt: number;
+  spin: number;
+  floor: number;
+  yaw: number;
+}
+
+/** A pool of acid on the floor, eating whoever's stood in it. */
+interface Puddle {
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  at: THREE.Vector3;
+  r: number;
+  life: number;
+  max: number;
+}
 
 interface Guard {
   e: Enemy;
@@ -97,6 +139,8 @@ interface Nade {
   dur: number;
   fuse: number;
   boom: boolean;
+  /** A real one (the vent man's): it goes off like his own do, and it can kill him. */
+  real?: boolean;
 }
 
 /** A guard at his task, and then his scramble: from the door going in to the gun in his hands. */
@@ -166,6 +210,24 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private drink!: DrinkViewmodel;
   private acidArm!: AlienBlaster;
   private acidShots!: GlowShots;
+  /** The grabber on his left arm (6 too): the tongue, who's on it, what's been thrown off it. */
+  private grabArm!: AlienBlaster;
+  private tongue!: GrabTongue;
+  private holding: Guard | null = null;
+  private holdVel = new THREE.Vector3();
+  private holdPrev = new THREE.Vector3();
+  private slamAt = -9;
+  private lmbWas = false;
+  private flyers: Flyer[] = [];
+  /** The acid: its heat, spent (nothing comes) till it's cooled; the pools; who it's eating. */
+  private acidHeat = 0;
+  private acidSpent = 0;
+  private acidIdle = 0;
+  private puddles: Puddle[] = [];
+  private melting = new Map<Enemy, number>();
+  private greening: { root: THREE.Object3D[]; t: number; mats: { m: THREE.MeshStandardMaterial; c0: THREE.Color; e0: THREE.Color }[] | null }[] = [];
+  private drops!: Droplets;
+  private hissT = 0;
   /** The scientists the receiver kills as he comes through: when its arc takes each, how long it holds him, its bolts. */
   private shocks: { e: Enemy; from: THREE.Vector3; at: number; dur: number; startled: boolean; done: boolean; bolts: THREE.Line[]; zapT: number }[] = [];
   /** Shot screens' static (one canvas for all of them), and the crack over each. */
@@ -376,6 +438,21 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.acidArm = new AlienBlaster(this.player.camera, 'r', 'acid');
     this.acidShots = new GlowShots(KIND_GLOW.acid, 0.09, 11, 0.3, 30);
     this.scene.add(this.acidShots.group);
+    // And the grabber from the cave on his left: its tongue takes a man and he swings him about
+    this.grabArm = new AlienBlaster(this.player.camera, 'l', 'grabber');
+    this.tongue = new GrabTongue(this.scene);
+    this.drops = new Droplets(500);
+    this.scene.add(this.drops.points);
+    for (let i = 0; i < 14; i++) {
+      const mat = puddleMaterial(Math.random() * 40);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.renderOrder = 3;
+      this.scene.add(mesh);
+      this.puddles.push({ mesh, mat, at: new THREE.Vector3(), r: 1, life: 0, max: 1 });
+    }
     this.nadeVm = new GrenadeThrow(this.player.camera);
     this.nadeVm.onPin = () => audio.grenadePin();
     this.nadeVm.onRelease = (from) => {
@@ -450,6 +527,12 @@ export class Level17Scene extends CombatScene<Level17Data> {
       const m = new THREE.Matrix4();
       return Array.from({ length: im.count }, (_, i) => (im.getMatrixAt(i, m), new THREE.Vector3().setFromMatrixPosition(m)));
     });
+
+    // The lab's tanks, the forklift out in the bay (and its driver)
+    HoundRagdoll.round = false;
+    HoundRagdoll.clear = null;
+    this.setupVats();
+    this.setupForklift();
 
     // The guards behind B-7, each at his task (those in rooms already behind him at this checkpoint aren't there)
     const firstRank = Math.max(1, this.checkpoint);
@@ -704,7 +787,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     for (const l of this.hallFlash) l.intensity *= Math.pow(0.002, dt);
     // The fill: near nothing in the lab (it's lit by its failing lamps and the flashes past the glass)
     const name = this.regionNow?.name ?? 'hall';
-    const want = name === 'lab' ? 0.05 : name === 'vent' || name === 'cduct' ? 0.1 : name === 'hall' ? 0.15 : 0.2;
+    const want = name === 'lab' ? 0.05 : name === 'vent' || name === 'cduct' ? 0.1 : name === 'hall' ? 0.15 : name === 'canteen' ? 0.34 : 0.2;
     this.hemi.intensity += (want - this.hemi.intensity) * Math.min(1, dt * 3);
     // People: only those in regions that can be seen
     const show = (e: Enemy): void => {
@@ -715,6 +798,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
       const rr = regionAt(Level17Scene.tmp.copy(e.position).setY(1));
       // (and nobody past the fog: at that range he's a black shape on black)
       e.root.visible = (!rr || this.seeing.has(rr.name)) && Level17Scene.tmp.setY(eye.y).distanceToSquared(eye) < 34 * 34;
+      // The dead, once they've come to rest: out of the physics, lying as they fell (a round into
+      // one puts it straight back in, and it jolts and slides as before; see Enemy.park)
+      if (!e.alive && e.settled) e.park();
     };
     for (const g of this.guards) show(g.e);
     for (const e of this.crew) show(e);
@@ -859,11 +945,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
   }
 
   /** A grenade lobbed from `from` to land at `to`, going off `fuse` seconds after it lands. */
-  private throwNade(from: THREE.Vector3, to: THREE.Vector3, fuse: number): void {
+  private throwNade(from: THREE.Vector3, to: THREE.Vector3, fuse: number, real = false): void {
     const g = grenadeModel();
     this.scene.add(g);
     g.position.copy(from);
-    this.nades.push({ g, from: from.clone(), to: to.clone(), t: 0, dur: 0.9 + from.distanceTo(to) * 0.03, fuse, boom: false });
+    this.nades.push({ g, from: from.clone(), to: to.clone(), t: 0, dur: 0.9 + from.distanceTo(to) * 0.03, fuse, boom: false, real });
   }
 
   private updateNades(dt: number): void {
@@ -882,6 +968,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
       if (n.t > n.dur + n.fuse) {
         n.boom = true;
         n.g.visible = false;
+        if (n.real) {
+          this.explode(n.to.clone().setY(0.3));
+          continue;
+        }
         const at = n.to.clone().setY(0.4);
         this.particles.explosion(at, 2.6);
         this.particles.sparks(at, V(0, 1, 0), 14);
@@ -1196,6 +1286,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
     const b = o.userData.boiler as Boiler | undefined;
     if (b && !b.blown) this.holeBoiler(b, point, normal);
+    if (o.userData.vat) {
+      this.breakVat(o.userData.vat as Vat, point, dir);
+      return true;
+    }
     return false;
   }
 
@@ -1407,15 +1501,37 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
   }
 
-  /** The acid arm: LMB or RMB spits a glob (a beat between each); the globs fly, drop, and melt what they hit. */
+  // ------------------------------------------------------------- the alien arms
+
+  /**
+   * The acid arm, right mouse: lobs a glob that bursts into a pool of acid.
+   * Whoever it hits, or whoever's stood in the pool, stops dead, goes green,
+   * smokes, and melts down where he stands. Spit too fast and it's spent: a
+   * couple of seconds of nothing while it steams.
+   */
   private updateAcid(dt: number, canFire: boolean): void {
     const p = this.player;
     const input = this.ctx.input;
-    if (canFire && (input.mouseHeld || input.rightHeld) && this.acidArm.fire(0.32)) {
+    this.acidIdle += dt;
+    if (this.acidSpent > 0) {
+      this.acidSpent -= dt;
+      this.acidHeat = Math.max(0, this.acidHeat - dt * 0.4);
+      if (this.acidArm.stow < 0.5 && Math.random() < dt * 12) this.particles.smokeColumn(this.acidArm.muzzleWorld(), 0.12, 1);
+      if (this.acidSpent <= 0) this.acidHeat = 0.35;
+    } else if (this.acidIdle > 0.5) this.acidHeat = Math.max(0, this.acidHeat - dt * 0.3);
+    if (canFire && input.rightHeld && this.acidSpent <= 0 && this.acidArm.fire(0.42)) {
+      this.acidIdle = 0;
+      this.acidHeat += 0.17;
+      if (this.acidHeat >= 1) {
+        this.acidHeat = 1;
+        this.acidSpent = 2.5;
+        this.ctx.audio.fireCrackle(0);
+      }
       const from = this.acidArm.muzzleWorld();
       const v = p.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(25).add(V(0, 2.2, 0)).add(p.velocity.clone().multiplyScalar(0.5));
       this.acidShots.fire(from, v, 'player', 1.5);
       this.ctx.audio.gooShot();
+      this.flashHall(from, 9, 4, ACID, true);
       this.shake = Math.max(this.shake, 0.1);
       this.ctx.bus.emit(Events.Sound, { position: p.position.clone(), radius: 20, kind: 'gunshot' });
     }
@@ -1433,19 +1549,25 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.acidHit(h, seg);
       return true;
     });
+    this.drops.update(dt, () => 0.02);
   }
 
-  /** A glob landing: whoever it hits melts; whatever it hits is splashed green and smokes; anyone stood in the splash goes too. */
+  /** A glob landing: whoever it hits melts; whatever it hits is splashed green and smokes; a pool where it comes down. */
   private acidHit(h: THREE.Intersection, dir: THREE.Vector3): void {
     const o = h.object;
     const at = h.point.clone();
     const normal = (h.face?.normal ?? V(0, 1, 0)).clone().transformDirection(o.matrixWorld);
     const d = at.distanceTo(this.player.position);
     const e = o.userData.enemy as Enemy | undefined;
+    this.drops.burst(at, normal, 16, 2.6, ACID);
     if (o.userData.glass) this.shatterPane(o.userData.glass, at, dir);
+    else if (o.userData.vat) this.breakVat(o.userData.vat, at, dir);
     else if (e) {
-      if (e.alive) this.killEnemy(e, at, dir, true, false, (o.userData.part as string) ?? 'torso', 1.2);
-      else e.hitCorpse(at, dir);
+      if (e.alive) this.startMelt(e, 0.5);
+      else {
+        e.hitCorpse(at, dir);
+        this.greenUp(e);
+      }
     } else if (o.userData.computer) {
       const c = o.userData.computer as Computer;
       if (!c.dead) {
@@ -1459,20 +1581,1109 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.goo.green.place('blood', at, normal, 0.8 + Math.random() * 0.5, undefined, 1, o);
     }
     this.foodNear(at.clone().addScaledVector(dir, -0.4), dir, 0.8);
-    const under = this.surfaceBelow(at.clone().add(V(0, 0.1, 0)), 3);
-    this.particles.bloodSpray(at, normal, true, under ? under.point.y + 0.02 : 0.02, 0.27);
-    if (under && !under.object.userData.noDecal) this.goo.green.place('pool', under.point, under.normal, 0.6 + Math.random() * 0.3, undefined, 1, under.object);
     this.smoulder.push({ at: at.clone(), t: 2.5 });
     this.ctx.audio.gooSplat(d * 0.5);
-    // The splash
-    for (const g of this.guards) {
-      const ge = g.e;
-      if (!ge.alive || ge === e || ge.position.distanceTo(V(at.x, ge.position.y, at.z)) > 1.3 || Math.abs(at.y - ge.position.y - 0.9) > 1.4) continue;
-      const away = ge.position.clone().sub(at).setY(0.4).normalize();
-      this.killEnemy(ge, ge.position.clone().add(V(0, 1.1, 0)), away, true, false, 'torso', 1);
-    }
+    // The pool, on the floor under where it burst
+    const under = this.surfaceBelow(at.clone().add(V(0, 0.1, 0)), 3);
+    if (under) this.spawnPuddle(V(at.x, under.point.y, at.z), 1.25, 4.5);
     const room = this.level.rooms.findIndex((r) => r.box.containsPoint(V(at.x, 1, at.z)));
     if (room > 0) this.wakeRoom(room);
+  }
+
+  private spawnPuddle(at: THREE.Vector3, r: number, life: number): void {
+    const pd = this.puddles.reduce((a, b) => (b.life < a.life ? b : a));
+    pd.at.copy(at);
+    pd.r = r;
+    pd.life = pd.max = life;
+    pd.mesh.position.set(at.x, at.y + 0.025, at.z);
+    pd.mesh.scale.setScalar(r);
+    pd.mesh.visible = true;
+  }
+
+  /**
+   * The acid has him: stopped where he stands, his gun forgotten, clawing at
+   * himself as he goes green and smokes, and down in it in a second and a half.
+   */
+  private startMelt(e: Enemy, head = 0): void {
+    if (!e.alive || this.melting.has(e)) return;
+    const g = this.guardOf.get(e);
+    if (g) {
+      if (this.holding === g) this.dropHeld(false);
+      this.flyers = this.flyers.filter((f) => f.g !== g);
+      this.calm(g);
+      g.ai?.dispose();
+      g.ai = null;
+    }
+    this.melting.set(e, this.t - head);
+    e.setScared();
+    e.setWalk(0);
+    e.setRun(false);
+    e.flinch(1);
+    this.greenUp(e);
+    this.ctx.audio.enemyScream(e.position.distanceTo(this.player.position));
+    this.ctx.bus.emit(Events.HitMarker, { lethal: false });
+  }
+
+  /** Green creeping over him (his own copies of his materials, coloured a bit more each frame). */
+  private greenUp(e: Enemy): void {
+    const roots: THREE.Object3D[] = [e.root];
+    const model = (e as unknown as { hitman?: { model: THREE.Object3D } }).hitman?.model;
+    if (model && model.parent !== e.root) roots.push(model);
+    if (this.greening.some((b) => b.root[0] === e.root)) return;
+    this.greening.push({ root: roots, t: 0, mats: null });
+  }
+
+  private updateMelting(dt: number): void {
+    const pp = this.player.position;
+    this.hissT -= dt;
+    for (const [e, t0] of this.melting) {
+      if (!e.alive) {
+        this.melting.delete(e);
+        continue;
+      }
+      const k = (this.t - t0) / 1.6;
+      const c = e.position.clone().add(V(0, 1.1, 0));
+      e.pose = { crouch: Math.min(0.7, k * 0.8), lean: Math.min(0.5, k * 0.5), handR: V(0.1, 1.25 - k * 0.3, -0.15), handL: V(-0.1, 1.2 - k * 0.3, -0.18), curl: 0.9 };
+      if (Math.random() < dt * 7) this.particles.smokeColumn(e.position.clone().add(V(0, 0.6 + Math.random() * 0.8, 0)), 0.35, 1);
+      if (Math.random() < dt * 6) this.drops.burst(c, V(0, 1, 0), 3, 1.2, ACID);
+      if (this.hissT <= 0) {
+        this.hissT = 0.45;
+        this.ctx.audio.fireCrackle(c.distanceTo(pp));
+      }
+      this.anim(e, dt);
+      if (k >= 1) {
+        this.melting.delete(e);
+        this.killEnemy(e, c, V(Math.random() - 0.5, -0.6, Math.random() - 0.5).normalize(), true, false, 'torso', 0.25, { wound: false });
+        this.goo.green.place('pool', V(e.position.x, 0.01, e.position.z), V(0, 1, 0), 1.1 + Math.random() * 0.4);
+        this.ctx.audio.gooSplat(c.distanceTo(pp));
+      }
+    }
+    // The green taking him over
+    for (let i = this.greening.length - 1; i >= 0; i--) {
+      const b = this.greening[i];
+      b.t += dt;
+      if (!b.mats) {
+        b.mats = [];
+        const seen = new Map<THREE.Material, THREE.Material>();
+        for (const r of b.root)
+          r.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh || !m.visible) return;
+            const src = m.material as THREE.MeshStandardMaterial;
+            if (Array.isArray(src) || !src.isMeshStandardMaterial) return;
+            let c = seen.get(src);
+            if (!c) {
+              c = src.clone();
+              seen.set(src, c);
+              const mm = c as THREE.MeshStandardMaterial;
+              b.mats!.push({ m: mm, c0: mm.color.clone(), e0: mm.emissive.clone() });
+            }
+            m.material = c;
+          });
+      }
+      const k = THREE.MathUtils.smoothstep(b.t, 0, 1.8);
+      for (const m of b.mats) {
+        m.m.color.copy(m.c0).lerp(ACID_GREEN, k * 0.85);
+        m.m.emissive.copy(m.e0).lerp(ACID_GLOW, k * 0.55);
+      }
+      const at = b.root[0].getWorldPosition(new THREE.Vector3());
+      if (b.t > 1.6 && b.t < 4 && Math.random() < dt * 4) this.particles.smokeColumn(at.clone().add(V(0, 0.3, 0)), 0.3, 1);
+      if (b.t > 2.2) this.greening.splice(i, 1);
+    }
+    // The pools: whoever's stood in one goes the same way; then they dry up
+    for (const pd of this.puddles) {
+      if (pd.life <= 0) continue;
+      pd.life -= dt;
+      const grow = Math.min(1, (pd.max - pd.life) / 0.25);
+      pd.mat.uniforms.uFade.value = Math.min(1, pd.life / 0.9) * grow;
+      pd.mat.uniforms.uT.value = this.t;
+      if (pd.life <= 0) {
+        pd.mesh.visible = false;
+        continue;
+      }
+      if (Math.random() < dt * 3) this.drops.burst(pd.at.clone().add(V((Math.random() - 0.5) * pd.r, 0.1, (Math.random() - 0.5) * pd.r)), V(0, 1, 0), 2, 0.8, ACID);
+      const r = pd.r * 0.85;
+      for (const g of this.guards) {
+        const e = g.e;
+        if (!e.alive || this.melting.has(e) || this.holding === g || this.flyers.some((f) => f.g === g && f.phase === 'fly')) continue;
+        const q = e.position;
+        if (Math.hypot(q.x - pd.at.x, q.z - pd.at.z) < r + 0.25 && Math.abs(q.y - pd.at.y) < 0.6) this.startMelt(e);
+      }
+    }
+  }
+
+  /** Out of whatever he was doing (sat, at his task): he's in the fight now, off his task's script. */
+  private calm(g: Guard): void {
+    const s = this.taskers.find((x) => x.gd === g);
+    if (s && s.phase !== 'fight') {
+      s.phase = 'fight';
+      this.dropProp(g.e);
+      g.e.setSitting(false, true);
+      if (s.rg.gun?.visible) {
+        s.rg.gun.visible = false;
+        g.e.showWeapon();
+      }
+    }
+    g.e.slingWeapon(false);
+    g.e.setHeadLook(null);
+    g.e.pose = null;
+    this.wakeRoom(g.room);
+  }
+
+  /**
+   * The grabber, left mouse: the tongue shoots out along his aim; if it
+   * takes a man, he has him on the end of it while he holds the button,
+   * held out in front of him, swung about with the mouse. Swing him into a
+   * wall hard and he bursts against it; into his mates and they go flying;
+   * let go and he's thrown. A throw, a drop, a soft knock: he lives, and
+   * gets back up. (Only a hard slam while he's held kills him.)
+   */
+  private updateGrab(dt: number, canFire: boolean): void {
+    const T = this.tongue;
+    const p = this.player;
+    const lmb = this.ctx.input.mouseHeld && canFire;
+    T.from.copy(this.grabArm.muzzleWorld());
+    if (lmb && !this.lmbWas && T.state === 'idle' && this.grabArm.stow < 0.1) {
+      const dir = p.camera.getWorldDirection(new THREE.Vector3());
+      this.raycaster.set(p.camera.position, dir);
+      this.raycaster.far = 26;
+      const aim = this.raycaster.intersectObjects(this.level.shootables, false)[0];
+      const at = aim ? aim.point : p.camera.position.clone().addScaledVector(dir, 26);
+      T.dir.copy(at).sub(T.from).normalize();
+      T.state = 'out';
+      T.len = 0;
+      this.grabArm.recoil = 1;
+      this.ctx.audio.kickWhoosh();
+      this.ctx.audio.squelchPop();
+    }
+    this.lmbWas = lmb;
+    if (T.state === 'out') {
+      const before = T.len;
+      T.len += 46 * dt;
+      T.tip.copy(T.from).addScaledVector(T.dir, T.len);
+      this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.6);
+      this.raycaster.set(T.from.clone().addScaledVector(T.dir, before), T.dir);
+      this.raycaster.far = T.len - before;
+      const h = this.raycaster.intersectObjects(this.level.shootables, false)[0];
+      const e = h?.object.userData.enemy as Enemy | undefined;
+      const g = e ? this.guardOf.get(e) : undefined;
+      if (h && g && e!.alive && !this.melting.has(e!)) this.takeHold(g);
+      else if (h && h.object.userData.glass) this.shatterPane(h.object.userData.glass, h.point, T.dir);
+      else if (h) {
+        if (e && !e.alive) e.hitCorpse(h.point, T.dir.clone().negate());
+        T.tip.copy(h.point);
+        T.state = 'back';
+        this.drops.burst(h.point, T.dir.clone().negate(), 6, 1.5, 0xc04a8a);
+      } else if (T.len > 26 || !lmb) T.state = 'back';
+    }
+    if (T.state === 'hold' && this.holding) {
+      const g = this.holding;
+      const e = g.e;
+      if (!e.alive || !lmb) this.dropHeld(lmb);
+      else {
+        // Out in front of him where he looks, swung round as he turns; never through a wall
+        const dir = p.camera.getWorldDirection(new THREE.Vector3());
+        const want = p.camera.position.clone().addScaledVector(dir, HOLD_OUT);
+        want.y = THREE.MathUtils.clamp(want.y, 0.75, 1.95);
+        const c = e.position.clone().add(V(0, CHEST, 0));
+        this.holdPrev.copy(c);
+        const vIn = this.holdVel.clone();
+        const next = c.clone().lerp(want, Math.min(1, dt * 12));
+        const mv = next.clone().sub(c);
+        const L = mv.length();
+        let hit: THREE.Intersection | null = null;
+        if (L > 1e-4) {
+          const d = mv.clone().divideScalar(L);
+          hit = this.wallAlong(c, d, L + HELD_R);
+          if (hit) {
+            next.copy(hit.point).addScaledVector(d, -HELD_R);
+            if (next.clone().sub(c).dot(d) < 0) next.copy(c);
+          }
+        }
+        e.position.copy(next).y -= CHEST;
+        this.holdVel.subVectors(next, this.holdPrev).divideScalar(Math.max(dt, 1e-4));
+        e.root.rotation.set(Math.sin(this.t * 7) * 0.12 - THREE.MathUtils.clamp(this.holdVel.y * 0.03, -0.4, 0.4), p.yaw + Math.PI, Math.sin(this.t * 5.3) * 0.1, 'YXZ');
+        if (hit) this.slamHeld(g, hit, vIn, mv.normalize());
+        if (this.holding === g) {
+          T.tip.copy(next);
+          T.len = T.tip.distanceTo(T.from);
+          this.grabArm.tremor = 0.6;
+          this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.4);
+          // Swung into the others: they're knocked flat, dead
+          const sp = this.holdVel.length();
+          if (sp > 3.5)
+            for (const o of this.guards) {
+              if (o === g || !o.e.alive || this.melting.has(o.e)) continue;
+              const oc = o.e.position.clone().add(V(0, 1.1, 0));
+              if (oc.distanceTo(next) > 1.15) continue;
+              const d = this.holdVel.clone().setY(0.25).normalize();
+              this.killEnemy(o.e, oc, d, true, false, 'torso', 1.6 + sp * 0.08);
+              this.spatter(oc, d, true);
+              this.ctx.audio.bodyThud(0);
+              this.ctx.audio.punchImpact(true);
+              e.flinch(1);
+              this.shake = Math.max(this.shake, 0.35);
+            }
+          this.anim(e, dt);
+        }
+      }
+    } else this.grabArm.tremor = 0;
+    if (T.state !== 'hold' && this.holding) this.dropHeld(false);
+    this.grabArm.update(dt, p);
+    T.update(dt);
+  }
+
+  /** The first wall, floor or fitting along a line (no people, nothing that's glass: that shatters). */
+  private wallAlong(from: THREE.Vector3, d: THREE.Vector3, len: number): THREE.Intersection | null {
+    this.raycaster.set(from, d);
+    this.raycaster.far = len;
+    for (const h of this.raycaster.intersectObjects(this.level.shootables, false)) {
+      const o = h.object;
+      if (o.userData.enemy) continue;
+      if (o.userData.glass) {
+        if (!o.userData.glass.broken) this.shatterPane(o.userData.glass, h.point, d);
+        continue;
+      }
+      if (o.userData.vat) {
+        this.breakVat(o.userData.vat, h.point, d);
+        continue;
+      }
+      if (o.userData.food) continue;
+      return h;
+    }
+    return null;
+  }
+
+  private takeHold(g: Guard): void {
+    const e = g.e;
+    const T = this.tongue;
+    this.calm(g);
+    g.ai?.dispose();
+    g.ai = null;
+    this.flyers = this.flyers.filter((f) => f.g !== g);
+    this.holding = g;
+    T.state = 'hold';
+    e.setScared();
+    e.setWalk(1);
+    e.setRun(true);
+    e.flinch(1);
+    this.holdPrev.copy(e.position).y += CHEST;
+    this.holdVel.set(0, 0, 0);
+    if (!this.beats.has('slamHint')) {
+      this.beats.add('slamHint');
+      this.setPrompt('SWING HIM INTO A WALL — HARD — TO FINISH HIM');
+      this.later(4.5, () => this.setPrompt(null));
+    }
+    this.ctx.audio.squelchPop();
+    this.ctx.audio.enemyScream(T.len);
+    this.shake = Math.max(this.shake, 0.3);
+  }
+
+  /** Let go of the man on the end: thrown with the swing (or just dropped), alive. */
+  private dropHeld(_stillHeld: boolean): void {
+    const g = this.holding;
+    this.holding = null;
+    this.tongue.state = 'back';
+    this.grabArm.tremor = 0;
+    if (!g || !g.e.alive) return;
+    const e = g.e;
+    const v = this.holdVel.clone().multiplyScalar(1.15).add(V(0, 2.5, 0));
+    if (v.length() > 20) v.setLength(20);
+    const at = e.position.clone().add(V(0, CHEST - 0.25, 0));
+    this.flyers.push({ g, phase: 'fly', t: 0, at, v, tilt: e.root.rotation.x, spin: -2 - Math.random() * 3 - v.length() * 0.25, floor: 0, yaw: e.root.rotation.y });
+    if (v.length() > 6) this.ctx.audio.kickWhoosh();
+  }
+
+  /**
+   * The man on the grabber's just been swung into a wall at `vIn`. Hard
+   * enough and he bursts against it, dead, blood up the wall; less hard and
+   * he's hurt, a smear where he hit; gently, nothing.
+   */
+  private slamHeld(g: Guard, hit: THREE.Intersection, vIn: THREE.Vector3, d: THREE.Vector3): void {
+    const n = (hit.face?.normal ?? V(0, 0, 1)).clone().transformDirection(hit.object.matrixWorld);
+    if (n.dot(d) > 0) n.negate();
+    const speed = Math.max(-vIn.dot(n), vIn.dot(d) * 0.8);
+    if (speed < SLAM_HURT || this.t - this.slamAt < 0.3) return;
+    this.slamAt = this.t;
+    const kill = speed >= SLAM_KILL;
+    const at = hit.point.clone();
+    const e = g.e;
+    this.wallSplat(at, n, vIn.lengthSq() > 1e-4 ? vIn.clone().normalize() : d, kill, hit.object);
+    this.ctx.audio.bodyThud(0);
+    this.ctx.audio.punchImpact(kill);
+    if (kill) {
+      this.holding = null;
+      this.tongue.state = 'back';
+      this.holdVel.set(0, 0, 0);
+      this.shake = Math.max(this.shake, 0.6);
+      this.ctx.audio.kickImpact();
+      const away = n.clone().setY(Math.max(0.1, n.y)).normalize();
+      this.killEnemy(e, at.clone().addScaledVector(n, 0.3), away, true, false, 'torso', 1.2 + speed * 0.06);
+      this.particles.bloodSpray(at.clone().addScaledVector(n, 0.2), n, true, 0.02, 0.995);
+    } else {
+      this.shake = Math.max(this.shake, 0.25);
+      e.flinch(1);
+      g.hp = Math.max(1, g.hp - 1);
+      this.particles.bloodSpray(at.clone().addScaledVector(n, 0.2), n, false, 0.02, 0.995);
+      if (Math.random() < 0.6) this.ctx.audio.enemyScream(0);
+    }
+  }
+
+  /** Blood across the wall where he hit it: a burst, stretched the way he was going, flecks round it; a pool under if it was hard. */
+  private wallSplat(at: THREE.Vector3, n: THREE.Vector3, d: THREE.Vector3, big: boolean, obj?: THREE.Object3D): void {
+    const tang = d.clone().addScaledVector(n, -d.dot(n));
+    if (!obj?.userData.noDecal) this.decals.place('blood', at, n, big ? 1.2 + Math.random() * 0.5 : 0.55 + Math.random() * 0.3, tang.lengthSq() > 0.01 ? tang : undefined, big ? 1.7 : 1.3, obj);
+    const u = new THREE.Vector3().crossVectors(n, Math.abs(n.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0)).normalize();
+    const w = new THREE.Vector3().crossVectors(n, u);
+    const k = big ? 5 : 2;
+    for (let i = 0; i < k; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = (0.3 + Math.random()) * (big ? 1.2 : 0.6);
+      const q = at.clone().addScaledVector(u, Math.cos(a) * r).addScaledVector(w, Math.sin(a) * r).addScaledVector(n, 0.5);
+      const h = this.wallAlong(q, n.clone().negate(), 1.0);
+      if (h && !h.object.userData.noDecal) this.decals.place('blood', h.point, n, 0.15 + Math.random() * (big ? 0.5 : 0.25), undefined, 1, h.object);
+    }
+    if (big) {
+      const under = this.surfaceBelow(at.clone().addScaledVector(n, 0.4), 3);
+      if (under && !under.object.userData.noDecal) this.decals.place('pool', under.point, under.normal, 0.9 + Math.random() * 0.5);
+    }
+  }
+
+  /**
+   * Men off the grabber: flying (whatever they hit on the way they hit
+   * hard, but it doesn't kill them; they bowl over whoever they fly into),
+   * flat on their backs a moment, then up and back at him.
+   */
+  private updateFlyers(dt: number): void {
+    const pp = this.player.position;
+    for (let i = this.flyers.length - 1; i >= 0; i--) {
+      const f = this.flyers[i];
+      const g = f.g;
+      const e = g.e;
+      if (!e.alive) {
+        this.flyers.splice(i, 1);
+        continue;
+      }
+      f.t += dt;
+      if (f.phase === 'fly') {
+        f.v.y -= 19 * dt;
+        const step = f.v.clone().multiplyScalar(dt);
+        const L = step.length();
+        if (L > 1e-5) {
+          const d = step.clone().divideScalar(L);
+          const h = this.wallAlong(f.at, d, L + 0.35);
+          const n = h ? (h.face?.normal ?? V(0, 1, 0)).clone().transformDirection(h.object.matrixWorld) : null;
+          if (h && n && Math.abs(n.y) < 0.6) {
+            // Into a wall: he hits it hard, blood where he did, and drops
+            if (n.dot(d) > 0) n.negate();
+            const sp = f.v.length();
+            if (sp > 5) {
+              this.wallSplat(h.point, n, d, false, h.object);
+              this.ctx.audio.bodyThud(h.point.distanceTo(pp));
+              g.hp = Math.max(1, g.hp - 1);
+              e.flinch(1);
+            }
+            f.at.copy(h.point).addScaledVector(n, 0.36);
+            const into = f.v.dot(n);
+            f.v.addScaledVector(n, -into * 1.25).multiplyScalar(0.3);
+            f.spin *= 0.5;
+          } else if (h && n) {
+            // The ceiling (back down off it), or the floor, or a table top (down on it)
+            if (n.dot(d) > 0) n.negate();
+            f.at.copy(h.point).addScaledVector(n, 0.32);
+            if (n.y < 0) {
+              f.v.y = -Math.abs(f.v.y) * 0.3;
+              this.ctx.audio.bodyThud(h.point.distanceTo(pp));
+            } else f.v.y = Math.min(f.v.y, 0);
+            f.v.x *= 0.6;
+            f.v.z *= 0.6;
+          } else f.at.add(step);
+        }
+        // Into the others on the way: they go down with him
+        if (f.v.length() > 5)
+          for (const o of this.guards) {
+            if (o === g || !o.e.alive || this.melting.has(o.e)) continue;
+            const oc = o.e.position.clone().add(V(0, 1.0, 0));
+            if (oc.distanceTo(f.at) > 1.0) continue;
+            const d = f.v.clone().setY(0.2).normalize();
+            this.killEnemy(o.e, oc, d, true, false, 'torso', 1.5);
+            this.spatter(oc, d, false);
+            this.ctx.audio.bodyThud(oc.distanceTo(pp));
+            f.v.multiplyScalar(0.6);
+          }
+        f.tilt += f.spin * dt;
+        const floor = this.surfaceBelow(f.at, 4);
+        f.floor = floor ? Math.min(floor.point.y, f.at.y) : 0;
+        if (f.v.y < 0 && f.at.y - f.floor < 0.3) {
+          f.phase = 'down';
+          f.t = 0;
+          f.at.y = f.floor + 0.18;
+          e.setWalk(0);
+          e.setRun(false);
+          this.ctx.audio.bodyThud(f.at.distanceTo(pp));
+          this.particles.dust(f.at.clone(), 0.6, 0.6);
+          if (f.v.length() > 9) this.decals.place('blood', V(f.at.x, f.floor + 0.01, f.at.z), V(0, 1, 0), 0.7, f.v.clone(), 1.6);
+        }
+        if (f.t > 4) f.phase = 'down';
+      } else if (f.phase === 'down') {
+        // On his back: settled flat, a groan, then up
+        f.tilt += (-Math.PI / 2 - f.tilt) * Math.min(1, dt * 10);
+        if (f.t > 1.5) {
+          f.phase = 'up';
+          f.t = 0;
+          e.setScared();
+        }
+      } else {
+        const k = Math.min(1, f.t / 0.7);
+        f.tilt = -Math.PI / 2 * (1 - k * k * (3 - 2 * k));
+        if (k >= 1) {
+          e.root.rotation.set(0, f.yaw, 0, 'XYZ');
+          e.position.set(f.at.x, f.floor, f.at.z);
+          e.pose = null;
+          this.hunt(g);
+          this.flyers.splice(i, 1);
+          continue;
+        }
+      }
+      // His middle at f.at, tipped back about his feet by f.tilt
+      e.root.rotation.set(f.tilt, f.yaw, 0, 'YXZ');
+      const mid = V(0, f.phase === 'fly' ? 0.9 : 0.15 + 0.75 * Math.cos(f.tilt), 0).applyEuler(e.root.rotation);
+      if (f.phase === 'fly') e.position.copy(f.at).sub(mid);
+      else {
+        // Lying, or getting up: his feet on the floor where he came down
+        const flat = V(0, 0.9, 0).applyEuler(e.root.rotation);
+        e.position.set(f.at.x - flat.x, f.floor + Math.max(0, 0.12 * Math.sin(-f.tilt)), f.at.z - flat.z);
+      }
+      void mid;
+      this.anim(e, dt);
+    }
+  }
+
+  // ------------------------------------------------------------- the lab's tanks
+
+  /** The specimens floating in the lab's tanks: hung in the fluid, turning slowly, bubbles going up past them. */
+  private setupVats(): void {
+    for (const v of this.level.vats) {
+      const holder = new THREE.Group();
+      const mid = (v.base + v.top) / 2;
+      holder.position.set(v.at.x, mid, v.at.z);
+      this.scene.add(holder);
+      let hound: Hound | null = null;
+      const spiders: Spiderling[] = [];
+      if (v.kind === 'hound') {
+        // Hung head-up in the fluid, legs trailing, mouth slack
+        hound = new Hound();
+        const s = 0.72;
+        hound.group.scale.setScalar(s);
+        hound.ragdollRest();
+        const tilt = new THREE.Group();
+        tilt.rotation.set(-1.3, 0.4, 0.15);
+        holder.add(tilt);
+        tilt.add(hound.group);
+        hound.group.position.set(0, -0.72 * s, 0.05);
+      } else {
+        // A brood of them, curled up, at all heights
+        for (let i = 0; i < 5; i++) {
+          const sp = new Spiderling();
+          sp.animate(0.2, 0);
+          for (const l of sp.legs) l.knee.rotation.x = 1.5;
+          const a = (i / 5) * Math.PI * 2 + 0.4;
+          sp.group.position.set(Math.cos(a) * 0.38, -0.55 + i * 0.27, Math.sin(a) * 0.38);
+          sp.group.rotation.set(Math.random() * 1.2 - 0.6, Math.random() * 6, Math.random() * 1.2 - 0.6);
+          holder.add(sp.group);
+          spiders.push(sp);
+        }
+      }
+      // Bubbles: one instanced mesh of little spheres
+      const bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(v.color).lerp(new THREE.Color(0xffffff), 0.6), transparent: true, opacity: 0.55, depthWrite: false }), 26);
+      bubbles.frustumCulled = false;
+      bubbles.renderOrder = 1;
+      this.scene.add(bubbles);
+      const bub = Array.from({ length: 26 }, () => ({ x: (Math.random() - 0.5) * v.r, z: (Math.random() - 0.5) * v.r, y: v.base + Math.random() * (v.top - v.base), s: 0.012 + Math.random() * 0.025, sp: 0.25 + Math.random() * 0.4, ph: Math.random() * 6 }));
+      // Its static body in the physics (the specimens come out against what's left of it: the plinth)
+      const c = v.collider.box.getCenter(new THREE.Vector3());
+      const body = this.world.bodies.find((b) => b.type === CANNON.Body.STATIC && Math.abs(b.position.x - c.x) < 1e-3 && Math.abs(b.position.y - c.y) < 1e-3 && Math.abs(b.position.z - c.z) < 1e-3) ?? null;
+      this.vatLife.push({ v, holder, hound, spiders, bubbles, bub, drain: 0, rags: [], flood: null, body, sparkT: 2 });
+    }
+  }
+
+  private vatLife: {
+    v: Vat;
+    holder: THREE.Group;
+    hound: Hound | null;
+    spiders: Spiderling[];
+    bubbles: THREE.InstancedMesh;
+    bub: { x: number; z: number; y: number; s: number; sp: number; ph: number }[];
+    /** 0 full .. 1 drained (once it's broken). */
+    drain: number;
+    rags: (HoundRagdoll | SpiderlingRagdoll)[];
+    flood: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; t: number } | null;
+    body: CANNON.Body | null;
+    sparkT: number;
+  }[] = [];
+
+  private updateVats(dt: number): void {
+    const seen = this.seeing.has('off');
+    const m = Level17Scene.tmpM;
+    const q = Level17Scene.tmpQ;
+    const one = Level17Scene.one;
+    const pos = new THREE.Vector3();
+    for (const L of this.vatLife) {
+      const v = L.v;
+      L.holder.visible = seen;
+      L.bubbles.visible = seen && L.drain < 0.95;
+      if (!v.broken) {
+        if (!seen) continue;
+        L.holder.position.y = (v.base + v.top) / 2 + Math.sin(this.t * 0.6 + v.at.x) * 0.05;
+        L.holder.rotation.y += dt * 0.12;
+      } else {
+        // Draining out of it: the level going down, the lamp in it dying
+        L.drain = Math.min(1, L.drain + dt / 1.3);
+        const full = v.top - v.base - 0.14;
+        v.liquid.scale.y = Math.max(0.001, full * (1 - L.drain) * (1 - L.drain));
+        v.liquid.visible = L.drain < 1;
+        v.lamp.intensity = 2.4 * (1 - L.drain * 0.96) * (L.drain < 1 && Math.random() < 0.1 ? 0.3 : 1);
+        for (let i = L.rags.length - 1; i >= 0; i--) {
+          L.rags[i].update(dt);
+          if (L.rags[i].done) L.rags.splice(i, 1);
+        }
+        if (L.flood) {
+          // The flood across the floor: out fast, lying there a long while, then soaking away
+          const f = L.flood;
+          f.t += dt;
+          const k = 1 - Math.pow(1 - Math.min(1, f.t / 1.6), 3);
+          f.mesh.scale.setScalar(0.6 + 2.8 * k);
+          f.mat.uniforms.uT.value = this.t * 0.4;
+          f.mat.uniforms.uFade.value = Math.min(1, f.t * 3) * Math.max(0, Math.min(1, (40 - f.t) / 8)) * 0.85;
+          if (f.t > 40) {
+            f.mesh.removeFromParent();
+            L.flood = null;
+          }
+        }
+        // The wiring in its cap shorting now and then
+        L.sparkT -= dt;
+        if (seen && L.sparkT <= 0 && L.drain < 1.5) {
+          L.sparkT = 1.5 + Math.random() * 4;
+          const at = V(v.at.x + (Math.random() - 0.5) * v.r, v.top - 0.05, v.at.z + (Math.random() - 0.5) * v.r);
+          this.particles.electricSparks(at, 8);
+          this.flashHall(at, 3, 2.5, 0x9ad0ff);
+        }
+      }
+      if (!L.bubbles.visible) continue;
+      const lvl = v.liquid.position.y + v.liquid.scale.y;
+      for (let i = 0; i < L.bub.length; i++) {
+        const b = L.bub[i];
+        b.y += b.sp * dt;
+        if (b.y > lvl - 0.03) b.y = v.base + 0.05;
+        pos.set(v.at.x + b.x + Math.sin(this.t * 3 + b.ph) * 0.03, b.y, v.at.z + b.z + Math.cos(this.t * 2.6 + b.ph) * 0.03);
+        one.setScalar(b.s);
+        m.compose(pos, q.identity(), one);
+        L.bubbles.setMatrixAt(i, m);
+      }
+      L.bubbles.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /**
+   * A tank shot: its glass bursts, the fluid floods out across the floor in
+   * a wave, and what was floating in it comes out with it, limp, thrown out
+   * onto the tiles.
+   */
+  private breakVat(v: Vat, at: THREE.Vector3, dir: THREE.Vector3): void {
+    if (v.broken) return;
+    v.broken = true;
+    const L = this.vatLife.find((x) => x.v === v);
+    const pp = this.player.position;
+    const d = at.distanceTo(pp);
+    v.glass.visible = false;
+    for (const o of [v.glass, v.liquid]) {
+      const i = this.level.shootables.indexOf(o);
+      if (i >= 0) this.level.shootables.splice(i, 1);
+    }
+    // What stands of it now: the plinth
+    v.collider.box.max.y = v.base;
+    if (L?.body) {
+      this.world.removeBody(L.body);
+      const sz = v.collider.box.getSize(new THREE.Vector3());
+      const c = v.collider.box.getCenter(new THREE.Vector3());
+      this.world.addBody(new CANNON.Body({ type: CANNON.Body.STATIC, shape: new CANNON.Box(new CANNON.Vec3(sz.x / 2, sz.y / 2, sz.z / 2)), position: new CANNON.Vec3(c.x, c.y, c.z) }));
+      L.body = null;
+    }
+    // The glass: shards out all round, most of them the way the round went
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * Math.PI * 2;
+      const p = V(v.at.x + Math.cos(a) * v.r, v.base + 0.3 + Math.random() * 1.4, v.at.z + Math.sin(a) * v.r);
+      this.particles.glassShards(p, V(Math.cos(a), 0.2, Math.sin(a)).add(dir.clone().multiplyScalar(0.6)).normalize(), 0);
+    }
+    this.particles.glassShards(at, dir, 0);
+    this.ctx.audio.glassShatter(d);
+    this.ctx.audio.gooSplat(d * 0.3);
+    this.ctx.audio.kickImpact();
+    this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - d / 15, 0, 0.45));
+    // The fluid: a wave of it out over the floor, spray off it, the flood left lying
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * Math.PI * 2;
+      this.drops.burst(V(v.at.x + Math.cos(a) * v.r * 0.9, v.base + 0.4 + Math.random() * 0.8, v.at.z + Math.sin(a) * v.r * 0.9), V(Math.cos(a), 0.15, Math.sin(a)), 18, 4.5, v.color);
+    }
+    this.drops.burst(at, dir, 40, 6, v.color);
+    if (L) {
+      const mat = puddleMaterial(Math.random() * 40, new THREE.Color(v.color).multiplyScalar(0.55).getHex());
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(v.at.x, 0.022, v.at.z);
+      mesh.renderOrder = 3;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      L.flood = { mesh, mat, t: 0 };
+      const goo = v.kind === 'hound' ? this.goo.green : this.goo.orange;
+      for (let k = 0; k < 5; k++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.8 + Math.random() * 1.8;
+        goo.place('pool', V(v.at.x + Math.cos(a) * r, 0.01, v.at.z + Math.sin(a) * r), V(0, 1, 0), 0.6 + Math.random() * 0.6);
+      }
+      // Out with the wave: what was in it, limp, onto the floor (ragdolls from here on)
+      const out = dir.clone().negate().setY(0);
+      if (out.lengthSq() < 1e-4) out.set(0, 0, 1);
+      out.normalize();
+      L.holder.updateMatrixWorld(true);
+      if (L.hound) {
+        this.scene.attach(L.hound.group);
+        const rd = new HoundRagdoll(this.world, L.hound, out.clone().multiplyScalar(3.2).add(V(0, 1.2, 0)), 5);
+        L.rags.push(rd);
+      }
+      for (const s of L.spiders) {
+        this.scene.attach(s.group);
+        const a = Math.random() * Math.PI * 2;
+        const vv = out.clone().multiplyScalar(2.2).add(V(Math.cos(a) * 1.8, 1 + Math.random() * 1.5, Math.sin(a) * 1.8));
+        L.rags.push(new SpiderlingRagdoll(this.world, s, vv));
+      }
+      L.holder.removeFromParent();
+      this.scene.add(L.holder);
+      L.holder.clear();
+    }
+    this.particles.electricSparks(V(v.at.x, v.top, v.at.z), 14);
+    this.flashHall(V(v.at.x, 1.2, v.at.z), 8, 4, v.color, true);
+    this.wakeRoom(2);
+  }
+
+  // ------------------------------------------------------------- the canteen's tables, blown apart
+
+  /** A table caught in a blast: all of it out of the level, its top in halves and its legs and stools flung about, the food on it gone. */
+  private wreckTable(tb: Table, from: THREE.Vector3): void {
+    if (tb.gone) return;
+    tb.gone = true;
+    const L = this.level;
+    for (const t of L.tagged.get(tb.tag) ?? []) {
+      if (t.count < 0) {
+        t.mesh.visible = false;
+        const i = L.shootables.indexOf(t.mesh);
+        if (i >= 0) L.shootables.splice(i, 1);
+        continue;
+      }
+      const p = t.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = t.start; i < t.start + t.count; i++) p.setXYZ(i, 0, -60, 0);
+      p.needsUpdate = true;
+    }
+    for (const c of tb.colliders) {
+      c.disabled = true;
+      const cc = c.box.getCenter(new THREE.Vector3());
+      const b = this.world.bodies.find((x) => x.type === CANNON.Body.STATIC && x.position.distanceTo(new CANNON.Vec3(cc.x, cc.y, cc.z)) < 1e-3);
+      if (b) this.world.removeBody(b);
+    }
+    // Anyone dead on it or against it: back into the physics, to fall
+    for (const g of this.guards) {
+      const d = g.e;
+      if (d.alive) continue;
+      const b = d.corpseBase();
+      if (Math.abs(b.x - tb.at.x) > 2 || Math.abs(b.z - tb.at.z) > 1.4) continue;
+      d.hitCorpse(b.add(V(0, 0.3, 0)), V(0, 1, 0));
+    }
+    // The food on it
+    L.food.forEach((im, k) =>
+      this.foodAt[k].forEach((p, i) => {
+        if (p.y > -1 && Math.abs(p.x - tb.at.x) < 1.3 && Math.abs(p.z - tb.at.z) < 0.6) this.burstFood(im, i, p.clone(), p.clone().sub(from).setY(0.3).normalize());
+      })
+    );
+    // The pieces
+    const top = Level17Scene.wreck ?? (Level17Scene.wreck = new THREE.MeshStandardMaterial({ color: 0x2a2826, roughness: 0.9 }));
+    void top;
+    const topMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.55 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x33373c, roughness: 0.5, metalness: 0.7 });
+    const seat = new THREE.MeshStandardMaterial({ color: 0xb83a2a, roughness: 0.5 });
+    const fling = (mesh: THREE.Mesh, half: CANNON.Vec3, at: THREE.Vector3, mass: number): void => {
+      mesh.position.copy(at);
+      const body = new CANNON.Body({ mass, shape: new CANNON.Box(half), position: new CANNON.Vec3(at.x, at.y, at.z), linearDamping: 0.05, angularDamping: 0.1 });
+      const away = at.clone().sub(from).setY(0);
+      const dist = Math.max(0.3, away.length());
+      away.normalize().multiplyScalar(6 / Math.max(0.6, dist) + Math.random() * 2);
+      body.velocity.set(away.x, 4 + Math.random() * 4, away.z);
+      body.angularVelocity.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 14);
+      this.addDebris(mesh, body);
+    };
+    const { x, z } = tb.at;
+    for (const s of [-1, 1]) fling(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.05, 0.9), topMat), new CANNON.Vec3(0.575, 0.025, 0.45), V(x + s * 0.6, 0.75, z), 8);
+    for (const [dx, dz] of [[-1.05, -0.35], [1.05, -0.35], [-1.05, 0.35], [1.05, 0.35]]) fling(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.72, 0.05), steel), new CANNON.Vec3(0.025, 0.36, 0.025), V(x + dx, 0.36, z + dz), 2);
+    for (const dz of [-0.74, 0.74])
+      for (const dx of [-0.8, 0, 0.8]) {
+        const g = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 12), seat);
+        fling(g, new CANNON.Vec3(0.17, 0.025, 0.17), V(x + dx, 0.46, z + dz), 1.5);
+      }
+    this.particles.dust(V(x, 0.6, z), 1.4, 1.2);
+    this.particles.sparks(V(x, 0.8, z), V(0, 1, 0), 10);
+    this.paperHit(V(x, 0.8, z), 6);
+  }
+
+  // ------------------------------------------------------------- the canteen's vent
+
+  private vent: { phase: 'wait' | 'grille' | 'lower' | 'drop' | 'throw' | 'done'; t: number; inT: number; g: Guard | null; vy: number } = { phase: 'wait', t: 0, inT: 0, g: null, vy: 0 };
+
+  /**
+   * In the canteen, once the fight's on: a bang in the ceiling, the vent's
+   * grille drops out, a guard's legs come down through the hole and he drops
+   * to the floor, and the first thing he does is lob a grenade at Ravi's
+   * feet. Run. It goes up by the nearest table and takes it apart.
+   */
+  private updateVent(dt: number): void {
+    const V0 = this.vent;
+    const L = this.level;
+    const at = L.vent.at;
+    const p = this.player;
+    if (V0.phase === 'done') return;
+    if (V0.phase === 'wait') {
+      if (!this.woken.has(6) || !p.alive || this.regionNow?.name !== 'canteen') return;
+      V0.inT += dt;
+      const left = this.guards.filter((g) => g.room === 6 && g.e.alive).length;
+      const clear = Math.hypot(p.position.x - at.x, p.position.z - at.z) > 2.2;
+      if (!clear || (V0.inT < 5 || (left > 3 && V0.inT < 14))) return;
+      // Up in the duct, his feet over the hole
+      const e = new Enemy(V(at.x, 3.3, at.z), 0, 90, { name: 'EC SECURITY' });
+      armWithAK(e);
+      e.slingWeapon(true);
+      e.setSerious();
+      V0.g = this.addGuard(e, 6, GUARD_HP);
+      e.faceToward(p.position, 1, 100);
+      V0.phase = 'grille';
+      V0.t = 0;
+      this.ctx.audio.ventRattle(at.distanceTo(p.position) * 0.5);
+      return;
+    }
+    const g = V0.g!;
+    const e = g.e;
+    if (!e.alive) {
+      V0.phase = 'done';
+      return;
+    }
+    V0.t += dt;
+    if (V0.phase === 'grille') {
+      // Kicked from above: it jumps in its frame, then drops out
+      const gr = L.vent.grille;
+      gr.position.y = 3.165 + (Math.random() < 0.5 ? -0.02 : 0);
+      if (V0.t > 0.25 && V0.t - dt <= 0.25) this.ctx.audio.ventRattle(at.distanceTo(p.position) * 0.5);
+      if (V0.t > 0.55) {
+        this.ctx.audio.kickImpact();
+        this.scene.attach(gr);
+        this.falling.push({ o: gr, v: V(0.6, -1.5, 0.4), spin: 5, floor: 0.02 });
+        this.particles.dust(V(at.x, 3.0, at.z), 0.6, 0.8);
+        V0.phase = 'lower';
+        V0.t = 0;
+        e.setWalk(0.4);
+        e.pose = { handR: V(0.2, 2.0, 0.0), handL: V(-0.2, 2.0, 0.0), curl: 0.9 };
+      }
+    } else if (V0.phase === 'lower') {
+      // Lowering himself through by his hands, legs kicking
+      e.position.set(at.x, THREE.MathUtils.lerp(3.25, 1.35, Math.min(1, V0.t / 0.6)), at.z);
+      e.faceToward(p.position, dt, 6);
+      if (V0.t > 0.75) {
+        V0.phase = 'drop';
+        V0.t = 0;
+        V0.vy = 0;
+        e.pose = null;
+        e.setWalk(0);
+      }
+    } else if (V0.phase === 'drop') {
+      V0.vy -= 19 * dt;
+      e.position.y = Math.max(0, e.position.y + V0.vy * dt);
+      if (e.position.y <= 0) {
+        this.ctx.audio.bodyThud(at.distanceTo(p.position));
+        this.particles.dust(V(at.x, 0.1, at.z), 0.7, 0.7);
+        V0.phase = 'throw';
+        V0.t = 0;
+      }
+    } else if (V0.phase === 'throw') {
+      // Up out of the landing, the pin out, the grenade lobbed at his feet; then away from it
+      e.faceToward(p.position, dt, 12);
+      const k = Math.min(1, V0.t / 0.35);
+      e.pose = V0.t < 0.35 ? { crouch: 0.7 * (1 - k) } : V0.t < 0.75 ? { handR: V(0.22, 1.75, 0.25), handL: V(-0.15, 1.2, -0.25), curl: 0.9, lean: -0.1 } : { handR: V(0.2, 1.3, -0.55), curl: 0.3, lean: 0.15 };
+      if (V0.t > 0.45 && V0.t - dt <= 0.45) this.ctx.audio.grenadePin();
+      if (V0.t > 0.78 && V0.t - dt <= 0.78) {
+        // At his feet, a step toward the nearest table (so it takes it with it)
+        const to = p.position.clone().setY(0);
+        const tb = L.tables.filter((t) => !t.gone).sort((a, b) => a.at.distanceTo(to) - b.at.distanceTo(to))[0];
+        if (tb) to.add(tb.at.clone().sub(to).setY(0).clampLength(0, 0.9));
+        const from = e.rightHandWorld(new THREE.Vector3());
+        this.throwNade(from, to, 1.8, true);
+        this.setPrompt('GRENADE — GET CLEAR!');
+        this.later(2.2, () => this.setPrompt(null));
+        this.ctx.audio.enemyShout(at.distanceTo(p.position));
+      }
+      if (V0.t > 1.1) {
+        // Off out of the way of it, then on him
+        e.pose = null;
+        const away = e.position.clone().sub(p.position).setY(0).normalize().multiplyScalar(3.5).add(e.position);
+        away.x = THREE.MathUtils.clamp(away.x, 26, 40);
+        away.z = THREE.MathUtils.clamp(away.z, 8, 20);
+        e.slingWeapon(false);
+        this.walkers.push({ e, path: [away], speed: 4.2, done: () => this.hunt(g) });
+        V0.phase = 'done';
+      }
+    }
+    if (V0.phase !== 'done') this.anim(e, dt);
+  }
+
+  // ------------------------------------------------------------- the forklift
+
+  private fork!: {
+    phase: 'out' | 'open' | 'in' | 'patrol' | 'loose' | 'crashed';
+    t: number;
+    driver: Guard | null;
+    leg: number;
+    gear: 1 | -1;
+    speed: number;
+    yaw: number;
+    door: number;
+    doorCol: Collider;
+    fireT: number;
+    wheelA: number;
+  };
+  private static readonly FORK_ROUTE = [V(18.2, 0, 22.9), V(20.6, 0, 22.6), V(23.4, 0, 20.4), V(23.4, 0, 14.3)];
+
+  private setupForklift(): void {
+    const F = this.level.forklift;
+    const doorCol: Collider = { box: F.doorBox.clone() };
+    this.level.colliders.push(doorCol);
+    this.fork = { phase: 'out', t: 0, driver: null, leg: 0, gear: 1, speed: 0, yaw: 0, door: 0, doorCol, fireT: 2, wheelA: 0 };
+    // Its driver, sat up in it with his pistol (unless the stores are already done with)
+    if (ORDER.indexOf(7) + 1 >= Math.max(1, this.checkpoint)) {
+      const e = new Enemy(F.group.position.clone(), 0, 95, { name: 'EC SECURITY' });
+      e.equipPistol();
+      e.setSitting(true, true);
+      e.setCalm();
+      this.fork.driver = this.addGuard(e, 7, GUARD_HP);
+      this.seatDriver();
+    }
+  }
+
+  /** The driver to his seat, wherever it's got to. */
+  private seatDriver(): void {
+    const F = this.level.forklift;
+    const g = this.fork.driver;
+    if (!g) return;
+    const e = g.e;
+    F.group.updateMatrixWorld(true);
+    const seat = F.group.localToWorld(F.seat.clone());
+    // (his feet out in front of the seat, down off it as a chair's are)
+    const fwd = V(-Math.sin(this.fork.yaw), 0, -Math.cos(this.fork.yaw));
+    e.position.set(seat.x + fwd.x * 0.12, seat.y - 0.47, seat.z + fwd.z * 0.12);
+    e.root.rotation.y = this.fork.yaw;
+  }
+
+  /** Is the driver still at the wheel (alive, and not off on the grabber, melting, or thrown)? */
+  private driverIn(): boolean {
+    const g = this.fork.driver;
+    return !!g && g.e.alive && this.holding !== g && !this.flyers.some((f) => f.g === g);
+  }
+
+  private updateForklift(dt: number): void {
+    const F = this.level.forklift;
+    const K = this.fork;
+    const p = this.player;
+    const pp = p.position;
+    K.t += dt;
+    // The roller door: up when it's coming in, down behind it
+    const want = K.phase === 'open' || (K.phase === 'in' && F.group.position.z > 21.6) ? 1 : 0;
+    if (K.phase !== 'out') {
+      const before = K.door;
+      K.door = THREE.MathUtils.clamp(K.door + (want ? dt / 1.5 : -dt / 1.8), 0, 1);
+      if (before !== K.door && (Math.floor(before * 6) !== Math.floor(K.door * 6))) this.ctx.audio.ventRattle(F.doorBox.getCenter(new THREE.Vector3()).distanceTo(pp) * 0.6);
+      F.door.scale.y = 1 - 0.94 * K.door;
+      K.doorCol.disabled = K.door > 0.55;
+    }
+    const driving = this.driverIn();
+    switch (K.phase) {
+      case 'out':
+        if (this.woken.has(7)) {
+          K.phase = 'open';
+          K.t = 0;
+        }
+        break;
+      case 'open':
+        if (K.door >= 1) {
+          K.phase = 'in';
+          K.leg = 0;
+        }
+        break;
+      case 'in':
+      case 'patrol': {
+        if (!driving) {
+          K.phase = 'loose';
+          break;
+        }
+        // Round the route: through the door, round the end of the racks and down the side aisle;
+        // then backing up it and down it again
+        const R = Level17Scene.FORK_ROUTE;
+        const at = F.group.position;
+        const target = K.gear > 0 ? R[K.leg] : R[2];
+        const to = target.clone().sub(at).setY(0);
+        const dist = to.length();
+        K.speed += ((dist < 1.2 ? 1.2 : 2.6) - K.speed) * Math.min(1, dt * 1.5);
+        if (K.gear > 0) {
+          const fwd = V(-Math.sin(K.yaw), 0, -Math.cos(K.yaw));
+          const head = Math.atan2(-to.x, -to.z);
+          let dy = head - K.yaw;
+          while (dy > Math.PI) dy -= Math.PI * 2;
+          while (dy < -Math.PI) dy += Math.PI * 2;
+          K.yaw += THREE.MathUtils.clamp(dy, -1.4 * dt, 1.4 * dt);
+          if (dist < 0.9 || (to.dot(fwd) < 0 && dist < 2.5)) {
+            if (K.leg < R.length - 1) K.leg++;
+            else {
+              K.gear = -1;
+              K.speed = 0;
+              K.phase = 'patrol';
+            }
+          }
+        } else if (dist < 0.5) {
+          K.gear = 1;
+          K.speed = 0;
+          K.leg = 3;
+        }
+        break;
+      }
+      case 'loose':
+        // Nobody at the wheel: it carries on the way it was going, foot still on the pedal, till it hits something
+        K.speed = Math.min(3.2, K.speed + dt * 0.6);
+        break;
+      case 'crashed':
+        K.speed = 0;
+        break;
+    }
+    // Him right in front of it (or behind it, backing up): it stops short of him rather than pin him to a wall
+    {
+      const lp = this.forkLocal(pp);
+      const ahead = K.gear > 0 ? -lp.z - F.half.y : lp.z - F.half.y;
+      if (Math.abs(lp.x) < F.half.x + 0.5 && ahead > -0.2 && ahead < 0.9 && pp.y < 1.8) K.speed = Math.max(0, K.speed - dt * 9);
+    }
+    const moving = K.phase === 'in' || K.phase === 'patrol' || K.phase === 'loose';
+    if (moving && K.speed > 0.01) {
+      const fwd = V(-Math.sin(K.yaw), 0, -Math.cos(K.yaw));
+      const step = fwd.clone().multiplyScalar(K.speed * K.gear * dt);
+      if (K.phase === 'loose' && this.forkHits(fwd)) {
+        K.phase = 'crashed';
+        const d = F.group.position.distanceTo(pp);
+        this.ctx.audio.kickImpact();
+        this.ctx.audio.bodyThud(d);
+        this.ctx.audio.magStrike();
+        this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - d / 14, 0, 0.5));
+        const nose = F.group.position.clone().addScaledVector(fwd, K.gear > 0 ? 2.0 : -1.2).setY(0.6);
+        this.particles.sparks(nose, fwd.clone().negate().setY(0.5), 22);
+        this.particles.dust(nose, 1.0, 1.0);
+      } else F.group.position.add(step);
+      F.group.rotation.y = K.yaw;
+      K.wheelA += (K.speed * K.gear * dt) / 0.27;
+      for (const w of F.wheels) w.rotation.x = -K.wheelA;
+      // Whoever's in its way when there's nobody at the wheel (or a guard not quick enough): run down
+      if (K.phase === 'loose' && K.speed > 1)
+        for (const g of this.guards) {
+          if (!g.e.alive || g === K.driver || this.holding === g) continue;
+          if (this.inFork(g.e.position, 0.25)) {
+            const d = fwd.clone().multiplyScalar(K.gear).setY(0.3).normalize();
+            this.killEnemy(g.e, g.e.position.clone().add(V(0, 1, 0)), d, true, false, 'torso', 2.5);
+            this.spatter(g.e.position.clone().add(V(0, 1, 0)), d, true);
+            this.ctx.audio.bodyThud(g.e.position.distanceTo(pp));
+          }
+        }
+    }
+    // Him: it never runs him over; he's shoved out of its way (or it's a wall to him, stopped)
+    const local = this.forkLocal(pp);
+    const hx = F.half.x + 0.38;
+    const hz = F.half.y + 0.38;
+    if (Math.abs(local.x) < hx && Math.abs(local.z) < hz && pp.y < 1.8) {
+      const px = hx - Math.abs(local.x);
+      const pz = hz - Math.abs(local.z);
+      if (px < pz) local.x = Math.sign(local.x || 1) * hx;
+      else local.z = Math.sign(local.z || 1) * hz;
+      const w = this.forkWorld(local);
+      pp.x = w.x;
+      pp.z = w.z;
+    }
+    // The driver: in his seat, turned to him, shooting while he's got a line on him
+    const g = K.driver;
+    if (g && g.e.alive && driving) {
+      this.seatDriver();
+      const e = g.e;
+      if (this.woken.has(7)) {
+        const toP = pp.clone().sub(e.position);
+        let tw = Math.atan2(-toP.x, -toP.z) - K.yaw;
+        while (tw > Math.PI) tw -= Math.PI * 2;
+        while (tw < -Math.PI) tw += Math.PI * 2;
+        e.pose = { twist: THREE.MathUtils.clamp(tw, -1.3, 1.3) };
+        e.setAiming(Math.abs(tw) < 1.6);
+        K.fireT -= dt;
+        if (K.fireT <= 0 && p.alive && Math.abs(tw) < 1.6) {
+          K.fireT = 0.8 + Math.random() * 0.9;
+          const eye = e.eyePosition(new THREE.Vector3());
+          const cam = p.camera.position;
+          const dir = cam.clone().sub(eye);
+          const len = dir.length();
+          this.raycaster.set(eye, dir.divideScalar(len));
+          this.raycaster.far = len;
+          const block = this.raycaster.intersectObjects(this.level.occluders, false)[0];
+          if (!block) this.enemyFire(e);
+        }
+      }
+      this.anim(e, dt);
+    }
+  }
+
+  /** A point in the forklift's own frame (x across, z along, from its middle), and back. */
+  private forkLocal(p: THREE.Vector3): THREE.Vector3 {
+    const F = this.level.forklift;
+    const c = F.group.position;
+    const yaw = this.fork.yaw;
+    const dx = p.x - c.x;
+    const dz = p.z - c.z;
+    const cs = Math.cos(yaw);
+    const sn = Math.sin(yaw);
+    return V(dx * cs - dz * sn, 0, dx * sn + dz * cs).sub(F.centre);
+  }
+  private forkWorld(l: THREE.Vector3): THREE.Vector3 {
+    const F = this.level.forklift;
+    const yaw = this.fork.yaw;
+    const x = l.x + F.centre.x;
+    const z = l.z + F.centre.z;
+    const cs = Math.cos(yaw);
+    const sn = Math.sin(yaw);
+    return V(F.group.position.x + x * cs + z * sn, 0, F.group.position.z - x * sn + z * cs);
+  }
+  private inFork(p: THREE.Vector3, pad: number): boolean {
+    const F = this.level.forklift;
+    const l = this.forkLocal(p);
+    return Math.abs(l.x) < F.half.x + pad && Math.abs(l.z) < F.half.y + pad;
+  }
+
+  /** Has its nose (the fork tips going forward, its back end in reverse) met anything solid? */
+  private forkHits(fwd: THREE.Vector3): boolean {
+    const F = this.level.forklift;
+    const c = F.group.position;
+    const side = V(-fwd.z, 0, fwd.x);
+    const ahead = this.fork.gear > 0 ? 2.1 : -1.3;
+    for (const s of [-0.5, 0, 0.5]) {
+      const q = c.clone().addScaledVector(fwd, ahead).addScaledVector(side, s);
+      for (const y of [0.3, 1.2]) {
+        q.y = y;
+        for (const col of this.level.colliders) if (!col.disabled && !col.glass && col !== this.fork.doorCol && col.box.containsPoint(q)) return true;
+      }
+    }
+    return false;
   }
 
   private static zap: THREE.MeshBasicMaterial | null = null;
@@ -2903,6 +4114,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.updateHallway(dt);
     this.updateRooms();
     this.updateTaskers(dt);
+    this.updateVats(dt);
+    this.updateVent(dt);
+    this.updateForklift(dt);
     this.updateUse();
     this.updateDoors(dt);
     this.updateEnd();
@@ -2912,6 +4126,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     for (const g of this.guards) {
       g.ai?.update(dt);
       if (!g.ai && g.e.alive) continue;
+      if (!g.e.alive && g.e.settled && !g.e.root.visible) continue;
       this.tick(g.e, dt);
     }
     if (this.thrown) this.tick(this.thrown, dt);
@@ -2923,7 +4138,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.uzis.shown = uzisOut && a.knifeStow < 0.6 && !busy && p.alive;
     this.updateGuns(dt, canFire && uzisOut && a.knifeStow < 0.15);
     this.acidArm.stow = blasterOut && !busy && p.alive ? a.knifeStow : 1;
+    this.grabArm.stow = this.acidArm.stow;
     this.updateAcid(dt, canFire && blasterOut && a.knifeStow < 0.15);
+    this.updateGrab(dt, canFire && blasterOut && a.knifeStow < 0.15);
+    this.updateFlyers(dt);
+    this.updateMelting(dt);
     this.drink.update(dt, p);
     const speed = p.currentSpeed;
     this.uzis.update(dt, { dx: 0, dy: 0 }, this.t * (5 + speed * 1.4), speed);
@@ -3010,6 +4229,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - dist / 30, 0, 1));
     this.decals.place('pool', V(at.x, 0.01, at.z), V(0, 1, 0), 1.6);
     this.paperHit(at, 14);
+    for (const tb of this.level.tables) {
+      if (tb.gone) continue;
+      const dx = Math.max(0, Math.abs(at.x - tb.at.x) - 1.2);
+      const dz = Math.max(0, Math.abs(at.z - tb.at.z) - 0.45);
+      if (Math.hypot(dx, dz) < 1.6) this.wreckTable(tb, at);
+    }
+    for (const v of this.level.vats) if (!v.broken && Math.hypot(at.x - v.at.x, at.z - v.at.z) < 3) this.breakVat(v, V(v.at.x, 1.2, v.at.z), V(v.at.x - at.x, 0, v.at.z - at.z).normalize());
     for (const g of this.guards) {
       const e = g.e;
       if (!e.alive) continue;
@@ -3115,7 +4341,16 @@ export class Level17Scene extends CombatScene<Level17Data> {
    * binders, tumbling and see-sawing down. A few dozen at once at most, one
    * draw call; they lie where they land a while, then go.
    */
+  private paperT = 0;
+  private paperLive = true;
   private paperHit(at: THREE.Vector3, n = 0): void {
+    // Only the records room (shelves of files from floor to ceiling) throws up a storm of it;
+    // anywhere else a round through paperwork sends up a sheet or two, a beat apart
+    const records = regionAt(Level17Scene.tmp.copy(at).setY(1))?.name === 'rec';
+    if (!records) {
+      if (this.t - this.paperT < 0.15) return;
+      this.paperT = this.t;
+    }
     if (!n) {
       // Near any paper?
       const key = (x: number, z: number): string => `${Math.floor(x)},${Math.floor(z)}`;
@@ -3126,6 +4361,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
       if (!near) return;
       n = Math.min(8, 2 + Math.floor(Math.random() * 3) + Math.floor(near / 2));
     }
+    if (!records) n = Math.min(n, n > 4 ? 4 : 2);
+    this.paperLive = true;
     for (let i = 0; i < n; i++) {
       const sh = this.sheets[this.sheetNext];
       this.sheetNext = (this.sheetNext + 1) % this.sheets.length;
@@ -3134,7 +4371,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       sh.v.set((Math.random() - 0.5) * out, 1.8 + Math.random() * 2.4, (Math.random() - 0.5) * out);
       sh.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
       sh.w.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 14);
-      sh.life = 18 + Math.random() * 8;
+      sh.life = records ? 18 + Math.random() * 8 : 7 + Math.random() * 3;
       sh.down = false;
       sh.ph = Math.random() * 6;
     }
@@ -3145,6 +4382,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const q = Level17Scene.tmpQ;
     const e = Level17Scene.tmpE;
     const one = Level17Scene.one;
+    // (nothing in the air or on the floor: nothing to do)
+    if (!this.paperLive) return;
     let live = 0;
     for (let i = 0; i < this.sheets.length; i++) {
       const s = this.sheets[i];
@@ -3183,6 +4422,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
     this.paperMesh.count = this.sheets.length;
     this.paperMesh.visible = live > 0;
+    this.paperLive = live > 0;
     this.paperMesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -3250,18 +4490,20 @@ export class Level17Scene extends CombatScene<Level17Data> {
     for (const v of a.all) v.stow = 1;
     this.uzis.shown = false;
     this.acidArm.stow = 1;
+    this.grabArm.stow = 1;
     if (step < 3) a.vm(guns[step]).stow = 0;
     else if (step === 3) {
       this.uzis.shown = true;
       this.uzis.raise = 1;
       this.uzis.reloadT = DualUziViewmodel.RELOAD * 0.5;
-    } else if (step === 4) this.acidArm.stow = 0;
+    } else if (step === 4) this.acidArm.stow = this.grabArm.stow = 0;
     else if (step === 5) this.drink.start();
     else if (step === 6) this.nadeVm.start();
     p.camera.updateMatrixWorld(true);
     a.updateViewmodels(0.016, false);
     this.uzis.update(0.016, { dx: 0, dy: 0 }, 0, 0);
     this.acidArm.update(0.016, p);
+    this.grabArm.update(0.016, p);
     this.drink.update(0.016, p);
     this.nadeVm.update(0.016);
     R.render(this.scene, p.camera);
@@ -3275,10 +4517,12 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.uzis.shown = this.hasGuns;
       this.uzis.raise = this.hasGuns ? 1 : 0;
       this.acidArm.stow = 1;
+      this.grabArm.stow = 1;
       this.drink.abort();
       this.nadeVm.abort?.();
       this.uzis.update(0, { dx: 0, dy: 0 }, 0, 0);
       this.acidArm.update(0, p);
+      this.grabArm.update(0, p);
       this.drink.update(0, p);
       this.nadeVm.update(0);
       this.particles.clear();

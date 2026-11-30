@@ -3255,6 +3255,9 @@ export class Enemy {
     return Enemy.woundMat;
   }
 
+  private wounds = 0;
+  private static readonly MAX_WOUNDS = 7;
+  private static woundGeo = new THREE.PlaneGeometry(1, 1);
   /** Bullet hole + blood stuck to a limb at the hit point, riding with it. */
   private addWound(hitPoint: THREE.Vector3, bulletDir: THREE.Vector3, body: CANNON.Body): void {
     // On the model, the hole rides the bone under the hitbox that was hit;
@@ -3262,11 +3265,11 @@ export class Enemy {
     const carrier = this.hitman
       ? this.hitman.boneNear(hitPoint)
       : this.ragdoll.find((r) => r.body === body)?.container;
-    if (!carrier) return;
-    const wound = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.14 + Math.random() * 0.08, 0.14 + Math.random() * 0.08),
-      Enemy.woundMaterial()
-    );
+    // (a body emptied into by an SMG would otherwise grow a mesh, and a draw call, per round)
+    if (!carrier || this.wounds >= Enemy.MAX_WOUNDS) return;
+    this.wounds++;
+    const wound = new THREE.Mesh(Enemy.woundGeo, Enemy.woundMaterial());
+    wound.scale.set(0.14 + Math.random() * 0.08, 0.14 + Math.random() * 0.08, 1);
     const inward = bulletDir.clone().normalize();
     wound.position.copy(hitPoint).addScaledVector(inward, -0.012);
     wound.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), inward.clone().negate());
@@ -3274,6 +3277,43 @@ export class Enemy {
     carrier.updateWorldMatrix(true, false);
     carrier.attach(wound); // keeps its world pose, now rides with the limb
     wound.renderOrder = 3;
+  }
+
+  private parked: CANNON.Constraint[] | null = null;
+  /** Out of the physics (see park). */
+  get isParked(): boolean {
+    return this.parked !== null;
+  }
+
+  /**
+   * A body at rest that nobody can see: its limbs and its joints (and the
+   * gun it dropped) taken out of the physics world, the model left lying as
+   * it is. Asleep, they still cost every step: the broadphase sorts them and
+   * every joint is worked out again, and a level that's left forty dead
+   * behind it was spending more on them than on everything else. unpark()
+   * puts it all back (asleep) when it can be seen again.
+   */
+  park(): void {
+    if (this.parked || !this.world || !this.ragdoll.length || !this.settled) return;
+    const mine = new Set<CANNON.Body>(this.ragdoll.map((r) => r.body));
+    this.parked = this.world.constraints.filter((c) => mine.has(c.bodyA) || mine.has(c.bodyB));
+    for (const c of this.parked) this.world.removeConstraint(c);
+    for (const b of mine) this.world.removeBody(b);
+    if (this.gunBody) this.world.removeBody(this.gunBody);
+  }
+
+  unpark(): void {
+    if (!this.parked || !this.world) return;
+    for (const { body } of this.ragdoll) {
+      this.world.addBody(body);
+      body.sleep();
+    }
+    for (const c of this.parked) this.world.addConstraint(c);
+    if (this.gunBody) {
+      this.world.addBody(this.gunBody);
+      this.gunBody.sleep();
+    }
+    this.parked = null;
   }
 
   /**
@@ -3313,6 +3353,7 @@ export class Enemy {
    */
   hitCorpse(hitPoint: THREE.Vector3, bulletDir: THREE.Vector3): void {
     if (this.ragdoll.length === 0) return;
+    this.unpark();
     const hv = new CANNON.Vec3(hitPoint.x, hitPoint.y, hitPoint.z);
     let struck = this.ragdoll[0].body;
     let best = Infinity;

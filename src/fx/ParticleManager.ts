@@ -931,6 +931,40 @@ export class ParticleManager {
     this.glow.spawn(pos, normal.clone().multiplyScalar(1.5), 0.05, 0.35, new THREE.Color(1, 0.85, 0.5), 0, 0);
   }
 
+  /**
+   * A round into a wall as a puff of grey dust rather than chips: blown out
+   * of the hole along `normal`, swelling to a hand's breadth or two and
+   * hanging there a moment as it thins, drifting down. A floor hit sits on
+   * the floor. Cheap enough for a stream of them (five cards a hit).
+   */
+  bulletDust(pos: THREE.Vector3, normal: THREE.Vector3, tint = 0xd2cec6): void {
+    const n = this.unit(normal);
+    const base = ParticleManager.tmpC.set(tint);
+    const floor = n.y > 0.6 ? pos.y : NO_FLOOR;
+    for (let i = 0; i < 5; i++) {
+      const p = this.smoke.spawn();
+      p.pos.copy(pos).addScaledVector(n, 0.02);
+      // The first out fast and tight, the rest lazier and wider
+      const sp = i < 2 ? 1.6 + Math.random() * 1.4 : 0.4 + Math.random() * 0.7;
+      p.vel.set(
+        n.x * sp + (Math.random() - 0.5) * 0.7,
+        n.y * sp + (Math.random() - 0.5) * 0.5 + 0.08,
+        n.z * sp + (Math.random() - 0.5) * 0.7
+      );
+      p.drag = 4.2;
+      p.lift = -0.12;
+      p.life = 0.8 + Math.random() * 0.9;
+      p.size0 = 0.05 + Math.random() * 0.05;
+      p.size1 = (i < 2 ? 0.32 : 0.45) + Math.random() * 0.3;
+      p.alpha = 0.38 + Math.random() * 0.2;
+      p.fadeIn = 0.015;
+      const v = 0.85 + Math.random() * 0.25;
+      p.color.setRGB(base.r * v, base.g * v, base.b * v);
+      p.floorY = floor;
+      p.wind = 0;
+    }
+  }
+
   glassShards(pos: THREE.Vector3, dir: THREE.Vector3, floorY: number): void {
     const c1 = new THREE.Color(0.75, 0.88, 0.92);
     for (let i = 0; i < 34; i++) {

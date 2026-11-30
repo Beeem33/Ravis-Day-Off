@@ -386,11 +386,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.gates.set(`${a.name}|${b.name}`, kd);
       this.gates.set(`${b.name}|${a.name}`, kd);
     }
-    // The one who goes through the glass
+    // The one right behind the offices' door, a hand out for its handle as the boot comes through it
     if (this.checkpoint <= 2) {
       const e = new Enemy(L.thrown.from, Math.PI, 40, { name: 'EC SECURITY' });
       e.slingWeapon(true);
       armWithAK(e);
+      e.setCalm();
+      e.pose = { handR: V(0.16, 1.06, -0.46), lean: 0.08, curl: 0.8 };
       this.scene.add(e.root);
       for (const p of e.parts) L.shootables.push(p);
       this.thrown = e;
@@ -954,7 +956,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
     dir.y += (Math.random() - 0.5) * sp * 2;
     dir.z += (Math.random() - 0.5) * sp * 2;
     dir.normalize();
+    // (the Uzis' rounds kick up grey dust off what they hit, not chips)
+    this.impactDust = true;
     const end = this.castBullet(p.eyePosition(), dir, null);
+    this.impactDust = false;
     this.paperHit(end);
     const muzzle = this.uzis.muzzleWorld(s);
     if (this.ammo[s] % 2 === 0) this.particles.tracer(muzzle, end, 0xffd9a0);
@@ -1642,13 +1647,24 @@ export class Level17Scene extends CombatScene<Level17Data> {
     void p;
     if (this.thrownT >= 0) {
       this.thrownT += 1 / 60;
-      if (!this.beats.has('slam') && (this.thrownT > 0.9 || this.thrown!.corpseBase().z > L.thrown.to.z - 0.75)) {
+      // Into the wall: his torso there (or near enough, or time's up)
+      const at = this.thrown!.corpseBase().setY(0);
+      const to = L.thrown.to;
+      if (!this.beats.has('slam') && (this.thrownT > 0.9 || at.distanceTo(V(to.x, 0, to.z)) < 0.85)) {
         this.beats.add('slam');
-        this.ctx.audio.bodyThud(0);
+        const pp = this.player.position;
+        this.ctx.audio.bodyThud(to.distanceTo(pp) * 0.5);
         this.ctx.audio.punchImpact(true);
-        this.shake = Math.max(this.shake, 0.5);
-        this.decals.place('blood', L.thrown.to.clone(), V(0, 0, -1), 1.3, V(0.3, -1, 0), 1.6);
-        this.spatter(L.thrown.to.clone().add(V(0, 0, -0.2)), V(0, -0.2, 1), true);
+        this.shake = Math.max(this.shake, 0.35);
+        // His head and shoulders through the glass over the low wall, his back into the wall under it
+        const pane = L.thrown.pane;
+        if (!pane.broken) {
+          const hitAt = V(THREE.MathUtils.clamp(to.x, pane.group.position.x - 2, pane.group.position.x + 2), 1.25, pane.group.position.z);
+          this.shatterPane(pane, hitAt, L.thrown.n.clone().negate().setY(-0.15).normalize());
+          this.ctx.audio.glassShatter(hitAt.distanceTo(pp));
+        }
+        this.decals.place('blood', to.clone(), L.thrown.n, 1.2, V(0.25, -1, 0), 1.6);
+        this.spatter(to.clone().addScaledVector(L.thrown.n, 0.2), L.thrown.n.clone().setY(-0.2).normalize(), true);
       }
     }
   }
@@ -1673,21 +1689,26 @@ export class Level17Scene extends CombatScene<Level17Data> {
     g.ai.hunt(this.player.position, gap, box ? () => box.containsPoint(V(this.player.position.x, 1, this.player.position.z)) : null);
   }
 
-  /** Through the partition from the far side, fast, and into the wall by the door: nobody to be seen. */
+  /**
+   * The door comes in off its hinges straight into the man behind it: he's
+   * taken off his feet and thrown back down the aisle, into the partition's
+   * low wall, his head and shoulders through the glass over it.
+   */
   private throwGuard(): void {
     if (!this.thrown || this.thrownT >= 0) return;
     const e = this.thrown;
     const L = this.level;
     this.thrownT = 0;
-    const dir = L.thrown.to.clone().sub(e.position.clone().add(V(0, 1.2, 0))).normalize();
-    this.killEnemy(e, e.position.clone().add(V(0, 1.2, 0)), dir, false, false, 'torso', 3);
-    // Off his feet (whoever has him has him up at chest height), clear of the low wall and the desks,
-    // and then straight at the wall: aimed a little high for the drop on the way
-    e.hurl(L.thrown.to, 17, 0.45, 4);
-    const crossing = V(e.position.x + dir.x * ((L.thrown.pane.group.position.z - e.position.z) / dir.z), 1.5, L.thrown.pane.group.position.z);
-    if (!L.thrown.pane.broken) this.shatterPane(L.thrown.pane, crossing, dir);
-    this.ctx.audio.glassShatter(crossing.distanceTo(this.player.position));
-    this.ctx.audio.enemyScream(0.8);
+    const chest = e.position.clone().add(V(0, 1.25, 0));
+    const dir = L.thrown.to.clone().sub(chest).setY(0.15).normalize();
+    this.killEnemy(e, chest, dir, true, false, 'torso', 3);
+    // Lifted off the floor by the door's face and flung flat out, legs coming up after him
+    e.hurl(L.thrown.to, 15, 0.3, 2.5);
+    const pp = this.player.position;
+    this.ctx.audio.punchImpact(true);
+    this.ctx.audio.bodyThud(chest.distanceTo(pp));
+    this.ctx.audio.enemyScream(chest.distanceTo(pp));
+    this.particles.bloodSpray(chest, dir, false, 0, 0.995);
   }
 
   // ------------------------------------------------------------- the rooms' people, at their tasks
@@ -1909,8 +1930,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
       // Dying in there puts him back at this door, the room as it was
       const rank = ORDER.indexOf(kd.room) + 1;
       if (rank > this.checkpoint) this.checkpoint = rank;
-      // The offices: and, as the door goes, a man comes through the glass
-      if (kd.room === 2 && this.thrown) this.later(0.45, () => this.throwGuard());
+      // The offices: the door goes straight into the man stood behind it
+      if (kd.room === 2 && this.thrown) this.throwGuard();
       if (kd.room === 5) this.setObjective('');
     }
   }

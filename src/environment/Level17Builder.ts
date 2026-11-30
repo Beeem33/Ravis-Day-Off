@@ -77,7 +77,8 @@ export interface Level17Data {
   /** The scientists, dead on the lab floor. */
   corpses: { pos: THREE.Vector3; yaw: number }[];
   /** The man through the partition: where he stands, where he hits, the pane. */
-  thrown: { from: THREE.Vector3; to: THREE.Vector3; pane: BreakableGlass; trigger: THREE.Box3 };
+  /** The man behind the offices' door: where he stands, the point on the partition's low wall he's thrown into, that wall's face, the glass over it. */
+  thrown: { from: THREE.Vector3; to: THREE.Vector3; n: THREE.Vector3; pane: BreakableGlass; trigger: THREE.Box3 };
   /** Each room's floor plan, for who's woken when he comes in, and the checkpoint. */
   rooms: { name: string; box: THREE.Box3 }[];
   /**
@@ -2614,7 +2615,7 @@ export class Level17Builder {
       duel: { crew: V(8, 0, 20.2), guard: V(8, 0, -22.2) },
       guards,
       corpses,
-      thrown: { from: V(21.2, 0, -22.6), to: V(19.0, 1.3, -14.25), pane: throwPane, trigger: new THREE.Box3(V(17, 0, -16.5), V(19.5, 3, -13.5)) },
+      thrown: { from: V(18.05, 0, -14.62), to: V(19.45, 0.72, -19.86), n: V(0, 0, 1), pane: throwPane, trigger: new THREE.Box3(V(17, 0, -16.5), V(19.5, 3, -13.5)) },
       rooms,
       lounge: { guards: loungeGuards, feeds: loungeFeeds },
       kicks: [b7Door, ventIn, ventOut, officeDoor, ductOut, maintDoor, recordsDoor, canteenDoor, storesDoor, loungeDoor],

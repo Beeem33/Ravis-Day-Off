@@ -569,14 +569,74 @@ export class AudioManager {
     this.noise(0.6, 'bandpass', 420, 0.16, true, 0.7);
   }
 
-  /** An Uzi: a short hard crack, a little thinner than a pistol, panned to the hand it's in. */
+  /**
+   * An Uzi, panned to the hand it's in: a blast more than a crack. A hard
+   * broadband snap, a fat mid bark and a low thump under it (a sine kicked
+   * down in pitch), all driven through a soft clipper so the stream of them
+   * has grit and weight, and a short slap of room after. Short enough that
+   * twenty a second from each gun stays a roar and doesn't smear.
+   */
   uziShot(pan = 0): void {
-    if (!this.ctx) return;
-    const v = 0.75 + Math.random() * 0.1;
-    this.noise(0.035, 'highpass', 3000 + Math.random() * 600, 0.42 * v);
-    this.noise(0.11, 'lowpass', 900, 0.55 * v);
-    void pan;
-    this.tone('square', 190 + Math.random() * 30, 60, 0.07, 0.22 * v);
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const v = 0.85 + Math.random() * 0.15;
+    const out = ctx.createStereoPanner();
+    out.pan.value = Math.max(-1, Math.min(1, pan * 0.7));
+    out.connect(this.sfxBus);
+    const drive = ctx.createWaveShaper();
+    drive.curve = this.uziDrive();
+    const post = ctx.createGain();
+    post.gain.value = 0.62;
+    drive.connect(post).connect(out);
+    const burst = (dur: number, type: BiquadFilterType, freq: number, gain: number, q: number, dest: AudioNode, delay = 0): void => {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.playbackRate.value = 0.8 + Math.random() * 0.4;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + delay);
+      g.gain.exponentialRampToValueAtTime(gain, t + delay + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur);
+      src.connect(f).connect(g).connect(dest);
+      src.start(t + delay, Math.random());
+      src.stop(t + delay + dur + 0.03);
+    };
+    // The snap, the bark, the boom of the blast itself
+    burst(0.028, 'highpass', 2600 + Math.random() * 800, 1.0 * v, 0.7, drive);
+    burst(0.075, 'bandpass', 1050 + Math.random() * 200, 1.5 * v, 0.9, drive);
+    burst(0.13, 'lowpass', 520, 1.6 * v, 0.8, drive);
+    // The thump in the chest: a sine dropped from 150 to 42 Hz
+    const thump = ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(150 + Math.random() * 20, t);
+    thump.frequency.exponentialRampToValueAtTime(42, t + 0.09);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(0.0001, t);
+    tg.gain.exponentialRampToValueAtTime(1.1 * v, t + 0.003);
+    tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+    thump.connect(tg).connect(drive);
+    thump.start(t);
+    thump.stop(t + 0.14);
+    // The corridor slapping it back (clean, after the blast)
+    burst(0.28, 'bandpass', 380, 0.16 * v, 0.6, out, 0.012);
+  }
+
+  /** A soft clipper's curve (tanh), made once: the Uzi's grit. */
+  private uziCurve: Float32Array<ArrayBuffer> | null = null;
+  private uziDrive(): Float32Array<ArrayBuffer> {
+    if (this.uziCurve) return this.uziCurve;
+    const n = 1024;
+    const c = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * 2 - 1;
+      c[i] = Math.tanh(x * 2.6) / Math.tanh(2.6);
+    }
+    this.uziCurve = c;
+    return c;
   }
 
   /** The fresh mag's spine hitting the release paddle. */

@@ -320,6 +320,18 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
    * keeps going, stops on hard surfaces, kills intruders it meets.
    * Returns the terminal point (for the tracer).
    */
+  /**
+   * What a round leaves at a wall: chips and a spark (false), or a puff of
+   * grey dust (true). A scene sets it round the shots it wants dusty.
+   */
+  protected impactDust = false;
+
+  /** A round's mark on a hard surface, chips or dust (see impactDust). */
+  private impactPuff(at: THREE.Vector3, normal: THREE.Vector3, surface: string): void {
+    if (this.impactDust) this.particles.bulletDust(at, normal, surface === 'metal' ? 0xbcc0c4 : surface === 'wood' ? 0xc8b498 : 0xd2cec6);
+    else this.particles.concreteChips(at, normal, surface === 'metal' ? 0x8f979e : surface === 'wood' ? 0x9a7d55 : surface === 'panel' ? 0x9aa2b0 : 0xb9b3a8);
+  }
+
   protected castBullet(origin: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null): THREE.Vector3 {
     const { audio, bus } = this.ctx;
     let from = origin.clone();
@@ -384,10 +396,10 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       // ---- Cubicle panels: soft cover, one panel of penetration
       if (obj.userData.pierce && pierces < 1) {
         pierces++;
-        this.particles.concreteChips(point, normal, 0x9aa2b0);
+        this.impactPuff(point, normal, 'panel');
         if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal);
         // Exit-side puff
-        this.particles.concreteChips(point.clone().addScaledVector(dir, 0.1), dir, 0x9aa2b0);
+        this.impactPuff(point.clone().addScaledVector(dir, 0.1), dir, 'panel');
         remaining -= hit.distance + 0.12;
         from = point.clone().addScaledVector(dir, 0.12);
         continue;
@@ -395,8 +407,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
 
       // ---- Hard surface: impact and stop
       const surface = (obj.userData.surface as string) ?? 'concrete';
-      const tint = surface === 'metal' ? 0x8f979e : surface === 'wood' ? 0x9a7d55 : 0xb9b3a8;
-      this.particles.concreteChips(point, normal, tint);
+      this.impactPuff(point, normal, surface);
       // Decals live in world space, not on what they hit — so nothing that
       // moves gets one (`noDecal`: the cars, which get thrown; a hole would be
       // left hanging in the air where the car had been).

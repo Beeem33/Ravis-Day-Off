@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CameraFX } from './CameraFX';
 import { EventBus, Events } from './EventBus';
 import { Colognes } from '../entities/Colognes';
 import { TOUCH } from './Touch';
@@ -76,6 +77,7 @@ export class GameEngine {
     public readonly bus: EventBus
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    CameraFX.install(this.renderer);
     const dpr = window.devicePixelRatio || 1;
     // A phone's GPU is a fraction of a PC's: it may drop below 1x, and starts at 1x
     this.scaleMin = Math.min(dpr, TOUCH ? 0.6 : 1);

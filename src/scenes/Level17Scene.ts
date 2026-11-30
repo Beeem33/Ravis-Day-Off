@@ -8,6 +8,7 @@ import { Hound } from '../entities/AlienCreatures';
 import { Spiderling, SpiderlingRagdoll } from '../entities/Spiderling';
 import { HoundRagdoll } from '../entities/HoundRagdoll';
 import { Arsenal, loadoutFor } from '../entities/Arsenal';
+import { CameraFX } from '../core/CameraFX';
 import { GrenadeThrow, Grenades } from '../entities/Grenades';
 import { hideInventory } from '../ui/InventoryUI';
 import { CombatScene } from './CombatScene';
@@ -1126,6 +1127,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const p = this.player;
     const { audio, bus } = this.ctx;
     this.uzis.fire(s);
+    CameraFX.kick('uzi');
     this.retFlash[s] = 1;
     this.ammo[s]--;
     // Spread: tight from still, opening up as the stream goes on and as he moves

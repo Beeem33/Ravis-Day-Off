@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CameraFX } from '../core/CameraFX';
 import type { InputManager } from '../core/InputManager';
 import type { AudioManager } from '../core/AudioManager';
 import { EventBus, Events } from '../core/EventBus';
@@ -177,6 +178,8 @@ export class FPSPlayer {
   ) {
     this.camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.05, 120);
     this.camera.rotation.order = 'YXZ';
+    // (the settings' field of view, the sprint's widening, the guns' shake: applied as it's drawn)
+    CameraFX.track(this.camera, this);
     this.position.copy(spawn);
     this.yaw = spawnYaw;
   }

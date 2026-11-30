@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CameraFX } from '../core/CameraFX';
 import * as CANNON from 'cannon-es';
 import { Events, type EventBus, type LevelId } from '../core/EventBus';
 import type { AudioManager } from '../core/AudioManager';
@@ -466,6 +467,7 @@ export class Arsenal {
     // Manual reload on R (only if there's room)
     if (canFire && input.wasPressed('KeyR') && !this.switching) this.reload();
     setAmmo?.(...this.ammoReadout());
+    if (fired) CameraFX.kick(fired === 'shotgun' ? (this.shotgun.isQuad ? 'quad' : 'shotgun') : fired);
     return fired;
   }
 

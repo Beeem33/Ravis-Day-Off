@@ -34,6 +34,7 @@ import { ACTIONS, Controls, FIXED, keyName } from './core/Controls';
 import { TOUCH } from './core/Touch';
 import { TouchControls } from './ui/TouchControls';
 import { patchCannon } from './core/cannonPatches';
+import { CameraFX } from './core/CameraFX';
 
 // cannon-es's trimesh octree visits every node on every query; prune it (see cannonPatches)
 patchCannon();
@@ -263,6 +264,7 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
         <label>MUSIC <span data-out="music"></span><input type="range" min="0" max="100" step="1" data-set="music"></label>
         <label>EFFECTS <span data-out="sfx"></span><input type="range" min="0" max="100" step="1" data-set="sfx"></label>
         <label>MOUSE SENSITIVITY <span data-out="look"></span><input type="range" min="20" max="300" step="5" data-set="look"></label>
+        <label>FIELD OF VIEW <span data-out="fov"></span><input type="range" min="60" max="110" step="1" data-set="fov"></label>
         <label class="pm-check"><input type="checkbox" data-set="invert"> INVERT MOUSE Y</label>
         <button data-act="controls">CONTROLS</button>
         <button data-act="back">BACK</button>
@@ -280,7 +282,7 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
     </div>`;
   document.body.appendChild(el);
   // ---- Settings: kept in this browser between visits
-  const settings = { master: 80, music: 75, sfx: 90, look: 100, invert: false };
+  const settings = { master: 80, music: 75, sfx: 90, look: 100, invert: false, fov: 74 };
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('ravi.settings') ?? '{}'));
   } catch {
@@ -292,6 +294,7 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
     audio.setSfxVolume(settings.sfx / 100);
     FPSPlayer.lookScale = settings.look / 100;
     FPSPlayer.invertY = settings.invert;
+    CameraFX.fov = settings.fov;
   };
   applySettings();
   const syncSettings = (): void => {
@@ -302,7 +305,7 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
     }
     for (const o of el.querySelectorAll<HTMLElement>('[data-out]')) {
       const k = o.dataset.out as keyof typeof settings;
-      o.textContent = k === 'look' ? (settings.look / 100).toFixed(2) + '×' : settings[k] + '%';
+      o.textContent = k === 'look' ? (settings.look / 100).toFixed(2) + '×' : k === 'fov' ? settings.fov + '°' : settings[k] + '%';
     }
   };
   el.addEventListener('input', (e) => {

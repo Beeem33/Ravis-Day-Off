@@ -259,9 +259,11 @@ export class Arsenal {
     if (this.owned.has('shotgun')) items.push(this.shotgun.isQuad ? { key: 2, icon: 'quad', name: 'QUAD-BARREL' } : { key: 2, icon: 'shotgun', name: 'SHOTGUN' });
     if (this.owned.has('rifle')) items.push({ key: 3, icon: 'rifle', name: 'AK-47' });
     if (this.hasKnife) items.push({ key: 4, icon: 'knife', name: 'KARAMBIT' });
-    if (this.hasBlaster) items.push({ key: 5, icon: 'blaster', name: 'ALIEN BLASTER' });
-    else if (this.hasUzis) items.push({ key: 5, icon: 'uzi', name: 'DUAL UZIS' });
-    const want = this.knifeWanted ? (this.sideWant === 'knife' ? 4 : 5) : this.wanted === 'pistol' ? 1 : this.wanted === 'shotgun' ? 2 : 3;
+    // (both: the Uzis on 5, the blaster on 6)
+    if (this.hasUzis) items.push({ key: 5, icon: 'uzi', name: 'DUAL UZIS' });
+    if (this.hasBlaster) items.push({ key: this.hasUzis ? 6 : 5, icon: 'blaster', name: 'ALIEN BLASTER' });
+    const sideKey = this.sideWant === 'knife' ? 4 : this.sideWant === 'blaster' && this.hasUzis ? 6 : 5;
+    const want = this.knifeWanted ? sideKey : this.wanted === 'pistol' ? 1 : this.wanted === 'shotgun' ? 2 : 3;
     return { items, active: items.findIndex((i) => i.key === want) };
   }
 
@@ -272,9 +274,9 @@ export class Arsenal {
   }
 
   private select(key: number): void {
-    if (key === 4 || key === 5) {
+    if (key === 4 || key === 5 || key === 6) {
       this.knifeWanted = true;
-      this.sideWant = key === 4 ? 'knife' : this.hasBlaster ? 'blaster' : 'uzis';
+      this.sideWant = key === 4 ? 'knife' : key === 6 ? 'blaster' : this.hasUzis ? 'uzis' : 'blaster';
     } else {
       this.knifeWanted = false;
       this.wanted = key === 1 ? 'pistol' : key === 2 ? 'shotgun' : 'rifle';
@@ -333,6 +335,10 @@ export class Arsenal {
         this.select(5);
         picked = true;
       }
+      if (this.hasBlaster && this.hasUzis && input.wasPressed('Digit6')) {
+        this.select(6);
+        picked = true;
+      }
       if (wheel) {
         // A notch at a time through the slots he has, round and round
         const { items, active } = this.inventory();
@@ -384,7 +390,10 @@ export class Arsenal {
   updateViewmodels(dt: number, aiming: boolean): void {
     const p = this.host.player;
     for (const g of ['pistol', 'shotgun', 'rifle'] as Gun[]) {
-      this.vm(g).update(dt, p, p.lastMouseDX, p.lastMouseDY, aiming && this.active === g);
+      const v = this.vm(g);
+      // (one put away and already out of sight stays as it is: nothing to pose, its arm and all)
+      if (v.stow >= 0.995 && !v.root.visible && !v.reloading) continue;
+      v.update(dt, p, p.lastMouseDX, p.lastMouseDY, aiming && this.active === g);
     }
   }
 

@@ -11,6 +11,12 @@ export interface GameScene {
   exit(): void;
   update(dt: number, time: number): void;
   render(renderer: THREE.WebGLRenderer): void;
+  /**
+   * Frames past the first draw the loading card should stay up for: a scene
+   * that wants to draw each of its weapons once (or the like) under the card
+   * before the player can see the first one come up.
+   */
+  readonly warmFrames?: number;
 }
 
 /**
@@ -179,7 +185,7 @@ export class GameEngine {
     this.scene = this.pendingScene;
     this.pendingScene = null;
     this.scene.enter();
-    this.framesUntilReady = 2; // this frame, then the warm-up frame
+    this.framesUntilReady = 2 + (this.scene.warmFrames ?? 0); // this frame, then the warm-up frame (and any the scene asks for)
     this.lastTime = performance.now(); // the build is not elapsed game time
   }
 

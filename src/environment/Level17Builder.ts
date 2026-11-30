@@ -29,10 +29,14 @@ import { rackAK, droppedAK } from '../entities/AkModel';
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
 export interface Computer {
-  group: THREE.Group;
+  /** What goes when it blows (a monitor); a TV stays where it is. */
+  group: THREE.Object3D;
   meshes: THREE.Mesh[];
+  /** Its screen: a TV's goes to static when it's shot. */
+  screen: THREE.Mesh;
   at: THREE.Vector3;
   dead: boolean;
+  tv: boolean;
 }
 
 export interface Boiler {
@@ -646,6 +650,8 @@ export class Level17Builder {
   private foodMeshes: THREE.InstancedMesh[] = [];
   /** Things kept out of the bake (they break) that still belong to a room: put in its region group afterwards. */
   private toRegion: THREE.Object3D[] = [];
+  /** The same, for things outside every region's box (the city past the canteen's windows): the region named. */
+  private toRegionNamed: [THREE.Object3D, string][] = [];
   /** One material per look: a hundred mugs of the same blue are one material (and so one merged mesh). */
   private matCache = new Map<string, THREE.MeshStandardMaterial>();
   private sm(p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
@@ -869,9 +875,9 @@ export class Level17Builder {
     if (!clutter) return;
     const top = 0.76;
     const loc = (lx: number, lz: number): THREE.Vector3 => new THREE.Vector3(lx, 0, lz).applyAxisAngle(V(0, 1, 0), ry).add(V(x, 0, z));
-    const m = loc(-0.1, 0.15);
+    const m = loc(-0.1, -0.15);
     this.monitor(m.x, top, m.z, ry);
-    const kb = loc(-0.1, -0.15);
+    const kb = loc(-0.1, 0.17);
     this.box(0.42, 0.02, 0.14, kb.x, top + 0.01, kb.z, this.M.plastic, { ry });
     const ph = loc(-w / 2 + 0.25, 0.1);
     this.phone(ph.x, top, ph.z, ry + 0.3);
@@ -1197,26 +1203,35 @@ export class Level17Builder {
     for (const c of g.children) this.shootables.push(c);
   }
 
-  private monitor(x: number, y: number, z: number, ry: number, screen?: THREE.Material): void {
+  private monitor(x: number, y: number, z: number, ry: number, screen?: THREE.Material, tv = false): void {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     g.rotation.y = ry;
     this.group.add(g);
     // (the stand, the neck and the case as one mesh: it breaks, so it's kept out of the bake)
-    const parts = [new THREE.BoxGeometry(0.2, 0.015, 0.16), new THREE.BoxGeometry(0.04, 0.22, 0.03).translate(0, 0.11, 0.03), new THREE.BoxGeometry(0.56, 0.34, 0.03).translate(0, 0.32, 0)];
+    // (its screen faces +z: towards whoever sits at it — the neck behind, on the −z side)
+    const parts = [new THREE.BoxGeometry(0.2, 0.015, 0.16), new THREE.BoxGeometry(0.04, 0.22, 0.03).translate(0, 0.11, -0.03), new THREE.BoxGeometry(0.56, 0.34, 0.03).translate(0, 0.32, 0)];
     const frame = new THREE.Mesh(mergeGeometries(parts, false)!, this.M.plastic);
     frame.userData.surface = 'metal';
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.53, 0.3), screen ?? this.M.screenOff);
-    scr.position.set(0, 0.32, -0.017);
-    scr.rotation.y = Math.PI;
+    scr.position.set(0, 0.32, 0.017);
     g.add(frame, scr);
     this.shootables.push(frame, scr);
     this.live.add(g);
     this.toRegion.push(g);
     g.updateMatrixWorld(true);
-    const c: Computer = { group: g, meshes: [frame, scr], at: scr.getWorldPosition(new THREE.Vector3()), dead: false };
+    const c: Computer = { group: g, meshes: [frame, scr], screen: scr, at: scr.getWorldPosition(new THREE.Vector3()), dead: false, tv };
     frame.userData.computer = c;
     scr.userData.computer = c;
+    this.computers.push(c);
+  }
+
+  /** A screen on the wall (a camera feed, the canteen's telly): shot, it goes to static. */
+  private tvScreen(scr: THREE.Mesh): void {
+    scr.updateMatrixWorld(true);
+    const c: Computer = { group: scr, meshes: [scr], screen: scr, at: scr.getWorldPosition(new THREE.Vector3()), dead: false, tv: true };
+    scr.userData.computer = c;
+    this.shootables.push(scr);
     this.computers.push(c);
   }
 
@@ -1828,6 +1843,196 @@ export class Level17Builder {
     }
   }
 
+  /**
+   * The lab made a lab: the power that feeds the receiver along the south
+   * wall (a capacitor bank, the main cabinet, two racks) and the fat cables
+   * from it across the floor and up to the pad's posts; the emitter hoop
+   * hung over the pad on its own cables from the ceiling tray; hazard
+   * stripes round the pad; a fume hood, shelves of reagents and glassware,
+   * gas bottles, the signs.
+   */
+  private labKit(): void {
+    const M = this.M;
+    const rubber = this.sm({ color: 0x101113, roughness: 0.6 });
+    const yellow = this.sm({ color: 0xe0b418, roughness: 0.5 });
+    const cable = (pts: [number, number, number][], r: number, m: THREE.Material = rubber): void => {
+      const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => V(x, y, z)));
+      const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(12, Math.round(curve.getLength() * 7)), r, 7, false), m);
+      this.group.add(mesh);
+    };
+    const post = (k: number): [number, number] => {
+      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+      return [Math.cos(a) * 1.35, Math.sin(a) * 1.35];
+    };
+    // ---- The capacitor bank: three tall cans, hazard-banded, copper terminals, a charge lamp each
+    for (const [i, x] of [-2.75, -2.1, -1.45].entries()) {
+      this.cyl(0.28, 0.28, 1.9, x, 0.95, 5.45, M.darkSteel, { seg: 20, solid: true });
+      for (const y of [0.35, 1.55]) this.cyl(0.285, 0.285, 0.12, x, y, 5.45, yellow, { seg: 20 });
+      this.cyl(0.12, 0.12, 0.1, x - 0.1, 1.95, 5.45, M.copper, { seg: 10 });
+      this.cyl(0.05, 0.05, 0.14, x + 0.12, 1.96, 5.45, M.copper, { seg: 8 });
+      this.box(0.08, 0.08, 0.02, x, 1.2, 5.16, this.sm({ color: 0x001a08, emissive: i === 1 ? 0xffaa20 : 0x2aff6a, emissiveIntensity: 2 }));
+    }
+    this.box(1.95, 0.08, 0.7, -2.1, 0.04, 5.45, M.black);
+    // ---- The main power cabinet: meters, a bank of lamps, the big isolator
+    this.box(1.5, 2.2, 0.6, 0.55, 1.1, 5.6, M.steel, { solid: true, surface: 'metal' });
+    this.box(1.42, 2.1, 0.02, 0.55, 1.12, 5.29, M.darkSteel);
+    for (let k = 0; k < 3; k++) {
+      this.cyl(0.11, 0.11, 0.03, 0.1 + k * 0.45, 1.75, 5.27, M.beige, { seg: 16, rx: Math.PI / 2 });
+      this.box(0.01, 0.08, 0.005, 0.1 + k * 0.45, 1.76, 5.25, M.red, { rz: 0.4 - k * 0.5 });
+    }
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 6; c++) this.box(0.04, 0.04, 0.02, 0.0 + c * 0.2, 1.35 - r * 0.12, 5.27, this.sm({ color: 0x000000, emissive: [0x2aff6a, 0xff2a1a, 0xffaa20, 0x2a9aff][(r * 2 + c) % 4], emissiveIntensity: 1.8 }));
+    this.box(0.12, 0.5, 0.08, 1.05, 0.8, 5.24, M.red);
+    this.box(0.3, 0.08, 0.1, 1.05, 1.05, 5.2, M.darkSteel);
+    // ---- Two racks of electronics, their lamps
+    for (const x of [2.35, 3.05]) {
+      this.box(0.62, 2.0, 0.85, x, 1.0, 5.5, M.black, { solid: true, surface: 'metal' });
+      for (let r = 0; r < 9; r++) {
+        this.box(0.56, 0.16, 0.02, x, 0.25 + r * 0.19, 5.07, M.darkSteel);
+        this.box(0.03, 0.02, 0.01, x - 0.2, 0.25 + r * 0.19, 5.055, this.sm({ color: 0x000000, emissive: r % 3 ? 0x2aff6a : 0x2a9aff, emissiveIntensity: 2 }));
+        this.box(0.03, 0.02, 0.01, x - 0.14, 0.25 + r * 0.19, 5.055, this.sm({ color: 0x000000, emissive: r % 4 ? 0xffaa20 : 0x2aff6a, emissiveIntensity: 2 }));
+      }
+    }
+    // ---- The cables: out of the bank, the cabinet and the racks, across the floor, round the pad to its posts
+    const [p0x, p0z] = post(0); // (+, +)
+    const [p1x, p1z] = post(1); // (-, +)
+    const [p2x, p2z] = post(2); // (-, -)
+    const [p3x, p3z] = post(3); // (+, -)
+    const fl = 0.05;
+    cable([[-2.75, 0.3, 5.15], [-2.7, fl, 4.6], [-2.2, fl, 3.4], [-1.6, fl, 2.2], [p1x - 0.1, fl, p1z + 0.15], [p1x, 0.25, p1z + 0.06]], 0.05);
+    cable([[-2.1, 0.3, 5.15], [-1.9, fl, 4.4], [-1.3, fl, 3.0], [p1x + 0.15, fl, p1z + 0.3], [p1x + 0.05, 0.22, p1z + 0.07]], 0.045);
+    cable([[-1.45, 0.3, 5.15], [-1.2, fl, 4.0], [-2.0, fl, 1.2], [-1.75, fl, 0.0], [-1.6, fl, -0.9], [p2x - 0.15, fl, p2z - 0.1], [p2x - 0.06, 0.22, p2z]], 0.045);
+    cable([[0.2, 0.25, 5.28], [0.3, fl, 4.5], [0.6, fl, 2.6], [p0x - 0.2, fl, p0z + 0.35], [p0x - 0.06, 0.24, p0z + 0.05]], 0.055);
+    cable([[0.6, 0.25, 5.28], [1.0, fl, 4.3], [1.9, fl, 2.4], [1.85, fl, 1.0], [1.75, fl, -0.2], [p3x + 0.25, fl, p3z + 0.05], [p3x + 0.06, 0.24, p3z]], 0.05);
+    cable([[2.35, 0.2, 5.06], [2.2, fl, 4.4], [1.4, fl, 2.6], [p0x + 0.15, fl, p0z + 0.3], [p0x + 0.05, 0.2, p0z + 0.06]], 0.03, this.sm({ color: 0x1a3a8a, roughness: 0.5 }));
+    cable([[3.05, 0.2, 5.06], [3.0, fl, 3.8], [2.4, fl, 2.0], [2.1, fl, 0.4], [p0x + 0.3, fl, p0z - 0.1], [p0x + 0.07, 0.18, p0z - 0.02]], 0.03, this.sm({ color: 0x8a1a1a, roughness: 0.5 }));
+    // A yellow cable ramp where they cross the way to the door
+    this.box(0.5, 0.07, 2.8, 1.6, 0.035, 2.9, yellow, { ry: 0.35 });
+    for (let k = 0; k < 5; k++) this.box(0.52, 0.072, 0.12, 1.6 - Math.sin(0.35) * (k - 2) * 0.55, 0.036, 2.9 - Math.cos(0.35) * (k - 2) * 0.55, M.black, { ry: 0.35 });
+    // ---- The ceiling tray, and the emitter hoop hung over the pad on its cables, each post wired up to it
+    this.box(0.4, 0.06, 5.6, 0.6, 2.9, 2.9, M.darkSteel);
+    for (const x of [0.45, 0.6, 0.75]) cable([[x, 2.86, 5.6], [x, 2.84, 3.0], [x * 0.5, 2.7, 1.4], [0, 2.62, 0.95]], 0.03);
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.06, 10, 48), M.darkSteel);
+    hoop.rotation.x = Math.PI / 2;
+    hoop.position.set(0, 2.55, 0);
+    this.group.add(hoop);
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.075, 6, 48), M.copper);
+    coil.rotation.x = Math.PI / 2;
+    coil.position.set(0, 2.47, 0);
+    this.group.add(coil);
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+      const hx = Math.cos(a) * 0.95;
+      const hz = Math.sin(a) * 0.95;
+      // Hung from the ceiling, and wired down to the post under it
+      this.cyl(0.012, 0.012, 0.42, hx, 2.79, hz, M.darkSteel, { seg: 5 });
+      const [px, pz] = post(k);
+      cable([[hx, 2.5, hz], [hx * 1.2, 2.1, hz * 1.2], [px * 1.08, 1.7, pz * 1.08], [px, 1.45, pz]], 0.028);
+    }
+    // ---- Hazard stripes round the pad, and a high-voltage sign on the cabinet and the bank
+    const stripes = canvas(256, 32, (g) => {
+      g.fillStyle = '#e0b418';
+      g.fillRect(0, 0, 256, 32);
+      g.fillStyle = '#141414';
+      for (let x = -32; x < 256; x += 32) {
+        g.beginPath();
+        g.moveTo(x, 32);
+        g.lineTo(x + 16, 32);
+        g.lineTo(x + 32, 0);
+        g.lineTo(x + 16, 0);
+        g.fill();
+      }
+    });
+    stripes.wrapS = THREE.RepeatWrapping;
+    stripes.repeat.set(6, 1);
+    {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.68, 64, 1), this.sm({ map: stripes, roughness: 0.7 }));
+      // (the ring's UVs run across it; turn them to run round it)
+      const uv = ring.geometry.getAttribute('uv') as THREE.BufferAttribute;
+      const pos = ring.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) {
+        const a = Math.atan2(pos.getY(i), pos.getX(i));
+        const r = Math.hypot(pos.getX(i), pos.getY(i));
+        uv.setXY(i, (a / (Math.PI * 2) + 0.5) * 1, (r - 1.5) / 0.18);
+      }
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(0, 0.004, 0);
+      this.group.add(ring);
+    }
+    const sign = (x: number, y: number, z: number, ry: number, w: number, lines: string[]): void => {
+      const t = canvas(256, 192, (g) => {
+        g.fillStyle = '#f2d21a';
+        g.fillRect(0, 0, 256, 192);
+        g.fillStyle = '#141414';
+        g.beginPath();
+        g.moveTo(128, 18);
+        g.lineTo(186, 112);
+        g.lineTo(70, 112);
+        g.closePath();
+        g.fill();
+        g.fillStyle = '#f2d21a';
+        g.font = 'bold 60px Arial';
+        g.textAlign = 'center';
+        g.fillText('⚡', 128, 102);
+        g.fillStyle = '#141414';
+        g.font = 'bold 22px Arial';
+        lines.forEach((l, i) => g.fillText(l, 128, 146 + i * 26));
+      });
+      this.plane(w, w * 0.75, x, y, z, this.sm({ map: t, roughness: 0.6 }), 0, ry);
+    };
+    sign(0.55, 2.05, 5.285, Math.PI, 0.42, ['DANGER', 'HIGH VOLTAGE']);
+    sign(-2.1, 1.85, 5.16, Math.PI, 0.36, ['STORED', 'CHARGE']);
+    sign(5.88, 2.2, 1.95, -Math.PI / 2, 0.34, ['KEEP CLEAR', 'OF THE PAD']);
+    // ---- The fume hood, on the west wall: its cabinet, the sash, the duct up out of it
+    this.box(0.85, 0.9, 1.25, -3.55, 0.45, -4.2, M.beige, { solid: true });
+    this.box(0.9, 0.05, 1.3, -3.55, 0.92, -4.2, M.darkSteel);
+    this.box(0.85, 1.0, 0.05, -3.55, 1.45, -4.84, M.beige);
+    this.box(0.85, 1.0, 0.05, -3.55, 1.45, -3.56, M.beige);
+    this.box(0.08, 1.0, 1.25, -3.95, 1.45, -4.2, M.beige);
+    this.box(0.9, 0.35, 1.3, -3.55, 2.12, -4.2, M.beige);
+    this.cyl(0.18, 0.18, 0.7, -3.6, 2.65, -4.2, M.duct, { seg: 14 });
+    {
+      const sash = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.55), new THREE.MeshStandardMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.2, roughness: 0.05, depthWrite: false, side: THREE.DoubleSide }));
+      sash.position.set(-3.12, 1.65, -4.2);
+      sash.rotation.y = Math.PI / 2;
+      this.group.add(sash);
+    }
+    for (let k = 0; k < 4; k++) this.cyl(0.04, 0.035, 0.18, -3.7 + (k % 2) * 0.18, 1.04, -4.5 + k * 0.18, this.sm({ color: [0x6ad0ff, 0xc8ff6a, 0xff8a3a, 0xe8e8ff][k], transparent: true, opacity: 0.7, roughness: 0.05 }), { seg: 10 });
+    // ---- Reagents on a shelf over the north benches; glassware and a microscope on them; stools at them
+    this.box(5.4, 0.04, 0.32, -0.6, 1.75, -5.78, M.steel);
+    this.box(5.4, 0.04, 0.32, -0.6, 2.2, -5.78, M.steel);
+    for (let k = 0; k < 22; k++) {
+      const x = -3.2 + k * 0.24 + (Math.random() - 0.5) * 0.05;
+      const row = k % 2;
+      const hgt = 0.14 + Math.random() * 0.12;
+      const col = [0x8a4a1a, 0x2a6a3a, 0xe8e8e0, 0x1a3a8a, 0x6a1a1a, 0xd8c060][k % 6];
+      this.cyl(0.045, 0.05, hgt, x, (row ? 2.22 : 1.77) + hgt / 2, -5.78, this.sm({ color: col, roughness: 0.25, metalness: 0.05 }), { seg: 10 });
+      if (k % 3 === 0) this.box(0.14, 0.16, 0.14, x + 0.1, (row ? 2.22 : 1.77) + 0.08, -5.76, M.cardboard);
+    }
+    for (const x of [-2.3, -0.4]) {
+      // A flask, a stand of test tubes
+      this.cyl(0.02, 0.08, 0.16, x, 1.03, -5.25, this.sm({ color: 0xd0f0ff, transparent: true, opacity: 0.45, roughness: 0.05 }), { seg: 12 });
+      this.box(0.3, 0.02, 0.08, x + 0.35, 1.0, -5.3, M.steel);
+      for (let k = 0; k < 5; k++) this.cyl(0.012, 0.012, 0.14, x + 0.23 + k * 0.06, 1.06, -5.3, this.sm({ color: [0xff6a3a, 0x6aff9a, 0x6ab0ff][k % 3], transparent: true, opacity: 0.6, roughness: 0.1 }), { seg: 6 });
+    }
+    // The microscope
+    this.box(0.18, 0.03, 0.22, 2.0, 0.965, -5.3, M.black);
+    this.box(0.05, 0.3, 0.05, 2.0, 1.12, -5.38, M.black);
+    this.cyl(0.03, 0.03, 0.2, 2.0, 1.26, -5.3, M.beige, { seg: 10, rx: 0.5 });
+    this.box(0.1, 0.02, 0.1, 2.0, 1.03, -5.28, M.steel);
+    for (const x of [-2.6, -0.6, 1.4]) {
+      this.cyl(0.17, 0.17, 0.04, x, 0.62, -4.6, M.black, { seg: 12 });
+      this.cyl(0.025, 0.025, 0.6, x, 0.3, -4.6, M.steel, { seg: 6 });
+      this.cyl(0.18, 0.2, 0.02, x, 0.01, -4.6, M.steel, { seg: 12 });
+    }
+    // ---- Gas bottles chained to the east wall, between its windows
+    for (const [z, col] of [[-0.18, 0x2a6a3a], [0.2, 0x2a4a9a]] as [number, number][]) {
+      this.cyl(0.12, 0.12, 1.35, 5.72, 0.675, z, this.sm({ color: col, roughness: 0.4, metalness: 0.4 }), { seg: 14, solid: true });
+      this.cyl(0.07, 0.12, 0.12, 5.72, 1.41, z, this.sm({ color: col, roughness: 0.4, metalness: 0.4 }), { seg: 14 });
+      this.cyl(0.03, 0.03, 0.1, 5.72, 1.52, z, M.steel, { seg: 8 });
+    }
+    this.box(0.04, 0.03, 0.75, 5.86, 1.1, 0.0, M.darkSteel);
+  }
+
   private corpseBlood(x: number, z: number): void {
     const m = this.sm({ color: 0x4a0606, roughness: 0.15, transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
     const pool = this.plane(1.1 + Math.random() * 0.6, 0.8 + Math.random() * 0.5, x, 0.012, z, m, -Math.PI / 2, 0, Math.random() * 6);
@@ -1898,8 +2103,8 @@ export class Level17Builder {
     this.box(0.7, 0.86, 2.9, -3.4, 0.45, 2.0, M.beige, { solid: true });
     this.board(-3.88, 1.75, -2.2, Math.PI / 2, 2.2, 1.1, ['RECEIVER 3 — RECALIBRATE', 'K09-A LINK: UNSTABLE', 'DO NOT STAND ON PAD']);
     // Bench clutter: monitors, beakers, a microscope, a laptop face down, papers
-    this.monitor(-2.6, 0.95, -5.5, Math.PI);
-    this.monitor(1.4, 0.95, -5.5, Math.PI + 0.3);
+    this.monitor(-2.6, 0.95, -5.5, 0);
+    this.monitor(1.4, 0.95, -5.5, -0.3);
     for (let k = 0; k < 6; k++) this.cyl(0.04, 0.05, 0.14, -1.2 + k * 0.18, 1.02, -5.3, this.sm({ color: 0xc8e8f0, transparent: true, opacity: 0.5, roughness: 0.05 }), { seg: 10 });
     this.box(0.32, 0.02, 0.24, 0.4, 0.96, -5.2, M.plastic, { ry: 0.6 });
     for (let k = 0; k < 8; k++) this.paper(-3 + Math.random() * 5, 0.96, -5.4 + (Math.random() - 0.5) * 0.4, Math.random() * 6);
@@ -1982,13 +2187,15 @@ export class Level17Builder {
       this.group.add(e);
       this.box(0.15, 0.08, 0.1, 5.85, 2.65, 4.2, this.sm({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 2 }));
     }
+    // The night's team, at their stations round the pad as it fires up (each facing it)
+    const facePad = (x: number, z: number): number => Math.atan2(x, z);
     const corpses = [
-      { pos: V(-1.8, 0, -3.6), yaw: 0.6 },
-      { pos: V(2.2, 0, 1.8), yaw: 2.4 },
-      { pos: V(-2.9, 0, 0.8), yaw: -1.2 },
-      { pos: V(1.2, 0, -4.4), yaw: 3.0 }
+      { pos: V(-2.5, 0, -2.7), yaw: facePad(-2.5, -2.7) },
+      { pos: V(-0.7, 0, -4.15), yaw: facePad(-0.7, -4.15) },
+      { pos: V(1.5, 0, -3.7), yaw: facePad(1.5, -3.7) },
+      { pos: V(2.75, 0, -1.6), yaw: facePad(2.75, -1.6) }
     ];
-    for (const c of corpses) this.corpseBlood(c.pos.x, c.pos.z);
+    this.labKit();
 
     // ============ The main hallway: x 6..10, z −28..28
     this.room(6, -28, 10, 28, 3.0, M.hallFloor);
@@ -2099,7 +2306,9 @@ export class Level17Builder {
         roughness: 0.3
       })
     );
-    feeds.forEach((m, k) => this.monitor(11.0 + (k % 3) * 0.62, 0.795 + Math.floor(k / 3) * 0.42, -7.55, 0, m));
+    // (each feed glows with its own picture, not flat white)
+    for (const m of feeds) m.emissiveMap = m.map;
+    feeds.forEach((m, k) => this.monitor(11.0 + (k % 3) * 0.62, 0.795 + Math.floor(k / 3) * 0.42, -7.55, 0, m, true));
     // (the top row on a steel shelf off the wall, on two brackets)
     this.box(1.95, 0.03, 0.38, 11.62, 1.2, -7.69, this.M.darkSteel);
     for (const x of [10.8, 12.45]) this.box(0.03, 0.18, 0.3, x, 1.1, -7.74, this.M.darkSteel);
@@ -2364,6 +2573,7 @@ export class Level17Builder {
       tex.needsUpdate = true;
       const scr = this.plane(1.22, 0.7, 17.17, 1.35 + Math.floor(k / 3) * 0.76, 2.3 + (k % 3) * 1.3, new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.9, roughness: 0.3 }), 0, Math.PI / 2);
       this.live.add(scr);
+      this.tvScreen(scr);
     }
     // The console under it: keyboards, a phone, the radio base, the mugs
     this.box(0.8, 0.05, 4.2, 17.55, 0.755, 3.6, M.deskTop, { solid: true });
@@ -2471,7 +2681,73 @@ export class Level17Builder {
     this.room(25, 7, 41, 21, 3.2, M.quarry);
     this.wallX(7, 24.9, 41.1, 3.2, [[33.6, 34.8, 0, 2.2]]);
     this.wallX(21, 24.9, 41.1, 3.2);
-    this.wallZ(41, 7, 21, 3.2);
+    // Its east wall: three windows on to the city at night
+    const CW: [number, number][] = [[11.1, 13.7], [16.4, 18.6], [18.9, 20.6]];
+    this.wallZ(41, 7, 21, 3.2, CW.map(([a, b]) => [a, b, 1.0, 2.55] as [number, number, number, number]));
+    for (const [a0, a1] of CW) {
+      const pane = new BreakableGlass(a1 - a0, 1.55, 'z');
+      pane.group.position.set(41, 1.775, (a0 + a1) / 2);
+      this.group.add(pane.group);
+      this.shootables.push(pane.mesh);
+      this.glassPanes.push(pane);
+      pane.colliderIndex = this.colliders.length;
+      this.colliders.push({ box: new THREE.Box3(V(40.94, 1.0, a0), V(41.06, 2.55, a1)), glass: pane });
+      // Sill and frame
+      this.box(0.3, 0.05, a1 - a0 + 0.1, 40.85, 0.99, (a0 + a1) / 2, M.darkSteel);
+      for (const z of [a0, a1]) this.box(0.22, 1.6, 0.05, 41, 1.775, z, M.darkSteel);
+      this.box(0.22, 0.05, a1 - a0, 41, 2.56, (a0 + a1) / 2, M.darkSteel);
+      // A blind half down in the first
+      if (a0 === CW[0][0]) for (let k = 0; k < 9; k++) this.box(0.02, 0.03, a1 - a0 - 0.06, 40.83, 2.5 - k * 0.055, (a0 + a1) / 2, M.beige, { rz: 0.5 });
+    }
+    // Outside: the city at night, far off, and the sky over it (out of the bake, culled with the canteen)
+    {
+      const t = canvas(1024, 512, (g) => {
+        const sky = g.createLinearGradient(0, 0, 0, 512);
+        sky.addColorStop(0, '#04060c');
+        sky.addColorStop(0.55, '#0c1226');
+        sky.addColorStop(0.78, '#2a2034');
+        sky.addColorStop(1, '#120c10');
+        g.fillStyle = sky;
+        g.fillRect(0, 0, 1024, 512);
+        for (let i = 0; i < 140; i++) {
+          g.fillStyle = `rgba(255,255,255,${0.2 + Math.random() * 0.6})`;
+          g.fillRect(Math.random() * 1024, Math.random() * 220, 1.5, 1.5);
+        }
+        // Two rows of towers, the far ones bluer, windows lit at random
+        for (const [base, hmin, hmax, shade, lit] of [[420, 60, 170, '#0c0e18', 0.18], [512, 90, 260, '#06070c', 0.32]] as [number, number, number, string, number][]) {
+          let x = -20;
+          while (x < 1040) {
+            const w = 30 + Math.random() * 70;
+            const h = hmin + Math.random() * (hmax - hmin);
+            g.fillStyle = shade;
+            g.fillRect(x, base - h, w, h + 4);
+            for (let wy = base - h + 8; wy < base - 6; wy += 9)
+              for (let wx = x + 4; wx < x + w - 4; wx += 7)
+                if (Math.random() < lit) {
+                  g.fillStyle = Math.random() < 0.8 ? 'rgba(255,214,140,0.85)' : 'rgba(160,200,255,0.8)';
+                  g.fillRect(wx, wy, 3, 4);
+                }
+            if (Math.random() < 0.3) {
+              g.fillStyle = '#ff2a1a';
+              g.fillRect(x + w / 2, base - h - 4, 3, 3);
+            }
+            x += w + Math.random() * 12;
+          }
+        }
+      });
+      const city = new THREE.Mesh(new THREE.PlaneGeometry(44, 22), new THREE.MeshBasicMaterial({ map: t, fog: false }));
+      // (its skyline at eye height: he's up on the B floor, looking across at the towers)
+      city.position.set(52, 6.9, 14);
+      city.rotation.y = -Math.PI / 2;
+      this.group.add(city);
+      this.live.add(city);
+      this.toRegionNamed.push([city, 'canteen']);
+      // The building's face either side of the windows, seen at an angle through them
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(14, 3.4), M.wallDark);
+      face.position.set(41.11, 1.6, 14);
+      face.rotation.y = Math.PI / 2;
+      void face;
+    }
     this.wallZ(25, 6.9, 21.1, 3.2, [[15, 16.2, 0, 2.2]]);
     const canteenDoor = this.kickDoor('x', 7, 33.6, 34.8, 'CANTEEN', 1, 6);
     // A wainscot of tiles round the walls, the tables in three rows of three, pillars between them
@@ -2528,6 +2804,7 @@ export class Level17Builder {
     {
       const scr = this.plane(1.14, 0.64, 40.87, 2.1, 15.2, new THREE.MeshStandardMaterial({ map: tvTex, emissive: 0xffffff, emissiveMap: tvTex, emissiveIntensity: 0.95, roughness: 0.3 }), 0, -Math.PI / 2);
       this.live.add(scr);
+      this.tvScreen(scr);
     }
     // Bins, a mop and its bucket, the wet floor sign, plants, a clock
     for (const [x, z] of [[25.6, 12.4], [40.4, 18.6]]) this.cyl(0.25, 0.22, 0.75, x, 0.375, z, M.darkSteel, { seg: 14, solid: true });
@@ -2693,6 +2970,7 @@ export class Level17Builder {
     // ---- Everything that doesn't move, drawn as a few meshes (one per material)
     this.buildFood();
     this.bake();
+    for (const [o, name] of this.toRegionNamed) this.regionGroups.get(name)!.attach(o);
     for (const o of this.toRegion) {
       const at = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
       const r = regionAt(at);

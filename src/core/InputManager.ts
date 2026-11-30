@@ -21,7 +21,7 @@ export class InputManager {
    * while something else has his hands (a cologne he's picked up).
    */
   weaponsBlocked = false;
-  private static readonly WEAPON_KEYS = new Set(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyR', 'KeyF', 'KeyQ', 'KeyG', 'KeyV', 'KeyX']);
+  private static readonly WEAPON_KEYS = new Set(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'KeyR', 'KeyF', 'KeyQ', 'KeyG', 'KeyV', 'KeyX']);
   get mouseHeld(): boolean {
     return this.lmb && !this.weaponsBlocked;
   }

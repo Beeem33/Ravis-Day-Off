@@ -34,6 +34,7 @@ export const ACTIONS: Action[] = [
   { id: 'w3', label: 'Rifle', code: 'Digit3', group: 'COMBAT' },
   { id: 'w4', label: 'Weapon 4', code: 'Digit4', group: 'COMBAT' },
   { id: 'w5', label: 'Weapon 5', code: 'Digit5', group: 'COMBAT' },
+  { id: 'w6', label: 'Weapon 6', code: 'Digit6', group: 'COMBAT' },
   { id: 'takedown', label: 'Knife takedown', code: 'KeyF', group: 'COMBAT' },
   { id: 'kick', label: 'Drop kick', code: 'KeyQ', group: 'COMBAT' },
   { id: 'interact', label: 'Interact / pick up', code: 'KeyE', group: 'OTHER' },

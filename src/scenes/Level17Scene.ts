@@ -18,6 +18,9 @@ import { armWithAK } from '../entities/AkModel';
 import { Brawl, type FightHooks } from '../entities/Skirmish';
 import { DualUziViewmodel, type UziSide } from '../entities/DualUzis';
 import { DoorKickViewmodel } from '../entities/DoorKickViewmodel';
+import { DrinkViewmodel } from '../entities/DrinkViewmodel';
+import { AlienBlaster } from '../entities/AlienBlaster';
+import { GlowShots, KIND_GLOW } from '../entities/AlienCreatures';
 import { grenade as grenadeModel } from '../environment/VanProps';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
@@ -150,6 +153,23 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private hallPairs: { crew: Enemy; guard: Enemy; freed: boolean }[] = [];
   /** A crewman whose fight's over: a fist in the air, then off back down the hall (seconds into it). */
   private cheers: { e: Enemy; t: number; at: THREE.Vector3 }[] = [];
+  /** Deadbull (G), and the alien acid arm (6, with the Uzis on 5) and its globs. */
+  private drink!: DrinkViewmodel;
+  private acidArm!: AlienBlaster;
+  private acidShots!: GlowShots;
+  /** The scientists the receiver kills as he comes through: when its arc takes each, how long it holds him, its bolts. */
+  private shocks: { e: Enemy; from: THREE.Vector3; at: number; dur: number; startled: boolean; done: boolean; bolts: THREE.Line[]; zapT: number }[] = [];
+  /** Shot screens' static (one canvas for all of them), and the crack over each. */
+  private staticTex: THREE.CanvasTexture | null = null;
+  private staticT = 0;
+  private broken: Computer[] = [];
+  /** Where each piece of the canteen's food is (a near miss still bursts it). */
+  private foodAt: THREE.Vector3[][] = [];
+  /** When the hallway's fights started (the shoot-out at its ends runs its course after a while). */
+  private hallT = 0;
+  /** Frames past the warm-up the loading card stays for, each of them drawing his weapons out (see render). */
+  readonly warmFrames = 8;
+  private warmLeft = 8;
   /** The canteen's food when it's shot: orange, or green. */
   private goo!: { orange: BloodDecalSystem; green: BloodDecalSystem };
   /** Steam out of the holes in a boiler, a shot-up monitor smouldering, a blown boiler burning. */
@@ -331,6 +351,19 @@ export class Level17Scene extends CombatScene<Level17Data> {
       a.grenades = 4;
       a.equip('rifle', 1);
     }
+    // Deadbull, G: a full heal, the guns out of frame while he drinks it
+    this.drink = new DrinkViewmodel(this.player.camera);
+    this.drink.onEvent = (e, i) => {
+      if (e === 'crack') audio.canCrack();
+      else if (e === 'gulp') audio.gulp(i);
+      else if (e === 'heal') this.player.healFull();
+      else if (e === 'crush') audio.canCrush();
+      else if (e === 'toss') this.dropCan(this.drink.tossPose());
+    };
+    // The alien acid arm from the cave, on 6: spits globs that melt whoever they hit
+    this.acidArm = new AlienBlaster(this.player.camera, 'r', 'acid');
+    this.acidShots = new GlowShots(KIND_GLOW.acid, 0.09, 11, 0.3, 30);
+    this.scene.add(this.acidShots.group);
     this.nadeVm = new GrenadeThrow(this.player.camera);
     this.nadeVm.onPin = () => audio.grenadePin();
     this.nadeVm.onRelease = (from) => {
@@ -360,19 +393,51 @@ export class Level17Scene extends CombatScene<Level17Data> {
       }
     }
 
-    // The scientists, dead where they fell
+    // The scientists at their stations round the pad: alive when he comes through (the receiver's arcs
+    // take them one after another), or long dead where they fell if he's back at a checkpoint
+    const boltMat = new THREE.LineBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
     L.corpses.forEach((c, i) => {
       const e = new Enemy(c.pos, c.yaw, 20 + i, { name: 'SCIENTIST', civilian: true });
-      e.restyleCrew({ cap: false, glasses: i % 2 === 0 });
+      e.restyleCrew({ cap: false, glasses: i % 2 === 0, shirt: 0xeeeee8 });
       this.scene.add(e.root);
       for (const p of e.parts) L.shootables.push(p);
-      e.die(c.pos.clone().add(V(0, 1.2, 0)), V(Math.cos(c.yaw), -0.3, Math.sin(c.yaw)).normalize(), this.world, i % 2 ? 'head' : 'torso');
+      if (this.checkpoint === 0) {
+        e.setCalm();
+        e.setHeadLook(V(0, 1.1, 0));
+        // The arc comes off whichever of the pad's four posts is nearest him
+        let from = V(0, 1.38, 0);
+        let best = Infinity;
+        for (let k = 0; k < 4; k++) {
+          const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+          const cap = V(Math.cos(a) * 1.35, 1.38, Math.sin(a) * 1.35);
+          const d = cap.distanceTo(c.pos.clone().setY(1.38));
+          if (d < best) {
+            best = d;
+            from = cap;
+          }
+        }
+        const bolts = [0, 1].map(() => {
+          const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(14 * 3), 3));
+          const l = new THREE.Line(g, boltMat);
+          l.frustumCulled = false;
+          l.visible = false;
+          this.scene.add(l);
+          return l;
+        });
+        this.shocks.push({ e, from, at: 0.55 + i * 0.3, dur: 1.35 + Math.random() * 0.35, startled: false, done: false, bolts, zapT: 0 });
+      } else e.die(c.pos.clone().add(V(0, 1.2, 0)), V(Math.cos(c.yaw), -0.3, Math.sin(c.yaw)).normalize(), this.world, i % 2 ? 'head' : 'torso');
       this.corpses.push(e);
     });
-    for (let f = 0; f < 120; f++) {
-      this.world.step(1 / 60);
-      for (const c of this.corpses) c.update(1 / 60);
-    }
+    if (this.checkpoint !== 0)
+      for (let f = 0; f < 120; f++) {
+        this.world.step(1 / 60);
+        for (const c of this.corpses) c.update(1 / 60);
+      }
+    // The food's places
+    this.foodAt = L.food.map((im) => {
+      const m = new THREE.Matrix4();
+      return Array.from({ length: im.count }, (_, i) => (im.getMatrixAt(i, m), new THREE.Vector3().setFromMatrixPosition(m)));
+    });
 
     // The guards behind B-7, each at his task (those in rooms already behind him at this checkpoint aren't there)
     const firstRank = Math.max(1, this.checkpoint);
@@ -591,11 +656,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
   }
 
   /** One of the hallway's flash lights at `at`: kept on the hall's far side while he's in the lab, so none of it reaches through. */
-  private flashHall(at: THREE.Vector3, intensity = 6, reach = 3.2, color = 0xffc070): void {
+  private flashHall(at: THREE.Vector3, intensity = 6, reach = 3.2, color = 0xffc070, here = false): void {
     const l = this.hallFlash[this.hallFlashNext];
     l.color.setHex(color);
     this.hallFlashNext = (this.hallFlashNext + 1) % this.hallFlash.length;
-    const inLab = this.regionNow?.name === 'lab';
+    const inLab = this.regionNow?.name === 'lab' && !here;
     l.position.copy(at);
     if (inLab) {
       l.position.x = Math.max(at.x, 8.7);
@@ -662,7 +727,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
     void this.fadeEl.offsetWidth;
     this.fadeEl.style.transition = 'opacity 1.6s';
     this.fadeEl.style.opacity = '0';
-    this.ctx.audio.portalHum();
     this.ctx.audio.revealSting();
     const H = this.level.horde;
     const roles: RunRole[] = ['fire', 'pump', 'overhead', 'fire', 'grenade', 'roar', 'pump', 'fire', 'overhead', 'grenade', 'fire', 'pump'];
@@ -869,6 +933,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.hasGuns = true;
     this.uzis.shown = true;
     this.arsenal.hasUzis = true;
+    this.arsenal.hasBlaster = true;
     this.arsenal.startWithSide('uzis');
     if (instant) this.uzis.raise = 1;
     else {
@@ -1079,9 +1144,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
   /** A round into a monitor, the canteen's food, a boiler: each its own way. */
   protected claimHit(hit: THREE.Intersection, point: THREE.Vector3, normal: THREE.Vector3, dir: THREE.Vector3): boolean {
     const o = hit.object;
+    // Past a plate (or a tray of it) close enough: it goes, whatever the round actually hit behind it
+    if (this.foodNear(point.clone().addScaledVector(dir, -hit.distance), dir, hit.distance)) return true;
     const c = o.userData.computer as Computer | undefined;
     if (c) {
-      if (!c.dead) this.blowComputer(c, dir);
+      if (!c.dead) {
+        if (c.tv) this.breakTV(c, point);
+        else this.blowComputer(c, dir);
+      }
       return true;
     }
     if (o.userData.food && hit.instanceId !== undefined) {
@@ -1091,6 +1161,282 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const b = o.userData.boiler as Boiler | undefined;
     if (b && !b.blown) this.holeBoiler(b, point, normal);
     return false;
+  }
+
+  /**
+   * The canteen's food along a round's path, generously: a portion within a
+   * hand's width of it, a tray of it within a forearm's, bursts (the nearest
+   * along the way). The food's own shapes are small; this is what makes
+   * shooting at it feel like it works.
+   */
+  private foodNear(from: THREE.Vector3, dir: THREE.Vector3, len: number): boolean {
+    const L = this.level;
+    if (!L.food.length) return false;
+    const box = L17_REGIONS.find((r) => r.name === 'canteen')!.box;
+    const end = from.clone().addScaledVector(dir, len);
+    if (!box.containsPoint(end) && !box.containsPoint(from)) return false;
+    let best: { im: THREE.InstancedMesh; i: number; t: number; at: THREE.Vector3 } | null = null;
+    const near = new THREE.Vector3();
+    L.food.forEach((im, k) => {
+      const round = im.geometry.type === 'CylinderGeometry';
+      const r = round ? 0.2 : 0.36;
+      this.foodAt[k].forEach((at, i) => {
+        if (at.y < -1) return;
+        const t = THREE.MathUtils.clamp(at.clone().sub(from).dot(dir), 0, len);
+        near.copy(from).addScaledVector(dir, t);
+        if (near.distanceTo(at) > r) return;
+        if (!best || t < best.t) best = { im, i, t, at };
+      });
+    });
+    if (!best) return false;
+    const b = best as { im: THREE.InstancedMesh; i: number; t: number; at: THREE.Vector3 };
+    this.burstFood(b.im, b.i, b.at.clone().add(V(0, 0.04, 0)), dir);
+    b.at.y = -10;
+    return true;
+  }
+
+  /** A screen shot (a camera feed, the telly): it cracks, sparks, and from then on shows only static. */
+  private breakTV(c: Computer, point: THREE.Vector3): void {
+    c.dead = true;
+    for (const m of c.meshes) {
+      const i = this.level.shootables.indexOf(m);
+      if (i >= 0) this.level.shootables.splice(i, 1);
+    }
+    const d = point.distanceTo(this.player.position);
+    this.particles.electricSparks(point, 14);
+    this.particles.glassShards(point, c.at.clone().sub(this.player.camera.position).normalize().negate(), 0);
+    this.flashHall(point, 4, 2.2, 0x9ad0ff, true);
+    this.ctx.audio.electricCrackle(d);
+    this.ctx.audio.glassShatter(d + 8);
+    c.screen.material = this.staticMaterial();
+    // The crack, over the glass where the round went in
+    const crack = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), Level17Scene.crackMat());
+    const geo = c.screen.geometry as THREE.PlaneGeometry;
+    const w = geo.parameters.width;
+    const h = geo.parameters.height;
+    crack.scale.set(w, h, 1);
+    crack.position.z = 0.003;
+    c.screen.add(crack);
+    this.broken.push(c);
+  }
+
+  private staticMat: THREE.MeshBasicMaterial | null = null;
+  private staticMaterial(): THREE.MeshBasicMaterial {
+    if (this.staticMat) return this.staticMat;
+    const cv = document.createElement('canvas');
+    cv.width = 128;
+    cv.height = 80;
+    this.staticTex = new THREE.CanvasTexture(cv);
+    this.staticTex.colorSpace = THREE.SRGBColorSpace;
+    this.drawStatic();
+    this.staticMat = new THREE.MeshBasicMaterial({ map: this.staticTex, toneMapped: false });
+    return this.staticMat;
+  }
+
+  /** The static: snow, a rolling bar, a flicker. */
+  private drawStatic(): void {
+    const tex = this.staticTex;
+    if (!tex) return;
+    const cv = tex.image as HTMLCanvasElement;
+    const g = cv.getContext('2d')!;
+    const img = g.createImageData(cv.width, cv.height);
+    const d = img.data;
+    const bar = ((this.t * 40) % (cv.height + 30)) - 15;
+    const lift = 0.8 + Math.random() * 0.25;
+    for (let y = 0; y < cv.height; y++) {
+      const b = Math.abs(y - bar) < 8 ? 1.25 : 1;
+      for (let x = 0; x < cv.width; x++) {
+        const v = Math.min(255, Math.random() * 235 * b * lift);
+        const i = (y * cv.width + x) * 4;
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v * 1.04;
+        d[i + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    tex.needsUpdate = true;
+  }
+
+  private static crack: THREE.MeshBasicMaterial | null = null;
+  private static crackMat(): THREE.MeshBasicMaterial {
+    if (Level17Scene.crack) return Level17Scene.crack;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 256;
+    const g = cv.getContext('2d')!;
+    g.strokeStyle = 'rgba(230,240,255,0.85)';
+    g.lineCap = 'round';
+    const cx = 150;
+    const cy = 110;
+    for (let k = 0; k < 11; k++) {
+      let a = (k / 11) * Math.PI * 2 + Math.random() * 0.4;
+      let x = cx;
+      let y = cy;
+      g.lineWidth = 2.2;
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let j = 0; j < 7; j++) {
+        a += (Math.random() - 0.5) * 0.6;
+        x += Math.cos(a) * (14 + Math.random() * 22);
+        y += Math.sin(a) * (14 + Math.random() * 22);
+        g.lineTo(x, y);
+        g.lineWidth = Math.max(0.6, g.lineWidth - 0.25);
+      }
+      g.stroke();
+    }
+    for (const r of [12, 26, 44]) {
+      g.lineWidth = 1.2;
+      g.beginPath();
+      for (let k = 0; k <= 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const rr = r * (0.8 + Math.random() * 0.4);
+        if (k === 0) g.moveTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+        else g.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+      }
+      g.stroke();
+    }
+    g.fillStyle = 'rgba(10,10,12,0.9)';
+    g.beginPath();
+    g.arc(cx, cy, 5, 0, Math.PI * 2);
+    g.fill();
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    Level17Scene.crack = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false });
+    return Level17Scene.crack;
+  }
+
+  /**
+   * The receiver killing the night's team as he comes through: an arc off
+   * the nearest of its posts into each in turn — he goes rigid, shaking,
+   * arms flung out, screaming — and when it lets go he drops, smoking.
+   */
+  private updateShocks(dt: number): void {
+    for (const s of this.shocks) {
+      if (s.done) continue;
+      const k = this.t - s.at;
+      const e = s.e;
+      if (k < -0.35) continue;
+      if (!s.startled) {
+        // The pad flaring up: a start, a step back from it
+        s.startled = true;
+        e.setScared();
+        e.flinch(0.7);
+      }
+      if (k < 0) continue;
+      const chest = e.position.clone().add(V(0, 1.25, 0));
+      if (k >= s.dur) {
+        s.done = true;
+        for (const b of s.bolts) b.visible = false;
+        e.pose = null;
+        e.roar = 0;
+        const away = chest.clone().sub(V(0, 1.25, 0)).setY(0).normalize().setY(0.35).normalize();
+        e.die(chest, away, this.world, 'torso', 1.3);
+        this.particles.electricSparks(chest, 22);
+        this.smoulder.push({ at: chest.clone(), t: 5 });
+        this.ctx.audio.bodyThud(chest.distanceTo(this.player.position));
+        continue;
+      }
+      // The bolts: jagged, re-struck every frame, one of them flickering out now and then
+      for (const [bi, b] of s.bolts.entries()) {
+        b.visible = bi === 0 || Math.random() < 0.7;
+        const pos = b.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const n = pos.count;
+        for (let i = 0; i < n; i++) {
+          const f = i / (n - 1);
+          const q = s.from.clone().lerp(chest, f);
+          const amp = Math.sin(f * Math.PI) * (0.16 + bi * 0.08);
+          q.x += (Math.random() - 0.5) * amp;
+          q.y += (Math.random() - 0.5) * amp;
+          q.z += (Math.random() - 0.5) * amp;
+          pos.setXYZ(i, q.x, q.y, q.z);
+        }
+        pos.needsUpdate = true;
+      }
+      // Him: rigid, shaking, arms out, head back, mouth wide
+      const j = (): number => (Math.random() - 0.5) * 0.1;
+      e.pose = { handR: V(0.38 + j(), 1.42 + j(), -0.08 + j()), handL: V(-0.38 + j(), 1.42 + j(), -0.08 + j()), curl: Math.random() * 0.4, lean: -0.16 + j(), head: new THREE.Euler(-0.4 + j() * 2, j() * 2, j() * 2) };
+      e.roar = 1;
+      s.zapT -= dt;
+      if (s.zapT <= 0) {
+        s.zapT = 0.07 + Math.random() * 0.06;
+        this.particles.electricSparks(chest.clone().add(V(j(), j(), j())), 7);
+        this.particles.electricSparks(s.from, 4);
+        this.flashHall(chest.clone().lerp(s.from, 0.5), 5 + Math.random() * 6, 4, 0x7ac4ff, true);
+        if (Math.random() < 0.5) this.ctx.audio.electricCrackle(chest.distanceTo(this.player.position));
+      }
+      if (k < dt * 1.5) {
+        this.ctx.audio.enemyScream(chest.distanceTo(this.player.position));
+        this.ctx.audio.electricCrackle(0);
+      }
+    }
+  }
+
+  /** The acid arm: LMB or RMB spits a glob (a beat between each); the globs fly, drop, and melt what they hit. */
+  private updateAcid(dt: number, canFire: boolean): void {
+    const p = this.player;
+    const input = this.ctx.input;
+    if (canFire && (input.mouseHeld || input.rightHeld) && this.acidArm.fire(0.32)) {
+      const from = this.acidArm.muzzleWorld();
+      const v = p.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(25).add(V(0, 2.2, 0)).add(p.velocity.clone().multiplyScalar(0.5));
+      this.acidShots.fire(from, v, 'player', 1.5);
+      this.ctx.audio.gooShot();
+      this.shake = Math.max(this.shake, 0.1);
+      this.ctx.bus.emit(Events.Sound, { position: p.position.clone(), radius: 20, kind: 'gunshot' });
+    }
+    this.acidArm.update(dt, p);
+    const seg = new THREE.Vector3();
+    this.acidShots.update(dt, this.t, (_s, a, b) => {
+      seg.subVectors(b, a);
+      const len = seg.length();
+      if (len < 1e-5) return false;
+      seg.divideScalar(len);
+      this.raycaster.set(a, seg);
+      this.raycaster.far = len;
+      const h = this.raycaster.intersectObjects(this.level.shootables, false)[0];
+      if (!h) return b.y < -0.5;
+      this.acidHit(h, seg);
+      return true;
+    });
+  }
+
+  /** A glob landing: whoever it hits melts; whatever it hits is splashed green and smokes; anyone stood in the splash goes too. */
+  private acidHit(h: THREE.Intersection, dir: THREE.Vector3): void {
+    const o = h.object;
+    const at = h.point.clone();
+    const normal = (h.face?.normal ?? V(0, 1, 0)).clone().transformDirection(o.matrixWorld);
+    const d = at.distanceTo(this.player.position);
+    const e = o.userData.enemy as Enemy | undefined;
+    if (o.userData.glass) this.shatterPane(o.userData.glass, at, dir);
+    else if (e) {
+      if (e.alive) this.killEnemy(e, at, dir, true, false, (o.userData.part as string) ?? 'torso', 1.2);
+      else e.hitCorpse(at, dir);
+    } else if (o.userData.computer) {
+      const c = o.userData.computer as Computer;
+      if (!c.dead) {
+        if (c.tv) this.breakTV(c, at);
+        else this.blowComputer(c, dir);
+      }
+    } else if (o.userData.boiler) {
+      const b = o.userData.boiler as Boiler;
+      for (let k = 0; k < 3 && !b.blown; k++) this.holeBoiler(b, at, normal);
+    } else if (!o.userData.noDecal) {
+      this.goo.green.place('blood', at, normal, 0.8 + Math.random() * 0.5, undefined, 1, o);
+    }
+    this.foodNear(at.clone().addScaledVector(dir, -0.4), dir, 0.8);
+    const under = this.surfaceBelow(at.clone().add(V(0, 0.1, 0)), 3);
+    this.particles.bloodSpray(at, normal, true, under ? under.point.y + 0.02 : 0.02, 0.27);
+    if (under && !under.object.userData.noDecal) this.goo.green.place('pool', under.point, under.normal, 0.6 + Math.random() * 0.3, undefined, 1, under.object);
+    this.smoulder.push({ at: at.clone(), t: 2.5 });
+    this.ctx.audio.gooSplat(d * 0.5);
+    // The splash
+    for (const g of this.guards) {
+      const ge = g.e;
+      if (!ge.alive || ge === e || ge.position.distanceTo(V(at.x, ge.position.y, at.z)) > 1.3 || Math.abs(at.y - ge.position.y - 0.9) > 1.4) continue;
+      const away = ge.position.clone().sub(at).setY(0.4).normalize();
+      this.killEnemy(ge, ge.position.clone().add(V(0, 1.1, 0)), away, true, false, 'torso', 1);
+    }
+    const room = this.level.rooms.findIndex((r) => r.box.containsPoint(V(at.x, 1, at.z)));
+    if (room > 0) this.wakeRoom(room);
   }
 
   private static zap: THREE.MeshBasicMaterial | null = null;
@@ -1107,7 +1453,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const d = at.distanceTo(this.player.position);
     this.particles.electricSparks(at, 30);
     this.particles.electricSparks(at.clone().add(V(0, 0.08, 0)), 14);
-    this.flashHall(at, 10, 3.5, 0x4aa8ff);
+    this.flashHall(at, 10, 3.5, 0x4aa8ff, true);
     this.ctx.audio.electricCrackle(d);
     c.meshes[1].material = (Level17Scene.zap ??= new THREE.MeshBasicMaterial({ color: 0xa8e0ff }));
     this.later(0.08, () => {
@@ -1154,6 +1500,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (m.elements[0] === 0 && m.elements[5] === 0) return;
     im.setMatrixAt(id, Level17Scene.zero);
     im.instanceMatrix.needsUpdate = true;
+    const fk = this.level.food.indexOf(im);
+    if (fk >= 0 && this.foodAt[fk]?.[id]) this.foodAt[fk][id].y = -10;
     const green = Math.random() < 0.5;
     const hue = green ? 0.27 : 0.075;
     const sys = green ? this.goo.green : this.goo.orange;
@@ -1604,6 +1952,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const L = this.level;
     if (this.beats.has('hall')) return;
     this.beats.add('hall');
+    this.hallT = this.t;
     const north = V(8.0, 0, -30.5);
     const south = V(8.0, 0, 30.5);
     const through = (from: THREE.Vector3): THREE.Vector3 => V(from.x, 0, Math.sign(from.z) * 26.8);
@@ -1753,6 +2102,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.particles.tracer(m, at, 0xffe0b0);
       this.particles.concreteChips(at, V(0, 0, g.crew ? 1 : -1), 0x9aa2b0);
       this.ctx.audio.enemyGunshot(m.distanceTo(pp));
+      if (g.crew && tgt && this.t - this.hallT > 16 && Math.random() < 0.09) {
+        const dir = tgt.e.position.clone().sub(g.e.position).setY(0.1).normalize();
+        this.killEnemy(tgt.e, tgt.e.position.clone().add(V(0, 1.3, 0)), dir, false, Math.random() < 0.4, 'torso', 1.2);
+      }
     }
     this.updateDuel(dt);
     this.updateCheers(dt);
@@ -2454,6 +2807,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const { input } = this.ctx;
     const p = this.player;
     const a = this.arsenal;
+    // Under the loading card, his weapons being drawn out once each (see render): the world waits
+    if (this.warmLeft > 0) {
+      input.endFrame();
+      return;
+    }
     this.t += dt;
     this.stageT += dt;
     this.animated.clear();
@@ -2483,10 +2841,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
       } else this.ctx.audio.dryFire();
     }
     // The guns: his own (1-3, the wheel) or the Uzis (5); stowed until he's taken the Uzis
-    const busy = !this.hasGuns || cut || this.inTakedown || this.doorKick.engaged || this.nadeVm.busy || this.climbT >= 0;
+    // G: a can of Deadbull
+    if (input.wasPressed('KeyG') && free && this.hasGuns && !a.reloading && this.uzis.reloadT < 0 && !this.inTakedown && !this.doorKick.engaged && !this.nadeVm.busy) this.drink.start();
+    if (!p.alive) this.drink.abort();
+    const busy = !this.hasGuns || cut || this.inTakedown || this.doorKick.engaged || this.nadeVm.busy || this.climbT >= 0 || this.drink.engaged;
     a.preUpdate(dt, input, { canSwitch: free && this.hasGuns, busy });
     const uzisOut = a.knifeActive && a.side === 'uzis';
-    const aiming = !busy && !uzisOut && input.rightHeld && free && !a.reloading && !a.switching;
+    const blasterOut = a.knifeActive && a.side === 'blaster';
+    const aiming = !busy && !uzisOut && !blasterOut && input.rightHeld && free && !a.reloading && !a.switching;
     p.aiming = aiming;
 
     if (this.stage === 'arrive') this.updateArrival(dt);
@@ -2521,6 +2883,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const canFire = free && this.hasGuns && !busy && !this.dialogue.isActive && this.stage !== 'kick';
     this.uzis.shown = uzisOut && a.knifeStow < 0.6 && !busy && p.alive;
     this.updateGuns(dt, canFire && uzisOut && a.knifeStow < 0.15);
+    this.acidArm.stow = blasterOut && !busy && p.alive ? a.knifeStow : 1;
+    this.updateAcid(dt, canFire && blasterOut && a.knifeStow < 0.15);
+    this.drink.update(dt, p);
     const speed = p.currentSpeed;
     this.uzis.update(dt, { dx: 0, dy: 0 }, this.t * (5 + speed * 1.4), speed);
     a.updateViewmodels(dt, aiming);
@@ -2529,7 +2894,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       if (fired) this.ctx.bus.emit(Events.Sound, { position: p.position.clone(), radius: 30, kind: 'gunshot' });
       if (!a.switching) this.hud.setAmmo(...a.ammoReadout());
     } else if (uzisOut) this.updateAmmoHud();
-    this.hud.setAmmoShown(this.hasGuns);
+    this.hud.setAmmoShown(this.hasGuns && !blasterOut && !this.drink.engaged);
     this.hud.setAiming(a.aimBlend > 0.5);
     this.nadeVm.update(dt);
     this.updateGrenades(dt);
@@ -2577,6 +2942,14 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.goo.orange.update(dt);
     this.goo.green.update(dt);
     this.updateBreakables(dt);
+    this.updateShocks(dt);
+    if (this.broken.length) {
+      this.staticT -= dt;
+      if (this.staticT <= 0 && (this.seeing.has('sec') || this.seeing.has('lounge') || this.seeing.has('canteen'))) {
+        this.staticT = 0.07;
+        this.drawStatic();
+      }
+    }
     this.particles.update(dt);
     this.flashPool.update(dt);
     this.world.step(1 / 60, dt, 3);
@@ -2659,15 +3032,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
     // Far off: the rest of the floor's fight
     this.ambT -= dt;
     if (this.ambT <= 0 && this.stage !== 'arrive') {
-      this.ambT = 1.5 + Math.random() * 4;
-      const r = Math.random();
-      const far = 34 + Math.random() * 30;
-      if (r < 0.6) {
-        const n = 2 + Math.floor(Math.random() * 6);
+      // (a burst of gunfire somewhere else in the building every so often, now and then a blast; nothing else)
+      this.ambT = 7 + Math.random() * 9;
+      const far = 40 + Math.random() * 25;
+      if (Math.random() < 0.85) {
+        const n = 3 + Math.floor(Math.random() * 5);
         for (let k = 0; k < n; k++) this.later(k * (0.08 + Math.random() * 0.06), () => this.ctx.audio.enemyGunshot(far));
-      } else if (r < 0.75) this.ctx.audio.explosion(far + 10);
-      else if (r < 0.9) this.ctx.audio.enemyShout(far * 0.7);
-      else this.ctx.audio.glassShatter(far);
+      } else this.ctx.audio.explosion(far + 15);
     }
     // Steam, sparks, while they can be seen
     this.steamT -= dt;
@@ -2682,7 +3053,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
         for (const s of L.sparks) {
           this.particles.electricSparks(s, 8);
           this.flashHall(s, 2.5, 2.5);
-          if (s.distanceTo(pp) < 14) this.ctx.audio.ventRattle(s.distanceTo(pp));
         }
     }
     if (this.seeing.has('canteen')) {
@@ -2813,6 +3183,66 @@ export class Level17Scene extends CombatScene<Level17Data> {
 
   render(renderer: THREE.WebGLRenderer): void {
     this.warmUp(renderer, this.player.camera);
+    if (this.warmLeft > 0) {
+      this.parade(this.warmLeft--);
+      return;
+    }
     renderer.render(this.scene, this.player.camera);
+  }
+
+  /**
+   * Under the loading card: each frame a different weapon drawn out in his
+   * hands and drawn on screen for real — the pistol, the quad, the AK, the
+   * Uzis mid-reload, the acid arm, the can, a grenade — so the first time he
+   * pulls any of them out in play costs nothing. Then all put back as it was.
+   */
+  private parade(left: number): void {
+    const a = this.arsenal;
+    const p = this.player;
+    const R = this.ctx.engine.renderer;
+    const step = this.warmFrames - left;
+    const guns = ['pistol', 'shotgun', 'rifle'] as const;
+    // (the grenade's pin and throw kept quiet: it's only being drawn)
+    const nade = this.nadeVm as unknown as { onPin: (() => void) | null; onRelease: ((p: THREE.Vector3) => void) | null };
+    const pin = nade.onPin;
+    const release = nade.onRelease;
+    nade.onPin = null;
+    nade.onRelease = null;
+    for (const v of a.all) v.stow = 1;
+    this.uzis.shown = false;
+    this.acidArm.stow = 1;
+    if (step < 3) a.vm(guns[step]).stow = 0;
+    else if (step === 3) {
+      this.uzis.shown = true;
+      this.uzis.raise = 1;
+      this.uzis.reloadT = DualUziViewmodel.RELOAD * 0.5;
+    } else if (step === 4) this.acidArm.stow = 0;
+    else if (step === 5) this.drink.start();
+    else if (step === 6) this.nadeVm.start();
+    p.camera.updateMatrixWorld(true);
+    a.updateViewmodels(0.016, false);
+    this.uzis.update(0.016, { dx: 0, dy: 0 }, 0, 0);
+    this.acidArm.update(0.016, p);
+    this.drink.update(0.016, p);
+    this.nadeVm.update(0.016);
+    R.render(this.scene, p.camera);
+    nade.onPin = pin;
+    nade.onRelease = release;
+    if (left === 1) {
+      // Everything back as it was before the card comes down
+      for (const v of a.all) v.stow = 1;
+      if (this.hasGuns) a.held.stow = a.knifeActive ? 1 : 0;
+      this.uzis.reloadT = -1;
+      this.uzis.shown = this.hasGuns;
+      this.uzis.raise = this.hasGuns ? 1 : 0;
+      this.acidArm.stow = 1;
+      this.drink.abort();
+      this.nadeVm.abort?.();
+      this.uzis.update(0, { dx: 0, dy: 0 }, 0, 0);
+      this.acidArm.update(0, p);
+      this.drink.update(0, p);
+      this.nadeVm.update(0);
+      this.particles.clear();
+    }
   }
 }

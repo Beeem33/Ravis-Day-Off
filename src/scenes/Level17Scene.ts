@@ -44,6 +44,15 @@ const GUARD_HP = 3;
 const ORDER = [1, 2, 3, 4, 6, 7, 5];
 /** Each room's way in, as an index into Level17Data.kicks (in the order they're met): everything before it is kicked in at that checkpoint. */
 const ENTRY_KICK = [0, 3, 4, 6, 7, 8, 9];
+/**
+ * The fight music: a song in public/audio, and the stretch of it that plays
+ * (seconds in, looped round for as long as the fight lasts). It comes in as
+ * he busts into a room with guards in it and goes once they're all down;
+ * everywhere else, nothing. A missing file just means silence.
+ */
+const FIGHT_TRACK = 'audio/b-wing-fight.mp3';
+const FIGHT_CLIP: [number, number] = [50, 60];
+const FIGHT_LEVEL = 0.75;
 const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 'KEVIN', 'ARJUN', 'LEO', 'SAM'];
 
 type Stage = 'arrive' | 'guns' | 'kick' | 'brief' | 'hall' | 'b7' | 'end';
@@ -170,6 +179,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
   /** Frames past the warm-up the loading card stays for, each of them drawing his weapons out (see render). */
   readonly warmFrames = 8;
   private warmLeft = 8;
+  /** The fight music on, and how long the room's been quiet (it holds a moment before it fades). */
+  private fightOn = false;
+  private quietT = 0;
   /** The canteen's food when it's shot: orange, or green. */
   private goo!: { orange: BloodDecalSystem; green: BloodDecalSystem };
   /** Steam out of the holes in a boiler, a shot-up monitor smouldering, a blown boiler burning. */
@@ -484,6 +496,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       }),
       bus.on(Events.PlayerDied, () => {
         this.dead = true;
+        this.fightMusic(false, 1.2);
         this.uzis.shown = false;
         this.setObjective('CLICK TO TRY AGAIN');
       })
@@ -557,6 +570,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
   }
 
   exit(): void {
+    this.fightMusic(false, 0.3);
     for (const u of this.unsubs) u();
     for (const g of this.guards) g.ai?.dispose();
     document.removeEventListener('click', this.clickHandler);
@@ -1119,6 +1133,28 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.particles.concreteChips(at, V(0, 1, 0), 0x8a8a84);
     this.particles.concreteChips(at.clone().add(V(0.6, 0, 0)), V(0, 1, 0), 0x8a8a84);
     this.shake = Math.max(this.shake, THREE.MathUtils.clamp(0.5 - at.distanceTo(pp) / 20, 0, 0.4));
+  }
+
+  /** The fight music in, or out (over `fade` seconds). */
+  private fightMusic(on: boolean, fade = 2.2): void {
+    if (on === this.fightOn) return;
+    this.fightOn = on;
+    this.quietT = 0;
+    const a = this.ctx.audio;
+    if (on) a.startTrackMusic(FIGHT_TRACK, FIGHT_CLIP[0], FIGHT_CLIP[1], FIGHT_LEVEL, 0.12, FIGHT_CLIP[0]);
+    else a.stopTrackMusic(fade);
+  }
+
+  /** On while any room he's woken still has a guard standing in it; a second and a half of nobody left, and it goes. */
+  private updateFightMusic(dt: number): void {
+    const fighting = this.player.alive && !this.dead && this.stage !== 'end' && this.guards.some((g) => g.e.alive && this.woken.has(g.room));
+    if (fighting) {
+      this.quietT = 0;
+      this.fightMusic(true);
+    } else if (this.fightOn) {
+      this.quietT += dt;
+      if (this.quietT > 1.5) this.fightMusic(false);
+    }
   }
 
   /** A door flying in: anyone in its way is taken off his feet by it, dead. */
@@ -2545,6 +2581,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.particles.dust(at.clone().addScaledVector(kd.n, -0.6), 0.8, 0.6);
     if (kd.room >= 0) {
       this.wakeRoom(kd.room);
+      // Busting in on a room of them: the music, on the boot
+      if (this.guards.some((g) => g.room === kd.room && g.e.alive)) this.fightMusic(true);
       // Dying in there puts him back at this door, the room as it was
       const rank = ORDER.indexOf(kd.room) + 1;
       if (rank > this.checkpoint) this.checkpoint = rank;
@@ -2868,6 +2906,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.updateUse();
     this.updateDoors(dt);
     this.updateEnd();
+    this.updateFightMusic(dt);
 
     // Everyone in B-7 (those out of sight and not yet after him aren't animated)
     for (const g of this.guards) {

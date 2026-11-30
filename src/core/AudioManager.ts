@@ -625,6 +625,26 @@ export class AudioManager {
     burst(0.28, 'bandpass', 380, 0.16 * v, 0.6, out, 0.012);
   }
 
+  /** A round through a pressure vessel: steam shrieking out of the hole. */
+  steamHiss(distance: number): void {
+    if (!this.ctx) return;
+    const a = this.atten(distance, 30);
+    if (a < 0.03) return;
+    this.noise(0.9, 'highpass', 4200, 0.32 * a, true, 0.7);
+    this.noise(0.6, 'bandpass', 2400, 0.22 * a, true, 2);
+  }
+
+  /** A boiler near bursting: steel straining, a deep metallic groan and a knock. */
+  boilerStrain(distance: number): void {
+    if (!this.ctx) return;
+    const a = this.atten(distance, 40);
+    if (a < 0.03) return;
+    this.tone('sawtooth', 62, 38, 1.1, 0.22 * a);
+    this.tone('sawtooth', 93, 55, 0.9, 0.12 * a);
+    this.noise(0.5, 'bandpass', 180, 0.4 * a, true, 3);
+    this.tone('square', 240, 120, 0.06, 0.18 * a);
+  }
+
   /** A soft clipper's curve (tanh), made once: the Uzi's grit. */
   private uziCurve: Float32Array<ArrayBuffer> | null = null;
   private uziDrive(): Float32Array<ArrayBuffer> {

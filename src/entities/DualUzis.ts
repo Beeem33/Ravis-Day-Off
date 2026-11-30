@@ -191,8 +191,12 @@ export function uziModel(): UziModel {
     box(B.dark, 0.0035, 0.003, 0.026, Math.cos(a) * 0.019, 0.03 + Math.sin(a) * 0.019, -0.199, 0, 0, a);
   }
   tubeZ(B.steel, 0.0085, 0.052, 0, 0.03, -0.238, 14);
-  tubeZ(B.dark, 0.0098, 0.007, 0, 0.03, -0.263, 14);
-  tubeZ(B.black, 0.0048, 0.002, 0, 0.03, -0.2675, 10);
+  // The suppressor, threaded on over the muzzle: a long matt can, its collar, rings round it, the end cap and its bore
+  tubeZ(B.dark, 0.0118, 0.014, 0, 0.03, -0.26, 16);
+  tubeZ(B.mag, 0.0165, 0.168, 0, 0.03, -0.349, 22);
+  for (const z of [-0.29, -0.40]) tubeZ(B.dark, 0.0172, 0.004, 0, 0.03, z, 22);
+  tubeZ(B.dark, 0.0158, 0.008, 0, 0.03, -0.437, 22);
+  tubeZ(B.black, 0.0052, 0.002, 0, 0.03, -0.4415, 10);
   // A sling loop on the nut, and one at the back on the left
   put(B.steel, new THREE.TorusGeometry(0.007, 0.0016, 5, 12), -0.02, 0.012, -0.199, 0, Math.PI / 2, 0);
   put(B.steel, new THREE.TorusGeometry(0.008, 0.0016, 5, 12), -0.027, 0.02, 0.072, 0, Math.PI / 2, 0);
@@ -280,9 +284,13 @@ export function uziModel(): UziModel {
   const mag = new THREE.Group();
   {
     const mg: Bucket = [];
-    box(mg, 0.024, 0.2, 0.031, 0, -0.095, 0.031);
-    box(mg, 0.029, 0.008, 0.037, 0, -0.198, 0.031);
-    for (const s of [-1, 1]) box(mg, 0.002, 0.04, 0.004, s * 0.0125, -0.168, 0.031);
+    // (the extended one: fifty rounds, a long hand's length of it out under the grip)
+    box(mg, 0.024, 0.29, 0.031, 0, -0.14, 0.031);
+    box(mg, 0.03, 0.01, 0.038, 0, -0.288, 0.031);
+    for (const s of [-1, 1]) {
+      box(mg, 0.002, 0.11, 0.004, s * 0.0125, -0.215, 0.031);
+      for (const y of [-0.17, -0.2, -0.23, -0.26]) box(mg, 0.0015, 0.003, 0.02, s * 0.0124, y, 0.031);
+    }
     const magMesh = new THREE.Mesh(mergeGeometries(mg, false)!, M.mag);
     magMesh.frustumCulled = false;
     mag.add(magMesh);
@@ -312,11 +320,11 @@ export function uziModel(): UziModel {
     group.add(decal);
   }
   const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, 0.03, -0.268);
+  muzzle.position.set(0, 0.03, -0.443);
   group.add(muzzle);
   const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTexture(), color: 0xffe0a0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
-  flash.scale.setScalar(0.12);
-  flash.position.copy(muzzle.position).add(new THREE.Vector3(0, 0, -0.03));
+  flash.scale.setScalar(0.06);
+  flash.position.copy(muzzle.position).add(new THREE.Vector3(0, 0, -0.012));
   group.add(flash);
   return { group, knob, trigger, mag, muzzle, flash };
 }
@@ -439,7 +447,8 @@ export class DualUziViewmodel {
     this.flashT[s] = 0.05;
     const f = this.guns[s].flash;
     f.material.rotation = Math.random() * Math.PI * 2;
-    f.scale.setScalar(0.09 + Math.random() * 0.07);
+    // (through the can: a small, quick flare at its mouth)
+    f.scale.setScalar(0.035 + Math.random() * 0.03);
   }
 
   /** A pull on an empty gun: the trigger snaps back on nothing, a twitch of the wrist. */
@@ -643,7 +652,7 @@ export class DualUziViewmodel {
       const tr = this.guns[s].trigger;
       tr.rotation.x += (-0.32 * pulled - tr.rotation.x) * Math.min(1, dt * 40);
       // The fresh magazine up into the grip
-      this.guns[s].mag.position.y = -(1 - magIn) * 0.16;
+      this.guns[s].mag.position.y = -(1 - magIn) * 0.3;
       this.guns[s].mag.visible = magIn > 0.02;
       // The flash
       this.flashT[s] = Math.max(0, this.flashT[s] - dt);

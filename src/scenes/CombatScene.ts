@@ -326,6 +326,16 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
    */
   protected impactDust = false;
 
+  /**
+   * A round's hit on something that isn't a person, glass or soft cover,
+   * offered to the scene first (a monitor to short out, food to burst, a
+   * boiler to hole): true if it's dealt with it, and the round stops there
+   * with none of the usual chips, hole or ricochet.
+   */
+  protected claimHit(_hit: THREE.Intersection, _point: THREE.Vector3, _normal: THREE.Vector3, _dir: THREE.Vector3): boolean {
+    return false;
+  }
+
   /** A round's mark on a hard surface, chips or dust (see impactDust). */
   private impactPuff(at: THREE.Vector3, normal: THREE.Vector3, surface: string): void {
     if (this.impactDust) this.particles.bulletDust(at, normal, surface === 'metal' ? 0xbcc0c4 : surface === 'wood' ? 0xc8b498 : 0xd2cec6);
@@ -392,6 +402,9 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         from = point.addScaledVector(dir, 0.05);
         continue;
       }
+
+      // ---- Whatever the scene wants to answer for itself
+      if (this.claimHit(hit, point, normal, dir)) return point;
 
       // ---- Cubicle panels: soft cover, one panel of penetration
       if (obj.userData.pierce && pierces < 1) {

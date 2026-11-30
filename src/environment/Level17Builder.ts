@@ -28,6 +28,24 @@ import { rackAK, droppedAK } from '../entities/AkModel';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
+export interface Computer {
+  group: THREE.Group;
+  meshes: THREE.Mesh[];
+  at: THREE.Vector3;
+  dead: boolean;
+}
+
+export interface Boiler {
+  group: THREE.Group;
+  body: THREE.Mesh;
+  at: THREE.Vector3;
+  r: number;
+  h: number;
+  collider: Collider;
+  hits: number;
+  blown: boolean;
+}
+
 export interface Level17Data {
   group: THREE.Group;
   colliders: Collider[];
@@ -92,6 +110,12 @@ export interface Level17Data {
   };
   /** Each region's baked props (drawn only when it can be seen), by region name. */
   regionGroups: Map<string, THREE.Group>;
+  /** Every monitor on a desk or a wall: shot, it shorts out and blows (its two meshes, the middle of its screen). */
+  computers: Computer[];
+  /** The canteen's food, on the tables and in the counter's trays: one instanced mesh of portions, one of trays of it. */
+  food: THREE.InstancedMesh[];
+  /** The boiler room's two boilers: hole one enough and it goes. */
+  boilers: Boiler[];
 }
 
 /**
@@ -183,7 +207,9 @@ export interface KickDoor {
   n: THREE.Vector3;
   kind: 'door' | 'grille';
   room: number;
-  /** 0 shut … 1 flat on the floor. */
+  /** How far into the room it flies before it lands (0 for a grille). */
+  readonly reach: number;
+  /** 0 shut … 1 flat on the floor (a door flung into the room, a grille kicked out). */
   fall(k: number): void;
 }
 
@@ -614,6 +640,12 @@ export class Level17Builder {
   private waypoints: Waypoint[] = [];
   /** Meshes that move or change (doors, the crate's guns, light fixtures): left out of the merge. */
   private live = new Set<THREE.Object3D>();
+  private computers: Computer[] = [];
+  private boilers: Boiler[] = [];
+  private foodSpecs: { round: boolean; p: THREE.Vector3; s: THREE.Vector3; ry: number; color: number }[] = [];
+  private foodMeshes: THREE.InstancedMesh[] = [];
+  /** Things kept out of the bake (they break) that still belong to a room: put in its region group afterwards. */
+  private toRegion: THREE.Object3D[] = [];
   /** One material per look: a hundred mugs of the same blue are one material (and so one merged mesh). */
   private matCache = new Map<string, THREE.MeshStandardMaterial>();
   private sm(p: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
@@ -892,6 +924,32 @@ export class Level17Builder {
     return g;
   }
 
+  /** The canteen's food as two instanced meshes (portions on plates, trays of it under the lamps): shot, a piece of it bursts. */
+  private buildFood(): void {
+    for (const round of [true, false]) {
+      const list = this.foodSpecs.filter((f) => f.round === round);
+      if (!list.length) continue;
+      const geo = round ? new THREE.CylinderGeometry(1, 0.85, 1, 12) : new THREE.BoxGeometry(1, 1, 1);
+      const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 }), list.length);
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      list.forEach((f, i) => {
+        q.setFromAxisAngle(V(0, 1, 0), f.ry);
+        im.setMatrixAt(i, m.compose(f.p, q, f.s));
+        im.setColorAt(i, new THREE.Color(f.color));
+      });
+      im.computeBoundingSphere();
+      im.computeBoundingBox();
+      im.userData.food = true;
+      im.userData.noDecal = true;
+      this.group.add(im);
+      this.live.add(im);
+      this.toRegion.push(im);
+      this.shootables.push(im);
+      this.foodMeshes.push(im);
+    }
+  }
+
   /** A canteen table: its top, its legs, six stools tucked in along its sides, a condiment set, and the leavings of the meals at it. */
   private canteenTable(x: number, z: number, knocked = -1): void {
     this.box(2.4, 0.05, 0.9, x, 0.75, z, this.M.deskTop, { solid: true });
@@ -925,7 +983,7 @@ export class Level17Builder {
       const tz = z + (Math.random() < 0.5 ? -0.2 : 0.2);
       this.box(0.42, 0.02, 0.32, tx, 0.785, tz, this.M.plastic, { ry: (Math.random() - 0.5) * 0.4 });
       this.cyl(0.11, 0.1, 0.015, tx - 0.05, 0.802, tz, this.M.beige, { seg: 14 });
-      if (Math.random() < 0.6) this.cyl(0.06, 0.05, 0.03, tx - 0.05, 0.82, tz, this.sm({ color: [0xc8a040, 0x8a3a1a, 0x4a7a2a][k], roughness: 0.8 }), { seg: 10 });
+      if (Math.random() < 0.6) this.foodSpecs.push({ round: true, p: V(tx - 0.05, 0.825, tz), s: V(0.058, 0.035, 0.058), ry: 0, color: [0xc8a040, 0x8a3a1a, 0x4a7a2a][k] });
       if (Math.random() < 0.5) this.mug(tx + 0.13, 0.795, tz + 0.05);
       if (Math.random() < 0.6) this.paper(tx + 0.25, 0.78, tz - 0.1, Math.random() * 6);
     }
@@ -1144,16 +1202,22 @@ export class Level17Builder {
     g.position.set(x, y, z);
     g.rotation.y = ry;
     this.group.add(g);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.015, 0.16), this.M.plastic);
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.22, 0.03), this.M.plastic);
-    neck.position.set(0, 0.11, 0.03);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.03), this.M.plastic);
-    frame.position.set(0, 0.32, 0);
+    // (the stand, the neck and the case as one mesh: it breaks, so it's kept out of the bake)
+    const parts = [new THREE.BoxGeometry(0.2, 0.015, 0.16), new THREE.BoxGeometry(0.04, 0.22, 0.03).translate(0, 0.11, 0.03), new THREE.BoxGeometry(0.56, 0.34, 0.03).translate(0, 0.32, 0)];
+    const frame = new THREE.Mesh(mergeGeometries(parts, false)!, this.M.plastic);
+    frame.userData.surface = 'metal';
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.53, 0.3), screen ?? this.M.screenOff);
     scr.position.set(0, 0.32, -0.017);
     scr.rotation.y = Math.PI;
-    g.add(base, neck, frame, scr);
-    this.shootables.push(frame);
+    g.add(frame, scr);
+    this.shootables.push(frame, scr);
+    this.live.add(g);
+    this.toRegion.push(g);
+    g.updateMatrixWorld(true);
+    const c: Computer = { group: g, meshes: [frame, scr], at: scr.getWorldPosition(new THREE.Vector3()), dead: false };
+    frame.userData.computer = c;
+    scr.userData.computer = c;
+    this.computers.push(c);
   }
 
   private phone(x: number, y: number, z: number, ry: number): void {
@@ -1530,6 +1594,25 @@ export class Level17Builder {
       else this.plane(0.62, 0.22, mid, h + 0.2, c + s * 0.11, sm, 0, s > 0 ? 0 : Math.PI);
     }
     const n = axis === 'z' ? V(-fall, 0, 0) : V(0, 0, -fall);
+    // How far into the room it can fly and still land flat: up to three metres, short of whatever's in the way
+    let reach = -1;
+    const findReach = (): number => {
+      // (along its width and at two heights: a wall, a table, a desk in the way all count)
+      const dir = n.clone().negate();
+      const side = axis === 'z' ? V(0, 0, 1) : V(1, 0, 0);
+      const hp = new THREE.Vector3();
+      let best = 9;
+      for (const y of [0.45, 0.75, 1.0])
+        for (const off of [-w * 0.38, 0, w * 0.38]) {
+          const o = (axis === 'z' ? V(c, y, mid) : V(mid, y, c)).addScaledVector(side, off);
+          const ray = new THREE.Ray(o.clone().addScaledVector(dir, 0.15), dir);
+          for (const col of this.colliders) {
+            if (col === collider || col.disabled || col.box.max.y < 0.3) continue;
+            if (ray.intersectBox(col.box, hp)) best = Math.min(best, hp.distanceTo(o));
+          }
+        }
+      return THREE.MathUtils.clamp(best - h - 0.45, 0, 3.0);
+    };
     return {
       pivot,
       collider,
@@ -1537,13 +1620,21 @@ export class Level17Builder {
       n,
       kind: 'door',
       room,
-      fall: (k: number) => {
-        // Off the hinges first (a jump back into the room), then over, with a little bounce flat
-        const e = k < 0.82 ? Math.pow(k / 0.82, 1.7) : 1 - Math.sin(((k - 0.82) / 0.18) * Math.PI) * 0.04;
-        pivot.position.x = -0.03 - Math.min(1, k * 3) * 0.32;
+      get reach(): number {
+        if (reach < 0) reach = findReach();
+        return reach;
+      },
+      fall(k: number) {
+        // Off the hinges and flung: through the air into the room, going over as it goes, slapping down flat
+        // with a bounce as far in as there's room for (a door with no room behind it just goes over)
+        if (reach < 0) reach = findReach();
+        const f = Math.min(1, k / 0.8);
+        const out = 1 - Math.pow(1 - f, 2.2);
+        const e = k < 0.8 ? Math.pow(f, 1.6) : 1 - Math.sin(((k - 0.8) / 0.2) * Math.PI) * 0.05;
+        pivot.position.x = -0.03 - Math.min(1, k * 4) * 0.3 - reach * out;
+        pivot.position.y = Math.sin(f * Math.PI) * 0.45 * Math.min(1, reach / 1.5) + Math.min(1, k * 4) * 0.02;
         pivot.rotation.z = (Math.PI / 2 - 0.035) * e;
-        pivot.position.y = Math.min(1, k * 3) * 0.02;
-        collider.disabled = k > 0.15;
+        collider.disabled = k > 0.06;
       }
     };
   }
@@ -1572,6 +1663,7 @@ export class Level17Builder {
       n: dir.clone().negate(),
       kind: 'grille',
       room,
+      reach: 0,
       fall: (k: number) => {
         const e = Math.min(1, k);
         g.position.lerpVectors(from, land, e);
@@ -1652,7 +1744,10 @@ export class Level17Builder {
   }
 
   private boiler(x: number, z: number, r: number, h: number): void {
-    this.cyl(r, r, h, x, h / 2, z, this.M.rust, { seg: 28, solid: true });
+    const before = this.group.children.length;
+    const body = this.cyl(r, r, h, x, h / 2, z, this.M.rust, { seg: 28, solid: true });
+    body.userData.surface = 'metal';
+    const collider = this.colliders[this.colliders.length - 1];
     this.cyl(r * 1.02, r * 1.02, 0.06, x, h * 0.3, z, this.M.darkSteel, { seg: 28 });
     this.cyl(r * 1.02, r * 1.02, 0.06, x, h * 0.75, z, this.M.darkSteel, { seg: 28 });
     const dome = new THREE.Mesh(new THREE.SphereGeometry(r, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), this.M.rust);
@@ -1689,6 +1784,15 @@ export class Level17Builder {
     wheel.rotation.y = Math.PI / 4;
     this.group.add(wheel);
     this.cyl(0.12, 0.12, 4.2 - h, x, h + (4.2 - h) / 2, z, this.M.pipe);
+    // Everything just made, into a group of its own: out of the bake, culled with the room
+    const g = new THREE.Group();
+    this.group.add(g);
+    for (const o of this.group.children.slice(before)) if (o !== g) g.add(o);
+    this.live.add(g);
+    this.toRegion.push(g);
+    const b: Boiler = { group: g, body, at: V(x, 0, z), r, h, collider, hits: 0, blown: false };
+    body.userData.boiler = b;
+    this.boilers.push(b);
   }
 
   private pipeRun(a: THREE.Vector3, b: THREE.Vector3, r: number, m = this.M.pipe): void {
@@ -2382,7 +2486,7 @@ export class Level17Builder {
     for (let k = 0; k < 8; k++) {
       const x = 28.6 + k * 1.1;
       this.box(0.9, 0.08, 0.5, x, 0.98, 19.95, M.darkSteel);
-      this.box(0.8, 0.05, 0.42, x, 1.03, 19.95, this.sm({ color: [0xc8a040, 0x8a3a1a, 0x4a7a2a, 0xe8d8a8, 0xa8501a][k % 5], roughness: 0.7 }));
+      this.foodSpecs.push({ round: false, p: V(x, 1.035, 19.95), s: V(0.8, 0.06, 0.42), ry: 0, color: [0xc8a040, 0x8a3a1a, 0x4a7a2a, 0xe8d8a8, 0xa8501a][k % 5] });
       this.box(0.5, 0.06, 0.2, x, 1.86, 19.95, this.sm({ color: 0x401000, emissive: 0xff7a2a, emissiveIntensity: 1.4 }));
     }
     for (const x of [28.1, 36.9]) this.cyl(0.015, 0.015, 0.9, x, 1.42, 19.6, M.steel, { seg: 6 });
@@ -2587,7 +2691,13 @@ export class Level17Builder {
     }
 
     // ---- Everything that doesn't move, drawn as a few meshes (one per material)
+    this.buildFood();
     this.bake();
+    for (const o of this.toRegion) {
+      const at = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+      const r = regionAt(at);
+      if (r) this.regionGroups.get(r.name)!.attach(o);
+    }
 
     return {
       group: this.group,
@@ -2625,7 +2735,10 @@ export class Level17Builder {
       sway,
       steam: [V(31.6 + 0.5, 3.1, -23.3 + 0.9), V(24.35, 2.38, -17.0)],
       sparks: [V(18.0, 2.5, -8.0)],
-      regionGroups: this.regionGroups
+      regionGroups: this.regionGroups,
+      computers: this.computers,
+      food: this.foodMeshes,
+      boilers: this.boilers
     };
   }
 

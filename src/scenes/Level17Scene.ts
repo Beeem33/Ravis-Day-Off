@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { Level17Builder, L17_REGIONS, regionAt, drawFeed, drawTV, type Level17Data, type Door, type KickDoor, type LoungeGuard, type Region, type RoomGuard, type PropKind } from '../environment/Level17Builder';
+import { Level17Builder, L17_REGIONS, regionAt, drawFeed, drawTV, type Level17Data, type Door, type KickDoor, type LoungeGuard, type Region, type RoomGuard, type PropKind, type Computer, type Boiler } from '../environment/Level17Builder';
 import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { GrenadeThrow, Grenades } from '../entities/Grenades';
 import { hideInventory } from '../ui/InventoryUI';
@@ -9,7 +10,7 @@ import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
-import { LightBudget } from '../fx/LightBudget';
+import { LightBudget, type Lamp } from '../fx/LightBudget';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
@@ -33,7 +34,7 @@ import { DialogueBox } from '../ui/DialogueBox';
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 /** Each Uzi: rounds a second, a magazine. */
 const UZI_RATE = 20;
-const UZI_MAG = 32;
+const UZI_MAG = 50;
 /** A guard takes this many rounds to the body (one to the head). */
 const GUARD_HP = 3;
 /** The rooms of B-7 in the order he comes to them (room index into Level17Data.rooms): a checkpoint n is at the door of the nth. */
@@ -149,6 +150,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private hallPairs: { crew: Enemy; guard: Enemy; freed: boolean }[] = [];
   /** A crewman whose fight's over: a fist in the air, then off back down the hall (seconds into it). */
   private cheers: { e: Enemy; t: number; at: THREE.Vector3 }[] = [];
+  /** The canteen's food when it's shot: orange, or green. */
+  private goo!: { orange: BloodDecalSystem; green: BloodDecalSystem };
+  /** Steam out of the holes in a boiler, a shot-up monitor smouldering, a blown boiler burning. */
+  private leaks: { b: Boiler; at: THREE.Vector3; n: THREE.Vector3 }[] = [];
+  private smoulder: { at: THREE.Vector3; t: number }[] = [];
+  private fires: { at: THREE.Vector3; t: number; lamp: Lamp | null; base: number }[] = [];
+  private static box = new THREE.Box3();
   /** Everyone animated this frame (so nobody's stepped twice, and nobody in the hall is left frozen). */
   private animated = new Set<Enemy>();
   private duel: { crew: Enemy; guard: Enemy; nade: THREE.Group; t: number; leg: number; from: THREE.Vector3; to: THREE.Vector3; done: boolean; on: number; fizz: number } | null = null;
@@ -289,6 +297,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.flashPool = new MuzzleFlashPool(this.scene);
     Enemy.flashPool = this.flashPool;
     this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 240 });
+    this.goo = { orange: new BloodDecalSystem(this.scene, { lit: true, max: 120, orange: true }), green: new BloodDecalSystem(this.scene, { lit: true, max: 120, alien: true }) };
     this.setupTakedown();
     this.uzis = new DualUziViewmodel(this.player.camera);
     this.doorKick = new DoorKickViewmodel(this.player.camera);
@@ -582,8 +591,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
   }
 
   /** One of the hallway's flash lights at `at`: kept on the hall's far side while he's in the lab, so none of it reaches through. */
-  private flashHall(at: THREE.Vector3, intensity = 6, reach = 3.2): void {
+  private flashHall(at: THREE.Vector3, intensity = 6, reach = 3.2, color = 0xffc070): void {
     const l = this.hallFlash[this.hallFlashNext];
+    l.color.setHex(color);
     this.hallFlashNext = (this.hallFlashNext + 1) % this.hallFlash.length;
     const inLab = this.regionNow?.name === 'lab';
     l.position.copy(at);
@@ -963,7 +973,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.paperHit(end);
     const muzzle = this.uzis.muzzleWorld(s);
     if (this.ammo[s] % 2 === 0) this.particles.tracer(muzzle, end, 0xffd9a0);
-    this.flashPool.flash(muzzle, 7);
+    // (through the suppressor: a smaller flare)
+    this.flashPool.flash(muzzle, 4);
     audio.uziShot(s === 'l' ? -0.4 : 0.4);
     bus.emit(Events.Sound, { position: p.position.clone(), radius: 30, kind: 'gunshot' });
     // The kick: a little up, a little out to that gun's side
@@ -1020,9 +1031,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
     for (const [kd, k0] of this.kickK) {
       if (k0 >= 1) continue;
-      const k = Math.min(1, k0 + dt * (kd.kind === 'door' ? 2.6 : 2.2));
+      const k = Math.min(1, k0 + dt * (kd.kind === 'door' ? (kd.reach > 0.3 ? 1.75 : 2.6) : 2.2));
       this.kickK.set(kd, k);
       kd.fall(k);
+      if (kd.kind === 'door' && k > 0.03 && k < 0.85) this.doorHits(kd);
       if (k >= 1) {
         if (kd.kind === 'door') this.doorDown(kd);
         else {
@@ -1036,12 +1048,265 @@ export class Level17Scene extends CombatScene<Level17Data> {
   /** A kicked door hitting the floor flat. */
   private doorDown(d: KickDoor): void {
     const pp = this.player.position;
-    const at = d.at.clone().addScaledVector(d.n, -1.1).setY(0.05);
+    const at = d.pivot.children[0].getWorldPosition(new THREE.Vector3()).setY(0.05);
     this.ctx.audio.bodyThud(at.distanceTo(pp));
     this.ctx.audio.stairDoorBang();
     this.particles.concreteChips(at, V(0, 1, 0), 0x8a8a84);
     this.particles.concreteChips(at.clone().add(V(0.6, 0, 0)), V(0, 1, 0), 0x8a8a84);
     this.shake = Math.max(this.shake, THREE.MathUtils.clamp(0.5 - at.distanceTo(pp) / 20, 0, 0.4));
+  }
+
+  /** A door flying in: anyone in its way is taken off his feet by it, dead. */
+  private doorHits(kd: KickDoor): void {
+    const box = Level17Scene.box.setFromObject(kd.pivot.children[0]).expandByScalar(0.25);
+    const fly = kd.n.clone().negate();
+    const hit = (e: Enemy): void => {
+      if (!e.alive) return;
+      const chest = e.position.clone().add(V(0, 1.2, 0));
+      if (!box.containsPoint(chest) && !box.containsPoint(e.position.clone().add(V(0, 0.6, 0)))) return;
+      this.killEnemy(e, chest, fly.clone().setY(0.3).normalize(), true, false, 'torso', 3);
+      e.launch(fly.clone().multiplyScalar(7).add(V(0, 2.5, 0)));
+      this.ctx.audio.punchImpact(true);
+      this.ctx.audio.bodyThud(chest.distanceTo(this.player.position));
+      this.particles.bloodSpray(chest, fly, false, 0, 0.995);
+    };
+    for (const g of this.guards) hit(g.e);
+    if (this.thrown) hit(this.thrown);
+  }
+
+  // ------------------------------------------------------------- things that break
+
+  /** A round into a monitor, the canteen's food, a boiler: each its own way. */
+  protected claimHit(hit: THREE.Intersection, point: THREE.Vector3, normal: THREE.Vector3, dir: THREE.Vector3): boolean {
+    const o = hit.object;
+    const c = o.userData.computer as Computer | undefined;
+    if (c) {
+      if (!c.dead) this.blowComputer(c, dir);
+      return true;
+    }
+    if (o.userData.food && hit.instanceId !== undefined) {
+      this.burstFood(o as THREE.InstancedMesh, hit.instanceId, point, dir);
+      return true;
+    }
+    const b = o.userData.boiler as Boiler | undefined;
+    if (b && !b.blown) this.holeBoiler(b, point, normal);
+    return false;
+  }
+
+  private static zap: THREE.MeshBasicMaterial | null = null;
+  private static wreck: THREE.MeshStandardMaterial | null = null;
+
+  /** Shot, a monitor shorts out — a crackle of blue arcs off the screen, a flash — and a beat later it blows apart. */
+  private blowComputer(c: Computer, dir: THREE.Vector3): void {
+    c.dead = true;
+    for (const m of c.meshes) {
+      const i = this.level.shootables.indexOf(m);
+      if (i >= 0) this.level.shootables.splice(i, 1);
+    }
+    const at = c.at.clone();
+    const d = at.distanceTo(this.player.position);
+    this.particles.electricSparks(at, 30);
+    this.particles.electricSparks(at.clone().add(V(0, 0.08, 0)), 14);
+    this.flashHall(at, 10, 3.5, 0x4aa8ff);
+    this.ctx.audio.electricCrackle(d);
+    c.meshes[1].material = (Level17Scene.zap ??= new THREE.MeshBasicMaterial({ color: 0xa8e0ff }));
+    this.later(0.08, () => {
+      this.particles.electricSparks(at, 18);
+      this.flashHall(at, 7, 3, 0x7ac8ff);
+    });
+    this.later(0.24, () => {
+      this.particles.explosion(at, 0.9);
+      this.particles.electricSparks(at, 20);
+      this.particles.sparks(at, dir.clone().negate().setY(0.4).normalize(), 16, 0);
+      this.flashHall(at, 16, 4.5, 0xffa040);
+      this.ctx.audio.explosion(d + 14);
+      this.ctx.audio.glassShatter(d);
+      this.shake = Math.max(this.shake, THREE.MathUtils.clamp(0.35 - d / 30, 0, 0.3));
+      c.group.visible = false;
+      // Its case in pieces, and the screen's glass
+      const mat = (Level17Scene.wreck ??= new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.5 }));
+      for (let i = 0; i < 5; i++) {
+        const w = 0.08 + Math.random() * 0.16;
+        const h = 0.06 + Math.random() * 0.12;
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.02), mat);
+        mesh.position.copy(at).add(V((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.4));
+        const body = new CANNON.Body({ mass: 0.3, shape: new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, 0.01)), position: new CANNON.Vec3(mesh.position.x, mesh.position.y, mesh.position.z), linearDamping: 0.1, angularDamping: 0.2 });
+        const v = V((Math.random() - 0.5) * 5, 2 + Math.random() * 3, (Math.random() - 0.5) * 5).addScaledVector(dir, 2);
+        body.velocity.set(v.x, v.y, v.z);
+        body.angularVelocity.set((Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20);
+        this.addDebris(mesh, body);
+      }
+      // Anyone leant over it takes it in the face
+      for (const g of this.guards) {
+        const e = g.e;
+        if (!e.alive || Math.hypot(e.position.x - at.x, e.position.z - at.z) > 0.9) continue;
+        const away = V(e.position.x - at.x, 0.4, e.position.z - at.z).normalize();
+        this.killEnemy(e, e.position.clone().add(V(0, 1.4, 0)), away, true, false, 'head', 2);
+      }
+      this.smoulder.push({ at, t: 6 });
+    });
+  }
+
+  /** A piece of the canteen's food shot: it bursts, orange or green, splattered over the table and what's round it. */
+  private burstFood(im: THREE.InstancedMesh, id: number, point: THREE.Vector3, dir: THREE.Vector3): void {
+    const m = new THREE.Matrix4();
+    im.getMatrixAt(id, m);
+    if (m.elements[0] === 0 && m.elements[5] === 0) return;
+    im.setMatrixAt(id, Level17Scene.zero);
+    im.instanceMatrix.needsUpdate = true;
+    const green = Math.random() < 0.5;
+    const hue = green ? 0.27 : 0.075;
+    const sys = green ? this.goo.green : this.goo.orange;
+    this.level.group.updateMatrixWorld(true);
+    const under = this.surfaceBelow(point.clone().add(V(0, 0.05, 0)), 3);
+    const floorY = under ? under.point.y + 0.02 : 0.02;
+    this.particles.bloodSpray(point, V(dir.x * 0.5, 0.9, dir.z * 0.5).normalize(), true, floorY, hue);
+    this.particles.bloodSpray(point, dir, false, floorY, hue);
+    const from = point.clone().add(V(0, 0.06, 0));
+    const cast = (d: THREE.Vector3, size: number, stretch: number, far: number): void => {
+      this.raycaster.set(from, d);
+      this.raycaster.far = far;
+      const h = this.raycaster.intersectObjects(this.level.shootables, false).find((x) => !x.object.userData.enemy && !x.object.userData.glass && !x.object.userData.food && !x.object.userData.computer);
+      if (!h || h.object.userData.noDecal) return;
+      const n = (h.face?.normal ?? V(0, 1, 0)).clone().transformDirection(h.object.matrixWorld);
+      sys.place('blood', h.point, n, size * Math.max(0.4, 1 - h.distance / far), d, stretch, h.object);
+    };
+    cast(dir.clone().setY(Math.min(dir.y, -0.05)).normalize(), 0.6 + Math.random() * 0.4, 2 + Math.random(), 4);
+    for (let i = 0; i < 8; i++) {
+      const a = Math.random() * Math.PI * 2;
+      cast(V(Math.cos(a), -0.25 - Math.random() * 0.7, Math.sin(a)).normalize(), 0.22 + Math.random() * 0.35, 1.2 + Math.random(), 2.5);
+    }
+    if (under) sys.place('pool', under.point, under.normal, 0.35 + Math.random() * 0.3, undefined, 1, under.object);
+    this.ctx.audio.gooSplat(point.distanceTo(this.player.position) * 0.4);
+  }
+
+  /** A round into a boiler: a jet of steam out of the hole; past so much, the steel groans; too much, it goes. */
+  private holeBoiler(b: Boiler, point: THREE.Vector3, normal: THREE.Vector3): void {
+    b.hits++;
+    this.wakeRoom(3);
+    const d = point.distanceTo(this.player.position);
+    if (this.leaks.filter((l) => l.b === b).length < 6) {
+      this.leaks.push({ b, at: point.clone().addScaledVector(normal, 0.04), n: normal.clone() });
+      this.ctx.audio.steamHiss(d);
+    }
+    if (b.hits === 12 || b.hits === 20) {
+      this.ctx.audio.boilerStrain(d);
+      this.shake = Math.max(this.shake, 0.12);
+    }
+    if (b.hits >= 26) this.blowBoiler(b);
+  }
+
+  /**
+   * A boiler going up: the shell torn open, a fireball through the room,
+   * everyone in it thrown down dead, the other boiler going with it a beat
+   * later. What's left of it burns.
+   */
+  private blowBoiler(b: Boiler): void {
+    if (b.blown) return;
+    b.blown = true;
+    const L = this.level;
+    const p = this.player;
+    const pp = p.position;
+    const mid = b.at.clone().setY(b.h * 0.55);
+    const d = mid.distanceTo(p.camera.position);
+    this.particles.explosion(mid, 5);
+    this.particles.explosion(mid.clone().setY(b.h * 0.95), 4);
+    this.particles.sparks(mid, V(0, 1, 0), 30, 0);
+    this.particles.dust(b.at.clone(), 5, 1.6);
+    this.flashHall(mid, 40, 12, 0xffa050);
+    this.ctx.audio.explosion(d * 0.5);
+    this.later(0.07, () => this.ctx.audio.explosion(d * 0.5 + 3));
+    this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1.2 - d / 25, 0.3, 1));
+    this.paperHit(mid, 16);
+    // The shell gone (and the holes shot in it with it): a torn stump of it left
+    b.group.updateMatrixWorld(true);
+    this.decals.adopt(new THREE.Box3().setFromObject(b.body).expandByScalar(0.06), b.group);
+    b.group.visible = false;
+    const si = L.shootables.indexOf(b.body);
+    if (si >= 0) L.shootables.splice(si, 1);
+    b.collider.box.max.y = 1.0;
+    this.scene.add(this.boilerStump(b));
+    this.leaks = this.leaks.filter((l) => l.b !== b);
+    // Everyone in the room, down and thrown
+    const room = L.rooms[3].box;
+    for (const g of this.guards) {
+      const e = g.e;
+      const at = e.alive ? e.position : e.corpseBase();
+      if (!room.containsPoint(V(at.x, 1, at.z))) continue;
+      const away = V(at.x - b.at.x, 0, at.z - b.at.z);
+      if (away.lengthSq() < 1e-4) away.set(1, 0, 0);
+      away.normalize();
+      if (e.alive) this.killEnemy(e, e.position.clone().add(V(0, 1.1, 0)), away.clone().setY(0.5).normalize(), true, false, 'torso', 5);
+      e.launch(away.multiplyScalar(8).add(V(0, 5, 0)));
+    }
+    // And him, if he's in there with it
+    if (p.alive && room.containsPoint(V(pp.x, 1, pp.z))) {
+      const pd = Math.hypot(pp.x - b.at.x, pp.z - b.at.z);
+      if (pd < 7) p.hit('THE BOILER', mid);
+      if (pd < 4) p.hit('THE BOILER', mid);
+    }
+    // The other one goes with it
+    for (const o of L.boilers) if (!o.blown) this.later(0.45, () => this.blowBoiler(o));
+    // What's left burns: its firebox lamp roaring up
+    const lamp = this.lights.lamps.find((l) => l.pos.distanceTo(V(b.at.x, 0.6, b.at.z + b.r + 0.4)) < 0.6) ?? null;
+    this.fires.push({ at: b.at.clone().setY(0.95), t: 30, lamp, base: lamp?.src.intensity ?? 0 });
+  }
+
+  /** What's left of a blown boiler: the bottom of its shell, torn open in petals, black inside. */
+  private boilerStump(b: Boiler): THREE.Group {
+    const g = new THREE.Group();
+    g.position.copy(b.at);
+    const rust = new THREE.MeshStandardMaterial({ color: 0x4a3222, roughness: 0.9, metalness: 0.3, side: THREE.DoubleSide });
+    const char = new THREE.MeshStandardMaterial({ color: 0x0e0a08, roughness: 1 });
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(b.r, b.r, 0.95, 28, 1, true), rust);
+    shell.position.y = 0.475;
+    shell.userData.surface = 'metal';
+    g.add(shell);
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(b.r * 0.98, 28), char);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = 0.4;
+    g.add(floor);
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2 + Math.random() * 0.2;
+      const w = 0.45 + Math.random() * 0.3;
+      const h = 0.3 + Math.random() * 0.6;
+      const geo = new THREE.BoxGeometry(w, h, 0.03).translate(0, h / 2, 0);
+      const petal = new THREE.Mesh(geo, rust);
+      const o = V(Math.cos(a), 0, Math.sin(a));
+      petal.position.copy(o).multiplyScalar(b.r).setY(0.93);
+      petal.lookAt(petal.position.clone().add(o));
+      petal.rotateX(0.5 + Math.random() * 0.9);
+      g.add(petal);
+    }
+    g.updateMatrixWorld(true);
+    this.level.shootables.push(shell);
+    return g;
+  }
+
+  /** Steam out of the holes, monitors smouldering, the boilers burning. */
+  private updateBreakables(dt: number): void {
+    const boil = this.seeing.has('boil');
+    if (boil) for (const l of this.leaks) this.particles.tyreSmoke(l.at, l.n, 0.13);
+    for (let i = this.smoulder.length - 1; i >= 0; i--) {
+      const s = this.smoulder[i];
+      s.t -= dt;
+      if (s.t <= 0) this.smoulder.splice(i, 1);
+      else this.particles.smokeColumn(s.at, 0.18, 0.6 * Math.min(1, s.t / 2));
+    }
+    for (let i = this.fires.length - 1; i >= 0; i--) {
+      const f = this.fires[i];
+      f.t -= dt;
+      const k = Math.min(1, f.t / 6);
+      if (f.lamp) f.lamp.src.intensity = f.t > 0 ? f.base + k * (7 + Math.sin(this.t * 13 + i) * 1.5 + Math.sin(this.t * 31) * 1) : f.base;
+      if (f.t <= 0) {
+        this.fires.splice(i, 1);
+        continue;
+      }
+      if (boil) {
+        this.particles.smokeColumn(f.at, 0.9, k);
+        if (Math.random() < dt * 5 * k) this.particles.sparks(f.at.clone().add(V((Math.random() - 0.5) * 0.8, 0.2, (Math.random() - 0.5) * 0.8)), V(0, 1, 0), 3, 0);
+      }
+    }
   }
 
   /** What E would do where he is now (the crate, a door, the hatch, a door that won't open), and doing it. */
@@ -2309,6 +2574,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     for (const g of this.level.glassPanes) g.update(dt);
     this.updateDebris(dt);
     this.decals.update(dt);
+    this.goo.orange.update(dt);
+    this.goo.green.update(dt);
+    this.updateBreakables(dt);
     this.particles.update(dt);
     this.flashPool.update(dt);
     this.world.step(1 / 60, dt, 3);

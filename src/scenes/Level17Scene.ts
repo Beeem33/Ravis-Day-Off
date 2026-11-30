@@ -31,6 +31,7 @@ import { puddleMaterial } from '../fx/AcidPuddle';
 import { grenade as grenadeModel } from '../environment/VanProps';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
+import { AlienReticle } from '../ui/AlienReticle';
 
 /**
  * Level 17 — THE B WING. Home through the receiver into a dead lab on the
@@ -319,6 +320,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
   /** A reload under way: the mags go in when the viewmodel's animation ends. */
   private reloadPending = false;
   private reticle!: HTMLElement;
+  /** The alien arms' sight, as in the cave: the acid's heat round it, the grabber's teeth, a lock on a man. */
+  private alienRet: AlienReticle | null = null;
+  private alienRetT = 0;
+  private alienTarget = false;
+  private alienOn = false;
   private ring!: HTMLElement;
   private retFlash: Record<UziSide, number> = { l: 0, r: 0 };
   private hasGuns = false;
@@ -488,7 +494,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const boltMat = new THREE.LineBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
     L.corpses.forEach((c, i) => {
       const e = new Enemy(c.pos, c.yaw, 20 + i, { name: 'SCIENTIST', civilian: true });
-      e.restyleCrew({ cap: false, glasses: i % 2 === 0, shirt: 0xeeeee8 });
+      e.restyleCrew({ cap: false, glasses: i % 2 === 0, shirt: [0x9fb8d4, 0xd8d0b8, 0xa8c8b0][i % 3] });
+      e.wearLabCoat();
       this.scene.add(e.root);
       for (const p of e.parts) L.shootables.push(p);
       if (this.checkpoint === 0) {
@@ -663,6 +670,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.dialogue.destroy();
     this.ui.remove();
     this.reticle.remove();
+    this.alienRet?.dispose();
     this.lights.dispose();
     hideInventory();
     delete document.body.dataset.gun;
@@ -1496,10 +1504,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.flashHall(chest.clone().lerp(s.from, 0.5), 5 + Math.random() * 6, 4, 0x7ac4ff, true);
         if (Math.random() < 0.5) this.ctx.audio.electricCrackle(chest.distanceTo(this.player.position));
       }
-      if (k < dt * 1.5) {
-        this.ctx.audio.enemyScream(chest.distanceTo(this.player.position));
-        this.ctx.audio.electricCrackle(0);
-      }
+      if (k < dt * 1.5) this.ctx.audio.electricCrackle(0);
     }
   }
 
@@ -1622,7 +1627,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     e.setRun(false);
     e.flinch(1);
     this.greenUp(e);
-    this.ctx.audio.enemyScream(e.position.distanceTo(this.player.position));
+    this.ctx.audio.gooSplat(e.position.distanceTo(this.player.position));
     this.ctx.bus.emit(Events.HitMarker, { lethal: false });
   }
 
@@ -3148,6 +3153,35 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
   }
 
+  /** The alien arms' sight (the cave's): the acid's heat and its recoil, the grabber's state, and whether there's a man under it. */
+  private updateAlienReticle(dt: number, on: boolean): void {
+    if (!on) this.alienOn = false;
+    if (!this.alienRet) {
+      if (!on) return;
+      this.alienRet = new AlienReticle(this.ctx.uiRoot);
+    }
+    this.alienRet.visible = on;
+    this.alienOn = on;
+    if (!on) return;
+    this.alienRetT -= dt;
+    if (this.alienRetT <= 0) {
+      this.alienRetT = 0.1;
+      const cam = this.player.camera;
+      this.raycaster.set(cam.position, cam.getWorldDirection(new THREE.Vector3()));
+      this.raycaster.far = 30;
+      const h = this.raycaster.intersectObjects(this.level.shootables, false)[0];
+      const e = h?.object.userData.enemy as Enemy | undefined;
+      this.alienTarget = !!e && e.alive && this.guardOf.has(e);
+    }
+    this.alienRet.update(dt, {
+      acid: this.acidArm.recoil,
+      heat: this.acidHeat,
+      spent: this.acidSpent > 0,
+      grab: this.holding ? 'hold' : this.tongue.state === 'out' ? 'out' : 'idle',
+      target: this.alienTarget
+    });
+  }
+
   /** The briefing over: Ravi's again, and Sanjay's off up the north stairs. */
   private briefed(e: Enemy): void {
     const p = this.player;
@@ -4143,6 +4177,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.grabArm.stow = this.acidArm.stow;
     this.updateAcid(dt, canFire && blasterOut && a.knifeStow < 0.15);
     this.updateGrab(dt, canFire && blasterOut && a.knifeStow < 0.15);
+    this.updateAlienReticle(dt, blasterOut && a.knifeStow < 0.5 && p.alive && !busy);
     this.updateFlyers(dt);
     this.updateMelting(dt);
     this.drink.update(dt, p);
@@ -4155,7 +4190,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       if (!a.switching) this.hud.setAmmo(...a.ammoReadout());
     } else if (uzisOut) this.updateAmmoHud();
     this.hud.setAmmoShown(this.hasGuns && !blasterOut && !this.drink.engaged);
-    this.hud.setAiming(a.aimBlend > 0.5);
+    this.hud.setAiming(a.aimBlend > 0.5 || this.alienOn);
     this.nadeVm.update(dt);
     this.updateGrenades(dt);
     this.reticle.classList.toggle('on', uzisOut && this.uzis.raise > 0.5 && p.alive && !this.inTakedown);
@@ -4499,7 +4534,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.uzis.raise = 1;
       this.uzis.reloadT = DualUziViewmodel.RELOAD * 0.5;
     } else if (step === 4) this.acidArm.stow = this.grabArm.stow = 0;
-    else if (step === 5) this.drink.start();
+    else if (step === 5) this.drink.start(true);
     else if (step === 6) this.nadeVm.start();
     p.camera.updateMatrixWorld(true);
     a.updateViewmodels(0.016, false);

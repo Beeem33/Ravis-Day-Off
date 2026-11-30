@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Supplies } from '../core/Supplies';
 import type { FPSPlayer } from './FPSPlayer';
 import { deadbullWrap } from '../environment/OfficeProps';
 import { FirstPersonArms, grip } from './RaviVisual';
@@ -164,8 +165,10 @@ export class DrinkViewmodel {
   }
 
   /** Bring it out. False if one is already on the go. */
-  start(): boolean {
+  /** Crack one open: one of his Deadbulls gone (unless `free`: a cutscene's, a warm-up's), and none to drink if he's out. */
+  start(free = false): boolean {
     if (this.active) return false;
+    if (!free && !Supplies.tryDrink()) return false;
     this.active = true;
     this.t = 0;
     this.fired.clear();

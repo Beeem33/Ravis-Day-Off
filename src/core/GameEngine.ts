@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Supplies } from './Supplies';
 import { CameraFX } from './CameraFX';
 import { EventBus, Events } from './EventBus';
 import { Colognes } from '../entities/Colognes';
@@ -140,6 +141,7 @@ export class GameEngine {
     this.paused = false;
     this.onSceneChange?.();
     Colognes.clear(); // the old level's bottle goes with it
+    Supplies.onSceneChange();
     this.loadingCard = this.showLoading(label, opts.cover);
     // The swap is deferred by a frame on purpose. Building a level and then
     // compiling its shaders is one long synchronous block — around a second
@@ -237,6 +239,7 @@ export class GameEngine {
       if (this.scene) {
         this.scene.update(dt * this.timeScale, this.elapsed);
         Colognes.update(dt * this.timeScale);
+        Supplies.update(dt * this.timeScale, this.scene);
         this.scene.render(this.renderer);
         Colognes.renderOverlay(this.renderer);
       }

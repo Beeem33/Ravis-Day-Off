@@ -1,3 +1,4 @@
+import { Supplies } from '../core/Supplies';
 /**
  * InventoryUI — the panel that comes up down the left of the screen when
  * Ravi changes what's in his hands (the wheel, or a number): every slot he
@@ -77,6 +78,7 @@ function ensure(): HTMLElement {
       #inventory .inv-nades { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 6px 10px 6px 8px; width: 250px; box-sizing: border-box;
         background: rgba(8,10,12,.6); border-left: 3px solid rgba(255,255,255,.18); font-size: 12px; letter-spacing: 2px; }
       #inventory .inv-nades.none { color: rgba(207,214,218,.4); }
+      #inventory .inv-can { width: 9px; height: 15px; border-radius: 2px; background: linear-gradient(90deg,#8a8e94,#e8ecf0 45%,#9aa0a6); box-shadow: inset 0 4px 0 #c81a1a, inset 0 -3px 0 #c81a1a; flex: none; }
       #inventory .inv-nades .n { margin-left: auto; font-weight: bold; font-size: 15px; }
       #inventory .inv-head { font-size: 10px; letter-spacing: 4px; opacity: .55; margin-bottom: 6px; padding-left: 4px; }
     `;
@@ -99,7 +101,8 @@ export function showInventory(items: InventoryItem[], active: number, grenades: 
           `<div class="inv-row${i === active ? ' on' : ''}"><span class="inv-key">${it.key}</span>${svg(it.icon, 96, 32)}<span class="inv-name">${it.name}</span></div>`
       )
       .join('') +
-    `<div class="inv-nades${grenades ? '' : ' none'}">${grenades ? svg('grenade', 14, 16, '4 4 34 32').repeat(Math.min(grenades, 6)) : svg('grenade', 14, 16, '4 4 34 32')}<span>GRENADES</span><span class="n">${grenades}</span></div>`;
+    `<div class="inv-nades${grenades ? '' : ' none'}">${grenades ? svg('grenade', 14, 16, '4 4 34 32').repeat(Math.min(grenades, 6)) : svg('grenade', 14, 16, '4 4 34 32')}<span>GRENADES</span><span class="n">${grenades}</span></div>` +
+    `<div class="inv-nades${Supplies.deadbull ? '' : ' none'}"><span class="inv-can"></span><span>DEADBULL</span><span class="n">${Supplies.deadbull}</span></div>`;
   el.classList.add('show');
   if (hideTimer !== null) window.clearTimeout(hideTimer);
   hideTimer = window.setTimeout(() => {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Supplies } from '../core/Supplies';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
@@ -1781,6 +1782,15 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.ragdolls.push(rd);
       this.greening.push({ root: h.group, t: 0, mats: null });
     }
+    // A one-in-five chance of a Deadbull where the body comes to rest
+    const rag = this.houndRag.get(h);
+    if (rag) {
+      const was = rag.onRest;
+      rag.onRest = (at) => {
+        was?.(at);
+        Supplies.creatureDied(at);
+      };
+    } else Supplies.creatureDied(h.group.position);
     if (this.t - this.lastGrowl > 1) {
       this.lastGrowl = this.t;
       this.ctx.audio.houndScreech(point.distanceTo(this.player.position));

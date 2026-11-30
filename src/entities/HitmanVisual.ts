@@ -3150,6 +3150,116 @@ export class HitmanVisual {
     }
   }
 
+  /**
+   * A scientist's lab coat (staff only): his shirt, sleeves and all, let out
+   * 12 mm and skinned to the same bones, so it moves with him; under it a
+   * skirt from the hips to the knees, open down the front, weighted to the
+   * hips and, lower down, a little to each thigh, so it swings with his
+   * legs; and his badge on the chest.
+   */
+  addLabCoat(): void {
+    const H = HitmanVisual;
+    const body = this.model.getObjectByName('HitmanBody_1') as THREE.SkinnedMesh | undefined;
+    if (!body?.isSkinnedMesh) return;
+    const coat = new THREE.SkinnedMesh(
+      H.outfitGeo('lab:coat', () => H.labCoat(body.geometry)),
+      H.outfitMat('lab:coat', () => new THREE.MeshStandardMaterial({ name: 'HM_LabCoat', color: 0xf0f0ea, roughness: 0.82, side: THREE.DoubleSide }))
+    );
+    coat.name = 'HitmanLabCoat';
+    body.parent!.add(coat);
+    coat.position.copy(body.position);
+    coat.quaternion.copy(body.quaternion);
+    coat.scale.copy(body.scale);
+    coat.bind(body.skeleton, body.bindMatrix);
+    coat.boundingSphere = this.cull;
+    // The badge: a white card on a blue clip, on his left breast
+    const badge = new THREE.Group();
+    const card = new THREE.Mesh(H.outfitGeo('lab:card', () => new THREE.BoxGeometry(0.055, 0.075, 0.004)), H.outfitMat('lab:card', () => new THREE.MeshStandardMaterial({ color: 0xe8eef4, roughness: 0.5 })));
+    const strip = new THREE.Mesh(H.outfitGeo('lab:strip', () => new THREE.BoxGeometry(0.055, 0.016, 0.005)), H.outfitMat('lab:strip', () => new THREE.MeshStandardMaterial({ color: 0x1a4ac8, roughness: 0.5 })));
+    strip.position.y = 0.03;
+    const photo = new THREE.Mesh(H.outfitGeo('lab:photo', () => new THREE.BoxGeometry(0.02, 0.025, 0.005)), H.outfitMat('lab:photo', () => new THREE.MeshStandardMaterial({ color: 0x8a6a5a, roughness: 0.6 })));
+    photo.position.set(-0.012, 0.0, 0);
+    badge.add(card, strip, photo);
+    badge.position.set(-0.1, 1.31, -0.138);
+    badge.rotation.x = 0.12;
+    this.hang(badge, 'UpperChest');
+  }
+
+  private static labCoat(src: THREE.BufferGeometry): THREE.BufferGeometry {
+    const names = HitmanVisual.boneNames;
+    const hips = Math.max(0, names.indexOf('Hips'));
+    const legL = Math.max(0, names.indexOf('UpperLeg_L'));
+    const legR = Math.max(0, names.indexOf('UpperLeg_R'));
+    const pos = src.attributes.position;
+    const nor = src.attributes.normal;
+    const ski = src.attributes.skinIndex;
+    const skw = src.attributes.skinWeight;
+    const idx = src.index!.array;
+    const g0 = src.groups[0] ?? { start: 0, count: idx.length };
+    const P: number[] = [];
+    const N: number[] = [];
+    const SI: number[] = [];
+    const SW: number[] = [];
+    const I: number[] = [];
+    // The coat over the shirt
+    const OFF = 0.012;
+    const map = new Map<number, number>();
+    const vert = (v: number): number => {
+      let j = map.get(v);
+      if (j !== undefined) return j;
+      j = P.length / 3;
+      map.set(v, j);
+      const nx = nor.getX(v);
+      const ny = nor.getY(v);
+      const nz = nor.getZ(v);
+      P.push(pos.getX(v) + nx * OFF, pos.getY(v) + ny * OFF, pos.getZ(v) + nz * OFF);
+      N.push(nx, ny, nz);
+      for (let k = 0; k < 4; k++) {
+        SI.push(ski.getComponent(v, k));
+        SW.push(skw.getComponent(v, k));
+      }
+      return j;
+    };
+    for (let i = g0.start; i < g0.start + g0.count; i += 3) I.push(vert(idx[i]), vert(idx[i + 1]), vert(idx[i + 2]));
+    // The skirt: rows down from the hips, round the back from one front edge to the other
+    const ROWS = 9;
+    const SEG = 30;
+    const OPEN = 0.36;
+    const top = 1.0;
+    const bottom = 0.46;
+    const base = P.length / 3;
+    for (let r = 0; r <= ROWS; r++) {
+      const h = r / ROWS;
+      const y = top + (bottom - top) * h;
+      const rx = 0.212 + 0.06 * h;
+      const rz = 0.132 + 0.05 * h;
+      for (let s = 0; s <= SEG; s++) {
+        const th = OPEN + (s / SEG) * (Math.PI * 2 - OPEN * 2);
+        const x = Math.sin(th) * rx;
+        const z = -Math.cos(th) * rz + 0.006;
+        P.push(x, y, z);
+        const n = new THREE.Vector3(Math.sin(th) / rx, 0, -Math.cos(th) / rz).normalize();
+        N.push(n.x, n.y, n.z);
+        const w = 0.5 * h * Math.min(1, Math.abs(x) / 0.14);
+        SI.push(hips, x < 0 ? legL : legR, 0, 0);
+        SW.push(1 - w, w, 0, 0);
+      }
+    }
+    for (let r = 0; r < ROWS; r++)
+      for (let s = 0; s < SEG; s++) {
+        const a = base + r * (SEG + 1) + s;
+        const b = a + SEG + 1;
+        I.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4));
+    g.setIndex(I);
+    return g;
+  }
+
   /** The crew's carrier: the shirt's torso let out 13 mm, its own weights; pouches and grenades on it, weighted like the cloth under them. */
   private static crewVest(src: THREE.BufferGeometry): THREE.BufferGeometry {
     const names = HitmanVisual.boneNames;

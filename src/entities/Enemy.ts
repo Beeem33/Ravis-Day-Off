@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Supplies } from '../core/Supplies';
 import * as CANNON from 'cannon-es';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -2062,6 +2063,8 @@ export class Enemy {
   ): void {
     if (!this.alive) return;
     this.alive = false;
+    // (a one-in-five chance of a Deadbull where he fell)
+    Supplies.enemyDied(this.root.position, this.civilian);
     // The lights go out behind the eyes
     const mats = this.head.material as THREE.Material[];
     const deadFace = this.civilian ? Enemy.faceDeadCivilian : Enemy.faceDead;
@@ -2600,6 +2603,11 @@ export class Enemy {
   /** Staff off shift, each his own man (model only): cap on or off, his own shirt, glasses. */
   restyleCrew(o: { cap?: boolean; shirt?: number; glasses?: boolean }): void {
     this.hitman?.restyleCrew(o);
+  }
+
+  /** Model only (staff): a scientist's white lab coat over his clothes, his badge on it. */
+  wearLabCoat(): void {
+    this.hitman?.addLabCoat();
   }
 
   /** Model only: wear something on a bone, placed in the model's rest space. */

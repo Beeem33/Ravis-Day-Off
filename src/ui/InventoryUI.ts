@@ -78,7 +78,7 @@ function ensure(): HTMLElement {
       #inventory .inv-nades { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 6px 10px 6px 8px; width: 250px; box-sizing: border-box;
         background: rgba(8,10,12,.6); border-left: 3px solid rgba(255,255,255,.18); font-size: 12px; letter-spacing: 2px; }
       #inventory .inv-nades.none { color: rgba(207,214,218,.4); }
-      #inventory .inv-can { width: 9px; height: 15px; border-radius: 2px; background: linear-gradient(90deg,#8a8e94,#e8ecf0 45%,#9aa0a6); box-shadow: inset 0 4px 0 #c81a1a, inset 0 -3px 0 #c81a1a; flex: none; }
+      #inventory .inv-can { width: 9px; height: 15px; border-radius: 2px; background:linear-gradient(180deg,#c9ced4 0 12%,#1a3f8f 12% 42%,#eef1f4 42% 74%,#12306e 74% 92%,#b9bfc6 92%); box-shadow: inset 2px 0 0 rgba(255,255,255,.35), inset -2px 0 0 rgba(0,0,0,.25); flex: none; }
       #inventory .inv-nades .n { margin-left: auto; font-weight: bold; font-size: 15px; }
       #inventory .inv-head { font-size: 10px; letter-spacing: 4px; opacity: .55; margin-bottom: 6px; padding-left: 4px; }
     `;

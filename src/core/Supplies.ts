@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AudioManager } from './AudioManager';
+import { sodaCan } from '../environment/OfficeProps';
 
 /**
  * Deadbull, carried: the cans Ravi has on him, in every level.
@@ -45,7 +46,6 @@ export class Supplies {
   private static audio: AudioManager | null = null;
   private static el: HTMLElement | null = null;
   private static shown = -1;
-  private static canMat: THREE.Material[] | null = null;
   private static ringMat: THREE.MeshBasicMaterial | null = null;
 
   static init(audio: AudioManager): void {
@@ -55,7 +55,7 @@ export class Supplies {
       s.id = 'deadbull-css';
       s.textContent = `
         .hud-deadbull{position:absolute;right:24px;bottom:100px;display:flex;align-items:center;gap:8px;color:#e8f4ec;font-size:12px;letter-spacing:2px;text-shadow:0 1px 3px rgba(0,0,0,.9)}
-        .hud-deadbull .can{width:9px;height:15px;border-radius:2px;background:linear-gradient(90deg,#8a8e94,#e8ecf0 45%,#9aa0a6);box-shadow:inset 0 4px 0 #c81a1a,inset 0 -3px 0 #c81a1a,0 1px 2px rgba(0,0,0,.8)}
+        .hud-deadbull .can{width:9px;height:15px;border-radius:2px;background:linear-gradient(180deg,#c9ced4 0 12%,#1a3f8f 12% 42%,#eef1f4 42% 74%,#12306e 74% 92%,#b9bfc6 92%);box-shadow:inset 2px 0 0 rgba(255,255,255,.35),inset -2px 0 0 rgba(0,0,0,.25),0 1px 2px rgba(0,0,0,.8)}
         .hud-deadbull .n{font-size:18px;font-weight:bold}
         .hud-deadbull .k{opacity:.7}
         .hud-deadbull.empty .n{color:#ff5941}
@@ -132,11 +132,15 @@ export class Supplies {
     const scene = Supplies.host?.scene;
     if (!scene) return;
     const obj = new THREE.Group();
-    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.122, 16), Supplies.materials());
+    // The same can as stands on every desk in the building (silver, the blue
+    // band, the bull on its back), lying on its side, centred on the spin
+    const can = sodaCan();
     can.rotation.z = Math.PI / 2;
-    can.position.y = 0.034;
-    obj.add(can);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.17, 0.25, 24), Supplies.ringMat!);
+    can.position.set(0.105, 0.05, 0);
+    const spin = new THREE.Group();
+    spin.add(can);
+    obj.add(spin);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.17, 0.25, 24), Supplies.ring());
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.02;
     ring.renderOrder = 3;
@@ -176,35 +180,12 @@ export class Supplies {
     return null;
   }
 
-  private static materials(): THREE.Material[] {
-    if (Supplies.canMat) return Supplies.canMat;
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 128;
-    const g = c.getContext('2d')!;
-    const grd = g.createLinearGradient(0, 0, 256, 0);
-    grd.addColorStop(0, '#b8bcc2');
-    grd.addColorStop(0.5, '#eef1f4');
-    grd.addColorStop(1, '#9ea4aa');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, 256, 128);
-    g.fillStyle = '#c81a1a';
-    g.fillRect(0, 0, 256, 22);
-    g.fillRect(0, 106, 256, 22);
-    g.fillStyle = '#1a1a1a';
-    g.font = 'bold 34px Arial';
-    g.fillText('DEADBULL', 40, 76);
-    g.fillStyle = '#c81a1a';
-    g.beginPath();
-    g.arc(20, 64, 12, 0, Math.PI * 2);
-    g.fill();
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const side = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.25, metalness: 0.7, emissive: 0x220404 });
-    const top = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, roughness: 0.3, metalness: 0.85 });
-    Supplies.canMat = [side, top, top];
-    Supplies.ringMat = new THREE.MeshBasicMaterial({ color: 0xff4a3a, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
-    return Supplies.canMat;
+  /** The pickup ring: the can's own blue, glowing. */
+  private static ring(): THREE.MeshBasicMaterial {
+    if (!Supplies.ringMat) {
+      Supplies.ringMat = new THREE.MeshBasicMaterial({ color: 0x3a7aff, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    }
+    return Supplies.ringMat;
   }
 
   /** A frame: the checkpoint watched, the cans bobbing and picked up, the count on the HUD. */

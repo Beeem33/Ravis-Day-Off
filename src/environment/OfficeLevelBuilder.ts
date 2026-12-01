@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { mergeStatic } from './mergeStatic';
 import { BreakableGlass } from './BreakableGlass';
 import { breakableVendingGlass, type LevelParts } from './vendingGlass';
 import { FlickeringLight } from './FlickeringLight';
 import {
   officeChair, trashCan, scatteredPaper, vendingMachine, sodaCan,
-  fileCabinet, book, spilledCoffee, chipsBox, wallArt, flowerPot, paperStack
+  fileCabinet, book, spilledCoffee, chipsBox, wallArt, flowerPot, paperStack, coffeeTable
 } from './OfficeProps';
 
 /**
@@ -205,6 +206,8 @@ export class OfficeLevelBuilder {
     this.buildDecor();
     this.buildDebris();
     this.buildLighting();
+    this.buildLounges();
+    this.foldDressing();
 
     return {
       group: this.group,
@@ -552,10 +555,8 @@ export class OfficeLevelBuilder {
     this.solid(0.9, 1.1, 1.8, -2.3, 0, 7.6, this.deskMat, { surface: 'wood' });
     this.solid(0.9, 1.1, 1.8, 2.3, 0, 7.6, this.deskMat, { surface: 'wood' });
     this.screen(0.6, 0.4, 0.5, 1.35, 6.9, Math.PI);
-    // "RAVI-CALL SYSTEMS" sign block above reception
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(5, 0.7, 0.15), this.darkMetalMat);
-    sign.position.set(0, 2.4, 6.2);
-    this.group.add(sign);
+    // "RAVI-CALL SYSTEMS" over reception, lettered both sides, hung on rods
+    this.companySign(0, 2.42, 6.2);
 
     // Cubicle farm: pods centered x {-13.5,-9.5,-5.5,-1.5}, banks at z -1.9 / 2.1
     for (const cx of [-13.5, -9.5, -5.5, -1.5]) {
@@ -872,7 +873,7 @@ export class OfficeLevelBuilder {
     // Reception: the house and the car, the two things the floor is sold on
     hang('house', -5.6, 1.95, SOUTH, Math.PI);
     hang('newcar', 5.4, 2.0, SOUTH, Math.PI);
-    hang('together', 0, 1.95, 6.15, Math.PI); // over the reception sign
+    hang('together', 8.8, 1.95, SOUTH, Math.PI); // lobby, east of the doors
     // Down the west strip
     hang('house', WEST, 1.95, 3.4, Math.PI / 2);
     hang('dial', WEST, 2.0, -3.2, Math.PI / 2);
@@ -1094,6 +1095,254 @@ export class OfficeLevelBuilder {
   private addFlickering(x: number, y: number, z: number, intensity: number, dist: number): void {
     this.flickering.push(new FlickeringLight(this.group, new THREE.Vector3(x, y, z), intensity, dist));
     this.mountFixture(x, z, y + 0.115, this.groundCeilingY(x, z)); // fixture box: centered y+0.08, 0.07 tall
+  }
+
+  // -------------------------------------------------------------- lounges
+
+  /** The company name in the house style: navy, white capitals, an orange underline and the strapline. */
+  private companySign(x: number, y: number, z: number): void {
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 144;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#16213a';
+    g.fillRect(0, 0, 1024, 144);
+    g.fillStyle = '#e8a33a';
+    g.beginPath();
+    g.arc(86, 66, 38, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#16213a';
+    g.font = 'bold 50px Arial';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('R', 86, 68);
+    g.fillStyle = '#f2f4f6';
+    g.textAlign = 'left';
+    g.font = 'bold 66px Arial';
+    g.fillText('RAVI-CALL SYSTEMS', 150, 62);
+    g.fillStyle = '#9fb0c8';
+    g.font = 'italic 26px Georgia, serif';
+    g.fillText("We'll call you.", 154, 116);
+    g.fillStyle = '#e8a33a';
+    g.fillRect(0, 136, 1024, 8);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    const face = new THREE.MeshLambertMaterial({ map: tex, emissive: 0x111822 });
+    const W = 5;
+    const H = 0.7;
+    const board = new THREE.Mesh(new THREE.BoxGeometry(W, H, 0.12), new THREE.MeshLambertMaterial({ color: 0x16213a }));
+    board.position.set(x, y + H / 2, z);
+    this.group.add(board);
+    for (const sd of [1, -1]) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.99, H * 0.97), face);
+      f.position.set(x, y + H / 2, z + sd * 0.061);
+      if (sd < 0) f.rotation.y = Math.PI;
+      this.group.add(f);
+    }
+    for (const dx of [-2.0, 2.0]) {
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, WALL_H - (y + H), 6), this.darkMetalMat);
+      rod.position.set(x + dx, (WALL_H + y + H) / 2, z);
+      this.group.add(rod);
+    }
+  }
+
+  /** A sofa along X, seat facing +Z at yaw 0. Quarter turns only (for the collider). */
+  private sofa(x: number, z: number, yaw: number, len: number, color: number): void {
+    const fabric = new THREE.MeshLambertMaterial({ color });
+    const dark = new THREE.MeshLambertMaterial({ color: new THREE.Color(color).multiplyScalar(0.72) });
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = yaw;
+    this.group.add(g);
+    const add = (w: number, h: number, d: number, px: number, py: number, pz: number, m: THREE.Material): void => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+      b.position.set(px, py + h / 2, pz);
+      b.userData.surface = 'wood';
+      g.add(b);
+    };
+    add(len, 0.3, 0.82, 0, 0.08, 0, dark); // base
+    add(len - 0.36, 0.5, 0.2, 0, 0.38, -0.31, fabric); // back
+    for (const sx of [-1, 1]) add(0.18, 0.56, 0.82, sx * (len / 2 - 0.09), 0.08, 0, dark); // arms
+    const n = Math.max(2, Math.round((len - 0.36) / 0.62));
+    const cw = (len - 0.36) / n;
+    for (let i = 0; i < n; i++) {
+      const c = new THREE.Mesh(new THREE.BoxGeometry(cw - 0.03, 0.13, 0.6), fabric);
+      c.position.set(-len / 2 + 0.18 + cw * (i + 0.5), 0.445, 0.08);
+      c.rotation.x = -0.03;
+      g.add(c);
+    }
+    for (const sx of [-1, 1])
+      for (const sz of [-1, 1]) {
+        const f = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.06), this.darkMetalMat);
+        f.position.set(sx * (len / 2 - 0.1), 0.04, sz * 0.33);
+        g.add(f);
+      }
+    const swap = Math.abs(Math.sin(yaw)) > 0.5;
+    const hw = (swap ? 0.82 : len) / 2;
+    const hd = (swap ? len : 0.82) / 2;
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(x - hw, 0, z - hd), new THREE.Vector3(x + hw, 0.64, z + hd)) });
+  }
+
+  /** A rug on the carpet, a border round it. */
+  private rug(x: number, z: number, w: number, d: number, field: string, border: string): void {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = Math.round((256 * d) / w);
+    const g = c.getContext('2d')!;
+    g.fillStyle = border;
+    g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = field;
+    g.fillRect(14, 14, c.width - 28, c.height - 28);
+    g.strokeStyle = border;
+    g.lineWidth = 3;
+    g.strokeRect(26, 26, c.width - 52, c.height - 52);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = `rgba(0,0,0,${Math.random() * 0.12})`;
+      g.fillRect(Math.random() * c.width, Math.random() * c.height, 2, 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, d),
+      new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, 0.006, z);
+    this.group.add(m);
+  }
+
+  /**
+   * The east half of the floor and the lobby were carpet and nothing else.
+   * A break-out corner off the cubicle exit, a waiting area by the doors, a
+   * coffee point and a bank of files on the east wall, the company's mat at
+   * the entrance. All of it clear of the patrol routes (the links between
+   * waypoints), the spawns and the exit trigger.
+   */
+  private buildLounges(): void {
+    // Break-out corner, between the cubicle exit and the lobby
+    this.rug(5.0, 4.3, 4.2, 3.0, '#5a3f36', '#2c2422');
+    this.sofa(5.0, 5.55, Math.PI, 2.4, 0x3f5f78);
+    this.sofa(3.3, 4.2, Math.PI / 2, 1.8, 0x3f5f78);
+    const ct = coffeeTable();
+    ct.position.set(5.0, 0, 4.2);
+    this.group.add(ct);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(4.45, 0, 3.87), new THREE.Vector3(5.55, 0.44, 4.53)) });
+    const mags = paperStack(4, 0.03);
+    mags.position.set(4.8, 0.43, 4.1);
+    mags.rotation.y = 0.4;
+    this.group.add(mags);
+    const mug = sodaCan();
+    mug.position.set(5.3, 0.43, 4.35);
+    this.group.add(mug);
+    const fern = flowerPot('tall');
+    fern.position.set(6.7, 0, 5.6);
+    this.group.add(fern);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(6.48, 0, 5.38), new THREE.Vector3(6.92, 1.1, 5.82)) });
+
+    // Waiting area on the south wall, west of the doors
+    this.rug(-9.0, 10.6, 5.0, 2.6, '#3b4a5e', '#1f2733');
+    this.sofa(-10.2, 11.7, 0, 2.2, 0x6a4a3a);
+    this.sofa(-7.6, 11.7, 0, 2.2, 0x6a4a3a);
+    const wt = coffeeTable();
+    wt.position.set(-8.9, 0, 10.55);
+    this.group.add(wt);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(-9.45, 0, 10.22), new THREE.Vector3(-8.35, 0.44, 10.88)) });
+    const brochure = paperStack(6, 0.03);
+    brochure.position.set(-9.1, 0.43, 10.5);
+    this.group.add(brochure);
+    const bk = book('persuade');
+    bk.position.set(-8.6, 0.43, 10.6);
+    bk.rotation.y = 1.1;
+    this.group.add(bk);
+
+    // The entrance mat
+    {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 128;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#20242a';
+      g.fillRect(0, 0, 256, 128);
+      g.strokeStyle = '#3a4048';
+      g.lineWidth = 4;
+      g.strokeRect(8, 8, 240, 112);
+      g.fillStyle = '#e8a33a';
+      g.font = 'bold 30px Arial';
+      g.textAlign = 'center';
+      g.fillText('RAVI-CALL', 128, 62);
+      g.fillStyle = '#9aa2ab';
+      g.font = '16px Arial';
+      g.fillText('PLEASE WIPE YOUR FEET', 128, 92);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      const mat = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.2, 1.6),
+        new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+      );
+      mat.rotation.x = -Math.PI / 2;
+      mat.rotation.z = Math.PI; // reads from inside the doors
+      mat.position.set(0, 0.006, 11.2);
+      this.group.add(mat);
+    }
+
+    // Coffee point on the east wall, north of the lobby picture
+    const counterX = EAST_X - 0.1 - 0.11 - 0.32;
+    this.solid(0.64, 0.9, 2.0, counterX, 0, 4.4, this.deskMat, { surface: 'wood', occlude: false });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 2.06), this.darkMetalMat);
+    top.position.set(counterX, 0.92, 4.4);
+    this.group.add(top);
+    const machine = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.36), this.plasticMat);
+    body.position.y = 0.25;
+    machine.add(body);
+    const spout = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.1), this.darkMetalMat);
+    spout.position.set(-0.2, 0.32, 0);
+    machine.add(spout);
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.03, 0.08), new THREE.MeshBasicMaterial({ color: 0x3aff7a }));
+    led.position.set(-0.205, 0.42, 0.08);
+    machine.add(led);
+    machine.position.set(counterX, 0.94, 3.8);
+    this.group.add(machine);
+    for (const [mz, col] of [[4.5, 0x2f6f9e], [4.7, 0xb4463c], [4.9, 0xe8e6de]] as const) {
+      const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.1, 12), new THREE.MeshLambertMaterial({ color: col }));
+      mug.position.set(counterX - 0.1, 0.99, mz);
+      this.group.add(mug);
+    }
+    const cb = chipsBox();
+    cb.position.set(counterX, 0.94, 5.15);
+    this.group.add(cb);
+    const bin = trashCan();
+    bin.position.set(counterX, 0, 5.75);
+    this.group.add(bin);
+
+    // A bank of files on the east wall of the back office
+    this.cabinet(0.6, 1.3, 2.4, EAST_X - 0.1 - 0.11 - 0.3, 0, -7.4, 0, 3);
+  }
+
+  /**
+   * Fold every fixed prop into one mesh per look (see mergeStatic). Walls and
+   * anything that blocks sight stay as they are (the occluders), and so does
+   * whatever the scene changes: the glass, the exit panel, the failing tube.
+   */
+  private foldDressing(): void {
+    const live = new Set<THREE.Object3D>();
+    for (const p of this.glassPanes) live.add(p.group);
+    for (const f of this.flickering) live.add(f.fixture);
+    const occ = new Set(this.occluders);
+    const roots: THREE.Object3D[] = [];
+    for (const c of [...this.group.children]) {
+      if (live.has(c)) continue;
+      let skip = false;
+      c.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (occ.has(o) || (o as THREE.Light).isLight || (o as THREE.Sprite).isSprite || !o.visible || m.material === this.exitPanelMat) skip = true;
+      });
+      if (!skip) roots.push(c);
+    }
+    this.shootables = mergeStatic(this.group, roots, this.shootables);
   }
 
   // ------------------------------------------------------------- waypoints

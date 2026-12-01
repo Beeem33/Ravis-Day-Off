@@ -72,7 +72,9 @@ export class LightBudget {
       const d = LightBudget.tmp.copy(l.pos).sub(eye).length();
       if (d > l.src.distance + 14) continue;
       const held = this.slots.some((s) => s.owner === l);
-      cand.push({ l, s: d - l.src.distance * 0.35 - (held ? 1.5 : 0) });
+      // (a lamp can ask to be first in line: userData.priority, in metres)
+      const pri = (l.src.userData.priority as number | undefined) ?? 0;
+      cand.push({ l, s: d - l.src.distance * 0.35 - (held ? 1.5 : 0) - pri });
     }
     cand.sort((a, b) => a.s - b.s);
     this.chosen.clear();

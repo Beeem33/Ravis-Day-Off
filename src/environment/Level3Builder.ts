@@ -8,8 +8,9 @@ import {
 import {
   officeChair, trashCan, sodaCan, paperStack, scatteredPaper, fileCabinet, book, spilledCoffee,
   chipsBox, snack, printer, vent, fireAlarm, breakTable, vendingMachine, swatTruck, rubblePile,
-  wallArt, microwave, kitchenSink, wallCupboards, coffeeTable, flowerPot
+  wallArt, microwave, kitchenSink, wallCupboards, coffeeTable, flowerPot, deskPhone
 } from './OfficeProps';
+import { mergeStatic } from './mergeStatic';
 
 export interface Level3Data {
   group: THREE.Group;
@@ -144,6 +145,8 @@ export class Level3Builder {
     this.buildServices();
     this.buildTruck();
     this.buildLighting();
+    this.buildDressing();
+    this.foldDressing();
 
     return {
       group: this.group,
@@ -316,7 +319,7 @@ export class Level3Builder {
 
   private buildCorridor(): void {
     this.slabAt(HALL_X0, HALL_X1 + 0.2, HALL_Z0, HALL_Z1, -0.3, this.carpetMat);
-    this.slabAt(HALL_X0, HALL_X1 + 0.2, HALL_Z0, HALL_Z1, WALL_H, this.ceilMat);
+    this.slabAt(HALL_X0, HALL_X1 - T / 2, HALL_Z0, HALL_Z1, WALL_H, this.ceilMat); // (stops at the office wall: it used to show through it)
     // Nothing off it — just the two long walls and the end cap
     this.wallX(HALL_X0, HALL_X1, HALL_Z0);
     this.wallX(HALL_X0, HALL_X1, HALL_Z1);
@@ -570,9 +573,14 @@ export class Level3Builder {
 
     // Desk clutter — paper, a can, a snack, sometimes a mug
     const pap = paperStack(4 + Math.floor(Math.random() * 4));
-    pap.position.set(0.62 * (Math.random() < 0.5 ? -1 : 1), 0.72, 0.1);
+    const papSide = Math.random() < 0.5 ? -1 : 1;
+    pap.position.set(0.62 * papSide, 0.72, 0.1);
     pap.rotation.y = Math.random();
     g.add(pap);
+    const phone = deskPhone();
+    phone.position.set(-0.64 * papSide, 0.72, 0.14);
+    phone.rotation.y = Math.PI + (Math.random() - 0.5) * 0.5;
+    g.add(phone);
     if (Math.random() < 0.7) {
       const can = sodaCan();
       can.position.set(-0.5 + Math.random() * 0.3, 0.72, -0.16);
@@ -913,9 +921,14 @@ export class Level3Builder {
         this.breachBarrier.add(flame);
         this.fires.push(flame);
       }
-      const glow = new THREE.PointLight(0xff7a2a, 3.2, 6, 1.9);
-      glow.position.set(fx, 0.8, fz);
-      this.breachBarrier.add(glow);
+      // One glow each side of the truck, not one per fire: the level hands its
+      // lamps a dozen real lights (LightBudget), and these jump the queue
+      if (Math.abs(fz - (OFF_Z0 + 0.3)) < 0.01) {
+        const glow = new THREE.PointLight(0xff7a2a, 5.5, 8, 1.7);
+        glow.position.set(fx, 0.8, fz + 0.4);
+        glow.userData.priority = 12;
+        this.breachBarrier.add(glow);
+      }
     }
 
     // Colliders that seal the breach — added to the live set after the crash
@@ -965,6 +978,338 @@ export class Level3Builder {
       for (const x of [-12, -6, 0, 6, 11]) addLight(x, z, 9, 15, OFF_H);
     }
     addLight(9.5, 5.5, 7, 12, OFF_H); // breakroom
+  }
+
+  // -------------------------------------------------------------- dressing
+
+  /**
+   * The floor was a carpet the size of a car park with eleven desks on it.
+   * Structural columns (cover, when the Bureau is through the wall), windows
+   * with the blinds down along the outside wall, department signs hung from
+   * the ceiling, walkway carpet down the two long aisles, a stand-up corner
+   * with a whiteboard, plants in the corners and a skirting board round it
+   * all. Everything is kept off the aisles the staff and the agents walk, and
+   * off the marks the agents run to.
+   */
+  private buildDressing(): void {
+    // Columns, clad to match the walls, with a dark plinth
+    const plinthMat = new THREE.MeshLambertMaterial({ color: 0x2c2a27 });
+    for (const [cx, cz] of [[-13.2, -5.1], [-6.8, -4.8], [-6.8, 1.2], [-1.6, 1.2]] as const) {
+      this.solid(0.7, OFF_H, 0.7, cx, 0, cz, this.wallMat);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.76), plinthMat);
+      plinth.position.set(cx, 0.07, cz);
+      this.group.add(plinth);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.1, 0.8), this.coolerMat);
+      cap.position.set(cx, OFF_H - 0.05, cz);
+      this.group.add(cap);
+    }
+
+    // Walkway carpet down the middle and south aisles
+    const runner = new THREE.MeshLambertMaterial({
+      map: makeTex(noiseCanvas([64, 72, 82], 10), 10, 1),
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
+    });
+    const strip = (x0: number, x1: number, z: number, w: number): void => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, w), runner);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set((x0 + x1) / 2, 0.004, z);
+      this.group.add(m);
+      // a darker edge either side
+      for (const s of [-1, 1]) {
+        const e = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, 0.08), plinthMat);
+        e.rotation.x = -Math.PI / 2;
+        e.position.set((x0 + x1) / 2, 0.005, z + s * (w / 2 - 0.04));
+        this.group.add(e);
+      }
+    };
+    strip(OFF_X0 + 0.15, OFF_X1 - 0.15, -2, 1.5);
+    strip(OFF_X0 + 0.15, BR_X0 - 0.15, 4, 1.3);
+
+    // Windows on the outside wall, the blinds down for the night
+    const blinds = this.blindsMat();
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0x8c9096 });
+    for (const wx of [-14.5, -9.0, -6.0, 6.6, 11.5]) {
+      const w = 1.8;
+      const h = 2.0;
+      const y = 1.7;
+      const z = OFF_Z0 + T / 2;
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), blinds);
+      pane.position.set(wx, y + h / 2, z + 0.012);
+      this.group.add(pane);
+      for (const [fw, fh, fx, fy] of [
+        [w + 0.1, 0.06, 0, y - 0.03], [w + 0.1, 0.06, 0, y + h + 0.03],
+        [0.06, h, -w / 2 - 0.02, y + h / 2], [0.06, h, w / 2 + 0.02, y + h / 2], [0.04, h, 0, y + h / 2]
+      ] as const) {
+        const f = new THREE.Mesh(new THREE.BoxGeometry(fw, fh, 0.05), frameMat);
+        f.position.set(wx + fx, fy, z + 0.025);
+        this.group.add(f);
+      }
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 0.04, 0.16), frameMat);
+      sill.position.set(wx, y - 0.06, z + 0.08);
+      this.group.add(sill);
+      // The blinds' cord, hanging down one side
+      const cord = new THREE.Mesh(new THREE.BoxGeometry(0.008, 1.1, 0.008), plinthMat);
+      cord.position.set(wx + w / 2 - 0.12, y + h - 0.55, z + 0.03);
+      this.group.add(cord);
+    }
+
+    // Department signs, hung from the ceiling over the rows, readable from the door
+    this.hangSign('CLAIMS', -9.4, -5.1);
+    this.hangSign('RECOVERIES', -9.4, 1.2);
+    this.hangSign('ACCOUNTS', 9.6, -7.9);
+    // and one over the kitchen door
+    {
+      const s = this.signBoard('KITCHEN', 1.4, 0.36);
+      s.position.set(BR_X0 - T / 2 - 0.03, 2.62, 4.9);
+      s.rotation.y = -Math.PI / 2;
+      this.group.add(s);
+    }
+
+    // The stand-up corner: a whiteboard on legs, chairs pulled round it
+    this.whiteboard(-15.0, -9.6);
+    for (const [cx, cz, yaw] of [[-13.4, -8.8, -1.9], [-13.1, -10.0, -1.4], [-13.6, -11.1, -0.9]] as const) {
+      const c = officeChair();
+      c.position.set(cx, 0, cz);
+      c.rotation.y = yaw;
+      this.group.add(c);
+    }
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(-15.3, 0, -10.6), new THREE.Vector3(-14.7, 1.9, -8.6)) });
+
+    // Plants in the corners and by the kitchen
+    for (const [px, pz, kind] of [
+      [OFF_X0 + 0.5, OFF_Z0 + 0.5, 'tall'], [OFF_X1 - 0.5, OFF_Z0 + 0.5, 'tall'], [OFF_X0 + 0.5, OFF_Z1 - 0.5, 'tall'],
+      [BR_X0 - 0.55, OFF_Z1 - 0.5, 'dying'], [OFF_X1 - 0.5, -3.4, 'tall'], [-6.8 + 0.62, 1.2 + 0.62, 'bushy']
+    ] as const) {
+      const pot = flowerPot(kind);
+      pot.position.set(px, 0, pz);
+      pot.rotation.y = Math.random() * Math.PI * 2;
+      this.group.add(pot);
+      this.colliders.push({
+        box: new THREE.Box3(new THREE.Vector3(px - 0.24, 0, pz - 0.24), new THREE.Vector3(px + 0.24, 1.1, pz + 0.24))
+      });
+    }
+    // A fern on each of the low units by the south wall
+    for (const ux of [-3.2 - 0.5, 1.0 + 0.5]) {
+      const pot = flowerPot('bushy');
+      pot.position.set(ux, 0.78, OFF_Z1 - 0.6);
+      this.group.add(pot);
+    }
+
+    // Skirting round the floor (not across the doors, the breach, or the kitchen)
+    const skirt = (x0: number, x1: number, z0: number, z1: number): void => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.03, x1 - x0), 0.1, Math.max(0.03, z1 - z0)), plinthMat);
+      m.position.set((x0 + x1) / 2, 0.05, (z0 + z1) / 2);
+      this.group.add(m);
+    };
+    const n = OFF_Z0 + T / 2;
+    const s = OFF_Z1 - T / 2;
+    const wx = OFF_X0 + T / 2;
+    const ex = OFF_X1 - T / 2;
+    skirt(OFF_X0, BREACH_X - BREACH_W / 2, n, n + 0.03);
+    skirt(BREACH_X + BREACH_W / 2, OFF_X1, n, n + 0.03);
+    skirt(OFF_X0, BR_X0, s - 0.03, s);
+    skirt(wx, wx + 0.03, OFF_Z0, -DOOR_HW);
+    skirt(wx, wx + 0.03, DOOR_HW, OFF_Z1);
+    skirt(ex - 0.03, ex, OFF_Z0, EXIT_Z0);
+  }
+
+  /** Venetian blinds, down: light slats with the dark of the night between them, a couple out of true. */
+  private blindsMat(): THREE.MeshLambertMaterial {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 256;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#0e1622';
+    g.fillRect(0, 0, 128, 256);
+    for (let y = 0, i = 0; y < 256; y += 9, i++) {
+      const shade = 196 + Math.floor(Math.random() * 14);
+      g.fillStyle = `rgb(${shade},${shade + 2},${shade - 4})`;
+      if (i === 11) {
+        // one bent, where somebody peered through it
+        g.beginPath();
+        g.moveTo(0, y);
+        g.lineTo(40, y);
+        g.lineTo(64, y + 4);
+        g.lineTo(88, y);
+        g.lineTo(128, y);
+        g.lineTo(128, y + 7);
+        g.lineTo(88, y + 7);
+        g.lineTo(64, y + 10);
+        g.lineTo(40, y + 7);
+        g.lineTo(0, y + 7);
+        g.fill();
+      } else g.fillRect(0, y, 128, 7);
+      g.fillStyle = 'rgba(0,0,0,0.18)';
+      g.fillRect(0, y + 6, 128, 1);
+    }
+    // the ladder tapes
+    g.fillStyle = 'rgba(170,170,160,0.55)';
+    g.fillRect(30, 0, 3, 256);
+    g.fillRect(95, 0, 3, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshLambertMaterial({ map: tex });
+  }
+
+  /** A sign board, both faces lettered: white capitals on the company navy. */
+  private signBoard(text: string, w: number, h: number): THREE.Group {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = Math.round((512 * h) / w);
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#1d2c44';
+    g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#e8a33a';
+    g.fillRect(0, c.height - 10, c.width, 10);
+    g.fillStyle = '#f2f4f6';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = `bold ${Math.round(c.height * 0.5)}px Arial`;
+    g.fillText(text, c.width / 2, c.height / 2 - 4);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const face = new THREE.MeshLambertMaterial({ map: tex });
+    const grp = new THREE.Group();
+    const board = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.04), new THREE.MeshLambertMaterial({ color: 0x1d2c44 }));
+    grp.add(board);
+    for (const sd of [1, -1]) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.98, h * 0.96), face);
+      f.position.z = sd * 0.021;
+      if (sd < 0) f.rotation.y = Math.PI;
+      grp.add(f);
+    }
+    return grp;
+  }
+
+  /** A department sign on two wires from the ceiling, its faces to the west and east. */
+  private hangSign(text: string, x: number, z: number): void {
+    const s = this.signBoard(text, 2.0, 0.5);
+    s.position.set(x, 3.55, z);
+    s.rotation.y = Math.PI / 2;
+    this.group.add(s);
+    for (const dz of [-0.8, 0.8]) {
+      const wire = new THREE.Mesh(new THREE.BoxGeometry(0.01, OFF_H - 3.8, 0.01), this.darkMetalMat);
+      wire.position.set(x, (OFF_H + 3.8) / 2, z + dz);
+      this.group.add(wire);
+    }
+  }
+
+  /** A whiteboard on castors, writing to the east: this quarter's targets and somebody's doodle. */
+  private whiteboard(x: number, z: number): void {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#f4f5f2';
+    g.fillRect(0, 0, 512, 256);
+    g.strokeStyle = 'rgba(120,130,140,0.25)';
+    g.lineWidth = 18;
+    g.beginPath();
+    g.moveTo(300, 40);
+    g.lineTo(470, 120); // a smear of something rubbed out
+    g.stroke();
+    g.font = 'bold 30px "Comic Sans MS", cursive';
+    g.fillStyle = '#1c3c8c';
+    g.fillText('Q3 CALL TARGETS', 24, 44);
+    g.font = '22px "Comic Sans MS", cursive';
+    g.fillText('avg handle time  \u2193 4:10', 30, 86);
+    g.fillText('first-call fix  \u2191 62%', 30, 118);
+    g.fillStyle = '#b4281e';
+    g.fillText('NO PERSONAL CALLS!!', 30, 156);
+    g.strokeStyle = '#b4281e';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(28, 162);
+    g.lineTo(270, 162);
+    g.stroke();
+    // the chart: down and down
+    g.strokeStyle = '#1e7a3a';
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(330, 210);
+    g.lineTo(330, 70);
+    g.moveTo(330, 210);
+    g.lineTo(490, 210);
+    g.stroke();
+    g.strokeStyle = '#b4281e';
+    g.beginPath();
+    g.moveTo(340, 90);
+    g.lineTo(380, 120);
+    g.lineTo(410, 110);
+    g.lineTo(450, 170);
+    g.lineTo(480, 195);
+    g.stroke();
+    g.fillStyle = '#222';
+    g.font = '18px "Comic Sans MS", cursive';
+    g.fillText('morale', 400, 238);
+    // a sad face in the corner
+    g.strokeStyle = '#222';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(70, 214, 22, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.arc(70, 230, 10, Math.PI * 1.1, Math.PI * 1.9);
+    g.stroke();
+    g.fillStyle = '#222';
+    g.fillRect(61, 204, 4, 4);
+    g.fillRect(76, 204, 4, 4);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    grp.rotation.y = Math.PI / 2;
+    this.group.add(grp);
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0xa8adb3 });
+    const back = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.98, 0.03), frameMat);
+    back.position.y = 1.35;
+    grp.add(back);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(1.84, 0.92), new THREE.MeshLambertMaterial({ map: tex }));
+    face.position.set(0, 1.35, 0.016);
+    grp.add(face);
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.025, 0.07), frameMat);
+    tray.position.set(0, 0.86, 0.04);
+    grp.add(tray);
+    for (const [mx, col] of [[-0.3, 0x1c3c8c], [-0.18, 0xb4281e], [0.1, 0x1e7a3a]] as const) {
+      const pen = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.018, 0.018), new THREE.MeshLambertMaterial({ color: col }));
+      pen.position.set(mx, 0.882, 0.045);
+      grp.add(pen);
+    }
+    for (const sx of [-0.9, 0.9]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.85, 0.04), this.darkMetalMat);
+      leg.position.set(sx, 0.925, -0.02);
+      grp.add(leg);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.6), this.darkMetalMat);
+      foot.position.set(sx, 0.05, -0.02);
+      grp.add(foot);
+    }
+  }
+
+  /**
+   * Fold every fixed prop into one mesh per look (see mergeStatic): this
+   * floor was nearly sixteen hundred draw calls seen from the corridor.
+   * Walls and anything that blocks sight stay as they are (the occluders),
+   * and so does everything the scene moves, hides or relights: the truck,
+   * the breach, the glass, the exit panel, the failing tube.
+   */
+  private foldDressing(): void {
+    const live = new Set<THREE.Object3D>([this.truckParts.group, this.breachBarrier, this.breachWall]);
+    for (const p of this.glassPanes) live.add(p.group);
+    for (const f of this.flickering) live.add(f.fixture);
+    const occ = new Set(this.occluders);
+    const roots: THREE.Object3D[] = [];
+    for (const c of [...this.group.children]) {
+      if (live.has(c)) continue;
+      let skip = false;
+      c.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (occ.has(o) || (o as THREE.Light).isLight || (o as THREE.Sprite).isSprite || !o.visible || m.material === this.exitPanel) skip = true;
+      });
+      if (!skip) roots.push(c);
+    }
+    this.shootables = mergeStatic(this.group, roots, this.shootables);
   }
 
   // ------------------------------------------------------------ waypoints

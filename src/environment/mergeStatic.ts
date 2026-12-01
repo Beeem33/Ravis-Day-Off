@@ -90,7 +90,16 @@ export function mergeStatic(
       continue;
     }
     const mesh = new THREE.Mesh(one, mat);
-    mesh.userData.surface = 'metal';
+    // (the surface most of its pieces were: a bucket of desk wood still sounds like wood when it's shot)
+    const votes = new Map<string, number>();
+    for (const e of entries) {
+      const s = e.src.userData.surface as string | undefined;
+      if (s) votes.set(s, (votes.get(s) ?? 0) + 1);
+    }
+    let surface = 'metal';
+    let best = 0;
+    for (const [s, n] of votes) if (n > best) [surface, best] = [s, n];
+    mesh.userData.surface = surface;
     mesh.frustumCulled = false;
     group.add(mesh);
     added.push(mesh);

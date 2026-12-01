@@ -8,6 +8,7 @@ import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
+import { LightBudget } from '../fx/LightBudget';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { EmoteViewmodel } from '../entities/EmoteViewmodel';
@@ -45,6 +46,8 @@ const STAFF_FLOOR = 4;
  * the player sees the team arrive rather than being dropped into it.
  */
 export class Level3Scene extends CombatScene<Level3Data> {
+  private lights!: LightBudget;
+  private eye = new THREE.Vector3();
   /** Pistol and the shotgun he brought from the office (1 / 2). */
   private arsenal!: Arsenal;
   /** Middle-finger emote on T; the left hand goes back to work on reload. */
@@ -120,6 +123,10 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
     this.level = new Level3Builder().build();
     this.scene.add(this.level.group);
+    // Thirty-odd lamps, a dozen real lights handed to the nearest of them (see LightBudget).
+    // The fires in the breach are lamps too, lit only once there is a breach to burn in.
+    this.lights = new LightBudget(this.scene, 12);
+    this.lights.adopt(this.level.group, (p) => (p.y < 1.5 ? 1 : 0), new Set([this.level.exitPanelLight]));
     // Cologne: on the breakroom counter, by the sink
     Colognes.place(this.scene, 'declined', new THREE.Vector3(8.95, 0.94, 7.48), Math.PI, () => (this.player && this.player.alive && !this.player.cinematic ? this.player.camera : null));
     this.world = this.createPhysicsWorld(this.level.colliders);
@@ -241,6 +248,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
   exit(): void {
     for (const u of this.unsubs) u();
+    this.lights.dispose();
     for (const ai of this.agentAI) ai.dispose();
     for (const ai of this.staffAI.values()) ai.dispose();
     document.removeEventListener('click', this.clickHandler);
@@ -859,6 +867,8 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
+    const barrier = this.level.breachBarrier;
+    this.lights.update(dt, this.player.camera.getWorldPosition(this.eye), (l) => l.tag === 0 || barrier.visible);
     const playable = this.phase === 'walk' || this.phase === 'play';
 
     if (playable && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();

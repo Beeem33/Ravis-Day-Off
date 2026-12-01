@@ -1,6 +1,6 @@
 import * as THREE from 'three';
+import { mergeStatic } from './mergeStatic';
 import { FlickeringLight } from './FlickeringLight';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BreakableGlass } from './BreakableGlass';
 import { breakableVendingGlass, type LevelParts } from './vendingGlass';
 import {
@@ -980,79 +980,16 @@ export class Level4Builder {
   private mergeDressing(): void {
     this.group.updateMatrixWorld(true);
     const roots = this.group.children.filter((o) => o.userData.placed || o.userData.mounted);
-    const buckets = new Map<THREE.Material, { geo: THREE.BufferGeometry; src: THREE.Mesh }[]>();
-    /**
-     * Anything the merge cannot swallow. It has to be put back by hand, because
-     * the roots are deleted wholesale at the end — skipping something here and
-     * deleting it anyway is how the pictures vanished the first time and the
-     * vending machine shells the second. A shell is a multi-material box: its
-     * sides and its front are different materials, so it never went into a
-     * bucket, and with the body gone you could see straight through the sides.
-     */
-    const salvage: { obj: THREE.Object3D; world: THREE.Matrix4 }[] = [];
-
     for (const root of roots) {
       this.dressingBoxes.push(new THREE.Box3().setFromObject(root));
       if (root.userData.mounted) {
         this.mountProbes.push({ pos: root.getWorldPosition(new THREE.Vector3()), yaw: root.rotation.y });
       }
-      root.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh || !m.geometry || Array.isArray(m.material)) {
-          // Groups carry nothing of their own; everything else has to survive
-          if (!(o as THREE.Group).isGroup) salvage.push({ obj: o, world: o.matrixWorld.clone() });
-          return;
-        }
-        const geo = m.geometry.clone().applyMatrix4(m.matrixWorld);
-        const mat = m.material as THREE.Material;
-        const list = buckets.get(mat);
-        if (list) list.push({ geo, src: m });
-        else buckets.set(mat, [{ geo, src: m }]);
-      });
     }
-
-    const folded = new Set<THREE.Object3D>();
-    for (const [mat, entries] of buckets) {
-      const flat = entries.map((e) => (e.geo.index ? e.geo.toNonIndexed() : e.geo));
-      const keys = Object.keys(flat[0].attributes).sort().join(',');
-      const ok = flat.every((g) => Object.keys(g.attributes).sort().join(',') === keys);
-      const one = ok ? mergeGeometries(flat, false) : null;
-      if (!one) {
-        // Could not be combined — hand every one of them back intact
-        for (const e of entries) {
-          salvage.push({ obj: e.src, world: e.src.matrixWorld.clone() });
-          e.geo.dispose();
-        }
-        continue;
-      }
-      const mesh = new THREE.Mesh(one, mat);
-      mesh.userData.surface = 'wood';
-      mesh.frustumCulled = false;
-      this.group.add(mesh);
-      this.shootables.push(mesh);
-      for (const e of entries) {
-        folded.add(e.src);
-        e.geo.dispose();
-      }
-    }
-
-    // Detach the originals, then put the salvaged ones back with their world
-    // transform baked into the geometry so they stand where they always did.
-    for (const root of roots) root.removeFromParent();
-    for (const { obj, world } of salvage) {
-      obj.removeFromParent();
-      const m = obj as THREE.Mesh;
-      if (m.isMesh && m.geometry) {
-        m.geometry = m.geometry.clone().applyMatrix4(world);
-        obj.position.set(0, 0, 0);
-        obj.rotation.set(0, 0, 0);
-        obj.scale.set(1, 1, 1);
-      } else {
-        world.decompose(obj.position, obj.quaternion, obj.scale);
-      }
-      this.group.add(obj);
-    }
-    this.shootables = this.shootables.filter((o) => !folded.has(o));
+    // Bucketed by what a material looks like, not which object it is: every
+    // prop builds its own copy of the same wood, and keyed on the instance
+    // this floor came out as six hundred merged meshes instead of a few dozen.
+    this.shootables = mergeStatic(this.group, roots, this.shootables);
   }
 
   private buildDressing(): void {

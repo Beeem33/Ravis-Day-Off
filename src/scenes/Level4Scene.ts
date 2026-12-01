@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LightBudget } from '../fx/LightBudget';
 import { Colognes } from '../entities/Colognes';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
@@ -37,6 +38,8 @@ const TORCH_ON = 16;
  * Layout pass: no enemies and no props in the maze yet.
  */
 export class Level4Scene extends CombatScene<Level4Data> {
+  private lampBudget!: LightBudget;
+  private eye = new THREE.Vector3();
   /** Pistol and shotgun, both carried from the start: 1 and 2. */
   private arsenal!: Arsenal;
   /** Middle-finger emote on T; the left hand goes back to work on reload. */
@@ -119,6 +122,12 @@ export class Level4Scene extends CombatScene<Level4Data> {
 
     this.level = new Level4Builder().build();
     this.scene.add(this.level.group);
+    // Thirty-four ceiling lamps, ten real lights handed to the nearest (see
+    // LightBudget). The blackout still works on the lamps' own lights: the
+    // budget copies their intensity, so when they go to nothing so do these.
+    // (Before, all thirty-four stayed in every shader after the power went.)
+    this.lampBudget = new LightBudget(this.scene, 10);
+    this.lampBudget.adopt(this.level.group, () => 0, new Set([this.level.exitPanelLight]));
     // Cologne: on the filing cabinet in Break Room 2's blind corner
     Colognes.place(this.scene, 'tikka', new THREE.Vector3(-2.78, 1.5205, 7.6), Math.PI / 2, () => (this.player && this.player.alive && !this.player.cinematic ? this.player.camera : null));
     this.world = this.createPhysicsWorld(this.level.colliders);
@@ -360,6 +369,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
   }
 
   exit(): void {
+    this.lampBudget.dispose();
     for (const u of this.unsubs) u();
     document.removeEventListener('keydown', this.keyHandler);
     document.removeEventListener('click', this.clickHandler);
@@ -661,6 +671,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
   // --------------------------------------------------------------- update
 
   update(dt: number, _time: number): void {
+    this.lampBudget.update(dt, this.player.camera.getWorldPosition(this.eye), () => true);
     const { input } = this.ctx;
     const playable = this.phase === 'walk' || this.phase === 'play';
 

@@ -1075,6 +1075,47 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
+  /**
+   * In the station with its door still shut, nothing outside can be seen —
+   * but the whole canyon (a million and a half triangles of forest, rock and
+   * terrain) was drawn behind its walls anyway. While he's sealed in, all of
+   * the level but the room is hidden; it comes back the moment the door
+   * starts to move. Nothing with a light in it is touched (that would change
+   * every shader), and anything hidden here is put back exactly as it was.
+   */
+  private sealStation(): void {
+    const L = this.level;
+    const room = L.stationRoom;
+    const box = L.stationBox;
+    if (!room || !box) return;
+    const e = this.player.camera.position;
+    const sealed = this.doorT < 0.5 && e.x > box.x0 && e.x < box.x1 && e.z > box.z0 && e.z < box.z1;
+    if (!sealed) {
+      if (this.sealedOff.size) {
+        for (const o of this.sealedOff) o.visible = true;
+        this.sealedOff.clear();
+      }
+      return;
+    }
+    if (!this.sealable) {
+      this.sealable = L.group.children.filter((c) => {
+        if (c === room) return false;
+        let lit = false;
+        c.traverse((o) => {
+          if ((o as THREE.Light).isLight) lit = true;
+        });
+        return !lit;
+      });
+    }
+    for (const c of this.sealable) {
+      if (!c.visible) continue;
+      c.visible = false;
+      this.sealedOff.add(c);
+    }
+  }
+  private sealable: THREE.Object3D[] | null = null;
+  private sealedOff = new Set<THREE.Object3D>();
+
   private openDoor(instant: boolean): void {
     const d = this.level.door;
     d.buttonMat.emissive.setHex(0x20ff40);
@@ -4391,6 +4432,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       const d = Math.hypot(s.center.x - px, s.center.z - pz) - s.radius;
       c.mesh.visible = d < 150 && (c.lod === 'any' || (c.lod === 'near' ? d < 26 : d >= 26));
     }
+    this.sealStation();
     this.bubbleT -= dt;
     if (this.bubbleT <= 0) {
       this.bubbleT = 0.12;

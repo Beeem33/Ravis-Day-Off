@@ -568,6 +568,10 @@ export interface Level16Data extends CombatLevel {
   specimens: THREE.Object3D[];
   /** The station's moving parts: the receiver settling, the console's screen, the steam off the coffee. */
   station: StationAnim;
+  /** The station room itself (walls, door, everything in it): all that can be seen while it's sealed. Not in the cave. */
+  stationRoom?: THREE.Group;
+  /** Its inside, for knowing when the eye is in it. */
+  stationBox?: { x0: number; x1: number; z0: number; z1: number };
   /** The forest's instanced chunks: near and far versions, for showing by distance. */
   chunks: { mesh: THREE.InstancedMesh; lod: 'near' | 'far' | 'any' }[];
   /** Where the maws lie in wait. */
@@ -600,6 +604,7 @@ export class Level16Builder {
   private bubbleSpots: Level16Data['bubbleSpots'] = [];
   private specimens: THREE.Object3D[] = [];
   private stationAnim: StationAnim = { update: () => {} };
+  private stationRoom?: THREE.Group;
   private rockMat!: THREE.MeshStandardMaterial;
   private chunks: Level16Data['chunks'] = [];
   private glowMats: THREE.MeshStandardMaterial[] = [];
@@ -644,6 +649,8 @@ export class Level16Builder {
       mapBounds: { x0: -70, x1: 70, z0: -212, z1: 150 },
       specimens: this.specimens,
       station: this.stationAnim,
+      stationRoom: this.stationRoom,
+      stationBox: { x0: BUILDING.x0, x1: BUILDING.x1, z0: BUILDING.z0, z1: BUILDING.z1 },
       chunks: this.chunks,
       trapSpots: this.traps,
       note,
@@ -1359,6 +1366,7 @@ export class Level16Builder {
     const g = new THREE.Group();
     g.position.y = fy;
     this.group.add(g);
+    this.stationRoom = g;
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xc8ccc8, roughness: 0.6, metalness: 0.2 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x2e3338, roughness: 0.5, metalness: 0.6 });
     const steel = new THREE.MeshStandardMaterial({ color: 0x8e979e, roughness: 0.35, metalness: 0.8 });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LightBudget } from '../fx/LightBudget';
 import { Colognes } from '../entities/Colognes';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
@@ -317,6 +318,8 @@ class PlantHands {
 // ================================================================ scene
 
 export class Level13Scene extends CombatScene<Level13Data> {
+  private lampBudget!: LightBudget;
+  private eye = new THREE.Vector3();
   /** Everything he's carrying; and in his hand to start with, the karambit (slot 4). */
   private arsenal!: Arsenal;
   private knife!: KnifeTwirlViewmodel;
@@ -421,6 +424,10 @@ export class Level13Scene extends CombatScene<Level13Data> {
     this.level = new Level13Builder().build();
     const L = this.level;
     this.scene.add(L.group);
+    // Thirty-odd lamps, a dozen real lights for the nearest of those that are on (see LightBudget):
+    // the scene still switches the sewer's and the hall's by region, on the lamps' own lights
+    this.lampBudget = new LightBudget(this.scene, 12);
+    this.lampBudget.adopt(L.group, () => 0);
     // Cologne: on the maintenance-room workbench, between the jug and the mug
     Colognes.place(this.scene, 'pubjae', new THREE.Vector3(-65.15, 30.913, -25.45), Math.PI, () => (this.player && this.player.alive && !this.player.cinematic ? this.player.camera : null));
     this.world = this.createPhysicsWorld(L.colliders);
@@ -544,11 +551,13 @@ export class Level13Scene extends CombatScene<Level13Data> {
     this.buildFlies();
     this.buildRats();
     // A warm lamp over every ladder, so he can see where they go up
+    const ladderLamps = new THREE.Group();
     for (const p of L.ladderTops) {
       const l = new THREE.PointLight(0xffc060, 9, 7, 1.6);
       l.position.copy(p);
-      this.scene.add(l);
+      ladderLamps.add(l);
     }
+    this.lampBudget.adopt(ladderLamps, () => 0);
     this.buildDrops();
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
@@ -581,6 +590,7 @@ export class Level13Scene extends CombatScene<Level13Data> {
   }
 
   exit(): void {
+    this.lampBudget.dispose();
     this.shellCard?.remove();
     this.shellCard = null;
     this.ctx.audio.stopTrackMusic(0.8);
@@ -724,6 +734,7 @@ export class Level13Scene extends CombatScene<Level13Data> {
 
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
+    this.lampBudget.update(dt, this.player.camera.getWorldPosition(this.eye), () => true);
     this.t += dt;
     this.phaseT += dt;
     for (let i = this.timers.length - 1; i >= 0; i--) {

@@ -21,6 +21,8 @@ export interface Lamp {
   pos: THREE.Vector3;
   /** Whatever the scene tags it with (its room, say), for `update`'s filter. */
   tag: number;
+  /** How long its own light has been at nothing: one switched off for good gives up its slot. */
+  off?: number;
 }
 
 interface Slot {
@@ -69,6 +71,10 @@ export class LightBudget {
     const cand: { l: Lamp; s: number }[] = [];
     for (const l of this.lamps) {
       if (!ok(l)) continue;
+      // A lamp turned off (a blackout, a region the scene has switched off)
+      // is no light at all; one that only flickers off keeps its place
+      l.off = l.src.intensity > 0 ? 0 : (l.off ?? 0) + dt;
+      if (l.off > 0.4) continue;
       const d = LightBudget.tmp.copy(l.pos).sub(eye).length();
       if (d > l.src.distance + 14) continue;
       const held = this.slots.some((s) => s.owner === l);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeStatic } from './mergeStatic';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collider } from './OfficeLevelBuilder';
 import type { CombatLevel } from '../scenes/CombatScene';
@@ -902,6 +903,7 @@ export class Level13Builder {
     this.buildHallDressing();
     this.buildSigns();
     this.flush();
+    this.foldDressing();
     const tube = this.buildTube();
     return {
       group: this.group,
@@ -995,6 +997,24 @@ export class Level13Builder {
     const c: Collider = { box: new THREE.Box3(V(x0, y0, z0), V(x1, y1, z1)) };
     this.colliders.push(c);
     return c;
+  }
+
+  /**
+   * The props (shelving, signs, crates, tools, everything put() stood in
+   * place) folded into one mesh per look per 24 m of level: there were
+   * seventeen hundred of them, each its own draw. Per square, not level-wide,
+   * so the pieces are still culled with the rest of their part of the works.
+   */
+  private foldDressing(): void {
+    const roots = this.group.children.filter((o) => {
+      if (!o.userData.dressing) return false;
+      let ok = true;
+      o.traverse((c) => {
+        if ((c as THREE.Light).isLight || (c as THREE.Sprite).isSprite || !c.visible) ok = false;
+      });
+      return ok;
+    });
+    this.shootables = mergeStatic(this.group, roots, this.shootables, { cell: 24 });
   }
 
   private flush(): void {
@@ -1486,6 +1506,7 @@ export class Level13Builder {
     const put = (o: THREE.Object3D, x: number, yy: number, z: number, ry = 0): THREE.Object3D => {
       o.position.set(x, yy, z);
       o.rotation.y = ry;
+      o.userData.dressing = true;
       this.group.add(o);
       return o;
     };
@@ -2538,6 +2559,7 @@ export class Level13Builder {
     const put = (o: THREE.Object3D, x: number, yy: number, z: number, ry = 0): THREE.Object3D => {
       o.position.set(x, yy, z);
       o.rotation.y = ry;
+      o.userData.dressing = true;
       this.group.add(o);
       return o;
     };
@@ -3090,6 +3112,7 @@ export class Level13Builder {
     const put = (m: THREE.Object3D, x: number, y: number, z: number, ry: number): void => {
       m.position.set(x, y, z);
       m.rotation.y = ry;
+      m.userData.dressing = true;
       this.group.add(m);
     };
     put(warnPlate('WASTE PROCESSING 2', 2.4, 0.44), HALL.x0 + 0.08, H1 + 3.75, 1.1, Math.PI / 2);
@@ -3226,6 +3249,7 @@ export class Level13Builder {
     const put = (m: THREE.Object3D, x: number, y: number, z: number, ry = 0): void => {
       m.position.set(x, y, z);
       m.rotation.y = ry;
+      m.userData.dressing = true;
       this.group.add(m);
     };
     /** A plate on a post standing on a deck, facing `ry`. */
@@ -3433,6 +3457,7 @@ export class Level13Builder {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(8, 2), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));
       m.position.set(x, yy, z);
       m.rotation.y = ry;
+      m.userData.dressing = true;
       this.group.add(m);
     };
     sign('SECTOR 7 — CONTAINMENT', HALL.x0 + 0.05, 58, -10, Math.PI / 2);

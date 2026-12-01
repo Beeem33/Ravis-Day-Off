@@ -43,19 +43,30 @@ function materialKey(m: THREE.Material): string {
  * @param group     the level's root; merged meshes are added to it
  * @param roots     the prop groups to fold (each is removed afterwards)
  * @param shootables the bullet-target list, updated to match
+ * @param opts.cell  for a long level: fold per square of this many metres
+ *                   (by where each prop stands) rather than level-wide, and
+ *                   keep each piece frustum-culled, so a merged bucket is
+ *                   only drawn when its part of the level is in view
  * @returns the new shootables list
  */
 export function mergeStatic(
   group: THREE.Group,
   roots: THREE.Object3D[],
-  shootables: THREE.Object3D[]
+  shootables: THREE.Object3D[],
+  opts: { cell?: number } = {}
 ): THREE.Object3D[] {
   group.updateMatrixWorld(true);
-  const buckets = new Map<THREE.Material, { geo: THREE.BufferGeometry; src: THREE.Mesh }[]>();
+  const buckets = new Map<string, { mat: THREE.Material; entries: { geo: THREE.BufferGeometry; src: THREE.Mesh }[] }>();
   const same = new Map<string, THREE.Material>();
   const salvage: { obj: THREE.Object3D; world: THREE.Matrix4 }[] = [];
+  const at = new THREE.Vector3();
 
   for (const root of roots) {
+    let where = '';
+    if (opts.cell) {
+      root.getWorldPosition(at);
+      where = Math.floor(at.x / opts.cell) + ',' + Math.floor(at.y / opts.cell) + ',' + Math.floor(at.z / opts.cell);
+    }
     root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || !m.geometry || Array.isArray(m.material)) {
@@ -69,15 +80,16 @@ export function mergeStatic(
         mat = m.material as THREE.Material;
         same.set(key, mat);
       }
-      const list = buckets.get(mat);
-      if (list) list.push({ geo, src: m });
-      else buckets.set(mat, [{ geo, src: m }]);
+      const k = mat.uuid + '@' + where;
+      const b = buckets.get(k);
+      if (b) b.entries.push({ geo, src: m });
+      else buckets.set(k, { mat, entries: [{ geo, src: m }] });
     });
   }
 
   const folded = new Set<THREE.Object3D>();
   const added: THREE.Mesh[] = [];
-  for (const [mat, entries] of buckets) {
+  for (const { mat, entries } of buckets.values()) {
     const flat = entries.map((e) => (e.geo.index ? e.geo.toNonIndexed() : e.geo));
     const keys = Object.keys(flat[0].attributes).sort().join(',');
     const ok = flat.every((g) => Object.keys(g.attributes).sort().join(',') === keys);
@@ -100,7 +112,8 @@ export function mergeStatic(
     let best = 0;
     for (const [s, n] of votes) if (n > best) [surface, best] = [s, n];
     mesh.userData.surface = surface;
-    mesh.frustumCulled = false;
+    if (opts.cell) one.computeBoundingSphere();
+    else mesh.frustumCulled = false;
     group.add(mesh);
     added.push(mesh);
     for (const e of entries) {

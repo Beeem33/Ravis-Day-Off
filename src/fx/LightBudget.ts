@@ -110,6 +110,7 @@ export class LightBudget {
           } else s.light.position.set(0, -80, 0);
         }
       }
+      if (s.owner) s.light.color.copy(s.owner.src.color); // (a lamp may change colour: a panel going green)
       s.light.intensity = s.owner ? s.owner.src.intensity * s.k : 0;
     }
   }

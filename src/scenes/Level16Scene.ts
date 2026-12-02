@@ -1085,6 +1085,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    */
   private sealStation(): void {
     const L = this.level;
+    if (L.roomFar) L.roomFar.obj.visible = this.player.camera.position.distanceTo(L.roomFar.at) < L.roomFar.r;
     const room = L.stationRoom;
     const box = L.stationBox;
     if (!room || !box) return;

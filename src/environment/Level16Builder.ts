@@ -572,6 +572,8 @@ export interface Level16Data extends CombatLevel {
   stationRoom?: THREE.Group;
   /** Its inside, for knowing when the eye is in it. */
   stationBox?: { x0: number; x1: number; z0: number; z1: number };
+  /** Something only worth drawing from within `r` of `at` (the cave's return room, round bends of rock from anywhere further). */
+  roomFar?: { obj: THREE.Object3D; at: THREE.Vector3; r: number };
   /** The forest's instanced chunks: near and far versions, for showing by distance. */
   chunks: { mesh: THREE.InstancedMesh; lod: 'near' | 'far' | 'any' }[];
   /** Where the maws lie in wait. */

@@ -224,6 +224,7 @@ export class Level16CaveBuilder {
   private shootables: THREE.Object3D[] = [];
   private glowMats: THREE.MeshStandardMaterial[] = [];
   private rock!: THREE.MeshStandardMaterial;
+  private retRoom!: THREE.Group;
   private caveTri: CaveExtras['caveTri'] = { pos: new Float32Array(0), idx: new Uint32Array(0) };
 
   build(): Level16Data & CaveExtras {
@@ -272,6 +273,8 @@ export class Level16CaveBuilder {
       groundFog: dummyMat({ uT: { value: 0 }, uScale: { value: 1 }, uAlpha: { value: 0 } }),
       caveTri: this.caveTri,
       ret,
+      // Seven hundred meshes of furnished room at the far end of 150 m of cave: drawn only from its last stretch
+      roomFar: { obj: this.retRoom, at: new THREE.Vector3(0, RETURN_ROOM.y + 1.5, RZ), r: 42 },
       eggs,
       drips,
       packs: holes
@@ -829,6 +832,7 @@ export class Level16CaveBuilder {
    */
   private buildReturnStation(): { portal: Level16Data['portal']; ret: CaveExtras['ret'] } {
     const outer = new THREE.Group();
+    this.retRoom = outer;
     outer.position.set(0, RETURN_ROOM.y, RZ);
     outer.rotation.y = Math.PI;
     const g = new THREE.Group();

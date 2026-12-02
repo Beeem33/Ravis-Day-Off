@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { BreakableGlass } from './BreakableGlass';
 import { FlickeringLight } from './FlickeringLight';
 import { Collider, Waypoint, EnemySpawn, noiseCanvas, ceilingTileCanvas, spreadsheetCanvas, makeTex } from './OfficeLevelBuilder';
-import { officeChair, trashCan, sodaCan, paperStack, fileCabinet, book, spilledCoffee, chipsBox } from './OfficeProps';
+import { officeChair, trashCan, sodaCan, paperStack, fileCabinet, book, spilledCoffee, chipsBox, flowerPot, printer, wallArt, deskPhone } from './OfficeProps';
+import { blindWindow, wallBoard, wallClock, coatStand, fireExtinguisher, rug } from './Dressing';
 
 export interface IntroLevelData {
   group: THREE.Group;
@@ -158,6 +159,7 @@ export class IntroOfficeBuilder {
     this.buildFloor();
     this.buildCorridor();
     this.buildLighting();
+    this.buildDressing();
 
     return {
       group: this.group,
@@ -732,6 +734,168 @@ export class IntroOfficeBuilder {
     const tubeCanopy = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.085, 0.16), this.darkMetalMat);
     tubeCanopy.position.set(8.6, 2.9575, 0); // bridges tube top (2.915) to tile (3.0)
     g.add(tubeCanopy);
+  }
+
+  // -------------------------------------------------------------- dressing
+
+  /**
+   * The first room anybody sees was white walls and carpet. Everything here
+   * goes against a wall: the floor in front of Ravi's glass is kept clear on
+   * purpose, so the shooting reads from his desk, and the agent's way in from
+   * the side door and the paths he patrols stay as they were.
+   */
+  private buildDressing(): void {
+    const N = Z0 + T / 2; // north wall's inner face
+    const S = Z1 - T / 2;
+    const W = X0 + T / 2;
+    const add = (o: THREE.Object3D, x: number, y: number, z: number, yaw = 0): void => {
+      o.position.set(x, y, z);
+      o.rotation.y = yaw;
+      this.group.add(o);
+    };
+
+    // ---- Ravi's office
+    // The week's leaderboard on the west wall: his own name at the top of it
+    {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 300;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#f4f5f2';
+      g.fillRect(0, 0, 512, 300);
+      g.fillStyle = '#1d3f6e';
+      g.fillRect(0, 0, 512, 46);
+      g.fillStyle = '#fff';
+      g.font = 'bold 28px Arial';
+      g.textAlign = 'center';
+      g.fillText('TOP CLOSERS — WEEK 48', 256, 33);
+      g.textAlign = 'left';
+      const rows: [string, string, string][] = [
+        ['1.', 'RAVI', '\u2605\u2605\u2605 212'],
+        ['2.', 'DESMOND', '\u2605\u2605 140'],
+        ['3.', 'PRIYA', '\u2605 131'],
+        ['4.', 'GARETH', '97'],
+        ['5.', 'NEW GUY', '4']
+      ];
+      rows.forEach(([n, name, score], i) => {
+        const y = 86 + i * 42;
+        g.fillStyle = i === 0 ? '#b4281e' : '#1c2a3c';
+        g.font = (i === 0 ? 'bold ' : '') + '26px "Comic Sans MS", cursive';
+        g.fillText(n, 30, y);
+        g.fillText(name, 72, y);
+        g.fillText(score, 330, y);
+      });
+      g.strokeStyle = '#1e7a3a';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.ellipse(120, 78, 100, 24, -0.04, 0, Math.PI * 2);
+      g.stroke();
+      g.fillStyle = '#1e7a3a';
+      g.font = '18px "Comic Sans MS", cursive';
+      g.fillText('marks = sales!! keep them talking', 150, 286);
+      add(wallBoard(c, 1.7, 1.0), W + 0.01, 1.55, -0.55, Math.PI / 2);
+    }
+    // A window behind the desk, blinds down, and the clock over his screen
+    add(blindWindow(1.3, 1.25), -7.6, 1.25, N + 0.005, 0);
+    add(wallClock(), -2.4, 2.35, N + 0.005, 0);
+    // His jacket on the stand by the door, a rug under the desk, a plant in the corner
+    add(coatStand(), -1.65, 0, 2.45, 0.4);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(-1.85, 0, 2.25), new THREE.Vector3(-1.45, 1.8, 2.65)) });
+    add(rug(3.4, 2.2, '#4a2a26', '#241614'), -5.2, 0, -1.4);
+    const pot = flowerPot('tall');
+    add(pot, W + 0.4, 0, N + 0.4, 1.2);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(W + 0.16, 0, N + 0.16), new THREE.Vector3(W + 0.64, 1.1, N + 0.64)) });
+    add(wallArt('thumbsup'), -4.6, 1.75, S - 0.03, Math.PI);
+
+    // ---- The floor out front, round its walls only
+    // The copier by the side door, backed to the north wall
+    add(printer(), 0.35, 0, N + 0.5, Math.PI);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(-0.05, 0, N), new THREE.Vector3(0.75, 1.2, N + 0.85)) });
+    // The calls board over the floor: a wall TV of today's numbers
+    {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 288;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#0b1424';
+      g.fillRect(0, 0, 512, 288);
+      g.fillStyle = '#e8a33a';
+      g.font = 'bold 24px Arial';
+      g.fillText('RAVI-CALL  ·  FLOOR 1  ·  LIVE', 20, 36);
+      g.fillStyle = '#9fb0c8';
+      g.font = '18px Arial';
+      g.fillText('CALLS TODAY', 20, 82);
+      g.fillText('MARKS CONVERTED', 20, 152);
+      g.fillText('COMPLAINTS', 290, 82);
+      g.fillStyle = '#3aff7a';
+      g.font = 'bold 46px Arial';
+      g.fillText('1,204', 20, 128);
+      g.fillText('37%', 20, 198);
+      g.fillStyle = '#ff5941';
+      g.fillText('0*', 290, 128);
+      g.fillStyle = '#9fb0c8';
+      g.font = '12px Arial';
+      g.fillText('*none answered', 290, 148);
+      // the day's bars
+      for (let i = 0; i < 12; i++) {
+        const h = 20 + ((i * 37) % 60);
+        g.fillStyle = i === 11 ? '#e8a33a' : '#2f6f9e';
+        g.fillRect(290 + i * 18, 270 - h, 12, h);
+      }
+      add(wallBoard(c, 1.2, 0.68, { frame: 0x111111, lit: true, depth: 0.05 }), 0.8, 1.95, S - 0.01, Math.PI);
+    }
+    // The notice board between the side door and the cabinet
+    {
+      const c = document.createElement('canvas');
+      c.width = 384;
+      c.height = 256;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#9a6a3e';
+      g.fillRect(0, 0, 384, 256);
+      for (let i = 0; i < 600; i++) {
+        g.fillStyle = 'rgba(60,30,10,' + (Math.random() * 0.25) + ')';
+        g.fillRect(Math.random() * 384, Math.random() * 256, 2, 2);
+      }
+      const notes: [number, number, number, number, string, string][] = [
+        [14, 14, 120, 90, '#f4f2ec', 'ROTA'],
+        [150, 20, 100, 70, '#f6e27a', 'WHO TOOK\nMY YOGURT'],
+        [266, 12, 104, 110, '#f4f2ec', 'FIRE DRILL\nTHURSDAY'],
+        [30, 122, 140, 110, '#cfe6f6', 'SCRIPT v9\n"your account\nhas been..."'],
+        [196, 112, 80, 70, '#f6c6c6', 'NO\nPERSONAL\nCALLS'],
+        [290, 140, 80, 96, '#f6e27a', 'RAVI —\nT&Cs!!']
+      ];
+      for (const [x, y, w, h, col, text] of notes) {
+        g.save();
+        g.translate(x + w / 2, y + h / 2);
+        g.rotate((Math.random() - 0.5) * 0.12);
+        g.fillStyle = col;
+        g.fillRect(-w / 2, -h / 2, w, h);
+        g.fillStyle = '#222';
+        g.font = '13px "Comic Sans MS", cursive';
+        text.split('\n').forEach((line, i) => g.fillText(line, -w / 2 + 8, -h / 2 + 22 + i * 17));
+        g.fillStyle = '#c62828';
+        g.beginPath();
+        g.arc(0, -h / 2 + 6, 4, 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+      add(wallBoard(c, 1.2, 0.8, { frame: 0x5a3a20 }), 5.2, 1.55, N + 0.005, 0);
+    }
+    // A phone on her desk, and a plant that's given up in the corner by the corridor
+    const phone = deskPhone();
+    add(phone, 3.55, 0.72, Z1 - 0.7 - 0.12, Math.PI + 0.2);
+    const dying = flowerPot('dying');
+    add(dying, 6.45, 0, S - 0.4, 0.7);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(6.25, 0, S - 0.6), new THREE.Vector3(6.65, 1.0, S - 0.2)) });
+
+    // ---- The corridor out: pictures, the extinguisher, a bin
+    const hn = HALL_Z0 + T / 2;
+    const hs = HALL_Z1 - T / 2;
+    add(wallArt('peaks'), 10.9, 1.7, hn + 0.03, 0);
+    add(wallArt('coast'), 12.1, 1.7, hs - 0.03, Math.PI);
+    add(fireExtinguisher(), 8.0, 0, hs, Math.PI);
+    const bin = trashCan();
+    add(bin, 11.6, 0, hn + 0.3);
   }
 
   // ------------------------------------------------------------ waypoints

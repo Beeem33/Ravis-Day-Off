@@ -16,6 +16,9 @@ import { Enemy } from '../entities/Enemy';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { ElectricArcs } from '../fx/ElectricArcs';
+import { LiveWater } from '../fx/LiveWater';
+import { LightBudget } from '../fx/LightBudget';
+import { Bolt } from '../fx/Bolt';
 import { GrabHand } from '../entities/GrabHand';
 import { LEVER_ON } from '../environment/MechanicalProps';
 
@@ -184,6 +187,17 @@ export class Level5Scene extends CombatScene<Level5Data> {
   private sparkTimer = 1;
   /** Clock for the swell that the bodies and helmets ride. */
   private floatT = 0;
+  private water!: LiveWater;
+  private lamps!: LightBudget;
+  private eye = new THREE.Vector3();
+  private gateBolts: Bolt[] = [];
+  private gateT = 0;
+  private gateSparkT = 0;
+  private gateFiring = false;
+  private sinkState: { t: number; down: number; idle: number; rip: number }[] = [];
+  private cableT = 0;
+  private cableSparkT = 0;
+  private islandReached = false;
   /** Seconds into an electrocution, or -1 when not being electrocuted. */
   private zapT = -1;
   private respawned = false;
@@ -308,6 +322,20 @@ export class Level5Scene extends CombatScene<Level5Data> {
     this.arsenal.stowRate = 6;
     this.arsenal.drawRate = 6;
     this.arcs = new ElectricArcs(this.scene, 8);
+    // Its lamps (corridor tubes, emergency reds, the cars', the water's) on a dozen real lights (see LightBudget)
+    this.lamps = new LightBudget(this.scene, 12);
+    this.lamps.adopt(this.level.group, () => 0, new Set([this.level.breaker.light]));
+    // The water: a swell through it, and the current visible running out from every strike
+    this.water = new LiveWater();
+    this.water.patch(this.level.waterMat, true);
+    this.water.patch(this.level.waterGlintMat, false);
+    // The arc gate's sheet of current: three bolts between the uprights
+    for (let i = 0; i < 3; i++) {
+      const b = new Bolt(16, i === 0 ? 0.04 : 0.03);
+      this.scene.add(b.group);
+      this.gateBolts.push(b);
+    }
+    this.sinkState = this.level.sinkers.map(() => ({ t: 0, down: 0, idle: 0, rip: 0 }));
 
     // The basement car waits with its doors shut
     this.setDoors(this.level.carB, 0);
@@ -347,6 +375,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
   }
 
   exit(): void {
+    this.lamps.dispose();
     for (const u of this.unsubs) u();
     document.removeEventListener('keydown', this.keyHandler);
     document.removeEventListener('click', this.clickHandler);
@@ -437,9 +466,17 @@ export class Level5Scene extends CombatScene<Level5Data> {
     if (this.arcTimer <= 0) {
       this.arcTimer = 0.12 + Math.random() * 0.33;
       const spot = L.arcSpots[Math.floor(Math.random() * L.arcSpots.length)];
-      if (this.arcs.strike(spot)) this.ctx.audio.electricCrackle(this.player.position.distanceTo(spot));
+      if (this.arcs.strike(spot)) {
+        this.ctx.audio.electricCrackle(this.player.position.distanceTo(spot));
+        this.water.ripple(spot.x, spot.z, 0.55 + Math.random() * 0.35);
+      }
     }
     const live = this.arcs.update(dt);
+    this.water.update(dt, live);
+    this.updateGate(dt);
+    this.updateSinkers(dt);
+    this.updateCable(dt);
+    this.updateIsland();
     L.waterLight.intensity = 0.4 + Math.random() * 0.3 + live * (1.4 + Math.random() * 1.2);
     // Lower than it was: the water used to glow its own colour whatever the
     // room was doing, which is the one thing standing water never does.
@@ -515,6 +552,165 @@ export class Level5Scene extends CombatScene<Level5Data> {
     this.player.velocity.set(0, 0, 0);
     this.ctx.audio.electrocute();
     this.particles.electricSparks(this.player.position.clone().setY(this.level.pit.waterY + 0.1), 22);
+    this.water.ripple(this.player.position.x, this.player.position.z, 2);
+  }
+
+  /** In range of a hazard's current and able to be hurt by it. */
+  private canZap(): boolean {
+    return this.zapT < 0 && this.stage === 'room' && this.player.alive && !this.knockedOut;
+  }
+
+  /**
+   * The arc gate: idle, then it charges (the heads glow up, a buzz, sparks
+   * and little arcs to the water round its feet), then a sheet of current
+   * across the gap for a second. Anything between the uprights then goes in.
+   */
+  private updateGate(dt: number): void {
+    const G = this.level.gate;
+    const IDLE = 1.6;
+    const CHARGE = 0.9;
+    const FIRE = 1.0;
+    const CYCLE = IDLE + CHARGE + FIRE + 0.15;
+    this.gateT = (this.gateT + dt) % CYCLE;
+    const t = this.gateT;
+    const charging = t >= IDLE && t < IDLE + CHARGE;
+    const firing = t >= IDLE + CHARGE && t < IDLE + CHARGE + FIRE;
+    const near = this.player.position.distanceTo(G.tipA) < 22;
+    if (charging) {
+      const k = (t - IDLE) / CHARGE;
+      G.tipMat.emissiveIntensity = 0.4 + k * 2.6 + Math.random() * 0.6 * k;
+      G.glow.opacity = 0.3 + k * 0.7 * (0.8 + Math.random() * 0.2);
+      G.light.intensity = k * 1.6 * (0.7 + Math.random() * 0.3);
+      this.gateSparkT -= dt;
+      if (this.gateSparkT <= 0) {
+        this.gateSparkT = 0.16 - k * 0.1;
+        const tip = Math.random() < 0.5 ? G.tipA : G.tipB;
+        this.particles.electricSparks(tip, 2 + Math.round(k * 3));
+        if (near && Math.random() < 0.5) this.ctx.audio.electricCrackle(this.player.position.distanceTo(tip) + 4);
+      }
+      if (t - dt < IDLE && near) this.ctx.audio.fluorescentBuzz(CHARGE, 0.35);
+    } else if (firing) {
+      G.tipMat.emissiveIntensity = 4 + Math.random() * 2;
+      G.glow.opacity = 1;
+      G.light.intensity = 7 + Math.random() * 5;
+    } else {
+      // Idle, but not dead: a slow pulse on the heads says what they are
+      G.tipMat.emissiveIntensity = 0.4 + Math.sin(this.floatT * 3) * 0.1;
+      G.glow.opacity = 0.22 + Math.sin(this.floatT * 3) * 0.06;
+      G.light.intensity = 0;
+    }
+    if (firing !== this.gateFiring) {
+      this.gateFiring = firing;
+      for (const b of this.gateBolts) b.visible = firing;
+      if (firing) {
+        if (near) {
+          this.ctx.audio.electricCrackle(this.player.position.distanceTo(G.tipA) * 0.4);
+          this.ctx.audio.electricCrackle(this.player.position.distanceTo(G.tipB) * 0.4);
+        }
+        this.water.ripple(G.x, G.z0, 1.6);
+        this.water.ripple(G.x, G.z1, 1.6);
+        this.particles.electricSparks(G.tipA, 14);
+        this.particles.electricSparks(G.tipB, 14);
+      }
+    }
+    if (firing) {
+      // Re-drawn every frame, so it crawls; the heads, then down the uprights' height
+      const a = G.tipA;
+      const b = G.tipB;
+      this.gateBolts[0].set(a, b, 0.24);
+      const lo = this.tmpA.set(G.x, 1.05, G.z0 + 0.12);
+      const hi = this.tmpB.set(G.x, 1.05, G.z1 - 0.12);
+      this.gateBolts[1].set(lo, hi, 0.2);
+      lo.set(G.x, 0.35, G.z0 + 0.12);
+      hi.set(G.x, 0.35, G.z1 - 0.12);
+      this.gateBolts[2].set(lo, hi, 0.16);
+      // Through it, now, and he's in the water
+      const q = this.player.position;
+      if (this.canZap() && Math.abs(q.x - G.x) < 0.5 && q.z > G.z0 && q.z < G.z1 && q.y < 2.3) this.startZap();
+    }
+  }
+  private tmpA = new THREE.Vector3();
+  private tmpB = new THREE.Vector3();
+
+  /** The slabs that won't hold: down under him a moment after he lands, back up a while after he's off. */
+  private updateSinkers(dt: number): void {
+    const q = this.player.position;
+    this.level.sinkers.forEach((s, i) => {
+      const st = this.sinkState[i];
+      const b = s.box;
+      const on = this.zapT < 0 && this.player.alive && q.x > b.min.x - 0.25 && q.x < b.max.x + 0.25 && q.z > b.min.z - 0.25 && q.z < b.max.z + 0.25 && q.y > b.max.y - 0.2 && q.y < b.max.y + 0.3;
+      const cx = (b.min.x + b.max.x) / 2;
+      const cz = (b.min.z + b.max.z) / 2;
+      if (on) {
+        st.idle = 0;
+        const was = st.t;
+        st.t += dt;
+        if (was < 0.45 && st.t >= 0.45) {
+          this.water.ripple(cx, cz, 1.1);
+          this.ctx.audio.splash(false);
+        }
+        if (st.t > 0.45) st.down = Math.min(0.9, st.down + (0.08 + (st.t - 0.45) * 0.3) * dt);
+      } else {
+        st.t = 0;
+        st.idle += dt;
+        if (st.idle > 1.2 && st.down > 0) st.down = Math.max(0, st.down - 0.5 * dt);
+      }
+      if (st.down > 0.01) {
+        st.rip -= dt;
+        if (st.rip <= 0) {
+          st.rip = 0.45;
+          this.water.ripple(cx, cz, 0.6);
+        }
+      }
+      const top = s.top - st.down;
+      b.max.y = top;
+      s.obj.position.y = top;
+      const wobble = on ? Math.min(1, st.t * 2) : 0;
+      s.obj.rotation.z = Math.sin(this.floatT * 11 + i) * 0.018 * wobble + st.down * 0.08;
+      s.obj.rotation.x = st.down * (i % 2 ? -0.12 : 0.12);
+    });
+  }
+
+  /** The live cable over the pipes: swinging across the gap between them, sparking at its end. Touch it and he goes in. */
+  private updateCable(dt: number): void {
+    const C = this.level.cable;
+    this.cableT += dt;
+    C.pivot.rotation.x = 0.42 * Math.sin((this.cableT * Math.PI * 2) / 2.9);
+    C.pivot.updateMatrixWorld();
+    const tip = C.pivot.localToWorld(this.tmpA.set(0, -C.len - 0.1, 0));
+    C.tipMat.emissiveIntensity = 0.8 + Math.random() * 1.6;
+    C.glow.opacity = 0.45 + Math.random() * 0.5;
+    const d = this.player.position.distanceTo(tip);
+    this.cableSparkT -= dt;
+    if (this.cableSparkT <= 0) {
+      this.cableSparkT = 0.09 + Math.random() * 0.08;
+      if (d < 30) this.particles.electricSparks(tip, 2);
+      if (d < 12 && Math.random() < 0.25) this.ctx.audio.electricCrackle(d + 2);
+    }
+    if (!this.canZap()) return;
+    // The last metre and a half of it against him, top to toe
+    const q = this.player.position;
+    for (let k = 0; k <= 4; k++) {
+      const p = C.pivot.localToWorld(this.tmpB.set(0, -C.len - 0.1 + k * 0.38, 0));
+      const dy = p.y < q.y ? q.y - p.y : p.y > q.y + 1.75 ? p.y - q.y - 1.75 : 0;
+      if (Math.hypot(p.x - q.x, p.z - q.z, dy) < 0.34) {
+        this.startZap();
+        return;
+      }
+    }
+  }
+
+  /** Over the gate and on to the cabinet: a fall from here on puts him back here, not at the start. */
+  private updateIsland(): void {
+    if (this.islandReached || !this.canZap()) return;
+    const I = this.level.island;
+    const q = this.player.position;
+    if (q.x > I.box.min.x && q.x < I.box.max.x && q.z > I.box.min.z && q.z < I.box.max.z && q.y > -0.1 && q.y < 0.3) {
+      this.islandReached = true;
+      this.level.checkpoint = I.checkpoint;
+      this.ctx.audio.uiBeep(true);
+      if (!this.powered) this.setObjective("CHECKPOINT — THE SLABS AHEAD WON'T HOLD, KEEP MOVING");
+    }
   }
 
   private updateZap(dt: number): void {
@@ -536,6 +732,10 @@ export class Level5Scene extends CombatScene<Level5Data> {
       this.player.velocity.set(0, 0, 0);
       this.player.yaw = cp.yaw;
       this.player.pitch = 0;
+      for (const st of this.sinkState) {
+        st.down = 0;
+        st.t = 0;
+      }
     }
     if (t >= 1.15) this.fadeEl.style.opacity = String(Math.max(0, 1 - (t - 1.15) / 0.5));
     if (t >= 1.65) {
@@ -1044,6 +1244,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
   // --------------------------------------------------------------- update
 
   update(dt: number, _time: number): void {
+    this.lamps.update(dt, this.player.camera.getWorldPosition(this.eye), () => true);
     const { input } = this.ctx;
     const cutscene = this.cutT >= 0;
     const playable = !this.dead && !cutscene;

@@ -69,6 +69,14 @@ export interface Level5Data {
   sparkAt: THREE.Vector3;
   /** Back on the near ledge, facing the crossing, after a fall. */
   checkpoint: { pos: THREE.Vector3; yaw: number };
+  /** The island halfway over: reach it and that's where a fall puts you back. */
+  island: { box: THREE.Box3; checkpoint: { pos: THREE.Vector3; yaw: number } };
+  /** The arc gate: its two posts' tips (where the current jumps from), their glow, its light, the slice of the hall it fills. */
+  gate: { tipA: THREE.Vector3; tipB: THREE.Vector3; tipMat: THREE.MeshStandardMaterial; glow: THREE.SpriteMaterial; light: THREE.PointLight; x: number; z0: number; z1: number };
+  /** Slabs that go under when stood on: what to move, its collider, and where its top sits when it's up. */
+  sinkers: { obj: THREE.Object3D; box: THREE.Box3; top: number }[];
+  /** The live cable: swung about its pivot's X by the scene; its length down to the frayed end. */
+  cable: { pivot: THREE.Group; len: number; tipMat: THREE.MeshStandardMaterial; glow: THREE.SpriteMaterial };
 
   breaker: {
     lever: THREE.Group;
@@ -133,10 +141,27 @@ const PLATFORM_TOP = 0.02;
  */
 const PLATFORMS: [number, number, number, number, number][] = [
   [179.6, 180.9, 11.55, 12.45, 1],
-  [176.5, 177.8, 12.15, 13.05, 2],
-  [173.4, 174.7, 13.35, 14.25, 3],
-  [170.3, 171.6, 14.55, 15.45, 4]
+  [176.5, 177.8, 12.15, 13.05, 2]
 ];
+/**
+ * The crossing, after the first two slabs:
+ *  - the ARC GATE: two busbar posts standing out of the water either side of
+ *    the next jump. They charge, glow and then throw a sheet of current
+ *    across the gap for a second; go through it then and you're in the water.
+ *  - the ISLAND: a switchgear cabinet lying on its side, big enough to stand
+ *    on and get your breath. Reaching it moves the checkpoint here.
+ *  - two SINKERS: slabs that were never resting on anything. Stand on one and
+ *    it goes down under you; a moment's hesitation and you go with it.
+ *  - the pipes along the north wall, with a severed LIVE CABLE swinging
+ *    across the gap between them.
+ */
+const GATE = { x: 175.65, zA: 10.7, zB: 15.3 };
+const ISLAND = { x0: 172.3, x1: 174.8, z0: 12.5, z1: 15.0 };
+const SINKERS: [number, number, number, number, number][] = [
+  [170.2, 171.3, 13.4, 14.3, 3],
+  [168.0, 169.1, 14.3, 15.2, 4]
+];
+const CABLE = { x: 165.7, y: 4.85, z: 15.35, len: 4.3 };
 /**
  * [x0, x1, z, seed] — the last stretch. The floor gave out entirely at this
  * end, and what is left to cross on is the service run that was clipped to
@@ -144,8 +169,8 @@ const PLATFORMS: [number, number, number, number, number][] = [
  * just clear of the water. Narrow enough that they have to be walked.
  */
 const PIPE_STEPS: [number, number, number, number][] = [
-  [167.6, 168.8, 16.55, 11],
-  [164.9, 166.1, 16.55, 12]
+  [166.2, 167.4, 16.55, 11],
+  [164.1, 165.2, 16.55, 12]
 ];
 /**
  * How wide a footing each pipe gives. Wider than the pipe itself: landing a
@@ -162,6 +187,21 @@ const DECOYS: [number, number, number, number, number][] = [
   [179.1, 7.8, 0.9, 0.7, 9],
   [166.3, 11.7, 0.9, 0.8, 10]
 ];
+
+/** A soft additive glow, for something live (a sprite's material: one per thing that pulses). */
+function glowSprite(color: number): THREE.SpriteMaterial {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.25, 'rgba(255,255,255,0.55)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  return new THREE.SpriteMaterial({ map: t, color, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+}
 
 const T = 0.24;
 /** The main breaker's back, on the breaker room's far wall, and its centre line. */
@@ -274,6 +314,9 @@ export class Level5Builder {
   private waterMat!: THREE.MeshStandardMaterial;
   private waterGlintMat!: THREE.MeshBasicMaterial;
   private waterLight!: THREE.PointLight;
+  private gate!: Level5Data['gate'];
+  private sinkers: Level5Data['sinkers'] = [];
+  private cable!: Level5Data['cable'];
   /** Bodies and helmets riding the surface; the scene bobs them. */
   private floaters: THREE.Object3D[] = [];
   private breakerLever!: THREE.Group;
@@ -323,6 +366,13 @@ export class Level5Builder {
       arcSpots: this.arcSpots,
       sparkAt: this.sparkAt,
       checkpoint: { pos: new THREE.Vector3(184.7, 0, 12), yaw: Math.PI / 2 },
+      island: {
+        box: new THREE.Box3(new THREE.Vector3(ISLAND.x0, -1, ISLAND.z0), new THREE.Vector3(ISLAND.x1, 1, ISLAND.z1)),
+        checkpoint: { pos: new THREE.Vector3((ISLAND.x0 + ISLAND.x1) / 2 + 0.3, PLATFORM_TOP, (ISLAND.z0 + ISLAND.z1) / 2 - 0.2), yaw: Math.PI / 2 }
+      },
+      gate: this.gate,
+      sinkers: this.sinkers,
+      cable: this.cable,
       breaker: {
         lever: this.breakerLever,
         grip: this.breakerGrip,
@@ -747,20 +797,27 @@ export class Level5Builder {
     // moving water has, which a single scrolling texture cannot.
     const ripple = makeTex(noiseCanvas([150, 190, 200], 40), 5, 6);
     const normals = makeTex(rippleNormalCanvas(), 7, 9);
+    // (smooth, and sharp at a glancing angle: nearest-filtered, the ripples
+    // smeared into long streaks across the far half of the pit)
+    for (const t of [ripple, normals]) {
+      t.magFilter = THREE.LinearFilter;
+      t.anisotropy = 8;
+    }
     this.waterMat = new THREE.MeshStandardMaterial({
       map: ripple,
       normalMap: normals,
       // Shallow, so the ripples disturb the reflection rather than shredding it
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      color: 0x0a1418,
-      roughness: 0.06,
-      metalness: 0.85,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      color: 0x0b1a1c,
+      roughness: 0.14,
+      metalness: 0.3,
       emissive: 0x0b3f4e,
       emissiveIntensity: 0.3,
       transparent: true,
-      opacity: 0.93
+      opacity: 0.95
     });
-    const water = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0 - T), this.waterMat);
+    // Subdivided, so the swell the scene puts through it (LiveWater) is real
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0 - T, 128, 72), this.waterMat);
     water.rotation.x = -Math.PI / 2;
     water.position.set((x0 + x1) / 2, waterY, (z0 + z1) / 2);
     this.group.add(water);
@@ -773,7 +830,7 @@ export class Level5Builder {
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    const glint = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0 - T), this.waterGlintMat);
+    const glint = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0 - T, 64, 36), this.waterGlintMat);
     glint.rotation.x = -Math.PI / 2;
     glint.position.set((x0 + x1) / 2, waterY + 0.012, (z0 + z1) / 2);
     glint.renderOrder = 2;
@@ -805,9 +862,13 @@ export class Level5Builder {
       this.arcSpots.push(new THREE.Vector3(px0 - 0.15, waterY + 0.02, pz));
       this.arcSpots.push(new THREE.Vector3(px1 + 0.15, waterY + 0.02, pz - 0.2));
     }
+    this.buildGate();
+    this.buildIsland();
+    this.buildSinkers();
+    this.buildCable();
     // The rest of the run, snapped off and hanging above the water — the
     // stumps of what the two footings used to be part of
-    for (const [sx, sz, len] of [[169.9, 16.55, 0.7], [163.9, 16.55, 0.5], [166.9, 17.25, 1.6]] as const) {
+    for (const [sx, sz, len] of [[169.6, 16.55, 0.7], [167.0, 17.25, 1.6]] as const) {
       const stub = brokenPipeStep(len, 0.15, Math.round(sx));
       stub.rotation.z = 0.16;
       this.put(stub, sx, sz, 0, waterY + 0.32);
@@ -852,7 +913,200 @@ export class Level5Builder {
     // A cold flicker over the water, driven by the scene
     this.waterLight = new THREE.PointLight(0x6fe8ff, 0, 14, 1.4);
     this.waterLight.position.set((x0 + x1) / 2, 1.2, (z0 + z1) / 2);
+    this.waterLight.userData.priority = 12; // (first in line for a real light: it's the hazard)
     this.group.add(this.waterLight);
+  }
+
+  // ------------------------------------------------------- the crossing's hazards
+
+  /** The arc gate: two busbar uprights out of the water, insulators stacked up them, copper heads that charge and throw current between them. */
+  private buildGate(): void {
+    const { waterY } = PIT;
+    const tipMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2a, roughness: 0.3, metalness: 0.9, emissive: 0x4fd8ff, emissiveIntensity: 0 });
+    const porcelain = new THREE.MeshStandardMaterial({ color: 0x6a3a22, roughness: 0.25, metalness: 0.05 });
+    const hazard = new THREE.MeshStandardMaterial({ color: 0xd8b21c, roughness: 0.6 });
+    const tips: THREE.Vector3[] = [];
+    const glow = glowSprite(0x7fe0ff);
+    for (const z of [GATE.zA, GATE.zB]) {
+      const g = new THREE.Group();
+      g.position.set(GATE.x, waterY - 0.6, z);
+      // The steel upright, a hazard band where it leaves the water
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.9, 0.22), this.steelMat);
+      post.position.y = 1.45;
+      g.add(post);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.3, 0.24), hazard);
+      band.position.y = 0.85;
+      g.add(band);
+      // Insulator stack
+      for (let i = 0; i < 5; i++) {
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.05, 18), porcelain);
+        disc.position.y = 2.05 + i * 0.11;
+        g.add(disc);
+      }
+      // The copper head the current jumps from, a glow round it while it's live
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), tipMat);
+      head.position.y = 2.75;
+      g.add(head);
+      const halo = new THREE.Sprite(glow);
+      halo.scale.setScalar(0.9);
+      halo.position.y = 2.75;
+      g.add(halo);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 8), tipMat);
+      rod.position.set(0, 2.62, z < 13 ? 0.18 : -0.18);
+      rod.rotation.x = z < 13 ? 0.9 : -0.9;
+      g.add(rod);
+      this.group.add(g);
+      tips.push(new THREE.Vector3(GATE.x, waterY - 0.6 + 2.75, z));
+      // Somewhere for the loose arcs to play while it charges
+      this.arcSpots.push(new THREE.Vector3(GATE.x + 0.2, waterY + 0.02, z));
+    }
+    // A plate on the nearer upright
+    {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 128;
+      const x = c.getContext('2d')!;
+      x.fillStyle = '#d8b21c';
+      x.fillRect(0, 0, 256, 128);
+      x.fillStyle = '#111';
+      x.fillRect(8, 8, 240, 112);
+      x.fillStyle = '#d8b21c';
+      x.font = 'bold 30px Arial';
+      x.textAlign = 'center';
+      x.fillText('11 kV BUSBAR', 128, 56);
+      x.font = 'bold 20px Arial';
+      x.fillText('DISCHARGES WITHOUT WARNING', 128, 94);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.25), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));
+      plate.position.set(GATE.x + 0.115, PIT.waterY + 1.25, GATE.zA);
+      plate.rotation.y = Math.PI / 2;
+      this.group.add(plate);
+    }
+    const light = new THREE.PointLight(0x8fe8ff, 0, 9, 1.6);
+    light.position.set(GATE.x, 1.4, (GATE.zA + GATE.zB) / 2);
+    light.userData.priority = 12;
+    this.group.add(light);
+    this.gate = { tipA: tips[0], tipB: tips[1], tipMat, glow, light, x: GATE.x, z0: GATE.zA, z1: GATE.zB };
+  }
+
+  /** A switchgear cabinet on its side: the one dry place out there. */
+  private buildIsland(): void {
+    const { x0, x1, z0, z1 } = ISLAND;
+    const w = x1 - x0;
+    const d = z1 - z0;
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+    const top = PLATFORM_TOP;
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(x0, -1.2, z0), new THREE.Vector3(x1, top, z1)) });
+    const body = new THREE.MeshStandardMaterial({ color: 0x3e4a4f, roughness: 0.55, metalness: 0.6 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1e2427, roughness: 0.6, metalness: 0.5 });
+    const g = new THREE.Group();
+    // The carcass, half under
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, 0.9, d), body);
+    box.position.set(0, top - 0.45, 0);
+    g.add(box);
+    // What used to be its front, now its top: door panels, louvres, a handle
+    for (const sx of [-1, 1]) {
+      const door = new THREE.Mesh(new THREE.BoxGeometry(w / 2 - 0.12, 0.02, d - 0.2), dark);
+      door.position.set(sx * (w / 4), top + 0.005, 0);
+      g.add(door);
+      for (let i = 0; i < 6; i++) {
+        const louvre = new THREE.Mesh(new THREE.BoxGeometry(w / 2 - 0.4, 0.015, 0.04), body);
+        louvre.position.set(sx * (w / 4), top + 0.02, -d / 2 + 0.35 + i * 0.09);
+        g.add(louvre);
+      }
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.22), this.steelMat);
+      handle.position.set(sx * 0.12, top + 0.03, 0.4);
+      g.add(handle);
+    }
+    // Its warning label, and a hazard edge where you land
+    {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const x = c.getContext('2d')!;
+      x.fillStyle = '#d8b21c';
+      x.beginPath();
+      x.moveTo(64, 8);
+      x.lineTo(122, 116);
+      x.lineTo(6, 116);
+      x.closePath();
+      x.fill();
+      x.fillStyle = '#111';
+      x.font = 'bold 74px Arial';
+      x.textAlign = 'center';
+      x.fillText('!', 64, 104);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      const lbl = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.6 }));
+      lbl.rotation.x = -Math.PI / 2;
+      lbl.position.set(-w / 4, top + 0.017, -0.3);
+      g.add(lbl);
+    }
+    const stripe = new THREE.MeshStandardMaterial({ color: 0xd8b21c, roughness: 0.6 });
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, d), stripe);
+    edge.position.set(w / 2 - 0.05, top + 0.006, 0);
+    g.add(edge);
+    // Cables trailing off it into the water
+    for (const [ox, oz, rz] of [[-w / 2, 0.5, 0.5], [-w / 2, -0.6, 0.35], [0.4, d / 2, -0.4]] as const) {
+      const cbl = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.9, 8), dark);
+      cbl.position.set(ox, top - 0.2, oz);
+      cbl.rotation.z = rz;
+      cbl.rotation.x = oz > 0.9 ? 0.6 : 0;
+      g.add(cbl);
+    }
+    this.put(g, cx, cz, 0.04);
+    for (const [ax, az] of [[x0 - 0.1, cz], [x1 + 0.1, z0 + 0.4], [cx, z1 + 0.1]] as const) this.arcSpots.push(new THREE.Vector3(ax, PIT.waterY + 0.02, az));
+  }
+
+  /** Slabs that were only ever floating on what's under the water. Not merged: they move. */
+  private buildSinkers(): void {
+    for (const [px0, px1, pz0, pz1, seed] of SINKERS) {
+      const box = new THREE.Box3(new THREE.Vector3(px0, -1.2, pz0), new THREE.Vector3(px1, PLATFORM_TOP, pz1));
+      this.colliders.push({ box });
+      const obj = debrisPlatform(px1 - px0, pz1 - pz0, 1.2, seed + 40);
+      obj.position.set((px0 + px1) / 2, PLATFORM_TOP, (pz0 + pz1) / 2);
+      // Cracked through, so it reads as not to be trusted: a dark seam and chips
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.012, pz1 - pz0 - 0.1), new THREE.MeshBasicMaterial({ color: 0x050505 }));
+      seam.position.set((seed % 2 ? 0.12 : -0.15), 0.005, 0);
+      seam.rotation.y = 0.35;
+      obj.add(seam);
+      this.group.add(obj);
+      this.sinkers.push({ obj, box, top: PLATFORM_TOP });
+      this.arcSpots.push(new THREE.Vector3(px0 - 0.1, PIT.waterY + 0.02, (pz0 + pz1) / 2));
+    }
+  }
+
+  /** A severed feed from the ceiling, its frayed end live, swinging out over the gap between the pipes. */
+  private buildCable(): void {
+    const { x, y, z, len } = CABLE;
+    const pivot = new THREE.Group();
+    pivot.position.set(x, y, z);
+    this.group.add(pivot);
+    const sheath = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.7 });
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, len, 10), sheath);
+    cable.position.y = -len / 2;
+    pivot.add(cable);
+    const tipMat = new THREE.MeshStandardMaterial({ color: 0xb06a30, roughness: 0.35, metalness: 0.9, emissive: 0x8fe8ff, emissiveIntensity: 1.2 });
+    // The copper fanned out of the end
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.006, 0.2, 5), tipMat);
+      strand.position.set(Math.cos(a) * 0.03, -len - 0.08, Math.sin(a) * 0.03);
+      strand.rotation.set(Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5);
+      pivot.add(strand);
+    }
+    // Where it hangs from: a torn tray, bolted up
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 1.6), this.darkMetalMat);
+    tray.position.set(x, y + 0.1, z);
+    this.group.add(tray);
+    const glow = glowSprite(0x9fe8ff);
+    const halo = new THREE.Sprite(glow);
+    halo.scale.setScalar(0.7);
+    halo.position.y = -len - 0.1;
+    pivot.add(halo);
+    this.cable = { pivot, len, tipMat, glow };
   }
 
   /** The thing he came down for, on the far wall of the last room. */

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeStatic } from './mergeStatic';
 
 /**
@@ -308,9 +309,9 @@ export function stencilCanvas(n: number): HTMLCanvasElement {
 
 // ---------------------------------------------------------------- the lifts
 
-export const LIFT_W = 3.2;
-/** Height of the overhead crosshead above the deck. */
-export const LIFT_HEAD = 2.7;
+export const LIFT_W = 2.7;
+/** Height of the hand rail round the deck. */
+export const RAIL_H = 1.1;
 
 export type GateSide = 'n' | 's' | 'e' | 'w';
 
@@ -323,68 +324,41 @@ export interface LiftModel {
   downMat: THREE.MeshStandardMaterial;
   /** The little screen on the control box: arrow and level. */
   screen: { c: HTMLCanvasElement; tex: THREE.CanvasTexture };
-  beaconMat: THREE.MeshStandardMaterial;
-  beaconSpin: THREE.Object3D;
-  /** The cage's four gates: each slides up into the header to open. Its lamp (over it) goes green when it's the way. */
-  gates: Record<GateSide, { obj: THREE.Mesh; lamp: THREE.MeshStandardMaterial; box: THREE.Box3 }>;
-  /** Where the hoist ropes leave the crosshead (local). */
-  shackle: THREE.Vector3;
+  /**
+   * The rail's gate on each side: a boom that swings up off its post to
+   * open (`obj` is its hinge: rotation.z lifts it). Its lamp, on the post,
+   * goes green when it's open.
+   */
+  gates: Record<GateSide, { obj: THREE.Object3D; lamp: THREE.MeshStandardMaterial; box: THREE.Box3 }>;
+  /** Where the four hoist wires leave the deck's corners (local). */
+  wires: THREE.Vector3[];
+  /** Where the work lamp is (local): on top of the control box. */
+  lampAt: THREE.Vector3;
   /** Fixed solids, in the deck's frame (the deck itself included). */
   solids: THREE.Box3[];
 }
 
 /**
- * A cage panel: expanded-metal mesh (a diamond lattice, cut through) below
- * the waist rail, upright bars above it so he can see out at eye level, a
- * solid frame round it all, painted `frame`.
+ * Where the rails stop him: well over the rail itself (which he can't jump
+ * anyway), so there's no getting up on it from the control post or a crate
+ * and over. You only leave a lift where its gate's been opened for you.
  */
-function meshCanvas(frame: string): HTMLCanvasElement {
-  const [c, g] = cv(128, 256);
-  g.clearRect(0, 0, 128, 256);
-  g.strokeStyle = '#3c4044';
-  g.lineWidth = 2;
-  // (two sets of diagonals: diamonds 24px across, 12 high; open enough that, averaged out at a distance, it still reads as see-through)
-  g.save();
-  g.beginPath();
-  g.rect(0, 127, 128, 129);
-  g.clip();
-  for (let k = -512; k < 640; k += 24) {
-    g.beginPath();
-    g.moveTo(k, 0);
-    g.lineTo(k + 512, 256);
-    g.moveTo(k, 0);
-    g.lineTo(k - 512, 256);
-    g.stroke();
-  }
-  g.restore();
-  g.fillStyle = '#4a4e52';
-  for (let x = 20; x < 120; x += 16) g.fillRect(x - 1.5, 0, 3, 127);
-  g.fillStyle = frame;
-  g.fillRect(0, 0, 128, 8);
-  g.fillRect(0, 248, 128, 8);
-  g.fillRect(0, 0, 8, 256);
-  g.fillRect(120, 0, 8, 256);
-  g.fillRect(0, 124, 128, 6);
-  return c;
-}
-
-/** The cage walls' height: higher than he can jump, from the deck or from a crate on it. */
-export const CAGE_H = 2.35;
-/** Where the cage's walls stop him: well over the rim, so there's no getting on top of it from the post or a crate. */
-const WALL_TOP = CAGE_H + 1.4;
-const GATE_HW = 0.9;
+const WALL_TOP = 2.4;
+const GATE_HW = 0.95;
 
 /**
- * A caged works lift: a diamond-plate deck on a channel frame, mesh walls
- * all round to well over head height, a sliding gate in the middle of each
- * side (up into the header to open, a lamp over it), corner posts, the two
- * rail masts up to the crosshead with the hoist shackle and a beacon, and
- * the control post inside, facing the deck: green UP, red DOWN, a screen.
+ * An open works lift: a diamond-plate deck on a channel frame, the motor
+ * slung under it, a yellow hand rail round it with a swing-up gate in the
+ * middle of each side, the control post in one corner (green UP, red DOWN, a
+ * screen), and a shackle at each corner for the four hoist wires. No cage,
+ * no guide rails: it hangs on its wires.
  *
- * You only get in or out where a gate's been opened for you. Static parts
- * are folded into a few meshes; the gates, buttons, lamps and screen stay
- * their own.
+ * Static parts are folded into a few meshes; the gates, buttons, lamps and
+ * screen stay their own.
  */
+const gateYellow = std(0xc8a020, 0.5, 0.35, { emissive: 0x201400 });
+const gateBlack = std(0x16181a, 0.6, 0.3);
+
 export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}): LiftModel {
   const g = new THREE.Group();
   const H = LIFT_W / 2;
@@ -392,7 +366,8 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
   const frame = std(0x2d3238, 0.5, 0.6);
   const yellow = std(0xc8a020, 0.55, 0.3);
   const steel = std(0x8c939a, 0.35, 0.8);
-  const meshMat = new THREE.MeshStandardMaterial({ map: canvasTex(meshCanvas('#c8a020')), alphaTest: 0.12, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.4 });
+  // (the rails are their own material: thin bars you see and shoot past)
+  const rail = std(0xd0a826, 0.5, 0.35);
   const statics = new THREE.Group();
   g.add(statics);
   const bx = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, parent: THREE.Object3D = statics): THREE.Mesh => {
@@ -401,62 +376,91 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
     parent.add(o);
     return o;
   };
-  // ---- Deck and frame
+  // ---- Deck, frame, the motor under it
   bx(LIFT_W, 0.05, LIFT_W, 0, -0.025, 0, plate);
   for (const s of [-1, 1]) {
-    bx(LIFT_W, 0.22, 0.1, 0, -0.16, s * (H - 0.05), frame);
-    bx(0.1, 0.22, LIFT_W, s * (H - 0.05), -0.16, 0, frame);
+    bx(LIFT_W, 0.2, 0.09, 0, -0.15, s * (H - 0.045), frame);
+    bx(0.09, 0.2, LIFT_W, s * (H - 0.045), -0.15, 0, frame);
+    bx(LIFT_W - 0.2, 0.12, 0.08, 0, -0.16, s * 0.45, frame);
   }
-  bx(1.0, 0.45, 0.7, 0.3, -0.45, -0.2, std(0x3a4450, 0.5, 0.5));
+  bx(0.8, 0.36, 0.55, 0.25, -0.4, -0.15, std(0x3a4450, 0.5, 0.5));
   const solids: THREE.Box3[] = [new THREE.Box3(new THREE.Vector3(-H, -0.3, -H), new THREE.Vector3(H, 0, H))];
-  // ---- Corner posts and the header ring
+  // ---- Corner posts and shackles: the wires come off these
+  const wires: THREE.Vector3[] = [];
   for (const sx of [-1, 1])
-    for (const sz of [-1, 1]) bx(0.09, CAGE_H + 0.1, 0.09, sx * (H - 0.045), (CAGE_H + 0.1) / 2, sz * (H - 0.045), yellow);
-  for (const s of [-1, 1]) {
-    bx(LIFT_W, 0.1, 0.09, 0, CAGE_H + 0.05, s * (H - 0.045), yellow);
-    bx(0.09, 0.1, LIFT_W, s * (H - 0.045), CAGE_H + 0.05, 0, yellow);
-  }
-  // ---- Fixed mesh either side of each gate, and the gates
-  const runLen = H - GATE_HW;
+    for (const sz of [-1, 1]) {
+      const px = sx * (H - 0.05);
+      const pz = sz * (H - 0.05);
+      bx(0.07, RAIL_H, 0.07, px, RAIL_H / 2, pz, rail);
+      bx(0.16, 0.1, 0.16, px, RAIL_H + 0.05, pz, steel);
+      bx(0.05, 0.12, 0.05, px, RAIL_H + 0.16, pz, steel);
+      wires.push(new THREE.Vector3(px, RAIL_H + 0.22, pz));
+    }
+  // ---- The rail: fixed either side of each gate; the gate a boom off one post
+  const runLen = H - 0.05 - GATE_HW;
   const gates = {} as LiftModel['gates'];
-  const sides: [GateSide, number, number, boolean][] = [['n', 0, -1, true], ['s', 0, 1, true], ['e', 1, 0, false], ['w', -1, 0, false]];
-  for (const [name, sx, sz, alongX] of sides) {
+  const sides: [GateSide, number, number][] = [['n', 0, -1], ['s', 0, 1], ['e', 1, 0], ['w', -1, 0]];
+  for (const [name, sx, sz] of sides) {
+    const alongX = sx === 0;
+    const e = H - 0.05;
+    const at = (u: number, y: number): [number, number, number] => (alongX ? [u, y, sz * e] : [sx * e, y, u]);
+    const bar = (u0: number, u1: number, y: number, t: number): void => {
+      const [x, , z] = at((u0 + u1) / 2, y);
+      bx(alongX ? u1 - u0 : t, t, alongX ? t : u1 - u0, x, y, z, rail);
+    };
     for (const k of [-1, 1]) {
-      const c = k * (GATE_HW + runLen / 2);
-      const panel = new THREE.Mesh(new THREE.PlaneGeometry(runLen, CAGE_H), meshMat);
-      panel.position.set(alongX ? c : sx * (H - 0.04), CAGE_H / 2, alongX ? sz * (H - 0.04) : c);
-      if (!alongX) panel.rotation.y = Math.PI / 2;
-      statics.add(panel);
+      const u0 = k < 0 ? -e : GATE_HW;
+      const u1 = k < 0 ? -GATE_HW : e;
+      bar(u0, u1, RAIL_H, 0.06);
+      bar(u0, u1, RAIL_H * 0.5, 0.04);
+      bar(u0, u1, 0.06, 0.12);
+      // the post the gate hangs from / closes against
+      const [px, , pz] = at(k * GATE_HW, 0);
+      bx(0.07, RAIL_H, 0.07, px, RAIL_H / 2, pz, rail);
+      const c = (u0 + u1) / 2;
+      const [cx, , cz] = at(c, 0);
       solids.push(
         alongX
-          ? new THREE.Box3(new THREE.Vector3(c - runLen / 2, 0, sz * (H - 0.04) - 0.05), new THREE.Vector3(c + runLen / 2, WALL_TOP, sz * (H - 0.04) + 0.05))
-          : new THREE.Box3(new THREE.Vector3(sx * (H - 0.04) - 0.05, 0, c - runLen / 2), new THREE.Vector3(sx * (H - 0.04) + 0.05, WALL_TOP, c + runLen / 2))
+          ? new THREE.Box3(new THREE.Vector3(cx - runLen / 2, 0, cz - 0.05), new THREE.Vector3(cx + runLen / 2, WALL_TOP, cz + 0.05))
+          : new THREE.Box3(new THREE.Vector3(cx - 0.05, 0, cz - runLen / 2), new THREE.Vector3(cx + 0.05, WALL_TOP, cz + runLen / 2))
       );
     }
-    const gate = new THREE.Mesh(new THREE.PlaneGeometry(GATE_HW * 2, CAGE_H - 0.05), meshMat);
-    gate.position.set(alongX ? 0 : sx * (H - 0.1), (CAGE_H - 0.05) / 2, alongX ? sz * (H - 0.1) : 0);
-    if (!alongX) gate.rotation.y = Math.PI / 2;
-    g.add(gate);
+    // The gate: a hinge on the -u post, the bars along its +x to the other post
+    const pivot = new THREE.Group();
+    const [hx, , hz] = at(-GATE_HW, 0);
+    pivot.position.set(hx, 0, hz);
+    // (its local +x runs along the side, from the hinge post across the gap)
+    pivot.rotation.y = alongX ? 0 : -Math.PI / 2;
+    g.add(pivot);
+    const hinge = new THREE.Group();
+    pivot.add(hinge);
+    // (two meshes a gate: its yellow bars, and the black banding on the top one)
+    const yb: THREE.BufferGeometry[] = [];
+    const kb: THREE.BufferGeometry[] = [];
+    const part = (list: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number): void => {
+      list.push(new THREE.BoxGeometry(w, h, d).translate(x, y, 0));
+    };
+    part(yb, GATE_HW * 2 - 0.06, 0.07, 0.07, GATE_HW, RAIL_H);
+    part(yb, GATE_HW * 2 - 0.06, 0.045, 0.045, GATE_HW, RAIL_H * 0.5);
+    part(yb, 0.05, RAIL_H, 0.05, GATE_HW * 2 - 0.05, RAIL_H / 2);
+    for (let i = 0; i < 6; i++) part(kb, 0.12, 0.074, 0.074, 0.22 + i * 0.29, RAIL_H);
+    for (const [list, m] of [[yb, gateYellow], [kb, gateBlack]] as const) {
+      const o = new THREE.Mesh(mergeGeometries(list, false)!, m);
+      o.userData.seeThrough = true;
+      hinge.add(o);
+    }
+    // its lamp, on top of the hinge post
     const lamp = std(0x0a2a12, 0.4, 0.1, { emissive: 0x2aff55, emissiveIntensity: 0 });
-    bx(0.18, 0.08, 0.18, alongX ? 0 : sx * (H - 0.04), CAGE_H + 0.15, alongX ? sz * (H - 0.04) : 0, lamp, g);
+    const [lx, , lz] = at(-GATE_HW, 0);
+    bx(0.09, 0.06, 0.09, lx, RAIL_H + 0.05, lz, lamp, g);
     const box = alongX
-      ? new THREE.Box3(new THREE.Vector3(-GATE_HW, 0, sz * (H - 0.1) - 0.06), new THREE.Vector3(GATE_HW, WALL_TOP, sz * (H - 0.1) + 0.06))
-      : new THREE.Box3(new THREE.Vector3(sx * (H - 0.1) - 0.06, 0, -GATE_HW), new THREE.Vector3(sx * (H - 0.1) + 0.06, WALL_TOP, GATE_HW));
-    gates[name] = { obj: gate, lamp, box };
+      ? new THREE.Box3(new THREE.Vector3(-GATE_HW, 0, sz * e - 0.06), new THREE.Vector3(GATE_HW, WALL_TOP, sz * e + 0.06))
+      : new THREE.Box3(new THREE.Vector3(sx * e - 0.06, 0, -GATE_HW), new THREE.Vector3(sx * e + 0.06, WALL_TOP, GATE_HW));
+    gates[name] = { obj: hinge, lamp, box };
   }
-  // ---- Masts up the rail corners (+x,-z and -x,+z) to the crosshead
-  const masts: [number, number][] = [[H - 0.045, -(H - 0.045)], [-(H - 0.045), H - 0.045]];
-  for (const [mx, mz] of masts) {
-    bx(0.12, LIFT_HEAD - CAGE_H, 0.12, mx, CAGE_H + (LIFT_HEAD - CAGE_H) / 2, mz, frame);
-    for (const y of [0.1, LIFT_HEAD - 0.2]) bx(0.2, 0.16, 0.2, mx + Math.sign(mx) * 0.1, y, mz + Math.sign(mz) * 0.1, steel);
-  }
-  const len = Math.hypot(2 * (H - 0.045), 2 * (H - 0.045));
-  bx(len, 0.22, 0.16, 0, LIFT_HEAD, 0, frame).rotation.y = Math.PI / 4;
-  bx(0.24, 0.3, 0.24, 0, LIFT_HEAD + 0.25, 0, steel);
-  const shackle = new THREE.Vector3(0, LIFT_HEAD + 0.4, 0);
-  // ---- Control post, inside the corner, its buttons toward the middle of the deck
+  // ---- Control post, in a corner, its buttons toward the middle of the deck
   const pc = opts.panelCorner ?? 1;
-  const panelAt = new THREE.Vector3(pc * (H - 0.42), 0, pc * (H - 0.42));
+  const panelAt = new THREE.Vector3(pc * (H - 0.3), 0, pc * (H - 0.3));
   const post = new THREE.Group();
   post.position.copy(panelAt);
   post.rotation.y = pc > 0 ? (-3 * Math.PI) / 4 : Math.PI / 4;
@@ -484,21 +488,18 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
   const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ map: tex }));
   scr.position.set(0, -0.11, 0.081);
   boxG.add(scr);
+  // (a work lamp on top of the box)
+  bx(0.3, 0.05, 0.1, 0, 1.36, -0.06, frame, post);
+  const lampAt = panelAt.clone().add(new THREE.Vector3(0, 1.4, 0));
   solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(panelAt.x, WALL_TOP / 2, panelAt.z), new THREE.Vector3(0.36, WALL_TOP, 0.36)));
-  // ---- The beacon on the crosshead
-  const beaconMat = std(0x553300, 0.4, 0.1, { emissive: 0xffa21a, emissiveIntensity: 0.4 });
-  bx(0.14, 0.12, 0.14, 0, LIFT_HEAD + 0.2, 0.32, beaconMat, g);
-  const beaconSpin = new THREE.Group();
-  beaconSpin.position.set(0, LIFT_HEAD + 0.2, 0.32);
-  g.add(beaconSpin);
   // ---- Cargo: crates to get behind
   const crates = opts.crates ?? 0;
   const wood = std(0x6e5a3e, 0.85, 0.0);
   for (let i = 0; i < crates; i++) {
-    // (in two corners, clear of the gates and the way to the buttons)
-    const cx = i === 0 ? 0.92 : -0.95;
-    const cz = i === 0 ? -0.92 : 0.95;
-    const s = i === 0 ? 0.95 : 0.8;
+    // (against the west rail, its gate never used: clear of the post, the other gates and the way to the buttons)
+    const cx = i === 0 ? -0.8 : -0.85;
+    const cz = i === 0 ? -0.05 : 0.8;
+    const s = i === 0 ? 0.8 : 0.6;
     bx(s, s, s, cx, s / 2, cz, wood);
     bx(s + 0.01, 0.06, s + 0.01, cx, s * 0.8, cz, frame);
     solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(cx, s / 2, cz), new THREE.Vector3(s, s, s)));
@@ -511,11 +512,10 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
     if (m.isMesh) {
       m.userData.surface = 'metal';
       m.userData.noDecal = true;
-      // (the mesh walls and gates are see-through: rounds and eyes go through them)
-      if (m.material === meshMat) m.userData.seeThrough = true;
+      if (m.material === rail) m.userData.seeThrough = true;
     }
   }
-  return { group: g, up, down, upMat, downMat, screen: { c: sc, tex }, beaconMat, beaconSpin, gates, shackle, solids };
+  return { group: g, up, down, upMat, downMat, screen: { c: sc, tex }, gates, wires, lampAt, solids };
 }
 
 /** Draw a lift's display: the arrow it's going, the floor it's at. */

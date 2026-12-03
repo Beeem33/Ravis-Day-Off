@@ -11,11 +11,11 @@ import {
 /**
  * Level 18 — THE LIFT LOBBY. The Collective's lift shaft: a concrete well
  * eighteen metres across and sixteen levels deep, steel columns and ring
- * beams up its walls, sodium lamps, the fog closing it in above and below.
- * Nine caged works lifts fill it in a grid on their rails, every one going
- * up or down. The walls are blank but for the few openings the night needs:
- * the alcove the first of them come out of, the ledge with the barrel, the
- * corridor round one corner, the laser's bay. At the bottom, the yard he
+ * beams up its walls, cold work lamps, the fog closing it in above and below.
+ * Nine open works lifts fill it in a grid, each hung on four wires from the
+ * crown, every one going up or down. The walls are blank but for the few
+ * openings the night needs: the ledge with the barrel, the corridor round
+ * one corner, the laser's bay. At the bottom, the yard he
  * comes in by; at the top, the crown the lifts hang from and the control
  * cab the middle lift rises into.
  */
@@ -32,13 +32,13 @@ export const ROOF_Y = CROWN_Y;
 /** The control cab's floor (the middle lift's deck, all the way up). */
 export const ROOM_Y = CROWN_Y + 2.6;
 /** Shaft spacing: the grid's lines at -SH, 0, SH. */
-export const SH = 5.4;
-/** The highest any lift but the middle one can go (its crosshead under the crown). */
+export const SH = 5.7;
+/** The highest any lift but the middle one can go (its shackles under the crown). */
 export const LIFT_MAX = CROWN_Y - 3.1;
 /** The deck's top at the bottom of travel (on the buffers). */
 export const LIFT_MIN = 0.35;
 /** Which level each part of it happens on. */
-export const EV = { nw: 4, barrel: 8, hall: 7, laser: 14 } as const;
+export const EV = { barrel: 13, hall: 7, laser: 14 } as const;
 
 export type LiftId = 'NW' | 'N' | 'NE' | 'W' | 'C' | 'E' | 'SW' | 'S' | 'SE';
 export type Side = 'n' | 's' | 'e' | 'w';
@@ -135,12 +135,11 @@ const DW = 0.95;
 const DH = 2.6;
 const OPENINGS: Opening[] = [
   { level: 0, side: 's', u: -2.2, w: DW * 2, h: DH },
-  { level: EV.nw, side: 'n', u: -SH, w: DW * 2, h: DH },
   { level: EV.barrel, side: 'w', u: SH, w: DW * 2, h: DH },
   { level: EV.hall, side: 'w', u: 0, w: DW * 2, h: DH },
-  { level: EV.hall, side: 'n', u: 0, w: DW * 2, h: DH },
+  { level: EV.hall, side: 'n', u: -SH, w: DW * 2, h: DH },
   { level: EV.hall, side: 'w', u: -3.2, w: 2.4, h: 1.3 },
-  { level: EV.laser, side: 'n', u: 0, w: 3.2, h: 3.0 }
+  { level: EV.laser, side: 'n', u: -SH, w: 3.2, h: 3.0 }
 ];
 
 export const SHAFTS: Record<LiftId, [number, number]> = {
@@ -229,7 +228,6 @@ export class Level18Builder {
     this.buildYard();
     this.buildShafts();
     const lifts = this.buildLifts();
-    this.buildNwAlcove();
     const barrelLedge = this.buildBarrelLedge();
     this.buildHall();
     const laser = this.buildLaserBay();
@@ -277,7 +275,7 @@ export class Level18Builder {
     this.mat('pipe', new THREE.MeshStandardMaterial({ color: 0x4e5a48, roughness: 0.6, metalness: 0.5 }), { surface: 'metal', occlude: false });
     this.mat('hazard', new THREE.MeshStandardMaterial({ map: t(hazardCanvas()), roughness: 0.6 }), { occlude: false });
     this.mat('wired', new THREE.MeshStandardMaterial({ map: t(wiredGlassCanvas()), color: 0xc8dcd4, roughness: 0.15, metalness: 0.3, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }), { shoot: false, occlude: false, tile: 1.6 });
-    this.mat('lamp', new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffb060, emissiveIntensity: 2.6 }), { occlude: false, shoot: false });
+    this.mat('lamp', new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xe4eeff, emissiveIntensity: 2.4 }), { occlude: false, shoot: false });
     this.mat('black', new THREE.MeshBasicMaterial({ color: 0x050505 }), { occlude: false, shoot: false });
   }
 
@@ -407,7 +405,7 @@ export class Level18Builder {
     return d;
   }
 
-  /** A grating bridge from a wall opening out to a lift's gate, railings both sides as high as the cages. */
+  /** A grating bridge from a wall opening out to a lift's gate, railings both sides. */
   private bridge(side: Side, u: number, y: number, w = 1.8): void {
     const M = this.M;
     const w0 = SH + LIFT_W / 2 - 0.02;
@@ -417,9 +415,9 @@ export class Level18Builder {
     this.block(x0, y - 0.3, z0, x1, y, z1);
     for (const s of [-1, 1]) {
       const e = u + (s * w) / 2;
-      for (const yy of [1.05, 0.55, 2.3]) this.sideBox(side, e - 0.03, e + 0.03, y + yy - 0.03, y + yy + 0.03, w0, w1, M.yellow);
-      this.sideBox(side, e - 0.03, e + 0.03, y, y + 2.33, w0, w0 + 0.06, M.yellow);
-      this.sideBox(side, e - 0.03, e + 0.03, y, y + 2.33, w1 - 0.06, w1, M.yellow);
+      for (const yy of [1.05, 0.55]) this.sideBox(side, e - 0.03, e + 0.03, y + yy - 0.03, y + yy + 0.03, w0, w1, M.yellow);
+      this.sideBox(side, e - 0.03, e + 0.03, y, y + 1.08, w0, w0 + 0.06, M.yellow);
+      this.sideBox(side, e - 0.03, e + 0.03, y, y + 1.08, w1 - 0.06, w1, M.yellow);
       const [rx0, rz0, rx1, rz1] = this.sideRect(side, e - 0.05, e + 0.05, w0, w1);
       this.block(rx0, y, rz0, rx1, y + 2.4, rz1);
     }
@@ -449,19 +447,16 @@ export class Level18Builder {
 
   private buildShafts(): void {
     const M = this.M;
-    const H = LIFT_W / 2 + 0.15;
+    const W = LIFT_W / 2 - 0.05;
     for (const id of Object.keys(SHAFTS) as LiftId[]) {
       const [x, z] = SHAFTS[id];
-      const top = id === 'C' ? ROOM_Y + 3 : CROWN_Y + 0.4;
       this.solid(M.darkConcrete, x - 1.7, 0, z - 1.7, x + 1.7, 0.1, z + 1.7);
       this.add(M.hazard, span(x - 1.7, 0.101, z - 1.7, x + 1.7, 0.105, z - 1.45));
-      for (const [sx, sz] of [[1, -1], [-1, 1]] as const) {
-        const rx = x + sx * H;
-        const rz = z + sz * H;
-        this.add(M.rail, span(rx - 0.04, 0, rz - 0.11, rx + 0.04, top, rz + 0.11));
-        this.add(M.rail, span(rx - 0.11, 0, rz - 0.115, rx + 0.11, top, rz - 0.085));
-        this.add(M.rail, span(rx - 0.11, 0, rz + 0.085, rx + 0.11, top, rz + 0.115));
-        this.block(rx - 0.11, 0, rz - 0.11, rx + 0.11, top, rz + 0.11);
+      if (id === 'C') continue;
+      // the two beams its wires hang from, and a clamp for each wire
+      for (const s of [-1, 1]) {
+        this.add(M.steel, span(x - SH / 2, CROWN_Y - 0.35, z + s * W - 0.12, x + SH / 2, CROWN_Y, z + s * W + 0.12));
+        for (const t of [-1, 1]) this.add(M.steel, span(x + t * W - 0.1, CROWN_Y - 0.5, z + s * W - 0.1, x + t * W + 0.1, CROWN_Y - 0.35, z + s * W + 0.1));
       }
     }
     const Y0 = CROWN_Y;
@@ -470,15 +465,6 @@ export class Level18Builder {
       const gg = Math.sign(g) * Math.min(Math.abs(g), A);
       this.add(M.yellow, span(gg - 0.25, Y0, -A, gg + 0.25, Y1, A));
       this.add(M.yellow, span(-A, Y0, gg - 0.25, A, Y1, gg + 0.25));
-    }
-    for (const id of Object.keys(SHAFTS) as LiftId[]) {
-      if (id === 'C') continue;
-      const [x, z] = SHAFTS[id];
-      const wheel = new THREE.TorusGeometry(0.45, 0.08, 8, 16);
-      wheel.rotateY(Math.PI / 4);
-      wheel.translate(x, Y1 + 0.5, z);
-      this.add(M.steel, wheel);
-      this.add(M.rust, span(x + 0.6, Y1, z - 0.4, x + 1.4, Y1 + 0.7, z + 0.4));
     }
     // A concrete lid over it all, beyond the crown
     this.solid(M.darkConcrete, -A - 0.5, CROWN_Y + 6.5, -A - 0.5, A + 0.5, CROWN_Y + 7, A + 0.5);
@@ -489,7 +475,7 @@ export class Level18Builder {
     const ropeMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.4, metalness: 0.8 });
     for (const id of Object.keys(SHAFTS) as LiftId[]) {
       const [x, z] = SHAFTS[id];
-      const model = liftModel({ crates: id === 'N' ? 2 : 0, panelCorner: id === 'E' || id === 'C' ? -1 : 1 });
+      const model = liftModel({ crates: id === 'NW' ? 2 : 0, panelCorner: id === 'E' || id === 'C' ? -1 : 1 });
       const max = id === 'C' ? ROOM_Y : LIFT_MAX;
       model.group.position.set(x, LIFT_MIN, z);
       this.group.add(model.group);
@@ -499,17 +485,17 @@ export class Level18Builder {
         colliders.push({ c: { box: local.clone().translate(V(x, LIFT_MIN, z)) }, local, gate: side });
       }
       const geo = mergeGeometries(
-        [[-0.06, -0.06], [0.06, 0.06], [0.06, -0.06], [-0.06, 0.06]].map(([a, b]) => {
-          const g = new THREE.CylinderGeometry(0.014, 0.014, 1, 5);
-          g.translate(a, 0.5, b);
-          return g.toNonIndexed();
+        model.wires.map((w) => {
+          const g = new THREE.CylinderGeometry(0.032, 0.032, 1, 6, 1, true);
+          g.translate(w.x, 0.5, w.z);
+          return g;
         }),
         false
       )!;
       const ropes = new THREE.Mesh(geo, ropeMat);
       ropes.frustumCulled = false;
       this.group.add(ropes);
-      const sheaveY = id === 'C' ? ROOM_Y + 2.8 : CROWN_Y + 1.4;
+      const sheaveY = id === 'C' ? ROOM_Y + 3.0 : CROWN_Y - 0.5;
       out[id] = { id, x, z, y: LIFT_MIN, min: LIFT_MIN, max, model, colliders, ropes, sheaveY };
     }
     return out;
@@ -532,14 +518,7 @@ export class Level18Builder {
     this.add(M.lamp, span(lp.x - 0.3, lp.y - 0.06, lp.z - 0.3, lp.x + 0.3, lp.y, lp.z + 0.3));
   }
 
-  /** Level 4, north wall: the alcove the first of them come out of, a bridge to the north-west lift. */
-  private buildNwAlcove(): void {
-    this.recess('n', -SH - 2.2, -SH + 2.2, EV.nw, 3);
-    this.door(EV.nw, 'n', -SH);
-    this.bridge('n', -SH, EV.nw * FH);
-  }
-
-  /** Level 8, west wall: a doorway with a short ledge out of it, over the south-west lift's shaft. */
+  /** Level 13, west wall: a doorway with a short ledge out of it, over the south-west lift's shaft. */
   private buildBarrelLedge(): Level18Data['barrelLedge'] {
     const M = this.M;
     const y = EV.barrel * FH;
@@ -558,8 +537,8 @@ export class Level18Builder {
 
   /**
    * Level 7: in at the west wall's middle door from the stalled lift, up the
-   * corridor and round the north-west corner, out at the north wall's middle
-   * door onto the north lift. A window beside the west door shows the way.
+   * corridor and round the north-west corner, out at the north wall's west
+   * door onto the north-west lift. A window beside the west door shows the way.
    */
   private buildHall(): void {
     const M = this.M;
@@ -583,9 +562,9 @@ export class Level18Builder {
     }
     for (const [x, z] of [[-10.7, 4], [-10.7, -2], [-10.7, -8], [-6, -10.7], [0, -10.7], [5, -10.7]] as const) this.add(M.lamp, span(x - 0.3, y + H - 0.08, z - 0.3, x + 0.3, y + H, z + 0.3));
     this.door(EV.hall, 'w', 0);
-    this.door(EV.hall, 'n', 0);
+    this.door(EV.hall, 'n', -SH);
     this.bridge('w', 0, y);
-    this.bridge('n', 0, y);
+    this.bridge('n', -SH, y);
     // the window beside the west door
     this.sideBox('w', -3.2 - 1.2, -3.2 + 1.2, y + 1.1, y + 2.4, A + 0.22, A + 0.28, M.wired, true);
     // cover: lockers, a workbench, drums, a cabinet
@@ -605,8 +584,8 @@ export class Level18Builder {
 
   private hallWaypoints(): Waypoint[] {
     const y = EV.hall * FH;
-    const pts = [V(-9.4, y, 0), V(-10.7, y, 0), V(-10.7, y, 3.5), V(-10.7, y, 6.5), V(-10.7, y, -3.5), V(-10.7, y, -7.0), V(-10.7, y, -10.7), V(-7.0, y, -10.7), V(-3.5, y, -10.7), V(0, y, -10.7), V(3.5, y, -10.7), V(6.5, y, -10.7), V(0, y, -9.4)];
-    const links: [number, number][] = [[0, 1], [1, 2], [2, 3], [1, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [9, 12]];
+    const pts = [V(-9.4, y, 0), V(-10.7, y, 0), V(-10.7, y, 3.5), V(-10.7, y, 6.5), V(-10.7, y, -3.5), V(-10.7, y, -7.0), V(-10.7, y, -10.7), V(-7.0, y, -10.7), V(-3.5, y, -10.7), V(0, y, -10.7), V(3.5, y, -10.7), V(6.5, y, -10.7), V(-SH, y, -9.4)];
+    const links: [number, number][] = [[0, 1], [1, 2], [2, 3], [1, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [7, 12], [8, 12]];
     const wps: Waypoint[] = pts.map((pos) => ({ pos, links: [] }));
     for (const [a, b] of links) {
       wps[a].links.push(b);
@@ -615,15 +594,15 @@ export class Level18Builder {
     return wps;
   }
 
-  /** Level 14, north wall: the laser's bay, wide open onto the shaft. */
+  /** Level 14, north wall, over the north-west lift's shaft: the laser's bay. */
   private buildLaserBay(): LaserModel {
-    this.recess('n', -2.6, 2.6, EV.laser, 4.5, 3.6);
+    this.recess('n', -SH - 2.6, -SH + 2.6, EV.laser, 4.5, 3.6);
     const L = laserModel();
     const y = EV.laser * FH;
-    L.group.position.set(0, y, -A - 2.2);
+    L.group.position.set(-SH, y, -A - 2.2);
     L.group.rotation.y = Math.PI;
     this.group.add(L.group);
-    this.block(-1.6, y, -A - 3.6, 1.6, y + 2.2, -A - 0.8);
+    this.block(-SH - 1.6, y, -A - 3.6, -SH + 1.6, y + 2.2, -A - 0.8);
     return L;
   }
 
@@ -661,22 +640,22 @@ export class Level18Builder {
 
   // ---------------------------------------------------------------- lights
 
-  /** Sodium lamps for the budget: on the walls every other level, the hall, the openings, the cab. */
+  /** Work lamps for the budget: on the walls every other level, the hall, the openings, the cab. */
   private buildLights(): void {
     for (let k = 0; k <= FLOORS; k += 2)
       for (const side of (k / 2) % 2 ? (['n', 's'] as Side[]) : (['e', 'w'] as Side[])) {
         const p = this.sidePoint(side, 0, A - 0.8, k * FH + 4.0);
-        const l = new THREE.PointLight(0xffb060, 18, 18, 1.4);
+        const l = new THREE.PointLight(0xdfe6ee, 16, 18, 1.4);
         l.position.copy(p);
         this.group.add(l);
       }
     for (const [x, z] of [[-10.7, 1], [-10.7, -8], [-3, -10.7]] as const) {
-      const l = new THREE.PointLight(0xffd8a0, 10, 10, 1.4);
+      const l = new THREE.PointLight(0xeef3ff, 9, 10, 1.4);
       l.position.set(x, EV.hall * FH + 3.6, z);
       this.group.add(l);
     }
-    for (const [x, y, z] of [[-SH, EV.nw * FH + 3, -A - 1.5], [-A - 1.5, EV.barrel * FH + 3, SH], [0, EV.laser * FH + 3.3, -A - 2]] as const) {
-      const l = new THREE.PointLight(0xffc080, 9, 9, 1.4);
+    for (const [x, y, z] of [[-A - 1.5, EV.barrel * FH + 3, SH], [-SH, EV.laser * FH + 3.3, -A - 2]] as const) {
+      const l = new THREE.PointLight(0xeef3ff, 9, 9, 1.4);
       l.position.set(x, y, z);
       this.group.add(l);
     }

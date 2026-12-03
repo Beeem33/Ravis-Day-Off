@@ -2059,7 +2059,7 @@ export class Enemy {
     hitPart: string = 'torso',
     impulseScale = 1,
     /** A fist, not a bullet: no hole. And a weapon that goes to his killer rather than the floor. */
-    opts: { wound?: boolean; keepWeapon?: boolean } = {}
+    opts: { wound?: boolean; keepWeapon?: boolean; /** Not dead yet (thrown about, screaming): the face he had. */ liveFace?: boolean } = {}
   ): void {
     if (!this.alive) return;
     this.alive = false;
@@ -2068,7 +2068,7 @@ export class Enemy {
     // The lights go out behind the eyes
     const mats = this.head.material as THREE.Material[];
     const deadFace = this.civilian ? Enemy.faceDeadCivilian : Enemy.faceDead;
-    if (Array.isArray(mats) && deadFace) mats[5] = deadFace;
+    if (Array.isArray(mats) && deadFace && !opts.liveFace) mats[5] = deadFace;
     this.world = world;
     this.deadTimer = 0;
     this.root.updateMatrixWorld(true);
@@ -3175,6 +3175,17 @@ export class Enemy {
   /** One part of his ragdoll (head, torso, …), if he has one: where it is. */
   ragdollPart(name: string): CANNON.Body | null {
     return this.ragdollByName.get(name) ?? null;
+  }
+
+  /** Every ragdoll body, by name. */
+  ragdollParts(): ReadonlyMap<string, CANNON.Body> {
+    return this.ragdollByName;
+  }
+
+  /** Let the ragdoll go faster than a body thrown about a room ever does (up to `cap`), for `t` seconds. */
+  unleash(t: number, cap: number): void {
+    this.hurlT = t;
+    this.hurlCap = cap;
   }
 
   /**

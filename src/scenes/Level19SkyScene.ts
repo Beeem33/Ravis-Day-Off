@@ -357,6 +357,12 @@ export class Level19SkyScene implements GameScene {
   private planeEv!: PlaneEvent;
   private planeDone = false;
   private planeFrom = new THREE.Vector3();
+  /** Out of the airliner's door: the view he had there, eased into the fall's over a moment. */
+  private blendQ = new THREE.Quaternion();
+  private blendFov = 74;
+  private blendT = 1;
+  /** The cloud decks' white-out, eased in and out. */
+  private whiteK = 0;
   private stowWas = 0;
   private hintWas = '';
 
@@ -921,7 +927,16 @@ export class Level19SkyScene implements GameScene {
     cam.rotation.y += (Math.random() - 0.5) * shake;
     this.shake = Math.max(0, this.shake - dt * 1.6);
     // Wider as he dives: it reads as speed
-    const fov = 74 - this.arsenal.zoomFov + 16 * pk;
+    let fov = 74 - this.arsenal.zoomFov + 16 * pk;
+    // Just out of the airliner: from the view he had in its doorway, eased into this one
+    if (this.blendT < 1) {
+      this.blendT = Math.min(1, this.blendT + dt / 1.1);
+      const k = smooth(this.blendT);
+      cam.updateMatrix();
+      const to = Level19SkyScene._q.copy(cam.quaternion);
+      cam.quaternion.copy(this.blendQ).slerp(to, k);
+      fov = this.blendFov + (fov - this.blendFov) * k;
+    }
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
@@ -1283,7 +1298,7 @@ export class Level19SkyScene implements GameScene {
     else ev.worldCamera(this.camera);
     this.wind?.set(0.35 + 0.65 * ev.windK);
     this.wind?.setRush(ev.windK * 0.7);
-    if (ev.stage === 'run' && !this.objective.textContent) this.setObjective('RUN TO THE BACK OF THE PLANE — OPEN A DOOR');
+    if (ev.stage === 'run' && !this.objective.textContent) this.setObjective('RUN TO THE BACK OF THE PLANE — OPEN THE EXIT DOOR');
     if (out) this.endPlane();
   }
 
@@ -1292,16 +1307,35 @@ export class Level19SkyScene implements GameScene {
     const at = new THREE.Vector3();
     const pose = this.planeEv.exitPose(at);
     this.phase = 'fall';
-    this.pos.copy(this.planeFrom);
     this.yaw = pose.yaw;
     this.pitch = THREE.MathUtils.clamp(pose.pitch, -1.45, 0.3);
     this.hv.set(0, 0, 0);
     this.tumble = 0;
     this.shake = 0.6;
-    // (he fell a long way onto it: the fall picks up again where its clock stopped, the airliner moved
-    // so that his eyes in the fall are exactly where they were in the doorway — no jump in the view)
+    // The fall goes on from the doorway — the same sky round him, the same clouds, the sea where it
+    // was: his eyes where they were, and the fall's clock on as far as the airliner took him down
+    const off = V(-Math.sin(this.yaw) * 0.55, 0.22, -Math.cos(this.yaw) * 0.55);
+    this.pos.copy(at).sub(off);
+    const want = this.pos.y;
+    let lo = 0;
+    let hi = this.tt + 400;
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2;
+      if (yAt(mid) > want) lo = mid;
+      else hi = mid;
+    }
+    // (not past where the pull would be: never far, but a player who dawdles aboard goes a long way down)
+    const ahead = Math.min(Math.max(lo, EXIT) - this.tt, FALL_SECONDS - 12 - this.T);
+    this.tt += ahead;
+    this.T += ahead;
+    this.pos.y = yAt(this.tt);
+    // (anything the clock couldn't make up, the airliner takes: his view of it doesn't move)
     const eye = this.eyeAt(new THREE.Vector3());
     this.planeEv.shift(eye.sub(at));
+    // And from the view he had in the doorway, into the fall's
+    this.blendQ.copy(this.camera.quaternion);
+    this.blendFov = this.camera.fov;
+    this.blendT = 0;
     // Both arms out on the wind, as they went out of the door; the right one goes for the gun in a moment
     this.rightOut = 1;
     this.grabT = 0;
@@ -2557,7 +2591,10 @@ export class Level19SkyScene implements GameScene {
       (this.sea.material as THREE.ShaderMaterial).uniforms.uTime.value = this.time;
       let white = 0;
       for (const d of this.decks) white = Math.max(white, d.inside(this.camera.position.y));
-      if (this.phase !== 'splash') this.whiteEl.style.opacity = String(Math.min(0.78, white * 1.1));
+      // (inside the airliner there's a hull between him and the cloud: only its windows show it)
+      const aboard = this.phase === 'plane' && this.planeEv.stage !== 'come';
+      this.whiteK += ((aboard ? 0 : white) - this.whiteK) * Math.min(1, dt * 2.5);
+      if (this.phase !== 'splash') this.whiteEl.style.opacity = String(Math.min(0.78, this.whiteK * 1.1));
       if (white > 0.3 && this.phase === 'fall') this.hv.multiplyScalar(1 - dt * 0.1);
       this.particles.update(dt);
       this.feathers.update(dt, 0, 1.2);

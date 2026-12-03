@@ -23,6 +23,7 @@ import {
 } from '../environment/Level19Sky';
 import { buildBeach, sandY, type Beach } from '../environment/Level19Beach';
 import { smooth, track, yawPitchTo, wrapAngle } from './cutscene';
+import { PlaneEvent } from './Level19PlaneEvent';
 
 /**
  * Level19SkyScene — Level 19, part two: out of the back of the boss's plane
@@ -57,7 +58,7 @@ import { smooth, track, yawPitchTo, wrapAngle } from './cutscene';
  * takes exactly as long every time, whatever he does with it.
  */
 
-type Phase = 'exit' | 'fall' | 'pull' | 'splash' | 'black' | 'beach' | 'dead';
+type Phase = 'exit' | 'fall' | 'plane' | 'pull' | 'splash' | 'black' | 'beach' | 'dead';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
@@ -72,6 +73,8 @@ const FALL_TAU = 1.8;
 const EXIT = 5 * EXIT_STRETCH;
 /** The fall itself, from control to the pull. */
 export const FALL_SECONDS = 63;
+/** An airliner, dead at him (fall seconds): in through its windscreen, down the aisle and out the back. The fall stops for it. */
+const PLANE_T = 19;
 /** Retry from here (fall seconds) once he's got this far. */
 const CHECKPOINT_T = 31;
 /** The freefall song (public/audio). */
@@ -344,6 +347,12 @@ export class Level19SkyScene implements GameScene {
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
   private clickHandler = (): void => this.onClick();
   private raycaster = new THREE.Raycaster();
+  /** The airliner he goes in one side of and out the other. */
+  private planeEv!: PlaneEvent;
+  private planeDone = false;
+  private planeFrom = new THREE.Vector3();
+  private stowWas = 0;
+  private hintWas = '';
 
   private static _a = new THREE.Vector3();
   private static _b = new THREE.Vector3();
@@ -399,6 +408,7 @@ export class Level19SkyScene implements GameScene {
     this.buildBoss();
     this.buildDivers();
     this.buildCues();
+    this.planeEv = new PlaneEvent(this.ctx, this.scene, (w, t, p, s) => this.say(w, t, p, s));
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, MAX_HP);
     this.hud.setCounter('FBI DOWN', 0);
@@ -441,6 +451,7 @@ export class Level19SkyScene implements GameScene {
     this.surf?.stop();
     this.under?.stop();
     this.jetSound?.stop();
+    this.planeEv?.dispose();
     for (const c of this.crossings) c.sound.stop();
     this.ctx.audio.stopTrackMusic(0.6);
     this.ctx.audio.hushSfx(false, 0.2);
@@ -1077,6 +1088,10 @@ export class Level19SkyScene implements GameScene {
     this.T += dt;
     const T = this.T;
     this.pos.y = yAt(this.tt);
+    if (T >= PLANE_T && !this.planeDone && this.checkpoint < 1 && this.alive && this.tumble <= 0) {
+      this.startPlane();
+      return;
+    }
 
     // ---- look: the mouse, as on foot
     if (input.pointerLocked) {
@@ -1169,6 +1184,70 @@ export class Level19SkyScene implements GameScene {
 
     // ---- the pull
     if (T >= FALL_SECONDS && this.alive) this.startPull();
+  }
+
+  /**
+   * The airliner: everything else in the fall holds still for it (its clock
+   * stopped, the markers off), and it has the camera till he's out of it.
+   */
+  private startPlane(): void {
+    this.planeDone = true;
+    this.phase = 'plane';
+    this.planeFrom.copy(this.pos);
+    this.emote.cancel();
+    this.stowWas = this.arsenal.pistol.stow;
+    this.arsenal.pistol.stow = 1;
+    for (const d of this.divers) this.place(d.mark, d.e.root.position, false);
+    this.place(this.bossMark, this.bossPos, false);
+    for (let i = this.crossings.length - 1; i >= 0; i--) {
+      const c = this.crossings[i];
+      this.place(c.mark, c.a.group.position, false);
+      if (c.Tc - this.T < 1) {
+        c.sound.stop();
+        this.scene.remove(c.a.group);
+        c.mark.remove();
+        this.crossings.splice(i, 1);
+      }
+    }
+    this.warn('');
+    this.ctx.audio.kickWhoosh();
+    this.planeEv.start(this.eyeAt(new THREE.Vector3()), this.yaw);
+    this.setObjective('');
+    const hint = document.querySelector<HTMLElement>('#hud .hud-bottom');
+    if (hint) {
+      this.hintWas = hint.innerHTML;
+      hint.innerHTML = 'WASD move &nbsp;·&nbsp; SHIFT run &nbsp;·&nbsp; MOUSE look &nbsp;·&nbsp; E open door';
+    }
+  }
+
+  private updatePlane(dt: number): void {
+    const ev = this.planeEv;
+    const out = ev.update(dt, this.mouse);
+    if (ev.stage === 'come') ev.comingCamera(this.camera);
+    else ev.worldCamera(this.camera);
+    this.wind?.set(0.35 + 0.65 * ev.windK);
+    this.wind?.setRush(ev.windK * 0.7);
+    if (ev.stage === 'run' && !this.objective.textContent) this.setObjective('RUN TO THE BACK OF THE PLANE — OPEN A DOOR');
+    if (out) this.endPlane();
+  }
+
+  /** Out the door and back into the fall: on his own line again, where he left it, the airliner going away over him. */
+  private endPlane(): void {
+    const at = new THREE.Vector3();
+    const yaw = this.planeEv.exitPose(at);
+    this.planeEv.shift(V(this.planeFrom.x - at.x, 0, this.planeFrom.z - at.z));
+    this.phase = 'fall';
+    this.pos.copy(this.planeFrom);
+    this.yaw = yaw;
+    this.pitch = -0.7;
+    this.hv.set(0, 0, 0);
+    this.tumble = 0.9;
+    this.tumbleAxis.set(1, 0, 0);
+    this.shake = 1.2;
+    this.arsenal.pistol.stow = this.stowWas;
+    const hint = document.querySelector<HTMLElement>('#hud .hud-bottom');
+    if (hint && this.hintWas) hint.innerHTML = this.hintWas;
+    this.setObjective('AFTER HIM — STAY ALIVE TILL THE PULL');
   }
 
   /** The world camera sees what his eyes see (the far pass, the markers and the sky all read it). */
@@ -2376,7 +2455,7 @@ export class Level19SkyScene implements GameScene {
       if (this.captionT <= 0) this.captionEl.style.opacity = '0';
     }
     const { input } = this.ctx;
-    if ((this.phase === 'fall' || this.phase === 'exit') && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
+    if ((this.phase === 'fall' || this.phase === 'exit' || this.phase === 'plane') && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
     // The mouse, once a frame: the fall turns his head with it
     const md = input.consumeMouseDelta();
     this.mouse.set(md.dx, md.dy);
@@ -2402,6 +2481,9 @@ export class Level19SkyScene implements GameScene {
         break;
       case 'fall':
         this.updateFall(dt);
+        break;
+      case 'plane':
+        this.updatePlane(dt);
         break;
       case 'pull':
         this.updatePull(dt);
@@ -2431,6 +2513,7 @@ export class Level19SkyScene implements GameScene {
       this.feathers.update(dt, 0, 1.2);
       if (this.phase !== 'splash') this.droplets.update(dt, 9.8, 0.4);
     }
+    this.planeEv.after(dt, this.camera.position);
     this.dialogue.update(dt);
     input.endFrame();
   }
@@ -2469,6 +2552,7 @@ export class Level19SkyScene implements GameScene {
       }
       renderer.compile(this.scene, this.camera);
       renderer.compile(this.vmScene, this.player.camera);
+      this.planeEv.warm(renderer);
       for (const a of tmp) this.scene.remove(a.group);
       this.divers.forEach((d, i) => {
         d.e.root.visible = was[i].v;
@@ -2499,6 +2583,7 @@ export class Level19SkyScene implements GameScene {
       this.scene.background = bg;
       renderer.autoClear = auto;
     }
+    if (this.phase === 'plane') this.planeEv.renderOver(renderer);
     if (this.phase === 'exit' || this.phase === 'fall') {
       // His hands, the gun and the rush of air, over the world
       const auto = renderer.autoClear;

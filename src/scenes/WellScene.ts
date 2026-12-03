@@ -799,7 +799,14 @@ export class WellScene implements GameScene {
     const T = this.t + r.ph * 10;
     const target = THREE.MathUtils.clamp(r.base + r.amp * Math.sin(T * r.w), VF + 1.2, V_TOP - 0.4);
     r.vv += ((target - r.v) * 1.1 - r.vv) * Math.min(1, dt * 1.8);
-    r.speed += (r.cruise - r.speed) * Math.min(1, dt * 0.8);
+    // Coming up on the boss in his lane: they sit behind him, not into him
+    let cruise = r.cruise;
+    const b = this.boss;
+    if (b && b.g.visible && !this.bossGone && !this.bossOut) {
+      const ahead = wrapAngle(b.th - r.th) * prof(r.v).r;
+      if (ahead > 0 && ahead < 14 && Math.abs(b.v - r.v) < (r.bike ? 2.4 : 2.9)) cruise = Math.min(cruise, b.speed - 0.5);
+    }
+    r.speed += (cruise - r.speed) * Math.min(1, dt * (cruise < r.cruise ? 2.5 : 0.8));
     r.v += r.vv * dt;
     r.v = THREE.MathUtils.clamp(r.v, VF + 0.4, V_TOP);
     r.th = wrapAngle(r.th + (r.speed / prof(r.v).r) * dt);
@@ -839,26 +846,90 @@ export class WellScene implements GameScene {
     // (never quite as quick as a Civic flat out: he can be caught, by someone who keeps his foot down)
     let want = leaving ? 27 : 24 + THREE.MathUtils.clamp((22 - lead) * 0.4, -6, 7);
     if (b.v < VF) want = Math.max(want, 17);
-    b.speed += (want - b.speed) * Math.min(1, dt * 1.2);
-    // Up and down; round anyone ahead at his height
+    // Up and down (or down to the gate); round anyone in his way, never through them
     let target = leaving ? IN_V - 0.5 : THREE.MathUtils.clamp(b.base + b.amp * Math.sin(this.t * b.w), VF + 1.6, V_TOP - 0.6);
-    if (!leaving) {
-      for (const o of this.racers) {
-        const ahead = wrapAngle(o.th - b.th) * r;
-        if (ahead > 0 && ahead < 18 && Math.abs(o.v - b.v) < 2.6) target += (b.v >= o.v ? 1 : -1) * 3;
-      }
-      target = THREE.MathUtils.clamp(target, VF + 1.2, V_TOP - 0.4);
+    const LO = leaving ? V_MIN : VF + 1.2;
+    const HI = V_TOP - 0.4;
+    // Anyone alongside or close ahead fences him into the lane he's in; anyone
+    // further up the track just keeps him out of their lane
+    let lo = LO;
+    let hi = HI;
+    const lanes: [number, number][] = [];
+    let blocker: Runner | null = null;
+    let avoiding = false;
+    for (const o of this.racers) {
+      if (o.v < VF - 0.5 && b.v >= VF) continue;
+      const ahead = wrapAngle(o.th - b.th) * r;
+      if (ahead < -5 || ahead > 24) continue;
+      const clr = o.bike ? 2.0 : 2.6;
+      const closing = b.speed - o.speed;
+      if (ahead < 10 || (closing > 0 && ahead / closing < 1.6)) {
+        if (o.v >= b.v) hi = Math.min(hi, o.v - clr);
+        else lo = Math.max(lo, o.v + clr);
+        if (ahead > 0 && Math.abs(o.v - b.v) < clr + 0.4) {
+          avoiding = true;
+          if (!blocker || ahead < wrapAngle(blocker.th - b.th) * r) blocker = o;
+        }
+      } else lanes.push([o.v - clr, o.v + clr]);
     }
-    b.vv += ((target - b.v) * (leaving ? 1.4 : 1.2) - b.vv) * Math.min(1, dt * 2);
+    if (lo > hi) {
+      // Boxed in: hang back behind whoever's in front till a gap opens
+      target = b.v;
+      if (blocker) want = Math.min(want, blocker.speed - 2);
+    } else {
+      target = THREE.MathUtils.clamp(target, lo, hi);
+      for (const [a, z] of lanes) {
+        if (target <= a || target >= z) continue;
+        avoiding = true;
+        const up = z <= hi ? z : Infinity;
+        const dn = a >= lo ? a : -Infinity;
+        target = Math.abs(up - b.v) < Math.abs(b.v - dn) ? up : dn;
+        if (!isFinite(target)) target = b.v;
+      }
+      // Not out of his way yet, and close: ease off till he is
+      if (blocker && Math.abs(blocker.v - b.v) < (blocker.bike ? 2.0 : 2.6)) want = Math.min(want, blocker.speed - 1);
+    }
+    b.speed += (want - b.speed) * Math.min(1, dt * (blocker ? 2.4 : 1.2));
+    const gain = avoiding ? 2.2 : leaving ? 1.4 : 1.2;
+    b.vv += ((target - b.v) * gain - b.vv) * Math.min(1, dt * (avoiding ? 3 : 2));
     b.v += b.vv * dt;
     b.v = THREE.MathUtils.clamp(b.v, V_MIN, V_TOP);
     b.th = wrapAngle(b.th + (b.speed / prof(b.v).r) * dt);
+    this.keepClear(b);
     this.place(b.g, b.th, b.v, Math.atan2(b.vv, b.speed));
     this.spinWheels(this.bossRig, b.speed, dt);
     // Down on the floor and the gate coming up: out through it
     if (leaving && b.v < IN_V + 0.6) {
       const toGate = wrapAngle(0 - b.th);
       if (toGate > 0.3 && toGate < 1.0) this.startBossOut();
+    }
+  }
+
+  /**
+   * However the steering worked out: never inside another car. If he's
+   * overlapping one he's put back out of it — above or below if there's
+   * room, else back behind it at its speed.
+   */
+  private keepClear(b: Runner): void {
+    for (const o of this.racers) {
+      const r = prof(b.v).r;
+      const du = wrapAngle(o.th - b.th) * r;
+      const dv = o.v - b.v;
+      const Lu = o.bike ? 3.6 : 4.5;
+      const Lv = o.bike ? 1.7 : 2.2;
+      const e = (du / Lu) ** 2 + (dv / Lv) ** 2;
+      if (e >= 1) continue;
+      const need = Lv * Math.sqrt(Math.max(0, 1 - (du / Lu) ** 2)) + 0.02;
+      const v = dv > 0 ? o.v - need : o.v + need;
+      if (v >= V_MIN && v <= V_TOP && Math.abs(v - b.v) < 0.6) {
+        b.v = v;
+        if (Math.sign(b.vv) === Math.sign(dv)) b.vv = 0;
+      } else {
+        // Back out behind (or ahead, if he's nearly past)
+        const back = Lu * Math.sqrt(Math.max(0, 1 - (dv / Lv) ** 2)) + 0.02;
+        b.th = wrapAngle(o.th - (du >= 0 ? back : -back) / r);
+        if (du >= 0) b.speed = Math.min(b.speed, o.speed);
+      }
     }
   }
 

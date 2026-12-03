@@ -127,7 +127,7 @@ export class MenuUI {
         ${this.header()}
         <div class="menu-panel">
           <table>
-            <tr><td>MADE BY</td><td>BENDABLE PIPE STUDIO</td></tr>
+            <tr><td>MADE BY</td><td>INCOMPATIBLE STUDIO</td></tr>
             <tr><td>MUSIC</td><td>FUZZEKE</td></tr>
             <tr><td></td><td>ALEXANDER ZHELANOV</td></tr>
           </table>

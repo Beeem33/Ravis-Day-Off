@@ -312,48 +312,87 @@ export const LIFT_W = 3.2;
 /** Height of the overhead crosshead above the deck. */
 export const LIFT_HEAD = 2.7;
 
+export type GateSide = 'n' | 's' | 'e' | 'w';
+
 export interface LiftModel {
   group: THREE.Group;
-  /** The green and the red mushrooms, and the stop. */
+  /** The green and the red mushrooms. */
   up: THREE.Mesh;
   down: THREE.Mesh;
   upMat: THREE.MeshStandardMaterial;
   downMat: THREE.MeshStandardMaterial;
-  /** The little screen on the control box: arrow and floor. */
+  /** The little screen on the control box: arrow and level. */
   screen: { c: HTMLCanvasElement; tex: THREE.CanvasTexture };
   beaconMat: THREE.MeshStandardMaterial;
   beaconSpin: THREE.Object3D;
-  /** The flashing lamps either side of the open sides, lit when the lift's waiting for him. */
-  gateMat: THREE.MeshStandardMaterial;
+  /** The cage's four gates: each slides up into the header to open. Its lamp (over it) goes green when it's the way. */
+  gates: Record<GateSide, { obj: THREE.Mesh; lamp: THREE.MeshStandardMaterial; box: THREE.Box3 }>;
   /** Where the hoist ropes leave the crosshead (local). */
   shackle: THREE.Vector3;
-  /** Solid bits, in the deck's frame (the deck itself included). */
+  /** Fixed solids, in the deck's frame (the deck itself included). */
   solids: THREE.Box3[];
-  /** What's on it that a scene might want: the control post's position (local). */
-  panelAt: THREE.Vector3;
 }
 
 /**
- * An open construction-style cage lift: a diamond-plate deck on a C-channel
- * frame, short corner runs of railing (the middle of each side is open, a
- * hazard chain slung across it), two masts up the guide-rail corners to an
- * overhead crosshead with the hoist shackle and an amber beacon, guide
- * shoes on the rails, a motor box slung under the deck, and the control
- * post: green UP, red DOWN, a stop and a little display.
- *
- * The local origin is the middle of the deck's top. Static parts are folded
- * into a handful of meshes (see mergeStatic); what the scene drives is left
- * as it is.
+ * A cage panel: expanded-metal mesh (a diamond lattice, cut through) below
+ * the waist rail, upright bars above it so he can see out at eye level, a
+ * solid frame round it all, painted `frame`.
  */
-export function liftModel(opts: { crates?: number; seed?: number; panelCorner?: 1 | -1 } = {}): LiftModel {
+function meshCanvas(frame: string): HTMLCanvasElement {
+  const [c, g] = cv(128, 256);
+  g.clearRect(0, 0, 128, 256);
+  g.strokeStyle = '#3c4044';
+  g.lineWidth = 2;
+  // (two sets of diagonals: diamonds 24px across, 12 high; open enough that, averaged out at a distance, it still reads as see-through)
+  g.save();
+  g.beginPath();
+  g.rect(0, 127, 128, 129);
+  g.clip();
+  for (let k = -512; k < 640; k += 24) {
+    g.beginPath();
+    g.moveTo(k, 0);
+    g.lineTo(k + 512, 256);
+    g.moveTo(k, 0);
+    g.lineTo(k - 512, 256);
+    g.stroke();
+  }
+  g.restore();
+  g.fillStyle = '#4a4e52';
+  for (let x = 20; x < 120; x += 16) g.fillRect(x - 1.5, 0, 3, 127);
+  g.fillStyle = frame;
+  g.fillRect(0, 0, 128, 8);
+  g.fillRect(0, 248, 128, 8);
+  g.fillRect(0, 0, 8, 256);
+  g.fillRect(120, 0, 8, 256);
+  g.fillRect(0, 124, 128, 6);
+  return c;
+}
+
+/** The cage walls' height: higher than he can jump, from the deck or from a crate on it. */
+export const CAGE_H = 2.35;
+/** Where the cage's walls stop him: well over the rim, so there's no getting on top of it from the post or a crate. */
+const WALL_TOP = CAGE_H + 1.4;
+const GATE_HW = 0.9;
+
+/**
+ * A caged works lift: a diamond-plate deck on a channel frame, mesh walls
+ * all round to well over head height, a sliding gate in the middle of each
+ * side (up into the header to open, a lamp over it), corner posts, the two
+ * rail masts up to the crosshead with the hoist shackle and a beacon, and
+ * the control post inside, facing the deck: green UP, red DOWN, a screen.
+ *
+ * You only get in or out where a gate's been opened for you. Static parts
+ * are folded into a few meshes; the gates, buttons, lamps and screen stay
+ * their own.
+ */
+export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}): LiftModel {
   const g = new THREE.Group();
   const H = LIFT_W / 2;
   const plate = std(0xffffff, 0.45, 0.75, { map: canvasTex(diamondPlateCanvas(), 2, 2) });
   const frame = std(0x2d3238, 0.5, 0.6);
-  const yellow = std(0xe0b21c, 0.55, 0.25);
-  const hazard = new THREE.MeshStandardMaterial({ map: canvasTex(hazardCanvas(), 4, 1), roughness: 0.6 });
+  const yellow = std(0xc8a020, 0.55, 0.3);
   const steel = std(0x8c939a, 0.35, 0.8);
-  const black = std(0x16181b, 0.6, 0.3);
+  const meshMat = new THREE.MeshStandardMaterial({ map: canvasTex(meshCanvas('#c8a020')), alphaTest: 0.12, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.4 });
   const statics = new THREE.Group();
   g.add(statics);
   const bx = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, parent: THREE.Object3D = statics): THREE.Mesh => {
@@ -362,180 +401,108 @@ export function liftModel(opts: { crates?: number; seed?: number; panelCorner?: 
     parent.add(o);
     return o;
   };
-  const cyl = (r0: number, r1: number, h: number, x: number, y: number, z: number, m: THREE.Material, seg = 12, parent: THREE.Object3D = statics): THREE.Mesh => {
-    const o = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, seg), m);
-    o.position.set(x, y, z);
-    parent.add(o);
-    return o;
-  };
   // ---- Deck and frame
   bx(LIFT_W, 0.05, LIFT_W, 0, -0.025, 0, plate);
   for (const s of [-1, 1]) {
-    bx(LIFT_W, 0.2, 0.1, 0, -0.15, s * (H - 0.05), frame);
-    bx(0.1, 0.2, LIFT_W, s * (H - 0.05), -0.15, 0, frame);
-    // cross members
-    bx(LIFT_W - 0.2, 0.12, 0.08, 0, -0.12, s * 0.55, frame);
+    bx(LIFT_W, 0.22, 0.1, 0, -0.16, s * (H - 0.05), frame);
+    bx(0.1, 0.22, LIFT_W, s * (H - 0.05), -0.16, 0, frame);
   }
-  bx(0.08, 0.12, LIFT_W - 0.2, 0, -0.12, 0, frame);
-  // hazard edging round the deck's lip
-  for (const s of [-1, 1]) {
-    bx(LIFT_W, 0.012, 0.12, 0, 0.006, s * (H - 0.06), hazard);
-    const side = bx(LIFT_W - 0.24, 0.012, 0.12, s * (H - 0.06), 0.006, 0, hazard);
-    side.rotation.y = Math.PI / 2;
-  }
-  // Motor box slung underneath, and its drive
-  bx(1.0, 0.5, 0.7, 0.3, -0.5, -0.2, std(0x3a4a5a, 0.5, 0.5));
-  bx(0.9, 0.06, 0.6, 0.3, -0.22, -0.2, frame);
-  cyl(0.18, 0.18, 0.5, -0.35, -0.45, -0.2, black, 14).rotation.z = Math.PI / 2;
-  for (let i = 0; i < 5; i++) bx(0.02, 0.4, 0.6, 0.02 + i * 0.12, -0.5, -0.2, frame);
-  // ---- Corner railings: short L-runs at every corner, the middle of each side left open
-  const RAIL_H = 1.05;
-  const RUN = 0.78;
-  const solids: THREE.Box3[] = [];
-  solids.push(new THREE.Box3(new THREE.Vector3(-H, -0.3, -H), new THREE.Vector3(H, 0, H)));
+  bx(1.0, 0.45, 0.7, 0.3, -0.45, -0.2, std(0x3a4450, 0.5, 0.5));
+  const solids: THREE.Box3[] = [new THREE.Box3(new THREE.Vector3(-H, -0.3, -H), new THREE.Vector3(H, 0, H))];
+  // ---- Corner posts and the header ring
   for (const sx of [-1, 1])
-    for (const sz of [-1, 1]) {
-      const cx = sx * (H - 0.04);
-      const cz = sz * (H - 0.04);
-      cyl(0.03, 0.03, RAIL_H, cx, RAIL_H / 2, cz, yellow, 8);
-      cyl(0.03, 0.03, RAIL_H, cx - sx * RUN, RAIL_H / 2, cz, yellow, 8);
-      cyl(0.03, 0.03, RAIL_H, cx, RAIL_H / 2, cz - sz * RUN, yellow, 8);
-      for (const y of [RAIL_H, RAIL_H * 0.52]) {
-        bx(RUN, 0.045, 0.045, cx - sx * RUN / 2, y, cz, yellow);
-        bx(0.045, 0.045, RUN, cx, y, cz - sz * RUN / 2, yellow);
-      }
-      bx(RUN, 0.12, 0.02, cx - sx * RUN / 2, 0.06, cz, yellow);
-      bx(0.02, 0.12, RUN, cx, 0.06, cz - sz * RUN / 2, yellow);
-      solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(cx - sx * RUN / 2, RAIL_H / 2, cz), new THREE.Vector3(RUN + 0.06, RAIL_H, 0.1)));
-      solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(cx, RAIL_H / 2, cz - sz * RUN / 2), new THREE.Vector3(0.1, RAIL_H, RUN + 0.06)));
+    for (const sz of [-1, 1]) bx(0.09, CAGE_H + 0.1, 0.09, sx * (H - 0.045), (CAGE_H + 0.1) / 2, sz * (H - 0.045), yellow);
+  for (const s of [-1, 1]) {
+    bx(LIFT_W, 0.1, 0.09, 0, CAGE_H + 0.05, s * (H - 0.045), yellow);
+    bx(0.09, 0.1, LIFT_W, s * (H - 0.045), CAGE_H + 0.05, 0, yellow);
+  }
+  // ---- Fixed mesh either side of each gate, and the gates
+  const runLen = H - GATE_HW;
+  const gates = {} as LiftModel['gates'];
+  const sides: [GateSide, number, number, boolean][] = [['n', 0, -1, true], ['s', 0, 1, true], ['e', 1, 0, false], ['w', -1, 0, false]];
+  for (const [name, sx, sz, alongX] of sides) {
+    for (const k of [-1, 1]) {
+      const c = k * (GATE_HW + runLen / 2);
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(runLen, CAGE_H), meshMat);
+      panel.position.set(alongX ? c : sx * (H - 0.04), CAGE_H / 2, alongX ? sz * (H - 0.04) : c);
+      if (!alongX) panel.rotation.y = Math.PI / 2;
+      statics.add(panel);
+      solids.push(
+        alongX
+          ? new THREE.Box3(new THREE.Vector3(c - runLen / 2, 0, sz * (H - 0.04) - 0.05), new THREE.Vector3(c + runLen / 2, WALL_TOP, sz * (H - 0.04) + 0.05))
+          : new THREE.Box3(new THREE.Vector3(sx * (H - 0.04) - 0.05, 0, c - runLen / 2), new THREE.Vector3(sx * (H - 0.04) + 0.05, WALL_TOP, c + runLen / 2))
+      );
     }
-  // Hazard chains slung across the open middles (just to look at: a man can step through)
-  const chainY = black.clone();
-  chainY.color.setHex(0xd8a818);
-  for (let side = 0; side < 4; side++) {
-    const span = LIFT_W - 2 * RUN - 0.08;
-    const n = 9;
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n;
-      const sag = Math.sin(t * Math.PI) * 0.16;
-      const link = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 4, 8), i % 2 ? black : chainY);
-      const u = -span / 2 + t * span;
-      const y = RAIL_H - 0.12 - sag;
-      if (side < 2) link.position.set(u, y, (side ? 1 : -1) * (H - 0.04));
-      else {
-        link.position.set((side === 3 ? 1 : -1) * (H - 0.04), y, u);
-        link.rotation.y = Math.PI / 2;
-      }
-      link.rotation.x = i % 2 ? Math.PI / 2 : 0;
-      statics.add(link);
-    }
+    const gate = new THREE.Mesh(new THREE.PlaneGeometry(GATE_HW * 2, CAGE_H - 0.05), meshMat);
+    gate.position.set(alongX ? 0 : sx * (H - 0.1), (CAGE_H - 0.05) / 2, alongX ? sz * (H - 0.1) : 0);
+    if (!alongX) gate.rotation.y = Math.PI / 2;
+    g.add(gate);
+    const lamp = std(0x0a2a12, 0.4, 0.1, { emissive: 0x2aff55, emissiveIntensity: 0 });
+    bx(0.18, 0.08, 0.18, alongX ? 0 : sx * (H - 0.04), CAGE_H + 0.15, alongX ? sz * (H - 0.04) : 0, lamp, g);
+    const box = alongX
+      ? new THREE.Box3(new THREE.Vector3(-GATE_HW, 0, sz * (H - 0.1) - 0.06), new THREE.Vector3(GATE_HW, WALL_TOP, sz * (H - 0.1) + 0.06))
+      : new THREE.Box3(new THREE.Vector3(sx * (H - 0.1) - 0.06, 0, -GATE_HW), new THREE.Vector3(sx * (H - 0.1) + 0.06, WALL_TOP, GATE_HW));
+    gates[name] = { obj: gate, lamp, box };
   }
   // ---- Masts up the rail corners (+x,-z and -x,+z) to the crosshead
-  const masts: [number, number][] = [[H - 0.04, -(H - 0.04)], [-(H - 0.04), H - 0.04]];
+  const masts: [number, number][] = [[H - 0.045, -(H - 0.045)], [-(H - 0.045), H - 0.045]];
   for (const [mx, mz] of masts) {
-    bx(0.12, LIFT_HEAD, 0.12, mx, LIFT_HEAD / 2, mz, frame);
-    // guide shoes, top and bottom, reaching out to the rail
-    for (const y of [0.05, LIFT_HEAD - 0.2]) {
-      bx(0.2, 0.16, 0.2, mx + Math.sign(mx) * 0.1, y, mz + Math.sign(mz) * 0.1, steel);
-      cyl(0.05, 0.05, 0.16, mx + Math.sign(mx) * 0.17, y, mz + Math.sign(mz) * 0.17, black, 10);
-    }
-    // knee braces
-    const brace = bx(0.06, 0.9, 0.06, mx * 0.82, 0.38, mz * 0.82, frame);
-    brace.rotation.set(Math.sign(mz) * -0.5, 0, Math.sign(mx) * 0.5);
+    bx(0.12, LIFT_HEAD - CAGE_H, 0.12, mx, CAGE_H + (LIFT_HEAD - CAGE_H) / 2, mz, frame);
+    for (const y of [0.1, LIFT_HEAD - 0.2]) bx(0.2, 0.16, 0.2, mx + Math.sign(mx) * 0.1, y, mz + Math.sign(mz) * 0.1, steel);
   }
-  // The crosshead: a box girder corner to corner, the shackle in its middle
-  const len = Math.hypot(2 * (H - 0.04), 2 * (H - 0.04));
-  const head = bx(len, 0.22, 0.16, 0, LIFT_HEAD, 0, frame);
-  head.rotation.y = Math.PI / 4;
-  const headTop = bx(len, 0.03, 0.22, 0, LIFT_HEAD + 0.12, 0, yellow);
-  headTop.rotation.y = Math.PI / 4;
+  const len = Math.hypot(2 * (H - 0.045), 2 * (H - 0.045));
+  bx(len, 0.22, 0.16, 0, LIFT_HEAD, 0, frame).rotation.y = Math.PI / 4;
   bx(0.24, 0.3, 0.24, 0, LIFT_HEAD + 0.25, 0, steel);
   const shackle = new THREE.Vector3(0, LIFT_HEAD + 0.4, 0);
-  cyl(0.06, 0.06, 0.2, 0, LIFT_HEAD + 0.45, 0, steel, 10);
-  // ---- Control post
+  // ---- Control post, inside the corner, its buttons toward the middle of the deck
   const pc = opts.panelCorner ?? 1;
-  const panelAt = new THREE.Vector3(pc * (H - 0.38), 0, pc * (H - 0.38));
+  const panelAt = new THREE.Vector3(pc * (H - 0.42), 0, pc * (H - 0.42));
   const post = new THREE.Group();
   post.position.copy(panelAt);
-  post.rotation.y = pc > 0 ? (-3 * Math.PI) / 4 : Math.PI / 4; // its buttons (+Z) toward the middle of the deck
+  post.rotation.y = pc > 0 ? (-3 * Math.PI) / 4 : Math.PI / 4;
   statics.add(post);
   bx(0.1, 1.0, 0.1, 0, 0.5, 0, frame, post);
-  bx(0.32, 0.03, 0.28, 0, 0.015, 0, frame, post);
   const boxG = new THREE.Group();
   boxG.position.set(0, 1.12, -0.02);
   boxG.rotation.x = -0.5;
   post.add(boxG);
   bx(0.46, 0.34, 0.16, 0, 0, 0, yellow, boxG);
-  bx(0.48, 0.02, 0.18, 0, 0.18, 0, frame, boxG);
   const upMat = std(0x0a4a14, 0.4, 0.1, { emissive: 0x2aff55, emissiveIntensity: 0.6 });
   const downMat = std(0x4a0a0a, 0.4, 0.1, { emissive: 0xff2a1a, emissiveIntensity: 0.6 });
-  const up = cyl(0.065, 0.065, 0.06, -0.12, 0.0, 0.09, upMat, 18, boxG);
-  up.rotation.x = Math.PI / 2;
-  const down = cyl(0.065, 0.065, 0.06, 0.12, 0.0, 0.09, downMat, 18, boxG);
-  down.rotation.x = Math.PI / 2;
-  for (const x of [-0.12, 0.12]) {
-    const collar = cyl(0.08, 0.08, 0.02, x, 0, 0.085, black, 18, boxG);
-    collar.rotation.x = Math.PI / 2;
-  }
-  // arrows above the buttons
-  const arrow = (x: number, upward: boolean): void => {
-    const s = new THREE.Shape();
-    const d = upward ? 1 : -1;
-    s.moveTo(0, 0.035 * d);
-    s.lineTo(0.03, -0.01 * d);
-    s.lineTo(-0.03, -0.01 * d);
-    const m = new THREE.Mesh(new THREE.ShapeGeometry(s), new THREE.MeshBasicMaterial({ color: upward ? 0x2aff55 : 0xff3a2a }));
-    m.position.set(x, 0.12, 0.081);
-    boxG.add(m);
+  const btn = (x: number, m: THREE.Material): THREE.Mesh => {
+    const o = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.06, 18), m);
+    o.rotation.x = Math.PI / 2;
+    o.position.set(x, 0, 0.09);
+    boxG.add(o);
+    return o;
   };
-  arrow(-0.12, true);
-  arrow(0.12, false);
-  // the screen
+  const up = btn(-0.12, upMat);
+  const down = btn(0.12, downMat);
   const [sc] = cv(128, 64);
   const tex = new THREE.CanvasTexture(sc);
   tex.colorSpace = THREE.SRGBColorSpace;
   const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ map: tex }));
-  scr.position.set(0, -0.1, 0.081);
+  scr.position.set(0, -0.11, 0.081);
   boxG.add(scr);
-  // the stop: red mushroom on a yellow collar, on the side
-  const stop = cyl(0.04, 0.04, 0.05, 0.25, 0, 0.0, std(0xb81a14, 0.4), 14, boxG);
-  stop.rotation.z = Math.PI / 2;
-  solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(panelAt.x, 0.6, panelAt.z), new THREE.Vector3(0.36, 1.2, 0.36)));
-  // ---- The beacon on the crosshead, and the gate lamps on the masts
-  const beaconMat = std(0x553300, 0.4, 0.1, { emissive: 0xffa21a, emissiveIntensity: 0.4, transparent: true, opacity: 0.85 });
-  cyl(0.07, 0.08, 0.06, 0, LIFT_HEAD + 0.14, 0.32, black, 12);
-  const dome = cyl(0.06, 0.06, 0.1, 0, LIFT_HEAD + 0.22, 0.32, beaconMat, 12, g);
-  void dome;
+  solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(panelAt.x, WALL_TOP / 2, panelAt.z), new THREE.Vector3(0.36, WALL_TOP, 0.36)));
+  // ---- The beacon on the crosshead
+  const beaconMat = std(0x553300, 0.4, 0.1, { emissive: 0xffa21a, emissiveIntensity: 0.4 });
+  bx(0.14, 0.12, 0.14, 0, LIFT_HEAD + 0.2, 0.32, beaconMat, g);
   const beaconSpin = new THREE.Group();
-  beaconSpin.position.set(0, LIFT_HEAD + 0.22, 0.32);
+  beaconSpin.position.set(0, LIFT_HEAD + 0.2, 0.32);
   g.add(beaconSpin);
-  bx(0.02, 0.07, 0.09, 0, 0, 0, std(0xdddddd, 0.1, 1), beaconSpin);
-  const gateMat = std(0x0a2a12, 0.4, 0.1, { emissive: 0x2aff55, emissiveIntensity: 0 });
-  for (const [mx, mz] of masts) cyl(0.05, 0.05, 0.12, mx, 1.9, mz, gateMat, 10, g);
-  // ---- Cargo: a crate or two for cover
+  // ---- Cargo: crates to get behind
   const crates = opts.crates ?? 0;
-  const wood = std(0x8a6a42, 0.85, 0.0);
-  const strap = std(0x2c2c2c, 0.5, 0.4);
+  const wood = std(0x6e5a3e, 0.85, 0.0);
   for (let i = 0; i < crates; i++) {
-    const cx = i === 0 ? 0.55 : -0.6;
-    const cz = i === 0 ? -0.75 : 0.55;
+    // (in two corners, clear of the gates and the way to the buttons)
+    const cx = i === 0 ? 0.92 : -0.95;
+    const cz = i === 0 ? -0.92 : 0.95;
     const s = i === 0 ? 0.95 : 0.8;
     bx(s, s, s, cx, s / 2, cz, wood);
-    for (const k of [-1, 1]) bx(s + 0.01, 0.06, s + 0.01, cx, s / 2 + k * s * 0.3, cz, strap);
-    // stencil
-    const [lc, lg] = cv(128, 64);
-    lg.fillStyle = 'rgba(0,0,0,0)';
-    lg.clearRect(0, 0, 128, 64);
-    lg.fillStyle = '#1a1a1a';
-    lg.font = 'bold 26px Arial';
-    lg.textAlign = 'center';
-    lg.fillText(i ? 'EC-217' : 'FRAGILE', 64, 40);
-    const lbl = new THREE.Mesh(new THREE.PlaneGeometry(s * 0.7, s * 0.35), new THREE.MeshStandardMaterial({ map: canvasTex(lc), transparent: true, roughness: 0.9 }));
-    lbl.position.set(cx, s * 0.55, cz + s / 2 + 0.004);
-    statics.add(lbl);
+    bx(s + 0.01, 0.06, s + 0.01, cx, s * 0.8, cz, frame);
     solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(cx, s / 2, cz), new THREE.Vector3(s, s, s)));
   }
-  // Fold the static parts down: all but what the scene drives (the buttons, the screen), lifted out first
   g.updateMatrixWorld(true);
   for (const o of [up, down, scr]) g.attach(o);
   mergeStatic(g, [statics], []);
@@ -544,9 +511,11 @@ export function liftModel(opts: { crates?: number; seed?: number; panelCorner?: 
     if (m.isMesh) {
       m.userData.surface = 'metal';
       m.userData.noDecal = true;
+      // (the mesh walls and gates are see-through: rounds and eyes go through them)
+      if (m.material === meshMat) m.userData.seeThrough = true;
     }
   }
-  return { group: g, up, down, upMat, downMat, screen: { c: sc, tex }, beaconMat, beaconSpin, gateMat, shackle, solids, panelAt };
+  return { group: g, up, down, upMat, downMat, screen: { c: sc, tex }, beaconMat, beaconSpin, gates, shackle, solids };
 }
 
 /** Draw a lift's display: the arrow it's going, the floor it's at. */

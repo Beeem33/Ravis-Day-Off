@@ -8,6 +8,7 @@ import { RaviVisual, HAND, mixShape, type RaviRig, type SeatPose, type HandShape
 import * as CANNON from 'cannon-es';
 import { FightArms, type BatKey } from '../entities/FightArms';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import { PoseRagdoll, captureLimbs, applyLimbs, blendLimbs, layoutPose, type LimbPose, type Layout } from '../entities/PoseRagdoll';
 import type { FPSPlayer } from '../entities/FPSPlayer';
 import { ParticleManager } from '../fx/ParticleManager';
 import { FPSHUD } from '../ui/FPSHUD';
@@ -41,7 +42,7 @@ import { smooth, clamp01, wrapAngle, yawPitchTo } from './cutscene';
 
 type Phase = 'intro' | 'fight' | 'sand' | 'finish' | 'dead' | 'credits';
 type Attack = 'jab' | 'cross' | 'hook';
-type BState = 'circle' | 'step' | 'windup' | 'strike' | 'recover' | 'block' | 'dodge' | 'stagger';
+type BState = 'circle' | 'step' | 'windup' | 'strike' | 'recover' | 'block' | 'dodge' | 'stagger' | 'wipe';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
@@ -182,6 +183,23 @@ export class Level20Scene implements GameScene {
   /** The boss flat on his back off the kick: how long, and which way he went. */
   private downT = -1;
   private downDir = new THREE.Vector3();
+  /** Kicked off his feet: him in the sand as physics, then the getting up out of it. */
+  private rag: PoseRagdoll | null = null;
+  private ragThud = false;
+  private getUp: { t: number; from: LimbPose; k0: LimbPose; k1: LimbPose; k2: LimbPose } | null = null;
+  private gPose: LimbPose | undefined;
+  /** Blood off his chin, and what it's done to his shirt (0..1). */
+  private drops!: THREE.InstancedMesh;
+  private drop: { p: THREE.Vector3; v: THREE.Vector3; life: number; stopY: number; shirt: boolean }[] = [];
+  private dripT = 1;
+  private stainK = 0;
+  private wipeCd = 3;
+  /** Ravi's knuckles, split on his face (0..1). */
+  private knuckK = 0;
+  /** Where Ravi stands to bring Lucille down (fixed once he goes to it). */
+  private fWant: THREE.Vector3 | null = null;
+  /** The clock his daze sways to (slowed with everything else). */
+  private dazeW = 0;
   private promptEl!: HTMLElement;
   // ---- how Ravi's doing: blur and the world swimming
   private dizzyEl!: HTMLElement;
@@ -335,9 +353,22 @@ export class Level20Scene implements GameScene {
           else m.material = c;
         });
       });
-      this.cave = headCave(h.model, () => this.headFrame(), (o) => o.name === 'HitmanCap');
+      this.cave = headCave(
+        h.model,
+        () => this.headFrame(),
+        (o) => o.name === 'HitmanCap',
+        () => {
+          const q = this.rigPart('torso').getWorldQuaternion(new THREE.Quaternion());
+          return { c: h.boneWorld('Neck', new THREE.Vector3()), up: V(0, 1, 0).applyQuaternion(q), fw: V(0, 0, -1).applyQuaternion(q) };
+        }
+      );
     }
     this.scene.add(b.root);
+  }
+
+  /** One of the boss's rig groups (the parts his model is driven from). */
+  private rigPart(n: 'head' | 'torso'): THREE.Object3D {
+    return (this.boss as unknown as { drive: Record<string, THREE.Object3D> }).drive[n];
   }
 
   /** The boss's head: its middle, which way is up out of the top of it, and which way his face looks. */
@@ -348,6 +379,8 @@ export class Level20Scene implements GameScene {
     const up = head.clone().sub(neck).normalize();
     const qh = this.faceInHead ? this.headQuat() : null;
     if (qh) return { c: head.clone().addScaledVector(up, 0.085), up, fw: this.faceInHead!.clone().applyQuaternion(qh) };
+    // (in the sand, getting up: his root's no guide to where his face is; his head is)
+    if (this.rag || this.getUp) return { c: head.clone().addScaledVector(up, 0.085), up, fw: V(0, 0, -1).applyQuaternion(this.rigPart('head').getWorldQuaternion(new THREE.Quaternion())) };
     const fw = new THREE.Vector3(0, 0, -1).applyQuaternion(this.boss.root.getWorldQuaternion(new THREE.Quaternion()));
     const pitch = this.boss.pose?.head?.x ?? 0;
     fw.applyAxisAngle(new THREE.Vector3().crossVectors(up, fw).normalize(), -pitch * 0.5);
@@ -793,7 +826,7 @@ export class Level20Scene implements GameScene {
     this.bState = 'circle';
     this.bCool = fromCheckpoint ? 1.8 : 1.2;
     this.hud.show();
-    this.hud.setHealth(this.hp);
+    this.hud.setHealth(Math.ceil(this.hp));
     this.hud.setBoss('THE BOSS', 1);
     this.ctx.audio.startBossMusic();
     this.chantLevel = 0.32;
@@ -855,7 +888,7 @@ export class Level20Scene implements GameScene {
     }
     this.updateBoss(dt);
     this.placeCamera(dt);
-    this.hud.setHealth(this.hp);
+    this.hud.setHealth(Math.ceil(this.hp));
     this.hud.setBoss('THE BOSS', this.bHp / BOSS_HP);
     if (!input.pointerLocked && input.mouseHeld) input.requestPointerLock();
   }
@@ -922,6 +955,8 @@ export class Level20Scene implements GameScene {
     if (!blocked) this.heat += onHead ? 1 : 0.6;
     this.bHp = Math.max(0, this.bHp - dmg);
     this.lastHitT = this.time;
+    // His hands pay for it too
+    this.knuckK = Math.min(1, this.knuckK + (blocked ? 0.012 : onHead ? 0.045 : 0.025));
     audio.punchImpact(onHead && !blocked);
     if (!blocked) {
       bus.emit(Events.HitMarker, { lethal: this.bHp <= 0 });
@@ -991,16 +1026,21 @@ export class Level20Scene implements GameScene {
     this.bobT += dt * (2 + speed * 2.2);
     const bob = Math.sin(this.bobT * 2) * 0.012 * Math.min(1, speed / 2 + 0.3);
     const gy = ground(this.pos.x, this.pos.z);
-    this.cam.position.set(this.pos.x + this.knock.x * 0.3, gy + EYE + bob + this.knock.y * 0.2, this.pos.z + this.knock.z * 0.3);
-    this.cam.rotation.order = 'YXZ';
-    // Hurt, the world swims: slow, out of step, worse the less he has left
+    // Hurt, the world swims: slow, out of step, worse the less he has left; his head drifting, his balance going
     const dz = this.dizzy();
     const t = this.time;
-    const sw = dz * dz;
+    const sw = dz * (0.7 + 0.3 * Math.sin(t * 0.37));
+    const lat = (Math.sin(t * 0.61 + 0.4) + 0.4 * Math.sin(t * 1.43)) * 0.055 * sw;
+    this.cam.position.set(
+      this.pos.x + this.knock.x * 0.3 + Math.cos(this.yaw) * lat,
+      gy + EYE + bob + this.knock.y * 0.2 + Math.sin(t * 0.9) * 0.02 * sw,
+      this.pos.z + this.knock.z * 0.3 - Math.sin(this.yaw) * lat
+    );
+    this.cam.rotation.order = 'YXZ';
     this.cam.rotation.set(
-      this.pitch + this.knock.y + Math.sin(t * 0.71) * 0.025 * sw,
-      this.yaw + this.knock.x + Math.sin(t * 0.53 + 1) * 0.04 * sw,
-      this.roll + this.knock.z + Math.sin(t * 0.83) * 0.07 * sw
+      this.pitch + this.knock.y + (Math.sin(t * 0.71) + 0.4 * Math.sin(t * 1.7 + 2)) * 0.04 * sw,
+      this.yaw + this.knock.x + (Math.sin(t * 0.53 + 1) + 0.5 * Math.sin(t * 1.31 + 2)) * 0.06 * sw,
+      this.roll + this.knock.z + (Math.sin(t * 0.83) + 0.5 * Math.sin(t * 0.29 + 0.5)) * 0.08 * sw
     );
   }
 
@@ -1013,6 +1053,11 @@ export class Level20Scene implements GameScene {
     this.grains.visible = false;
     this.scene.add(this.grains);
     for (let i = 0; i < N; i++) this.grain.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0 });
+    this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial({ color: 0x700707, roughness: 0.2 }), 24);
+    this.drops.frustumCulled = false;
+    this.drops.visible = false;
+    this.scene.add(this.drops);
+    for (let i = 0; i < 24; i++) this.drop.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0, stopY: 0, shirt: false });
     this.kick = new DropKickViewmodel(this.cam);
     this.kick.onEvent = (e) => {
       const { audio } = this.ctx;
@@ -1021,8 +1066,8 @@ export class Level20Scene implements GameScene {
         const d = this.bp.clone().sub(this.pos).setY(0);
         if (d.length() > 2.5) return;
         this.kick.hit = true;
-        this.downT = 0;
         this.downDir.copy(d.normalize());
+        this.startBossRag(this.downDir);
         // (the kick takes a lump out of him, but the fists have to finish it)
         this.bHp = Math.max(6, this.bHp - 12);
         this.heat += 2;
@@ -1105,8 +1150,8 @@ export class Level20Scene implements GameScene {
         crouch: 0.14,
         head: new THREE.Euler(0.38, Math.sin(w * 6) * 0.25, Math.sin(w * 4.3) * 0.12)
       };
-      h?.setEyes(0.04);
-      h?.setScream(0.6);
+      this.eyesTo(0.04);
+      this.screamTo(0.6);
       if (t < 1.6) this.bp.addScaledVector(toB, 0.45 * dt);
     }
     // 2. Up, and at him
@@ -1137,7 +1182,16 @@ export class Level20Scene implements GameScene {
         this.arms.hideArms(false);
       }
     }
-    if (this.downT >= 0) this.updateBossDown(dt);
+    if (this.getUp) {
+      // (what he's getting up into: his guard, low)
+      b.setWalk(0);
+      b.pose = { ...this.guardPose(0.5), crouch: 0.22, lean: 0.18 };
+      this.eyesTo(0.75);
+      this.screamTo(0.3);
+    } else if (this.rag) {
+      this.eyesTo(0.15);
+      this.screamTo(0.5);
+    }
     // 4. Both up: back to it
     if (this.sandStep === 4 && this.downT < 0) {
       this.phase = 'fight';
@@ -1145,10 +1199,9 @@ export class Level20Scene implements GameScene {
       this.bT = 0;
       this.bCool = 1.1;
       b.root.rotation.x = 0;
-      h?.setEyes(1);
     }
     b.yaw = this.bYaw;
-    if (this.downT < 0) {
+    if (!this.rag) {
       b.root.rotation.set(0, this.bYaw, 0);
       b.root.position.set(this.bp.x, ground(this.bp.x, this.bp.z), this.bp.z);
     }
@@ -1163,36 +1216,141 @@ export class Level20Scene implements GameScene {
     this.cam.position.y -= dip;
     if (this.sandStep === 3) this.kick.applyCamera({ camera: this.cam, eyeHeight: EYE, pitch: this.pitch, yaw: this.yaw } as unknown as FPSPlayer);
     this.hud.setBoss('THE BOSS', this.bHp / BOSS_HP);
-    this.hud.setHealth(this.hp);
+    this.hud.setHealth(Math.ceil(this.hp));
   }
 
-  /** Kicked flat: back into the sand, a moment there, and up again. */
-  private updateBossDown(dt: number): void {
+  /** Both boots in his chest: off his feet and into the sand, all of him loose. */
+  private startBossRag(dir: THREE.Vector3): void {
     const b = this.boss;
+    b.root.updateMatrixWorld(true);
+    const x = this.bp.x;
+    const z = this.bp.z;
+    const e = 0.6;
+    const n = V(ground(x - e, z) - ground(x + e, z), 2 * e, ground(x, z - e) - ground(x, z + e)).normalize();
+    const rag = new PoseRagdoll(b, { at: V(x, ground(x, z), z), normal: n });
+    // As far as the crowd lets him go
+    const o = this.bp.clone().sub(C).setY(0);
+    const bd = o.dot(dir);
+    const room = -bd + Math.sqrt(Math.max(0, bd * bd - (o.lengthSq() - RING * RING)));
+    const sp = THREE.MathUtils.clamp(room * 1.4, 1.6, 4.2);
+    // His top half taken back harder than his feet: over backwards
+    for (const [name, body] of rag.bodies) {
+      const f = name.startsWith('shin') ? 0.4 : name.startsWith('leg') ? 0.6 : name === 'pelvis' ? 0.8 : 1.05;
+      const up = name.startsWith('shin') ? 0.4 : name.startsWith('leg') ? 0.7 : name === 'pelvis' ? 1.0 : 1.6;
+      body.velocity.set(dir.x * sp * f, up, dir.z * sp * f);
+    }
+    const tip = new THREE.Vector3().crossVectors(V(0, 1, 0), dir).normalize();
+    rag.part('torso').angularVelocity.set(tip.x * 3.2, 0, tip.z * 3.2);
+    this.rag = rag;
+    this.ragThud = false;
+    this.downT = 0;
+    this.boss.setWalk(0);
+  }
+
+  /** (After his own update.) Loose in the sand; then up out of it, back into his own feet. */
+  private updateBossRag(dt: number): void {
+    const { audio } = this.ctx;
+    if (this.rag) {
+      const r = this.rag;
+      this.downT += dt;
+      r.step(dt);
+      const pel = r.part('pelvis').position;
+      this.bp.x = pel.x;
+      this.bp.z = pel.z;
+      const torso = r.part('torso').position;
+      if (!this.ragThud && torso.y < ground(torso.x, torso.z) + 0.3) {
+        this.ragThud = true;
+        audio.bodyThud(2.5);
+        this.particles.dust(V(torso.x, ground(torso.x, torso.z) + 0.05, torso.z), 0.9, 1.1);
+        audio.crowdOoh(0.5);
+      }
+      if ((this.downT > 1.35 && r.motion() < 0.35) || this.downT > 2.6) this.beginGetUp();
+      return;
+    }
+    if (!this.getUp) return;
+    const g = this.getUp;
+    g.t += dt;
     this.downT += dt;
-    const k = this.downT;
-    const fall = smooth(k / 0.42);
-    const rise = smooth((k - 2.2) / 0.9);
-    const lie = fall * (1 - rise);
-    if (k < 0.6) this.bp.addScaledVector(this.downDir, 2.4 * (1 - k / 0.6) * dt);
-    this.keepInRing(this.bp, false);
-    b.root.rotation.order = 'YXZ';
-    b.root.rotation.set(lie * 1.42, this.bYaw, 0);
-    b.root.position.set(this.bp.x, ground(this.bp.x, this.bp.z) + lie * 0.13, this.bp.z);
-    b.pose = rise > 0
-      ? { handL: V(-0.3, 0.75, -0.2), handR: V(0.3, 0.75, -0.2), curl: 0.6, lean: 0.3 * rise }
-      : { handL: V(-0.5, 1.15, 0.05), handR: V(0.5, 1.2, 0.0), curl: 0.2, head: new THREE.Euler(-0.3, 0.2, 0) };
-    this.bossHV?.setEyes(k < 1.4 ? 0.2 : 0.7);
-    if (k > 0.42 && k - dt <= 0.42) {
-      this.ctx.audio.bodyThud(2);
-      const at = this.bp.clone().addScaledVector(this.downDir, 0.8);
-      this.particles.dust(V(at.x, ground(at.x, at.z) + 0.05, at.z), 0.8, 1);
-    }
-    if (k > 2.4 && k - dt <= 2.4) this.ctx.audio.enemyGrunt('strain');
-    if (k > 3.1) {
+    // From where the physics left him, through sitting up and a crouch with a hand in the sand, to his feet
+    const T = [0, 0.45, 1.0, 1.6, 2.35];
+    const keys = [g.from, g.k0, g.k1, g.k2, captureLimbs(this.boss)];
+    let i = 0;
+    while (i < T.length - 2 && g.t > T[i + 1]) i++;
+    const k = smooth(clamp01((g.t - T[i]) / (T[i + 1] - T[i])));
+    this.gPose = blendLimbs(keys[i], keys[i + 1], k, this.gPose);
+    // (his hands back on what his update has them doing only as he's back on his feet)
+    applyLimbs(this.boss, this.gPose, i === T.length - 2 ? k : 0);
+    if (g.t > 0.5 && g.t - dt <= 0.5) audio.enemyGrunt('strain');
+    if (g.t > 1.15 && g.t - dt <= 1.15) audio.scuff();
+    if (g.t > 1.7 && g.t - dt <= 1.7) audio.enemyShout(1.4);
+    if (g.t >= T[T.length - 1]) {
+      this.getUp = null;
       this.downT = -1;
-      b.root.rotation.set(0, this.bYaw, 0);
     }
+  }
+
+  private beginGetUp(): void {
+    const from = this.rag!.current();
+    this.rag = null;
+    // Which way he lies: his head that way, his feet (and the way he'll get up facing) this
+    const B = V(0, 1, 0).applyQuaternion(from.torso.q).setY(0);
+    if (B.lengthSq() < 0.04) B.copy(this.downDir);
+    B.normalize();
+    const F = B.clone().negate();
+    const U = V(0, 1, 0);
+    const R = new THREE.Vector3().crossVectors(F, U);
+    const P0 = from.pelvis.p.clone();
+    const gy = ground(P0.x, P0.z);
+    const d = (...v: [THREE.Vector3, number][]) => v.reduce((a, [w, k]) => a.addScaledVector(w, k), new THREE.Vector3()).normalize();
+    const L = (hips: THREE.Vector3, parts: Omit<Layout, 'hips'>): LimbPose => layoutPose({ hips, ...parts } as Layout);
+    // Flat on his back
+    const k0 = L(P0.clone().setY(gy + 0.13), {
+      pelvis: { along: B, front: U },
+      torso: { along: B, front: U },
+      head: { along: d([B, 1], [U, 0.15]), front: d([U, 1], [F, 0.2]) },
+      armL: { along: d([F, 1], [R, -0.3]), front: U },
+      armR: { along: d([F, 1], [R, 0.3]), front: U },
+      foreL: { along: d([F, 1], [R, -0.2]), front: U },
+      foreR: { along: d([F, 1], [R, 0.2]), front: U },
+      legL: { along: d([F, 1], [R, -0.08]), front: U },
+      legR: { along: d([F, 1], [R, 0.08]), front: U },
+      shinL: { along: d([F, 1], [R, -0.06]), front: U },
+      shinR: { along: d([F, 1], [R, 0.06]), front: U }
+    });
+    // Sat up, propped on his hands behind him, knees coming up
+    const k1 = L(P0.clone().addScaledVector(F, 0.06).setY(gy + 0.1), {
+      pelvis: { along: d([U, 0.5], [B, 0.9]), front: F },
+      torso: { along: d([U, 0.85], [B, 0.5]), front: F },
+      head: { along: d([U, 1], [F, 0.1]), front: F },
+      armL: { along: d([B, 0.55], [U, -0.8], [R, -0.3]), front: F },
+      armR: { along: d([B, 0.55], [U, -0.8], [R, 0.3]), front: F },
+      foreL: { along: d([B, 0.25], [U, -1], [R, -0.15]), front: F },
+      foreR: { along: d([B, 0.25], [U, -1], [R, 0.15]), front: F },
+      legL: { along: d([F, 1], [U, 0.55], [R, -0.12]), front: d([U, 1], [F, -0.4]) },
+      legR: { along: d([F, 1], [U, 0.45], [R, 0.12]), front: d([U, 1], [F, -0.4]) },
+      shinL: { along: d([F, 1], [U, -0.7]), front: d([F, 1], [U, 0.8]) },
+      shinR: { along: d([F, 1], [U, -0.6]), front: d([F, 1], [U, 0.8]) }
+    });
+    // Up into a crouch over his feet, his right hand pushing off the sand
+    const k2 = L(P0.clone().addScaledVector(F, 0.5).setY(gy + 0.5), {
+      pelvis: { along: d([U, 1], [F, 0.3]), front: F },
+      torso: { along: d([U, 1], [F, 0.75]), front: F },
+      head: { along: d([U, 1], [F, 0.1]), front: F },
+      armL: { along: d([F, 0.45], [U, -0.85], [R, -0.1]), front: F },
+      armR: { along: d([U, -0.9], [F, 0.25], [R, 0.35]), front: F },
+      foreL: { along: d([F, 0.9], [U, -0.35], [R, 0.1]), front: U },
+      foreR: { along: d([U, -1], [F, 0.2], [R, 0.25]), front: F },
+      legL: { along: d([F, 0.95], [U, 0.08], [R, -0.2]), front: d([U, 1], [F, 0.3]) },
+      legR: { along: d([F, 0.95], [U, 0.08], [R, 0.2]), front: d([U, 1], [F, 0.3]) },
+      shinL: { along: d([U, -1], [F, -0.2], [R, -0.05]), front: F },
+      shinR: { along: d([U, -1], [F, -0.2], [R, 0.05]), front: F }
+    });
+    // (on his feet where the crouch puts them, facing back the way he was kicked from)
+    this.bp.x = P0.x + F.x * 0.5;
+    this.bp.z = P0.z + F.z * 0.5;
+    this.keepInRing(this.bp, false);
+    this.bYaw = Math.atan2(-F.x, -F.z);
+    this.getUp = { t: 0, from, k0, k1, k2 };
   }
 
   /** A fistful of the beach, from by his knee up into the boss's face. */
@@ -1212,6 +1370,55 @@ export class Level20Scene implements GameScene {
     }
     this.grains.visible = true;
     this.particles.dust(from.clone(), 0.35, 0.8);
+  }
+
+  /** Off the end of his nose and his chin, down onto his shirt (or past it, into the sand); and the shirt soaking it up. */
+  private updateDrops(dt: number): void {
+    const bleeding = (this.phase === 'fight' || this.phase === 'sand' || (this.phase === 'finish' && this.impactT < 0)) && !this.rag && this.beatK > 0.28;
+    const cap = clamp01(this.beatK * 1.2 - 0.25);
+    if (bleeding) {
+      this.dripT -= dt;
+      if (this.dripT <= 0) {
+        this.dripT = THREE.MathUtils.lerp(1.3, 0.3, clamp01((this.beatK - 0.28) / 0.55)) * (0.6 + Math.random() * 0.8);
+        const d = this.drop.find((q) => q.life <= 0);
+        if (d) {
+          const fr = this.headFrame();
+          const R = new THREE.Vector3().crossVectors(fr.fw, fr.up).normalize();
+          const nose = Math.random() < 0.6;
+          d.p.copy(fr.c).addScaledVector(fr.fw, nose ? 0.1 : 0.085).addScaledVector(fr.up, nose ? -0.1 : -0.15).addScaledVector(R, (Math.random() - 0.5) * 0.03);
+          d.v.copy(this.bVel).multiplyScalar(0.8).addScaledVector(fr.fw, 0.12);
+          d.life = 2;
+          d.shirt = Math.random() < 0.65;
+          d.stopY = d.p.y - (0.2 + Math.random() * 0.3);
+          this.drops.visible = true;
+        }
+      }
+      // (and it soaks in, slowly, on its own)
+      if (this.stainK < cap) this.stainK = Math.min(cap, this.stainK + dt * 0.012);
+    }
+    if (!this.drops.visible) return;
+    const m = new THREE.Matrix4();
+    const sc = new THREE.Vector3();
+    let alive = 0;
+    this.drop.forEach((d, i) => {
+      if (d.life > 0) {
+        d.life -= dt;
+        d.v.y -= 9.8 * dt;
+        d.p.addScaledVector(d.v, dt);
+        if (d.shirt && d.p.y < d.stopY) {
+          d.life = 0;
+          this.stainK = Math.min(Math.max(cap, this.stainK), this.stainK + 0.025);
+        } else if (d.p.y < ground(d.p.x, d.p.z)) d.life = 0;
+      }
+      if (d.life > 0) {
+        alive++;
+        const st = Math.min(2.2, 1 + -d.v.y * 0.35);
+        m.compose(d.p, new THREE.Quaternion(), sc.set(0.0055, 0.0055 * st, 0.0055));
+      } else m.makeScale(0, 0, 0);
+      this.drops.setMatrixAt(i, m);
+    });
+    this.drops.instanceMatrix.needsUpdate = true;
+    if (!alive) this.drops.visible = false;
   }
 
   private updateGrains(dt: number): void {
@@ -1256,7 +1463,7 @@ export class Level20Scene implements GameScene {
   /** How dizzy he is: nothing till he's a third down, all of it near the end. */
   private dizzy(): number {
     if (this.phase !== 'fight' && this.phase !== 'sand') return 0;
-    return clamp01((1 - this.hp / MAX_HP - 0.3) / 0.6);
+    return clamp01((1 - this.hp / MAX_HP - 0.25) / 0.5);
   }
 
   /** Ravi takes one. */
@@ -1309,6 +1516,7 @@ export class Level20Scene implements GameScene {
     this.staggerImmune = Math.max(0, this.staggerImmune - dt);
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.bHitCd = Math.max(0, this.bHitCd - dt);
+    this.wipeCd = Math.max(0, this.wipeCd - dt);
     const to = Level20Scene._a.subVectors(this.pos, this.bp).setY(0);
     const dist = to.length();
     const dir = to.clone().normalize();
@@ -1331,6 +1539,30 @@ export class Level20Scene implements GameScene {
         if (this.bCool <= 0 && dist < 3.4) {
           this.bState = 'step';
           this.bT = 0;
+        }
+        // Ravi backing off gives him a moment: the blood off his face, across his sleeve
+        else if (this.wipeCd <= 0 && this.beatK > 0.15 && dist > 1.9 && this.vel.dot(dir) > 0.9 && Math.random() < dt * 2.5) {
+          this.bState = 'wipe';
+          this.bT = 0;
+          this.wipeCd = 4 + Math.random() * 5;
+          if (Math.random() < 0.5) this.ctx.audio.enemyGrunt('strain');
+        }
+        break;
+      }
+      case 'wipe': {
+        // Up to the side of his face, the forearm across under his nose, and back to his guard
+        const t = this.bT;
+        const across = smooth((t - 0.13) / 0.22);
+        const on = smooth(t / 0.13) * (1 - smooth((t - 0.42) / 0.18));
+        pose.handR!.lerp(V(0.24 - 0.42 * across, 1.47 - 0.02 * across, -0.2 + 0.04 * across), on);
+        pose.palmR!.lerp(V(-0.2, -0.2, 1), on).normalize();
+        pose.thumbR!.lerp(V(0, 1, 0), on).normalize();
+        pose.elbow = V(1, 0, 0.3);
+        pose.twist = -0.12 * on;
+        radial = -0.4;
+        if (t > 0.62) {
+          this.bState = 'circle';
+          this.bCool = Math.min(this.bCool, 0.5);
         }
         break;
       }
@@ -1449,6 +1681,12 @@ export class Level20Scene implements GameScene {
     this.bSnapV.addScaledVector(this.bSnap, -120 * dt).multiplyScalar(Math.max(0, 1 - dt * 11));
     this.bSnap.addScaledVector(this.bSnapV, dt);
     pose.head = new THREE.Euler(this.bSnap.x * 0.4, this.bSnap.y * 0.4, this.bSnap.z * 0.4);
+    if (this.bState === 'wipe') {
+      // (his head down and turned into it)
+      const on = smooth(this.bT / 0.13) * (1 - smooth((this.bT - 0.42) / 0.18));
+      pose.head.x += 0.22 * on;
+      pose.head.y += (0.3 - 0.5 * smooth((this.bT - 0.13) / 0.22)) * on;
+    }
     if (this.bState === 'dodge') pose.head.z -= this.dodgeSide * 0.3 * smooth(this.bT / 0.1) * (1 - smooth((this.bT - 0.36) / 0.18));
     // Move
     const want = dir.clone().multiplyScalar(radial).addScaledVector(tan, side);
@@ -1504,6 +1742,7 @@ export class Level20Scene implements GameScene {
 
   private die(): void {
     this.phase = 'dead';
+    this.promptEl.style.opacity = '0';
     this.deadT = 0;
     this.deadAt = performance.now();
     this.arms.root.visible = false;
@@ -1566,19 +1805,25 @@ export class Level20Scene implements GameScene {
     this.boss.setWalk(0);
     this.bState = 'stagger';
     this.bVel.set(0, 0, 0);
+    this.fWant = null;
+    this.promptEl.style.opacity = '0';
   }
 
   private updateFinish(dt: number): void {
     const { audio } = this.ctx;
     this.fT += dt;
+    this.dazeW += dt * this.slow;
     const f = this.fT;
     const b = this.boss;
     const h = this.bossHV;
     const head = b.headWorld(new THREE.Vector3());
     // --- He goes down on his knees, out on his feet (his face turned up to Ravi's, wherever Ravi goes)
     if (this.impactT < 0) {
-      const yawTo = Math.atan2(-(this.pos.x - this.bp.x), -(this.pos.z - this.bp.z));
-      this.bYaw += wrapAngle(yawTo - this.bYaw) * Math.min(1, dt * 2.5);
+      // (round to Ravi as he goes down; then he stays as he is, and so does Ravi, till it's done)
+      if (this.fStep < 6) {
+        const yawTo = Math.atan2(-(this.pos.x - this.bp.x), -(this.pos.z - this.bp.z));
+        this.bYaw += wrapAngle(yawTo - this.bYaw) * Math.min(1, dt * 2.5);
+      }
       b.root.rotation.y = b.yaw = this.bYaw;
       if (f < 0.45) {
         const pose = this.guardPose(0);
@@ -1593,17 +1838,9 @@ export class Level20Scene implements GameScene {
           audio.bodyThud(2);
           this.particles.dust(V(this.bp.x, ground(this.bp.x, this.bp.z) + 0.1, this.bp.z), 0.6, 0.8);
         }
-        // Swaying, head lolling, eyes half shut
-        const w = this.time;
-        b.pose = {
-          handL: V(-0.24, 0.62, -0.12),
-          handR: V(0.24, 0.6, -0.1),
-          curl: 0.3,
-          head: new THREE.Euler(0.25 + Math.sin(w * 1.3) * 0.12, Math.sin(w * 0.9) * 0.3, Math.sin(w * 1.1) * 0.22),
-          lean: 0.08 + Math.sin(w * 0.7) * 0.06
-        };
-        h?.setEyes(0.35);
-        h?.setScream(0.25);
+        // Out on his knees: arms hanging, head lolling, swaying, his eyes barely open
+        b.pose = this.dazedPose();
+        this.dazedFace();
       }
     }
     // --- Ravi's eyes: on him, then round to Sanjay, the bat, and back
@@ -1702,9 +1939,9 @@ export class Level20Scene implements GameScene {
       // In to where she'll reach his head
       if (this.impactT < 0) {
         const away = this.pos.clone().sub(this.bp).setY(0);
-        const top = this.headFrame().c;
-        const want = top.setY(0).addScaledVector(away.normalize(), REACH);
-        const d = want.sub(this.pos).setY(0);
+        // (once: from there on Ravi stands his ground, whatever the boss's head does)
+        this.fWant ??= this.headFrame().c.setY(0).addScaledVector(away.normalize(), REACH);
+        const d = this.fWant.clone().sub(this.pos).setY(0);
         const step = Math.min(d.length(), 1.6 * dt);
         if (step > 1e-4) {
           this.pos.addScaledVector(d.normalize(), step);
@@ -1749,6 +1986,40 @@ export class Level20Scene implements GameScene {
     if (sj.run) this.runFan(sj, dt, 1.6);
   }
   private fLook = 0;
+
+  /** On his knees and out on them: his arms hanging at his sides, his head rolling, swaying where he kneels. */
+  private dazedPose(): NonNullable<Enemy['pose']> {
+    const w = this.dazeW;
+    const sway = Math.sin(w * 0.7);
+    return {
+      handL: V(-0.3 + sway * 0.02, 0.42 + Math.sin(w * 1.4) * 0.012, 0.03 + Math.sin(w * 1.1 + 1) * 0.02),
+      handR: V(0.3 + sway * 0.02, 0.41 + Math.sin(w * 1.3 + 2) * 0.012, 0.04 + Math.sin(w * 1.2) * 0.02),
+      palmL: V(1, 0, 0),
+      palmR: V(-1, 0, 0),
+      curl: 0.15,
+      head: new THREE.Euler(0.36 + Math.sin(w * 0.8) * 0.12, Math.sin(w * 0.55) * 0.22, Math.sin(w * 0.9) * 0.2 + sway * 0.08),
+      lean: 0.1 + Math.sin(w * 0.5) * 0.05,
+      shift: V(sway * 0.035, 0, 0)
+    };
+  }
+
+  private eyesOv: number | null = null;
+  private screamOv: number | null = null;
+  /** The boss's eyes (1 open) and mouth for this frame, whatever his mood. */
+  private eyesTo(v: number): void {
+    this.eyesOv = v;
+  }
+  private screamTo(v: number): void {
+    this.screamOv = v;
+  }
+
+  /** Lids heavy, a long slow blink now and then, his mouth hanging. */
+  private dazedFace(): void {
+    const ph = this.dazeW % 3.4;
+    const blink = ph < 0.6 ? Math.sin((ph / 0.6) * Math.PI) : 0;
+    this.eyesTo(0.22 * (1 - 0.85 * blink));
+    this.screamTo(0.14);
+  }
 
   /**
    * Lucille where she lands on him, in Ravi's eyes' frame: his hands down at his chest
@@ -1828,10 +2099,13 @@ export class Level20Scene implements GameScene {
     const b = this.boss;
     const h = this.bossHV;
     if (!this.phys) {
-      h?.setEyes(1.25);
-      h?.setScream(0.55);
+      this.eyesTo(1.25);
+      this.screamTo(0.55);
       // Still on his knees, his head driven down under it
-      b.pose = { handL: V(-0.24, 0.62, -0.12), handR: V(0.24, 0.6, -0.1), curl: 0.2, head: new THREE.Euler(0.15 + 0.12 * this.caveK, 0, 0), lean: 0.05 + 0.04 * this.caveK };
+      const pose = this.dazedPose();
+      pose.head!.x += 0.12 * this.caveK;
+      pose.lean! += 0.04 * this.caveK;
+      b.pose = pose;
       // Lucille down into him as it gives; then, still slow, up off him to show what she's done
       const lift = smooth((this.sT - 0.15) / 0.09);
       this.arms.setBat(this.strikeKey(PRESS * this.caveK * (1 - lift), lift));
@@ -1856,8 +2130,8 @@ export class Level20Scene implements GameScene {
         this.pool!.at(head.position.x, head.position.z, ground);
       }
       if (this.poolDone) this.pool!.grow(smooth(this.ragT / 6));
-      h?.setEyes(0.9);
-      h?.setScream(0.35);
+      this.eyesTo(0.9);
+      this.screamTo(0.35);
     }
     // Ravi's eyes: on the top of his head; then down after him as he goes
     const fr = this.headFrame();
@@ -2253,10 +2527,17 @@ export class Level20Scene implements GameScene {
       this.updateCrowd(dt);
       const bdt = dt * this.slow;
       this.boss.update(bdt);
+      // (his face as the scene wants it this frame, over what his own mood says)
+      if (this.eyesOv !== null) this.bossHV?.setEyes(this.eyesOv);
+      if (this.screamOv !== null) this.bossHV?.setScream(this.screamOv);
+      this.eyesOv = this.screamOv = null;
+      this.updateBossRag(bdt);
       // His face, the more he's taken the worse it gets
       const beat = this.phase === 'intro' ? 0 : 1 - this.bHp / BOSS_HP;
       this.beatK += (beat - this.beatK) * Math.min(1, dt * 3);
-      this.cave?.update(this.caveK, this.beatK);
+      this.updateDrops(dt);
+      this.cave?.update(this.caveK, this.beatK, this.stainK);
+      this.arms.setKnuckles(this.knuckK);
       this.updateGrains(dt);
       this.updateHurtView(dt);
       this.arms.update(dt);

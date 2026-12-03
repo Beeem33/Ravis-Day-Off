@@ -334,7 +334,7 @@ if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR
 
 export interface HeadCave {
   /** 0 a head .. 1 the bat's whole depth into it. Call every frame it's > 0, after the boss has posed. */
-  update(k: number, beat?: number): void;
+  update(k: number, beat?: number, stain?: number): void;
 }
 
 /**
@@ -361,10 +361,16 @@ float cvNoise(vec3 x) {
 }
 `;
 
-export function headCave(model: THREE.Object3D, head: () => { c: THREE.Vector3; up: THREE.Vector3; fw: THREE.Vector3 }, skip: (o: THREE.Object3D) => boolean = () => false): HeadCave {
+type Frame = { c: THREE.Vector3; up: THREE.Vector3; fw: THREE.Vector3 };
+export function headCave(model: THREE.Object3D, head: () => Frame, skip: (o: THREE.Object3D) => boolean = () => false, chest?: () => Frame): HeadCave {
   const uni = {
     uCave: { value: 0 },
     uBeat: { value: 0 },
+    uStain: { value: 0 },
+    uChestC: { value: new THREE.Vector3() },
+    uChestU: { value: new THREE.Vector3(0, 1, 0) },
+    uChestF: { value: new THREE.Vector3(0, 0, 1) },
+    uChestR: { value: new THREE.Vector3(1, 0, 0) },
     uCaveC: { value: new THREE.Vector3() },
     uCaveU: { value: new THREE.Vector3(0, 1, 0) },
     uCaveF: { value: new THREE.Vector3(0, 0, 1) },
@@ -389,9 +395,12 @@ uniform float uCave;
 uniform float uBeat;
 uniform vec3 uCaveC, uCaveU, uCaveF, uCaveR;
 uniform mat4 uMeshInv;
+uniform float uStain;
+uniform vec3 uChestC, uChestU, uChestF, uChestR;
 varying float vDent;
 varying float vDentAll;
 varying vec3 vCave;
+varying vec3 vChest;
 ${CAVE_NOISE}`
           )
           .replace(
@@ -400,6 +409,11 @@ ${CAVE_NOISE}`
 vDent = 0.0;
 vDentAll = 0.0;
 vCave = vec3(0.0, 0.0, -1.0);
+vChest = vec3(0.0, 0.0, -1.0);
+if (uStain > 0.0) {
+  vec3 sd = (modelMatrix * vec4(transformed, 1.0)).xyz - uChestC;
+  vChest = vec3(dot(sd, uChestR), dot(sd, uChestU), dot(sd, uChestF));
+}
 if (uBeat > 0.0 && uCave <= 0.0) {
   vec3 cd = (modelMatrix * vec4(transformed, 1.0)).xyz - uCaveC;
   vCave = vec3(dot(cd, uCaveR), dot(cd, uCaveU), dot(cd, uCaveF));
@@ -430,9 +444,12 @@ if (uCave > 0.0) {
         sh.fragmentShader = sh.fragmentShader
           .replace('#include <common>', `#include <common>
 uniform float uBeat;
+uniform float uStain;
 varying float vDent;
 varying float vDentAll;
 varying vec3 vCave;
+varying vec3 vChest;
+float vWet = 0.0;
 ${CAVE_NOISE}`)
           .replace(
             '#include <color_fragment>',
@@ -457,6 +474,27 @@ if (uBeat > 0.0 && vCave.z > 0.02) {
   float bl = clamp(nose + brow + lip, 0.0, 1.0) * front;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.4, 0.02, 0.02) * (0.8 + 0.3 * n), bl * 0.92);
 }
+// What's run off his chin: down the front of him from under his collar, soaked into the
+// shirt and the suit, more of it the longer it goes on (chest frame: origin the base of his
+// neck, y up his spine, z out of his chest)
+if (uStain > 0.0 && vChest.z > 0.02 && vChest.z < 0.24 && vChest.y < -0.02 && vChest.y > -0.62) {
+  vec3 c = vChest;
+  float n = cvNoise(c * 90.0);
+  float top = -0.04;
+  // a soak under the chin, spreading
+  float soak = 1.0 - smoothstep(0.0, 0.03 + 0.05 * uStain, length((c.xy - vec2(0.008, -0.075)) * vec2(1.0, 0.75)) - 0.02 * n);
+  // runs straight down from it, each its own length
+  float col = cvNoise(vec3(c.x * 46.0, 0.5, 2.0));
+  float lane = smoothstep(0.52, 0.66, cvNoise(vec3(c.x * 85.0, 1.0, 7.0)));
+  float len = (0.08 + 0.4 * col) * uStain;
+  float runs = lane * (1.0 - smoothstep(len * 0.85, len, top - c.y)) * (1.0 - smoothstep(0.07, 0.11 + 0.04 * uStain, abs(c.x - 0.01)));
+  // and spots where drops landed
+  float spots = smoothstep(0.8 - 0.06 * uStain, 0.84 - 0.06 * uStain, cvNoise(c * 75.0)) * (1.0 - smoothstep(0.07, 0.13, abs(c.x))) * step(-0.36, c.y) * smoothstep(0.2, 0.45, uStain);
+  float st = clamp(max(max(soak * smoothstep(0.0, 0.25, uStain), runs), spots), 0.0, 1.0) * (1.0 - smoothstep(0.17, 0.24, c.z));
+  vWet = st;
+  vec3 blood = mix(vec3(0.42, 0.03, 0.03), vec3(0.22, 0.01, 0.01), n);
+  diffuseColor.rgb = mix(diffuseColor.rgb, blood, st * 0.9);
+}
 if (vDentAll > 0.001) {
   vec3 q = vCave * 95.0;
   float g = clamp(vDent / max(vDentAll, 1e-4), 0.0, 1.0);
@@ -478,7 +516,8 @@ if (vDentAll > 0.001) {
           .replace(
             '#include <roughnessmap_fragment>',
             `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.28, clamp(vDentAll * 1.6, 0.0, 1.0));`
+roughnessFactor = mix(roughnessFactor, 0.28, clamp(vDentAll * 1.6, 0.0, 1.0));
+roughnessFactor = mix(roughnessFactor, 0.32, vWet);`
           );
       };
       c.customProgramCacheKey = () => `headCave:${src.customProgramCacheKey?.() ?? ''}`;
@@ -488,9 +527,18 @@ roughnessFactor = mix(roughnessFactor, 0.28, clamp(vDentAll * 1.6, 0.0, 1.0));`
     if ((m as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(m);
   });
   return {
-    update(k: number, beat = 0) {
+    update(k: number, beat = 0, stain = 0) {
       uni.uCave.value = k;
       uni.uBeat.value = beat;
+      uni.uStain.value = chest ? stain : 0;
+      if (chest && stain > 0) {
+        const f = chest();
+        uni.uChestC.value.copy(f.c);
+        uni.uChestU.value.copy(f.up);
+        const fw = f.fw.clone().addScaledVector(f.up, -f.fw.dot(f.up)).normalize();
+        uni.uChestF.value.copy(fw);
+        uni.uChestR.value.crossVectors(fw, f.up).normalize();
+      }
       if (k <= 0 && beat <= 0) return;
       const h = head();
       uni.uCaveC.value.copy(h.c);

@@ -99,6 +99,53 @@ export class FightArms {
     this.batHold.add(this.bat);
     this.batHold.visible = false;
     this.arms = new FirstPersonArms(this.root, camera).set('r', this.hands.r, fistGrip('r')).set('l', this.hands.l, fistGrip('l'));
+    for (const sd of ['l', 'r'] as Side[]) this.hands[sd].add(this.buildCuts(sd));
+  }
+
+  // ---- split knuckles
+  private cuts: Record<Side, THREE.Group> = { l: new THREE.Group(), r: new THREE.Group() };
+  private cutK = 0;
+  private static cutMats: { blood: THREE.Material; cut: THREE.Material } | null = null;
+
+  /** On the fist (anchor frame: knuckles −Z, the back of the hand +Y): a graze over each knuckle, a split, blood run back from it. */
+  private buildCuts(sd: Side): THREE.Group {
+    const mats = (FightArms.cutMats ??= {
+      blood: new THREE.MeshStandardMaterial({ color: 0x7a0808, roughness: 0.25, metalness: 0 }),
+      cut: new THREE.MeshStandardMaterial({ color: 0x2a0202, roughness: 0.4, metalness: 0 })
+    });
+    const g = this.cuts[sd];
+    const blob = new THREE.SphereGeometry(1, 10, 6);
+    const s = sd === 'r' ? 1 : -1;
+    for (let i = 0; i < 4; i++) {
+      // On the knuckle's joint; the marks sunk into the skin over it so only their tops show
+      const k = new THREE.Group();
+      const [x, z] = KNUCKLES[i];
+      k.position.set(s * x, 0, z);
+      const over = new THREE.Group();
+      over.rotation.x = -0.8;
+      const graze = new THREE.Mesh(blob, mats.blood);
+      graze.scale.set(0.0085, 0.0052, 0.007);
+      graze.position.y = KNUCKLE_UP - 0.004;
+      const split = new THREE.Mesh(blob, mats.cut);
+      split.scale.set(0.0055, 0.0057, 0.0011);
+      split.position.y = KNUCKLE_UP - 0.004;
+      split.rotation.y = (i - 1.5) * 0.3;
+      over.add(graze, split);
+      // and back along the back of his hand from it
+      const run = new THREE.Mesh(blob, mats.blood);
+      run.scale.set(0.0019, 0.0035, 0.011);
+      run.position.set(0.001 * (i - 1.5), KNUCKLE_UP - 0.002, 0.014);
+      k.add(over, run);
+      k.userData.order = [2, 0, 3, 1][i];
+      g.add(k);
+    }
+    g.visible = false;
+    return g;
+  }
+
+  /** How cut up his hands are (0..1): one knuckle then the next, then all of them bleeding. */
+  setKnuckles(k: number): void {
+    this.cutK = Math.min(1, Math.max(0, k));
   }
 
   get ready(): boolean {
@@ -303,7 +350,32 @@ export class FightArms {
         if (this.punchT[sd] > PUNCH[sd].out + PUNCH[sd].back) this.punchT[sd] = -1;
       }
     }
+    for (const sd of ['l', 'r'] as Side[]) {
+      const g = this.cuts[sd];
+      // (on the fists only: not round the bat, not with his hand open in the sand)
+      g.visible = this.cutK > 0.01 && !this.batOn && !(sd === 'r' && this.sweepK >= 0);
+      if (!g.visible) continue;
+      // (his right takes more of it)
+      const k = this.cutK * (sd === 'r' ? 1 : 0.8);
+      for (const c of g.children) {
+        const o = c.userData.order as number;
+        const a = Math.min(1, Math.max(0, (k - o * 0.18) / 0.3));
+        c.visible = a > 0;
+        c.scale.setScalar(0.4 + 0.6 * a);
+        // the run of blood back over the hand only once it's really open
+        c.children[1].visible = k > 0.45 + o * 0.12;
+      }
+    }
     this.root.updateMatrixWorld(true);
     this.arms.update();
   }
 }
+
+/** Index to little finger: where each knuckle is on the right fist's anchor (x, z), off the hand's own bones; and how far out the skin over them is. */
+const KNUCKLES: [number, number][] = [
+  [-0.019, -0.093],
+  [0, -0.095],
+  [0.019, -0.089],
+  [0.036, -0.079]
+];
+const KNUCKLE_UP = 0.0145;

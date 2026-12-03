@@ -837,6 +837,8 @@ export interface Flock {
   first: number;
   alive: boolean;
   warned: boolean;
+  /** The gulls' cry, as it comes up: once. */
+  cried?: boolean;
 }
 
 /**

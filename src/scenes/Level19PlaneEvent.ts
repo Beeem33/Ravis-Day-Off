@@ -4,6 +4,7 @@ import { Controls } from '../core/Controls';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { Enemy } from '../entities/Enemy';
 import { PanicArms } from '../entities/PanicArms';
+import { FirstPersonArms, HAND, grip, mixShape } from '../entities/RaviVisual';
 import { ParticleManager } from '../fx/ParticleManager';
 import { airliner, exhaustTrail, type Aircraft } from '../environment/Level19Sky';
 import type { Collider } from '../environment/OfficeLevelBuilder';
@@ -51,15 +52,29 @@ const SEAT_X = [0.66, 1.1, 1.54];
 const DOOR_Z0 = 8.45;
 const DOOR_Z1 = 9.35;
 const DOOR_ZC = (DOOR_Z0 + DOOR_Z1) / 2;
-/** Where he goes in: the middle of the windscreen. */
-const SCREEN = V(0, 0.72, -17.55);
-/** How long it takes to reach him once it's seen, and how fast it closes. */
-const COME = 4.4;
-const CLOSING = 125;
+/** The airliner's own skin over the nose (its lathe: radius R at z), for the windscreen on it. */
+function skinR(z: number): number {
+  const u = (-z + LENGTH / 2) / LENGTH;
+  if (u <= 0.9) return 2.0;
+  return 2.0 * Math.sqrt(Math.max(0, 1 - Math.pow((u - 0.9) / 0.1, 2.2)));
+}
+/** The windscreen: across the top of the nose, sloping down to the front. Its middle, and its slope. */
+const SCREEN_Z = -17.05;
+const SCREEN_TILT = Math.atan2(skinR(SCREEN_Z + 0.3) - skinR(SCREEN_Z - 0.3), 0.6);
+/** Where he goes in: the middle of the glass, just above it. */
+const SCREEN = V(0, skinR(SCREEN_Z) + 0.06, SCREEN_Z);
+/**
+ * How long he sees it coming; and the two speeds that bring them together:
+ * his fall (straight down: he doesn't stop falling for it) and its flight
+ * (level, at him). He comes down on top of it, onto the glass.
+ */
+const COME = 4.6;
+const CLOSING = 45;
+const DROP = 35;
 /** Its speed through the air once he's aboard. */
 const AIRSPEED = 80;
 const SMASH = 2.9;
-const DOOR = 1.55;
+const DOOR = 2.45;
 
 /** The cabin wall's inside radius at z (the airliner's own lathe, a little in). */
 function shellR(z: number): number {
@@ -182,6 +197,13 @@ export class PlaneEvent {
   private lines: { at: number; who: string; text: string; pitch: number; done?: boolean }[] = [];
   private smashKeys: Key[] = [];
   private doorKeys: Key[] = [];
+  /** The glass on the outside of the nose, until he goes through it. */
+  private screen!: THREE.Mesh;
+  /** His hands for the door, off the cabin camera. */
+  private handsRoot = new THREE.Group();
+  private hands: Record<'l' | 'r', THREE.Group> = { l: new THREE.Group(), r: new THREE.Group() };
+  private doorArms!: FirstPersonArms;
+  private beats = new Set<string>();
   private static readonly _m = new THREE.Matrix4();
   private static readonly _s = new THREE.Vector3();
   private static readonly _a = new THREE.Vector3();
@@ -197,6 +219,17 @@ export class PlaneEvent {
       const tr = exhaustTrail(260, 1.5);
       tr.position.copy(ex);
       this.plane.group.add(tr);
+    }
+    // The windscreen on top of the nose: dark glass, framed
+    {
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.04, 1.05), new THREE.MeshStandardMaterial({ color: 0x14202c, roughness: 0.08, metalness: 0.7 }));
+      glass.position.copy(SCREEN).y -= 0.05;
+      glass.rotation.x = -SCREEN_TILT;
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5 });
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.05), frameMat);
+      glass.add(bar);
+      this.plane.group.add(glass);
+      this.screen = glass;
     }
     this.plane.group.visible = false;
     world.add(this.plane.group);
@@ -216,6 +249,13 @@ export class PlaneEvent {
     this.walker.camera.near = 0.04;
     this.walker.camera.updateProjectionMatrix();
     sc.add(this.walker.camera);
+    // His hands, for the door: up off the cabin camera (wrist at the anchor, fingers its −Z, palm its −Y)
+    this.walker.camera.add(this.handsRoot);
+    this.handsRoot.add(this.hands.l, this.hands.r);
+    this.doorArms = new FirstPersonArms(this.handsRoot, this.walker.camera)
+      .set('r', this.hands.r, grip([0, 0, 0], [0, 0, -1], [0, -1, 0], [0.25, -0.2, 1], HAND.open))
+      .set('l', this.hands.l, grip([0, 0, 0], [0, 0, -1], [0, -1, 0], [-0.25, -0.2, 1], HAND.open));
+    this.handsRoot.visible = false;
 
     // His hands up in front of his face as it comes
     this.armsScene.add(new THREE.HemisphereLight(0xc4dcf2, 0x2a4a66, 1.4));
@@ -377,13 +417,15 @@ export class PlaneEvent {
 
     // ---- the doors at the back, shut
     for (const s of [-1, 1] as const) {
+      // (hung on its front edge: it swings out, back along the side, the way the air takes it)
       const g = new THREE.Group();
-      g.position.set(s * 1.8, FLOOR + 1.0, DOOR_ZC);
-      this.box(0.1, 2.1, 0.96, 0, 0.02, 0, new THREE.MeshStandardMaterial({ color: 0xcfcac0, roughness: 0.6 }), g);
-      this.box(0.04, 0.3, 0.2, -s * 0.06, 0.2, 0, new THREE.MeshStandardMaterial({ color: 0x1c1c1c }), g);
-      // Its handle: red, a big lever
-      const h = this.box(0.06, 0.07, 0.42, -s * 0.09, -0.05, 0, new THREE.MeshStandardMaterial({ color: 0xc0201a, roughness: 0.5 }), g);
+      g.position.set(s * 1.8, FLOOR + 1.0, DOOR_ZC - 0.48);
+      this.box(0.1, 2.1, 0.96, 0, 0.02, 0.48, new THREE.MeshStandardMaterial({ color: 0xcfcac0, roughness: 0.6 }), g);
+      this.box(0.04, 0.3, 0.2, -s * 0.06, 0.62, 0.48, new THREE.MeshStandardMaterial({ color: 0x1c1c1c }), g);
+      // Its handle: red, a big lever, across the middle of it
+      const h = this.box(0.06, 0.07, 0.42, -s * 0.09, 0.22, 0.48, new THREE.MeshStandardMaterial({ color: 0xc0201a, roughness: 0.5 }), g);
       h.name = 'handle';
+      this.box(0.02, 0.05, 0.05, -s * 0.07, 0.22, 0.25, new THREE.MeshStandardMaterial({ color: 0x9a9a9a, metalness: 0.7, roughness: 0.4 }), g);
       this.cabin.add(g);
       this.doors.push({ g, side: s, v: new THREE.Vector3(), spin: new THREE.Vector3(), gone: false });
     }
@@ -439,21 +481,31 @@ export class PlaneEvent {
     this.heading.copy(this.fwd).negate();
     this.plane.group.rotation.set(0, Math.atan2(-this.heading.x, -this.heading.z), 0);
     this.plane.group.visible = true;
+    this.screen.visible = true;
     this.placeComing();
     this.sound = this.ctx.audio.jetEngine();
     this.sound.setThrust(1);
     this.panic.active = false;
     this.windK = 0.8;
     this.lines = [
-      { at: 0.4, who: 'RAVI', text: 'Is that— is that coming STRAIGHT AT ME?!', pitch: 1.0 },
-      { at: 2.7, who: 'RAVI', text: 'NO NO NO NO NO—', pitch: 1.05 }
+      { at: 0.4, who: 'RAVI', text: 'Is that— is that a PLANE? Under me?!', pitch: 1.0 },
+      { at: 2.8, who: 'RAVI', text: 'NO NO NO NO NO—', pitch: 1.05 }
     ];
   }
 
-  /** On its way in: the windscreen on the line to his eyes, closing. */
+  /** Where his eyes are now: still falling, straight down. */
+  private eyeNow(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.eye).setY(this.eye.y - DROP * this.t);
+  }
+
+  /**
+   * On its way in, level, under where he'll be: the windscreen gets to the
+   * height he's falling to just as he gets there. To him it comes up at him
+   * out of the haze ahead and below, on a steady line, bigger and bigger.
+   */
   private placeComing(): void {
     const g = this.plane.group;
-    const at = PlaneEvent._a.copy(this.eye).addScaledVector(this.fwd, CLOSING * (COME - this.t));
+    const at = PlaneEvent._a.copy(this.eye).setY(this.eye.y - DROP * COME).addScaledVector(this.fwd, CLOSING * (COME - this.t));
     g.updateMatrixWorld(true);
     const off = SCREEN.clone().applyQuaternion(g.quaternion);
     g.position.copy(at).sub(off);
@@ -476,7 +528,7 @@ export class PlaneEvent {
     const g = this.plane.group;
     if (this.stage === 'come') {
       this.placeComing();
-      const d = g.position.distanceTo(this.eye);
+      const d = g.position.distanceTo(this.eyeNow(PlaneEvent._a));
       this.sound?.setDistance(d);
       this.panic.active = this.t > 2.2;
       this.panic.push = Math.min(1, (this.t - 2.2) / 1.5);
@@ -507,21 +559,25 @@ export class PlaneEvent {
     this.stage = 'smash';
     this.t = 0;
     this.panic.hide();
+    this.screen.visible = false;
     audio.glassShatter(0);
     audio.carCrash(0, true);
     window.setTimeout(() => audio.glassShatter(0), 90);
     this.shake = 1.6;
-    for (let i = 0; i < 4; i++) this.particles.glassShards(V((Math.random() - 0.5) * 1.2, 0.72, -17.3), V(0, 0.3, 1), FLOOR);
+    for (let i = 0; i < 5; i++) this.particles.glassShards(V((Math.random() - 0.5) * 1.2, 1.35, -17.0 + Math.random() * 0.4), V(0, -1, 0.4), FLOOR);
     this.klaxon = audio.klaxonLoop();
     this.klaxon.set(0.35);
     this.windK = 1;
     // In through the glass and down in a heap behind them; up; facing down the aisle
     const eh = this.walker.eyeHeight;
     this.smashKeys = [
-      { t: 0, p: V(0, 0.78, -18.2), yaw: Math.PI, pitch: 0.05, roll: 0 },
-      { t: 0.28, p: V(0.05, 0.45, -16.0), yaw: Math.PI + 0.3, pitch: -0.3, roll: 1.4 },
-      { t: 0.55, p: V(0.1, -0.5, -14.7), yaw: Math.PI - 0.4, pitch: 0.5, roll: 2.7 },
-      { t: 0.85, p: V(0.08, -0.72, -14.0), yaw: Math.PI - 0.2, pitch: 1.15, roll: 0.5 },
+      // Down through the glass from above, face first, between the two of them
+      { t: 0, p: V(0, SCREEN.y + 0.35, SCREEN_Z - 0.1), yaw: Math.PI, pitch: -1.15, roll: 0 },
+      { t: 0.2, p: V(0, 0.55, -16.75), yaw: Math.PI, pitch: -0.95, roll: 0.25 },
+      // Off the console between the seats, over and back through the door
+      { t: 0.42, p: V(0.08, -0.35, -15.9), yaw: Math.PI + 0.25, pitch: -0.4, roll: 1.2 },
+      { t: 0.7, p: V(0.1, -0.55, -14.8), yaw: Math.PI - 0.35, pitch: 0.55, roll: 2.6 },
+      { t: 0.95, p: V(0.08, -0.72, -14.0), yaw: Math.PI - 0.2, pitch: 1.15, roll: 0.5 },
       { t: 1.85, p: V(0.08, -0.74, -13.95), yaw: Math.PI - 0.15, pitch: 1.25, roll: 0.3 },
       { t: 2.45, p: V(0.02, FLOOR + eh * 0.6, -13.5), yaw: Math.PI, pitch: 0.25, roll: 0.05 },
       { t: SMASH, p: V(0, FLOOR + eh, -13.3), yaw: Math.PI, pitch: 0, roll: 0 }
@@ -559,7 +615,7 @@ export class PlaneEvent {
     this.walker.cinematic = true;
     this.walker.update(dt, this.colliders);
     this.along(this.smashKeys, this.t);
-    if (this.t > 0.5 && this.t - dt <= 0.5) {
+    if (this.t > 0.42 && this.t - dt <= 0.42) {
       this.ctx.audio.bodyThud(0);
       this.shake = Math.max(this.shake, 1.1);
     }
@@ -589,8 +645,8 @@ export class PlaneEvent {
     let near: Door | null = null;
     for (const d of this.doors) {
       if (d.gone) continue;
-      const dx = d.g.position.x - w.position.x;
-      const dz = d.g.position.z - w.position.z;
+      const dx = d.side * 1.8 - w.position.x;
+      const dz = DOOR_ZC - w.position.z;
       if (Math.hypot(dx, dz) > 1.75) continue;
       const f = w.forwardDir(PlaneEvent._a);
       if ((f.x * dx + f.z * dz) / Math.hypot(dx, dz) < 0.2) continue;
@@ -608,22 +664,89 @@ export class PlaneEvent {
     this.t = 0;
     this.door = d;
     this.prompt.style.opacity = '0';
-    audio.kickWhoosh();
+    void audio;
     const w = this.walker;
     w.cinematic = true;
     const eh = w.eyeHeight;
     const from = V(w.position.x, FLOOR + eh, w.position.z);
-    // Turned to it, then out through it, the slipstream taking him back along the side
+    // Squared up to it; in on the lever; the door shoved out; into the doorway, down, and out
     const yaw = d.side < 0 ? Math.PI / 2 : -Math.PI / 2;
     const out = d.side;
     this.doorKeys = [
       { t: 0, p: from, yaw: w.yaw, pitch: w.pitch, roll: 0 },
-      { t: 0.3, p: V(out * 1.1, FLOOR + eh, DOOR_ZC - 0.2), yaw, pitch: -0.05, roll: 0 },
-      { t: 0.7, p: V(out * 1.45, FLOOR + eh - 0.05, DOOR_ZC), yaw, pitch: -0.1, roll: 0 },
-      { t: 1.15, p: V(out * 2.6, FLOOR + eh - 0.3, DOOR_ZC + 1.2), yaw: yaw + out * 0.35, pitch: -0.45, roll: out * 0.5 },
-      { t: DOOR, p: V(out * 4.2, FLOOR + eh - 1.1, DOOR_ZC + 4.5), yaw: yaw + out * 0.7, pitch: -0.8, roll: out * 0.9 }
+      { t: 0.32, p: V(out * 1.02, FLOOR + eh, DOOR_ZC), yaw, pitch: -0.32, roll: 0 },
+      { t: 0.8, p: V(out * 1.1, FLOOR + eh - 0.04, DOOR_ZC), yaw, pitch: -0.26, roll: 0 },
+      { t: 1.05, p: V(out * 1.18, FLOOR + eh, DOOR_ZC), yaw, pitch: -0.08, roll: 0 },
+      { t: 1.4, p: V(out * 1.52, FLOOR + eh, DOOR_ZC + 0.05), yaw: yaw + out * 0.08, pitch: -0.15, roll: 0 },
+      { t: 1.65, p: V(out * 1.56, FLOOR + eh - 0.38, DOOR_ZC + 0.05), yaw: yaw + out * 0.1, pitch: -0.32, roll: 0 },
+      { t: 2.0, p: V(out * 2.7, FLOOR + eh + 0.15, DOOR_ZC + 1.4), yaw: yaw + out * 0.3, pitch: -0.45, roll: out * 0.3 },
+      { t: DOOR, p: V(out * 4.6, FLOOR + eh - 1.3, DOOR_ZC + 5.0), yaw: yaw + out * 0.6, pitch: -0.9, roll: out * 0.8 }
     ];
-    this.say('RAVI', 'Thanks for flying, I guess!', 1.0, 2);
+    this.beats.clear();
+    this.handsRoot.visible = true;
+  }
+
+  /** Once, the first frame past `at`. */
+  private beat(name: string, at: number, f: () => void): void {
+    if (this.t >= at && !this.beats.has(name)) {
+      this.beats.add(name);
+      f();
+    }
+  }
+
+  /**
+   * His hands at the door, in the camera's frame: up to the lever and round
+   * it, hauled up, flat on the door and shoved; on the frame either side as
+   * he stands in the doorway; let go and thrown wide as he goes.
+   */
+  private doorHands(d: Door, pull: number): void {
+    const t = this.t;
+    const cam = this.walker.camera;
+    cam.updateMatrixWorld(true);
+    const handle = d.g.getObjectByName('handle')!;
+    const hp = handle.getWorldPosition(PlaneEvent._a);
+    const lever = cam.worldToLocal(hp.clone());
+    const L = this.hands.l;
+    const R = this.hands.r;
+    const ease = (a: number, b: number): number => smooth(Math.min(1, Math.max(0, (t - a) / (b - a))));
+    // Below the view to start
+    const restL = V(-0.3, -0.7, -0.35);
+    const restR = V(0.3, -0.7, -0.35);
+    // On the lever: either side of its middle
+    const onL = lever.clone().add(V(-0.09, 0.02 + pull * 0.1, 0.06));
+    const onR = lever.clone().add(V(0.09, 0.02 + pull * 0.1, 0.06));
+    // Flat on the door, shoving
+    const pushL = V(-0.16, -0.08, -0.62);
+    const pushR = V(0.18, -0.06, -0.62);
+    // The frame either side
+    const frameL = V(-0.46, 0.0, -0.48);
+    const frameR = V(0.46, 0.02, -0.48);
+    // Out wide as he goes
+    const wideL = V(-0.42, -0.05, -0.42);
+    const wideR = V(0.44, -0.02, -0.42);
+    const at = (rest: THREE.Vector3, on: THREE.Vector3, push: THREE.Vector3, fr: THREE.Vector3, wide: THREE.Vector3, out: THREE.Vector3): void => {
+      out.copy(rest).lerp(on, ease(0.1, 0.38));
+      if (t > 0.78) out.lerp(push, ease(0.78, 0.92));
+      if (t > 1.1) out.lerp(fr, ease(1.1, 1.38));
+      if (t > 1.78) out.lerp(wide, ease(1.78, 2.0));
+    };
+    at(restL, onL, pushL, frameL, wideL, L.position);
+    at(restR, onR, pushR, frameR, wideR, R.position);
+    // Palms to the door, fingers up — round the lever, flat on the door, gripping the frame, spread
+    for (const [h, s] of [
+      [L, -1],
+      [R, 1]
+    ] as [THREE.Group, number][]) {
+      const shake = t > 1.0 ? Math.sin(t * 31 + s) * 0.02 : 0;
+      h.position.x += shake;
+      h.rotation.set(Math.PI / 2 - 0.15, -s * 0.2, -s * (t > 1.1 && t < 1.78 ? 0.9 : 0.15), 'YXZ');
+    }
+    const grab = t < 0.78 ? ease(0.3, 0.42) : t < 1.1 ? 0 : t < 1.78 ? ease(1.25, 1.4) * 0.8 : 0;
+    const shape = mixShape(HAND.open, HAND.fist, grab * 0.85);
+    this.doorArms.shape('l', shape);
+    this.doorArms.shape('r', shape);
+    this.handsRoot.updateMatrixWorld(true);
+    this.doorArms.update();
   }
 
   private updateDoor(dt: number): boolean {
@@ -631,18 +754,35 @@ export class PlaneEvent {
     const w = this.walker;
     w.update(dt, this.colliders);
     this.along(this.doorKeys, this.t);
-    // The handle thrown, the door shoved out — and the slipstream has it
+    const { audio } = this.ctx;
+    // The lever hauled up, the door shoved out on its hinge — and the slipstream has it off
+    const pull = smooth(Math.min(1, Math.max(0, (this.t - 0.42) / 0.3)));
     const handle = d.g.getObjectByName('handle');
-    if (handle) handle.rotation.x = -Math.min(1, this.t / 0.2) * 1.2;
-    if (this.t > 0.22 && !d.gone) {
+    if (handle) handle.rotation.x = -pull * 1.2;
+    this.beat('clunk', 0.6, () => {
+      audio.carDoor(true, 0.5);
+      this.shake = Math.max(this.shake, 0.4);
+    });
+    this.beat('hiss', 0.78, () => {
+      audio.kickWhoosh();
+      this.windK = 0.85;
+    });
+    if (!d.gone) d.g.rotation.y = d.side * 1.35 * smooth(Math.min(1, Math.max(0, (this.t - 0.8) / 0.25)));
+    this.beat('torn', 1.05, () => {
       d.gone = true;
-      d.v.set(d.side * 5, 1.5, 28);
+      d.v.set(d.side * 7, 1.5, 26);
       d.spin.set(2, 3 * d.side, 5);
-      this.ctx.audio.carCrash(0, true);
-      this.ctx.audio.kickWhoosh();
+      audio.carCrash(0, true);
+      audio.kickWhoosh();
       this.shake = 1.4;
       this.windK = 1;
-    }
+    });
+    this.beat('line', 1.45, () => this.say('RAVI', 'Thanks for flying, I guess!', 1.0, 2));
+    this.beat('jump', 1.68, () => {
+      audio.kickWhoosh();
+      this.shake = Math.max(this.shake, 0.9);
+    });
+    this.doorHands(d, pull);
     if (d.gone) {
       d.g.position.addScaledVector(d.v, dt);
       d.g.rotation.x += d.spin.x * dt;
@@ -652,6 +792,7 @@ export class PlaneEvent {
     }
     if (this.t >= DOOR) {
       this.stage = 'out';
+      this.handsRoot.visible = false;
       this.afterT = 0;
       this.klaxon?.stop();
       this.klaxon = null;
@@ -717,7 +858,7 @@ export class PlaneEvent {
     const mid = g.position.clone();
     const k = smooth((this.t - 2.4) / 1.8);
     const look = mid.lerp(screen, 0.3 + 0.7 * k);
-    cam.position.copy(this.eye);
+    cam.position.copy(this.eyeNow(PlaneEvent._a));
     cam.lookAt(look);
     const s = this.shake * this.shake * 0.03;
     cam.rotateX((Math.random() - 0.5) * s);

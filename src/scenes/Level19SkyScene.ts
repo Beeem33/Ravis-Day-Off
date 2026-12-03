@@ -1235,7 +1235,8 @@ export class Level19SkyScene implements GameScene {
   private endPlane(): void {
     const at = new THREE.Vector3();
     const yaw = this.planeEv.exitPose(at);
-    this.planeEv.shift(V(this.planeFrom.x - at.x, 0, this.planeFrom.z - at.z));
+    // (he fell a long way onto it: the fall picks up again where its clock stopped, the airliner with him)
+    this.planeEv.shift(V(this.planeFrom.x - at.x, this.planeFrom.y + 0.4 - at.y, this.planeFrom.z - at.z));
     this.phase = 'fall';
     this.pos.copy(this.planeFrom);
     this.yaw = yaw;
@@ -1506,23 +1507,11 @@ export class Level19SkyScene implements GameScene {
         this.birdMarks.delete(f);
         continue;
       }
-      // Coming up: a marker on it, and the warning, inside five seconds
+      // Coming up: the warning (and the gulls' cry) inside five seconds — no box on it
       const soon = dy > 0 && dy < FALL_V * 5 && !f.warned;
-      let m = this.birdMarks.get(f);
-      if (soon && !m) {
-        m = this.mark('mk-birds', 'BIRDS');
-        this.birdMarks.set(f, m);
+      if (soon && !f.cried) {
+        f.cried = true;
         this.ctx.audio.gullCry(dy * 0.4);
-      }
-      if (m) {
-        if (!soon) {
-          m.remove();
-          this.birdMarks.delete(f);
-        } else {
-          const d = this.camera.position.distanceTo(f.centre);
-          const size = THREE.MathUtils.clamp((f.radius * 2 * 900) / Math.max(1, d), 26, 260);
-          this.place(m, f.centre, true, 'BIRDS', size);
-        }
       }
       if (soon) {
         const flat = Math.hypot(f.centre.x - this.pos.x, f.centre.z - this.pos.z);

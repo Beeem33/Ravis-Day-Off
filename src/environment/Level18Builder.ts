@@ -1,45 +1,48 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collider, Waypoint } from './OfficeLevelBuilder';
-import { noiseCanvas, ceilingTileCanvas } from './OfficeLevelBuilder';
-import { controlConsole, warningSign } from './MechanicalProps';
-import { flowerPot, vendingMachine, waterCooler } from './OfficeProps';
+import { controlConsole, warningSign, barrel, electricalBox, cageLamp } from './MechanicalProps';
 import { heliModel } from '../entities/Helicopter';
+import { mergeStatic } from './mergeStatic';
 import {
-  liftModel, laserModel, mountedGun, canvasTex, pavingCanvas, hazardCanvas, facadeCanvas, skyCanvas,
-  floorSignCanvas, helipadCanvas, LIFT_W, LIFT_HEAD, type LiftModel, type LaserModel, type MountedGun
+  liftModel, laserModel, mountedGun, canvasTex, hazardCanvas, facadeCanvas, skyCanvas, helipadCanvas,
+  concreteCanvas, gratingCanvas, wiredGlassCanvas, stencilCanvas, LIFT_W,
+  type LiftModel, type LaserModel, type MountedGun
 } from './Level18Props';
 
 /**
- * Level 18 — THE LIFT LOBBY. The Collective's tower is a hollow square:
- * eighteen metres of open atrium straight up through seven floors to the
- * sky, and filling it a grid of open cage lifts on steel rails, nine of
- * them, every one going up or down. Round the atrium on every floor, a
- * balcony and a glass front with doors into the corridors; at the bottom,
- * the courtyard; at the top, the steel crown the lifts hang from and, in
- * the middle of it, the glass control room the middle lift rises into.
- * Outside it, the roof: the helipad, the plant, the city at dusk.
+ * Level 18 — THE LIFT LOBBY. The Collective's works tower: a hollow
+ * concrete square, an open shaft eighteen metres across straight up through
+ * twelve levels to the sky, and in it a grid of nine open cage lifts on
+ * steel rails, every one going up or down. Round the shaft on every level,
+ * a steel catwalk and a concrete front with wired-glass windows and steel
+ * doors into a service corridor; behind the corridor, the building's
+ * concrete. At the bottom, the yard; at the top, the steel crown the lifts
+ * hang from and, in the middle of it, the glass control cab the middle lift
+ * rises into, with the roof and its helipad outside.
  */
 
-/** The atrium's glass fronts stand at ±A; the balconies' open edges at ±BAL. */
+/** The fronts stand at ±A; the catwalks' open edges at ±BAL; the corridors' back walls at ±COR. */
 export const A = 9;
 export const BAL = 7.6;
-/** The corridor's office-side glass, and the building's outside. */
 export const COR = 12;
+/** The building's outside. */
 export const OUT = 21;
-export const FH = 5;
-export const FLOORS = 7;
-export const ROOF_Y = 40;
+export const FH = 5.5;
+export const FLOORS = 12;
+export const ROOF_Y = (FLOORS + 1) * FH;
 /** The underside of the crown's girders: no lift but the middle one goes above this. */
-export const CROWN_Y = 41.6;
-/** The control room's floor (the middle lift's deck, all the way up). */
-export const ROOM_Y = 44;
+export const CROWN_Y = ROOF_Y + 1.6;
+/** The control cab's floor (the middle lift's deck, all the way up). */
+export const ROOM_Y = ROOF_Y + 4;
 /** Shaft spacing: the grid's lines at -SH, 0, SH. */
 export const SH = 5.4;
 /** The highest any lift but the middle one can go (its crosshead under the crown). */
-export const LIFT_MAX = 38.5;
+export const LIFT_MAX = CROWN_Y - 3.1;
 /** The deck's top at the bottom of travel (on the buffers). */
 export const LIFT_MIN = 0.35;
+/** Which level each part of it happens on. */
+export const EV = { nw: 4, barrel: 6, hall: 5, laser: 11 } as const;
 
 export type LiftId = 'NW' | 'N' | 'NE' | 'W' | 'C' | 'E' | 'SW' | 'S' | 'SE';
 export type Side = 'n' | 's' | 'e' | 'w';
@@ -53,27 +56,20 @@ export interface Lift {
   min: number;
   max: number;
   model: LiftModel;
-  /** Its solids in the world (moved with it by the scene), each paired with its box in the deck's frame. */
   colliders: { c: Collider; local: THREE.Box3 }[];
-  /** The hoist ropes from the shackle to the crown (scaled to length each frame). */
   ropes: THREE.Mesh;
-  /** Where the ropes go up to. */
   sheaveY: number;
 }
 
 export interface Door {
   floor: number;
   side: Side;
-  /** The middle of the doorway at floor level. */
   at: THREE.Vector3;
-  /** Along the facade. */
   axis: 'x' | 'z';
-  /** Out of the building into the atrium. */
   out: THREE.Vector3;
   leaves: THREE.Mesh[];
   lampMat: THREE.MeshStandardMaterial;
   collider: Collider;
-  /** 0 shut .. 1 open, and where it's going. */
   k: number;
   want: number;
 }
@@ -91,13 +87,9 @@ export interface Level18Data {
   laser: LaserModel;
   gun: MountedGun;
   heli: { rotor: THREE.Object3D; tail: THREE.Object3D; beacon: THREE.MeshStandardMaterial };
-  /** Lamps for the light budget: balconies, courtyard, corridors. */
-  lampMats: THREE.MeshStandardMaterial[];
   start: { pos: THREE.Vector3; yaw: number };
-  /** The floor-3 corridor guards' posts. */
   hallGuards: { pos: THREE.Vector3; yaw: number }[];
   beacons: THREE.Object3D[];
-  sky: THREE.Mesh;
 }
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -107,14 +99,35 @@ const span = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: nu
   return g;
 };
 
+/** UVs from world position, `tile` metres to a repeat, by which plane the face lies in. */
+function worldUVs(g: THREE.BufferGeometry, tile: number): void {
+  const p = g.getAttribute('position');
+  const n = g.getAttribute('normal');
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const nx = Math.abs(n.getX(i));
+    const ny = Math.abs(n.getY(i));
+    const nz = Math.abs(n.getZ(i));
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    if (ny > nx && ny > nz) uv.set([x / tile, z / tile], i * 2);
+    else if (nx > nz) uv.set([z / tile, y / tile], i * 2);
+    else uv.set([x / tile, y / tile], i * 2);
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
 interface PartFlags {
   shoot?: boolean;
   occlude?: boolean;
   surface?: string;
+  /** World-space UVs, this many metres to a repeat. */
+  tile?: number;
 }
 
-/** The doors that open in the course of things ("floor, side, along"); the rest are built shut, merged. */
-const LIVE_DOORS = new Set(['4n-5.4', '4w5.4', '3w0', '3n0', '6n0']);
+/** The doors that open in the course of things ("floor, side, along"); the rest are built shut and merged. */
+const LIVE_DOORS = new Set([`${EV.nw}n-5.4`, `${EV.barrel}w5.4`, `${EV.hall}w0`, `${EV.hall}n0`, `${EV.laser}n0`]);
 
 export const SHAFTS: Record<LiftId, [number, number]> = {
   NW: [-SH, -SH], N: [0, -SH], NE: [SH, -SH],
@@ -130,8 +143,8 @@ export class Level18Builder {
   private parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
   private flags = new Map<THREE.Material, PartFlags>();
   private doors: Door[] = [];
-  private lampMats: THREE.MeshStandardMaterial[] = [];
   private beacons: THREE.Object3D[] = [];
+  private dressing: THREE.Object3D[] = [];
   private M!: Record<string, THREE.Material>;
 
   // -------------------------------------------------------------- helpers
@@ -145,27 +158,21 @@ export class Level18Builder {
   private add(m: THREE.Material, g: THREE.BufferGeometry): void {
     let l = this.parts.get(m);
     if (!l) this.parts.set(m, (l = []));
-    l.push(g.index ? g.toNonIndexed() : g);
+    const geo = g.index ? g.toNonIndexed() : g;
+    const tile = this.flags.get(m)?.tile;
+    if (tile) worldUVs(geo, tile);
+    l.push(geo);
   }
 
   private solid(m: THREE.Material, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, collide = true): Collider | null {
     this.add(m, span(x0, y0, z0, x1, y1, z1));
-    if (!collide) return null;
-    const c: Collider = { box: new THREE.Box3(V(Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1)), V(Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1))) };
-    this.colliders.push(c);
-    return c;
+    return collide ? this.block(x0, y0, z0, x1, y1, z1) : null;
   }
 
   private block(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Collider {
     const c: Collider = { box: new THREE.Box3(V(Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1)), V(Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1))) };
     this.colliders.push(c);
     return c;
-  }
-
-  /** A box along a side of the square, given in "side" coordinates: u along it, w out from the middle. */
-  private sideBox(side: Side, u0: number, u1: number, y0: number, y1: number, w0: number, w1: number, m: THREE.Material, collide = false): void {
-    const [x0, z0, x1, z1] = this.sideRect(side, u0, u1, w0, w1);
-    this.solid(m, x0, y0, z0, x1, y1, z1, collide);
   }
 
   private sideRect(side: Side, u0: number, u1: number, w0: number, w1: number): [number, number, number, number] {
@@ -177,6 +184,12 @@ export class Level18Builder {
     }
   }
 
+  /** A box along a side of the square: u along it, w out from the middle. */
+  private sideBox(side: Side, u0: number, u1: number, y0: number, y1: number, w0: number, w1: number, m: THREE.Material, collide = false): void {
+    const [x0, z0, x1, z1] = this.sideRect(side, u0, u1, w0, w1);
+    this.solid(m, x0, y0, z0, x1, y1, z1, collide);
+  }
+
   private sidePoint(side: Side, u: number, w: number, y: number): THREE.Vector3 {
     switch (side) {
       case 'n': return V(u, y, -w);
@@ -186,24 +199,29 @@ export class Level18Builder {
     }
   }
 
-  /** Yaw that faces out of the building, into the atrium, from this side's front. */
+  /** Yaw that faces in toward the shaft from this side. */
   private inward(side: Side): number {
     return side === 'n' ? Math.PI : side === 's' ? 0 : side === 'w' ? -Math.PI / 2 : Math.PI / 2;
   }
 
-  private signMats = new Map<number, THREE.Material>();
-  /** One material per floor's number, shared by its four signs. */
-  private signMat(k: number): THREE.Material {
-    let m = this.signMats.get(k);
-    if (!m) this.signMats.set(k, (m = new THREE.MeshStandardMaterial({ map: canvasTex(floorSignCanvas(k)), roughness: 0.7 })));
-    return m;
-  }
-
-  private place(o: THREE.Object3D, x: number, y: number, z: number, yaw = 0): THREE.Object3D {
+  private place(o: THREE.Object3D, x: number, y: number, z: number, yaw = 0, merge = true): THREE.Object3D {
     o.position.set(x, y, z);
     o.rotation.y = yaw;
     this.group.add(o);
+    if (merge) this.dressing.push(o);
     return o;
+  }
+
+  /** A pipe along a side, horizontal (merged). */
+  private pipeRun(side: Side, u0: number, u1: number, w: number, y: number, r: number, m: THREE.Material): void {
+    const p0 = this.sidePoint(side, u0, w, y);
+    const p1 = this.sidePoint(side, u1, w, y);
+    const len = p0.distanceTo(p1);
+    const g = new THREE.CylinderGeometry(r, r, len, 10);
+    if (side === 'n' || side === 's') g.rotateZ(Math.PI / 2);
+    else g.rotateX(Math.PI / 2);
+    g.translate((p0.x + p1.x) / 2, y, (p0.z + p1.z) / 2);
+    this.add(m, g);
   }
 
   // -------------------------------------------------------------- build
@@ -211,9 +229,9 @@ export class Level18Builder {
   build(): Level18Data {
     this.makeMaterials();
     this.buildSky();
-    this.buildCourtyard();
-    for (let k = 1; k <= FLOORS; k++) this.buildFloor(k);
-    this.buildGroundFronts();
+    this.buildYard();
+    for (let k = 0; k <= FLOORS; k++) this.buildFloor(k);
+    this.buildShell();
     this.buildRoof();
     this.buildShafts();
     const lifts = this.buildLifts();
@@ -221,69 +239,62 @@ export class Level18Builder {
     const gun = mountedGun();
     const heli = this.buildHelipad();
     this.buildControlRoom();
-    this.buildFloor3();
+    this.buildHall();
     this.buildLights();
+    this.shootables = mergeStatic(this.group, this.dressing, this.shootables, { cell: 20 });
     this.flush();
+    const hy = EV.hall * FH;
     return {
       group: this.group,
       colliders: this.colliders,
       shootables: this.shootables,
       occluders: this.occluders,
       glassPanes: [],
-      waypoints: this.floor3Waypoints(),
+      waypoints: this.hallWaypoints(),
       lifts,
       doors: this.doors,
       door: (floor, side, u) => this.doors.find((d) => d.floor === floor && d.side === side && Math.abs((d.axis === 'x' ? d.at.x : d.at.z) - u) < 0.1)!,
       laser,
       gun,
       heli,
-      lampMats: this.lampMats,
       start: { pos: V(1.2, 0, 8.3), yaw: 0.65 },
       hallGuards: [
-        { pos: V(-10.6, 15, -4.5), yaw: 0 },
-        { pos: V(-10.4, 15, -10.4), yaw: -Math.PI / 4 },
-        { pos: V(-4.5, 15, -10.6), yaw: -Math.PI / 2 }
+        { pos: V(-10.6, hy, -4.5), yaw: 0 },
+        { pos: V(-10.4, hy, -10.4), yaw: -Math.PI / 4 },
+        { pos: V(-4.5, hy, -10.6), yaw: -Math.PI / 2 }
       ],
-      beacons: this.beacons,
-      sky: this.skyMesh
+      beacons: this.beacons
     };
   }
 
   private makeMaterials(): void {
     this.M = {};
-    const tex = (c: HTMLCanvasElement, rx: number, ry: number): THREE.CanvasTexture => canvasTex(c, rx, ry);
-    this.mat('concrete', new THREE.MeshStandardMaterial({ map: tex(noiseCanvas([150, 148, 142], 18), 6, 6), roughness: 0.92 }));
-    this.mat('slabEdge', new THREE.MeshStandardMaterial({ color: 0xc9c6bd, roughness: 0.85 }));
-    this.mat('paving', new THREE.MeshStandardMaterial({ map: tex(pavingCanvas(), 1, 1), roughness: 0.88 }));
-    this.mat('carpet', new THREE.MeshStandardMaterial({ map: tex(noiseCanvas([62, 66, 74], 12), 8, 8), roughness: 0.98 }));
-    this.mat('ceiling', new THREE.MeshStandardMaterial({ map: tex(ceilingTileCanvas(), 8, 8), roughness: 0.95 }));
-    this.mat('plaster', new THREE.MeshStandardMaterial({ color: 0xd8d4cb, roughness: 0.9 }));
-    this.mat('frame', new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.45, metalness: 0.6 }), { surface: 'metal' });
-    this.mat('steel', new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.5, metalness: 0.7 }), { surface: 'metal' });
-    this.mat('rail', new THREE.MeshStandardMaterial({ color: 0x5b6168, roughness: 0.45, metalness: 0.75 }), { surface: 'metal' });
-    this.mat('yellow', new THREE.MeshStandardMaterial({ color: 0xd9a91a, roughness: 0.55, metalness: 0.3 }), { surface: 'metal' });
-    this.mat('hazard', new THREE.MeshStandardMaterial({ map: tex(hazardCanvas(), 1, 1), roughness: 0.6 }), { occlude: false });
-    this.mat('glass', new THREE.MeshStandardMaterial({ color: 0x9fc6dc, roughness: 0.05, metalness: 0.4, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }), { shoot: false, occlude: false });
-    { const f = facadeCanvas(0.3, 3); this.mat('outerGlass', new THREE.MeshStandardMaterial({ map: tex(f, 6, 1), emissive: 0xffffff, emissiveMap: tex(f, 6, 1), emissiveIntensity: 0.45, color: 0x8a96a8, roughness: 0.2, metalness: 0.4 })); }
-    this.mat('desk', new THREE.MeshStandardMaterial({ color: 0x8f7a5e, roughness: 0.7 }), { surface: 'wood' });
-    this.mat('deskLeg', new THREE.MeshStandardMaterial({ color: 0x2e3238, roughness: 0.5, metalness: 0.5 }), { surface: 'metal', occlude: false });
-    this.mat('screen', new THREE.MeshStandardMaterial({ color: 0x0a1424, emissive: 0x3a7ac8, emissiveIntensity: 0.9, roughness: 0.3 }), { occlude: false });
-    this.mat('chair', new THREE.MeshStandardMaterial({ color: 0x1e2228, roughness: 0.8 }), { occlude: false });
-    this.mat('lightStrip', new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2dc, emissiveIntensity: 1.3 }), { occlude: false, shoot: false });
-    this.mat('balconyLamp', new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd8a0, emissiveIntensity: 1.6 }), { occlude: false, shoot: false });
-    this.mat('plant', new THREE.MeshStandardMaterial({ color: 0x3f6b34, roughness: 0.9 }), { occlude: false, surface: 'wood' });
-    this.mat('planter', new THREE.MeshStandardMaterial({ color: 0x55504a, roughness: 0.85 }));
-    this.mat('wood', new THREE.MeshStandardMaterial({ color: 0x7a5a3a, roughness: 0.8 }), { surface: 'wood' });
-    this.mat('roof', new THREE.MeshStandardMaterial({ map: tex(noiseCanvas([96, 98, 102], 16), 10, 10), roughness: 0.95 }));
-    this.mat('helipad', new THREE.MeshStandardMaterial({ map: tex(helipadCanvas(), 1, 1), roughness: 0.85 }));
-    this.mat('hvac', new THREE.MeshStandardMaterial({ color: 0xb8bcc0, roughness: 0.6, metalness: 0.4 }), { surface: 'metal' });
-    this.mat('dark', new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.6, metalness: 0.3 }), { surface: 'metal' });
-    this.mat('water', new THREE.MeshStandardMaterial({ color: 0x2a5a78, roughness: 0.1, metalness: 0.3 }), { occlude: false });
+    const t = (c: HTMLCanvasElement): THREE.CanvasTexture => canvasTex(c, 1, 1);
+    const conc = t(concreteCanvas(1));
+    const concDark = t(concreteCanvas(3, 34));
+    const grate = t(gratingCanvas());
+    this.mat('concrete', new THREE.MeshStandardMaterial({ map: conc, color: 0xb0aea8, roughness: 0.9 }), { tile: 4 });
+    this.mat('darkConcrete', new THREE.MeshStandardMaterial({ map: concDark, color: 0x8a8884, roughness: 0.92 }), { tile: 4 });
+    this.mat('floor', new THREE.MeshStandardMaterial({ map: concDark, color: 0x7c7a76, roughness: 0.8, metalness: 0.05 }), { tile: 3 });
+    this.mat('grating', new THREE.MeshStandardMaterial({ map: grate, color: 0xb4b8bc, roughness: 0.5, metalness: 0.65, alphaTest: 0.5, side: THREE.DoubleSide }), { surface: 'metal', tile: 1.2, occlude: false });
+    this.mat('steel', new THREE.MeshStandardMaterial({ color: 0x5a6068, roughness: 0.5, metalness: 0.7 }), { surface: 'metal' });
+    this.mat('darkSteel', new THREE.MeshStandardMaterial({ color: 0x33373c, roughness: 0.55, metalness: 0.65 }), { surface: 'metal' });
+    this.mat('rust', new THREE.MeshStandardMaterial({ color: 0x5e4232, roughness: 0.8, metalness: 0.35 }), { surface: 'metal' });
+    this.mat('rail', new THREE.MeshStandardMaterial({ color: 0x4e5258, roughness: 0.5, metalness: 0.7 }), { surface: 'metal' });
+    this.mat('yellow', new THREE.MeshStandardMaterial({ color: 0xc8a020, roughness: 0.55, metalness: 0.3, emissive: 0x2a1c00 }), { surface: 'metal' });
+    this.mat('pipe', new THREE.MeshStandardMaterial({ color: 0x4e5a48, roughness: 0.6, metalness: 0.5 }), { surface: 'metal', occlude: false });
+    this.mat('pipeRed', new THREE.MeshStandardMaterial({ color: 0x7a2a20, roughness: 0.6, metalness: 0.4 }), { surface: 'metal', occlude: false });
+    this.mat('hazard', new THREE.MeshStandardMaterial({ map: t(hazardCanvas()), roughness: 0.6 }), { occlude: false });
+    this.mat('wired', new THREE.MeshStandardMaterial({ map: t(wiredGlassCanvas()), color: 0xc8dcd4, roughness: 0.15, metalness: 0.3, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }), { shoot: false, occlude: false, tile: 1.6 });
+    this.mat('cabGlass', new THREE.MeshStandardMaterial({ color: 0xa8c8d8, roughness: 0.05, metalness: 0.4, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }), { shoot: false, occlude: false });
+    this.mat('lamp', new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffc070, emissiveIntensity: 2.4 }), { occlude: false, shoot: false });
     this.mat('doorLamp', new THREE.MeshStandardMaterial({ color: 0x300000, emissive: 0xff2a1a, emissiveIntensity: 1.6 }), { occlude: false, shoot: false });
     this.mat('redLight', new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff2010, emissiveIntensity: 2 }), { occlude: false, shoot: false });
-    this.mat('city0', new THREE.MeshStandardMaterial({ map: tex(facadeCanvas(0.32, 5), 3, 6), roughness: 0.6, emissive: 0xffffff, emissiveMap: tex(facadeCanvas(0.32, 5), 3, 6), emissiveIntensity: 0.55 }), { shoot: false, occlude: false });
-    this.mat('city1', new THREE.MeshStandardMaterial({ map: tex(facadeCanvas(0.2, 9), 2, 8), roughness: 0.6, emissive: 0xffffff, emissiveMap: tex(facadeCanvas(0.2, 9), 2, 8), emissiveIntensity: 0.5 }), { shoot: false, occlude: false });
-    this.mat('street', new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.95 }), { shoot: false });
+    this.mat('hvac', new THREE.MeshStandardMaterial({ color: 0x9a9ea2, roughness: 0.6, metalness: 0.4 }), { surface: 'metal' });
+    this.mat('roof', new THREE.MeshStandardMaterial({ map: concDark, color: 0x6e6e70, roughness: 0.95 }), { tile: 5 });
+    this.mat('helipad', new THREE.MeshStandardMaterial({ map: t(helipadCanvas()), roughness: 0.85 }));
+    this.mat('city', new THREE.MeshStandardMaterial({ map: canvasTex(facadeCanvas(0.18, 5), 3, 6), roughness: 0.7, emissive: 0xffffff, emissiveMap: canvasTex(facadeCanvas(0.18, 5), 3, 6), emissiveIntensity: 0.45 }), { shoot: false, occlude: false });
+    this.mat('ground', new THREE.MeshStandardMaterial({ color: 0x24221f, roughness: 0.95 }), { shoot: false });
   }
 
   /** Merge everything added per material and put it in the scene. */
@@ -305,277 +316,271 @@ export class Level18Builder {
 
   // ---------------------------------------------------------------- sky and city
 
-  private skyMesh!: THREE.Mesh;
-
   private buildSky(): void {
-    const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(420, 32, 16),
-      new THREE.MeshBasicMaterial({ map: canvasTex(skyCanvas()), side: THREE.BackSide, fog: false, depthWrite: false })
-    );
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 16), new THREE.MeshBasicMaterial({ map: canvasTex(skyCanvas()), side: THREE.BackSide, fog: false, depthWrite: false }));
     sky.renderOrder = -10;
-    // (the canvas runs top to bottom: the sphere's v does too)
     this.group.add(sky);
-    this.skyMesh = sky;
-    // The sun, low in the west, and a glow round it
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const g = c.getContext('2d')!;
     const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    grd.addColorStop(0, 'rgba(255,240,200,1)');
-    grd.addColorStop(0.15, 'rgba(255,200,120,0.9)');
-    grd.addColorStop(1, 'rgba(255,120,60,0)');
+    grd.addColorStop(0, 'rgba(255,220,170,1)');
+    grd.addColorStop(0.2, 'rgba(255,160,90,0.7)');
+    grd.addColorStop(1, 'rgba(255,100,50,0)');
     g.fillStyle = grd;
     g.fillRect(0, 0, 128, 128);
     const sun = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending }));
-    sun.position.set(-360, 40, 120);
-    sun.scale.setScalar(140);
+    sun.position.set(-360, 50, 120);
+    sun.scale.setScalar(130);
     this.group.add(sun);
-    // The city round about: blocks of offices, lit here and there
+    // The works and the city round about, far off in the haze
     let s = 7;
     const r = (): number => ((s = (s * 16807) % 2147483647) / 2147483647);
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < 50; i++) {
       const a = r() * Math.PI * 2;
-      const d = 70 + r() * 170;
+      const d = 90 + r() * 170;
       const x = Math.cos(a) * d;
       const z = Math.sin(a) * d;
-      const w = 14 + r() * 22;
-      const dd = 14 + r() * 22;
-      const h = 18 + r() * r() * 90;
-      this.add(i % 2 ? this.M.city0 : this.M.city1, span(x - w / 2, 0, z - dd / 2, x + w / 2, h, z + dd / 2));
-      if (h > 60 && r() < 0.6) this.add(this.M.redLight, span(x - 0.3, h, z - 0.3, x + 0.3, h + 0.6, z + 0.3));
+      const w = 14 + r() * 24;
+      const dd = 14 + r() * 24;
+      const h = 15 + r() * r() * 110;
+      this.add(this.M.city, span(x - w / 2, 0, z - dd / 2, x + w / 2, h, z + dd / 2));
+      if (r() < 0.35) {
+        const ch = new THREE.CylinderGeometry(1.2, 1.8, h * 0.6 + 20, 10);
+        ch.translate(x + w / 2 - 3, (h * 0.6 + 20) / 2 + h * 0.5, z);
+        this.add(this.M.darkConcrete, ch);
+        this.add(this.M.redLight, span(x + w / 2 - 3.3, h * 1.1 + 20, z - 0.3, x + w / 2 - 2.7, h * 1.1 + 20.6, z + 0.3));
+      }
     }
-    this.add(this.M.street, span(-400, -0.6, -400, 400, -0.05, 400));
+    this.add(this.M.ground, span(-420, -0.6, -420, 420, -0.05, 420));
   }
 
-  // ---------------------------------------------------------------- courtyard
+  // ---------------------------------------------------------------- the yard
 
-  private buildCourtyard(): void {
+  private buildYard(): void {
     const M = this.M;
-    // The ground: paving inside the atrium, a slab under the whole building
-    const pav = new THREE.Mesh(new THREE.PlaneGeometry(2 * A, 2 * A), M.paving);
-    (M.paving as THREE.MeshStandardMaterial).map!.repeat.set(4.5, 4.5);
-    pav.rotation.x = -Math.PI / 2;
-    pav.position.y = 0.001;
-    pav.userData.surface = 'concrete';
-    this.group.add(pav);
-    this.shootables.push(pav);
-    this.solid(M.concrete, -OUT, -0.6, -OUT, OUT, 0, OUT);
-    // Planters in the four corners with a tree each, a bench along each
-    for (const sx of [-1, 1])
-      for (const sz of [-1, 1]) {
-        const cx = sx * 8.0;
-        const cz = sz * 8.0;
-        this.solid(M.planter, cx - 0.85, 0, cz - 0.85, cx + 0.85, 0.55, cz + 0.85);
-        this.add(M.plant, span(cx - 0.75, 0.55, cz - 0.75, cx + 0.75, 0.6, cz + 0.75));
-        const trunk = new THREE.CylinderGeometry(0.09, 0.13, 2.6, 8);
-        trunk.translate(cx, 0.55 + 1.3, cz);
-        this.add(M.wood, trunk);
-        for (let i = 0; i < 5; i++) {
-          const blob = new THREE.IcosahedronGeometry(0.7 + (i % 2) * 0.25, 1);
-          blob.translate(cx + Math.cos(i * 1.3) * 0.5, 3.0 + (i % 3) * 0.35, cz + Math.sin(i * 1.3) * 0.5);
-          this.add(M.plant, blob);
-        }
-      }
-    // Benches along the open lanes between the shafts
-    for (const [x, z, along] of [[-2.7, 8.2, 'x'], [2.7, 8.2, 'x'], [-2.7, -8.2, 'x'], [2.7, -8.2, 'x'], [-8.2, -2.7, 'z'], [8.2, 2.7, 'z']] as const) {
-      const [w, d] = along === 'x' ? [1.6, 0.45] : [0.45, 1.6];
-      this.solid(M.wood, x - w / 2, 0.42, z - d / 2, x + w / 2, 0.48, z + d / 2);
-      for (const k of [-1, 1]) {
-        const lx = along === 'x' ? x + k * 0.65 : x;
-        const lz = along === 'z' ? z + k * 0.65 : z;
-        this.solid(M.dark, lx - 0.04, 0, lz - 0.2, lx + 0.04, 0.42, lz + 0.2, false);
-      }
-      this.block(x - w / 2, 0, z - d / 2, x + w / 2, 0.48, z + d / 2);
+    this.solid(M.floor, -OUT, -0.6, -OUT, OUT, 0, OUT);
+    for (const g of [-SH * 1.5, -SH / 2, SH / 2, SH * 1.5]) {
+      this.add(M.yellow, span(g - 0.06, 0.002, -A, g + 0.06, 0.006, A));
+      this.add(M.yellow, span(-A, 0.002, g - 0.06, A, 0.006, g + 0.06));
     }
-    // Low bollard lights along the lanes
-    for (const [x, z] of [[-2.7, 2.7], [2.7, 2.7], [-2.7, -2.7], [2.7, -2.7]] as const) {
-      this.solid(M.dark, x - 0.08, 0, z - 0.08, x + 0.08, 0.8, z + 0.08, false);
-      this.add(M.balconyLamp, span(x - 0.07, 0.6, z - 0.07, x + 0.07, 0.75, z + 0.07));
+    for (const g of [-SH / 2, SH / 2]) this.add(M.darkSteel, span(g - 0.25, 0.003, -A, g + 0.25, 0.008, A));
+    const pal = (x: number, z: number, h: number, yaw: number): void => {
+      const grp = new THREE.Group();
+      const wood = new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 0.9 });
+      const sack = new THREE.MeshStandardMaterial({ color: 0xc8b890, roughness: 0.95 });
+      for (let i = 0; i < h; i++) {
+        const p = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.14, 1.0), wood);
+        p.position.y = 0.07 + i * 0.5;
+        grp.add(p);
+        const sk = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.34, 0.9), sack);
+        sk.position.y = 0.31 + i * 0.5;
+        grp.add(sk);
+      }
+      this.place(grp, x, 0, z, yaw);
+      this.block(x - 0.6, 0, z - 0.6, x + 0.6, h * 0.5, z + 0.6);
+    };
+    pal(-8.2, 8.2, 3, 0.2);
+    pal(8.2, -8.2, 2, -0.3);
+    pal(8.0, 8.3, 1, 0.1);
+    for (const [x, z, k] of [[-8.3, -7.6, 'rust'], [-7.6, -8.4, 'yellow'], [-8.4, -8.4, 'blue'], [8.4, 7.2, 'rust'], [-2.7, 8.5, 'yellow']] as const) {
+      this.place(barrel(k), x, 0, z, Math.random() * 3);
+      this.block(x - 0.3, 0, z - 0.3, x + 0.3, 0.9, z + 0.3);
+    }
+    {
+      const reel = new THREE.Group();
+      const wood = new THREE.MeshStandardMaterial({ color: 0x6e5236, roughness: 0.9 });
+      for (const s of [-0.35, 0.35]) {
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.06, 20), wood);
+        disc.rotation.z = Math.PI / 2;
+        disc.position.set(s, 0.75, 0);
+        reel.add(disc);
+      }
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.64, 20), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.6 }));
+      core.rotation.z = Math.PI / 2;
+      core.position.y = 0.75;
+      reel.add(core);
+      this.place(reel, 8.2, 0, -2.7, Math.PI / 2);
+      this.block(7.8, 0, -3.5, 8.6, 1.5, -1.9);
+    }
+    for (const [x, z] of [[-8.6, 3.0], [8.6, -3.0]] as const) {
+      this.add(M.darkSteel, span(x - 0.1, 0, z - 0.1, x + 0.1, 6, z + 0.1));
+      this.add(M.darkSteel, span(x - 0.5, 6, z - 0.12, x + 0.5, 6.2, z + 0.12));
+      this.add(M.lamp, span(x - 0.4, 5.85, z - 0.2, x + 0.4, 6.0, z + 0.2));
     }
   }
 
-  // ---------------------------------------------------------------- floors
+  // ---------------------------------------------------------------- the levels
 
   /**
-   * One floor: its slab round the atrium (the balcony is its open edge), the
-   * glass balustrade with gaps at the outer lifts' landings, the glass front
-   * at ±A with its three doors a side, the corridor behind it, the offices
-   * behind their own glass, and the building's outer wall.
+   * One level: the slab round the shaft (out to the corridor's back wall),
+   * the catwalk on its edge with railings broken at each landing, the
+   * concrete front with its wired-glass windows and three steel doors a
+   * side, and the corridor behind: pipes along its back wall, cage lamps.
+   * k = 0 is the yard's own level (no slab, no catwalk).
    */
   private buildFloor(k: number): void {
     const M = this.M;
     const y = k * FH;
-    const ceil = y + FH - 0.4;
-    // Slab: four boxes round the hole
-    this.solid(M.concrete, -OUT, y - 0.4, -OUT, OUT, y, -BAL);
-    this.solid(M.concrete, -OUT, y - 0.4, BAL, OUT, y, OUT);
-    this.solid(M.concrete, -OUT, y - 0.4, -BAL, -BAL, y, BAL);
-    this.solid(M.concrete, BAL, y - 0.4, -BAL, OUT, y, BAL);
-    const sides: Side[] = ['n', 's', 'e', 'w'];
-    for (const side of sides) {
-      // the slab's lip, painted, with a hazard band where the landings are
-      this.sideBox(side, -BAL, BAL, y - 0.45, y + 0.02, BAL - 0.02, BAL, M.slabEdge);
-      // Balustrade: glass panels on a steel shoe with a top rail, broken at each landing
-      const gaps = [-SH, 0, SH];
-      const runs: [number, number][] = [];
-      let u = -BAL;
-      for (const gx of gaps) {
-        runs.push([u, gx - 1.5]);
-        u = gx + 1.5;
+    const ceil = y + FH - 0.45;
+    if (k > 0) {
+      this.solid(M.darkConcrete, -COR - 0.3, y - 0.45, -COR - 0.3, COR + 0.3, y, -A);
+      this.solid(M.darkConcrete, -COR - 0.3, y - 0.45, A, COR + 0.3, y, COR + 0.3);
+      this.solid(M.darkConcrete, -COR - 0.3, y - 0.45, -A, -A, y, A);
+      this.solid(M.darkConcrete, A, y - 0.45, -A, COR + 0.3, y, A);
+    }
+    for (const side of ['n', 's', 'e', 'w'] as Side[]) {
+      if (k > 0) {
+        // Catwalk: grating on steel bearers, its own collider
+        this.sideBox(side, -BAL, BAL, y - 0.04, y, BAL, A, M.grating);
+        const [x0, z0, x1, z1] = this.sideRect(side, -BAL, BAL, BAL, A);
+        this.block(x0, y - 0.3, z0, x1, y, z1);
+        for (let u = -BAL + 0.4; u < BAL; u += 1.8) this.sideBox(side, u - 0.06, u + 0.06, y - 0.3, y - 0.04, BAL, A, M.darkSteel);
+        this.sideBox(side, -BAL, BAL, y - 0.3, y - 0.04, BAL, BAL + 0.12, M.darkSteel);
+        // Pipe railings, broken at the three landings
+        const gaps = [-SH, 0, SH];
+        const runs: [number, number][] = [];
+        let u = -BAL;
+        for (const gx of gaps) {
+          runs.push([u, gx - 1.45]);
+          u = gx + 1.45;
+        }
+        runs.push([u, BAL]);
+        for (const [u0, u1] of runs) {
+          for (const yy of [1.05, 0.55]) this.sideBox(side, u0, u1, y + yy - 0.03, y + yy + 0.03, BAL + 0.02, BAL + 0.08, M.yellow);
+          this.sideBox(side, u0, u1, y, y + 0.12, BAL + 0.03, BAL + 0.06, M.yellow);
+          const n = Math.max(1, Math.round((u1 - u0) / 1.5));
+          for (let i = 0; i <= n; i++) {
+            const p = u0 + ((u1 - u0) * i) / n;
+            this.sideBox(side, p - 0.03, p + 0.03, y, y + 1.08, BAL + 0.02, BAL + 0.08, M.yellow);
+          }
+          const [rx0, rz0, rx1, rz1] = this.sideRect(side, u0, u1, BAL, BAL + 0.1);
+          this.block(rx0, y, rz0, rx1, y + 1.08, rz1);
+        }
+        for (const gx of gaps) this.sideBox(side, gx - 1.45, gx + 1.45, y + 0.002, y + 0.008, BAL, BAL + 0.3, M.hazard);
       }
-      runs.push([u, BAL]);
-      for (const [u0, u1] of runs) {
-        this.sideBox(side, u0, u1, y, y + 0.12, BAL, BAL + 0.1, M.steel);
-        this.sideBox(side, u0, u1, y + 0.12, y + 1.02, BAL + 0.03, BAL + 0.07, M.glass);
-        this.sideBox(side, u0, u1, y + 1.02, y + 1.08, BAL - 0.01, BAL + 0.11, M.rail);
-        const [x0, z0, x1, z1] = this.sideRect(side, u0, u1, BAL, BAL + 0.1);
-        this.block(x0, y, z0, x1, y + 1.08, z1);
-      }
-      for (const gx of gaps) this.sideBox(side, gx - 1.5, gx + 1.5, y + 0.002, y + 0.008, BAL, BAL + 0.25, M.hazard);
-      // The glass front, its doors at the three landings
       this.buildFront(side, y, ceil, k);
-      // The big floor number on the spandrel over the front
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), this.signMat(k));
-      const p = this.sidePoint(side, -SH / 2 - 0.1, A - 0.03, y + 3.95);
-      sign.position.copy(p);
-      sign.rotation.y = this.inward(side);
-      this.group.add(sign);
-      // The corridor: carpet, ceiling, lights; the offices' glass; desks; the outer wall
-      // (n and s run the full width, e and w only between them, so nothing overlaps at the corners)
+      // The corridor: its back wall, pipes and lamps
       const ns = side === 'n' || side === 's';
-      this.sideBox(side, ns ? -COR : -A, ns ? COR : A, y, y + 0.01, A, COR, M.carpet);
-      this.sideBox(side, ns ? -OUT : -A, ns ? OUT : A, ceil, ceil + 0.02, A, OUT, M.ceiling);
-      for (let s2 = -COR + 1.5; s2 < COR; s2 += 3.2) this.sideBox(side, s2 - 0.6, s2 + 0.6, ceil - 0.04, ceil, A + 1.35, A + 1.65, M.lightStrip);
-      this.sideBox(side, -COR, COR, y, ceil, COR, COR + 0.03, M.glass, true);
-      for (let s2 = -COR; s2 <= COR; s2 += 2.4) this.sideBox(side, s2 - 0.03, s2 + 0.03, y, ceil, COR - 0.02, COR + 0.05, M.frame);
-      this.sideBox(side, -OUT, OUT, y, ceil, OUT - 0.15, OUT, M.outerGlass, true);
-      this.buildOffices(side, y);
-      // Two lamps on the front for the balcony, under the slab above
-      for (const lu of [-2.7, 2.7]) {
-        const lp = this.sidePoint(side, lu, A - 0.35, ceil - 0.15);
-        this.add(M.balconyLamp, span(lp.x - 0.35, lp.y - 0.06, lp.z - 0.35, lp.x + 0.35, lp.y, lp.z + 0.35));
+      this.sideBox(side, ns ? -COR : -A, ns ? COR : A, y, ceil, COR, COR + 0.3, M.concrete, true);
+      this.sideBox(side, ns ? -COR : -A, ns ? COR : A, y + 0.004, y + 0.01, A + 0.15, A + 0.3, M.yellow);
+      this.pipeRun(side, -COR, COR, COR - 0.18, y + 3.6, 0.12, M.pipe);
+      this.pipeRun(side, -COR, COR, COR - 0.18, y + 3.95, 0.08, M.pipeRed);
+      this.pipeRun(side, -COR, COR, COR - 0.5, ceil - 0.25, 0.14, M.pipe);
+      this.sideBox(side, -COR, COR, ceil - 0.55, ceil - 0.5, A + 1.0, A + 1.5, M.darkSteel);
+      for (let s2 = -COR + 2; s2 < COR; s2 += 5) {
+        const lp = this.sidePoint(side, s2, A + 1.5, ceil - 0.35);
+        this.add(M.lamp, span(lp.x - 0.18, lp.y - 0.1, lp.z - 0.18, lp.x + 0.18, lp.y, lp.z + 0.18));
+        this.add(M.darkSteel, span(lp.x - 0.22, lp.y, lp.z - 0.22, lp.x + 0.22, lp.y + 0.12, lp.z + 0.22));
       }
+      // The level number stencilled on the front (the four of a level merged into one)
+      const sm = this.signMat(k);
+      if (!this.flags.has(sm)) this.flags.set(sm, { shoot: false, occlude: false });
+      const sg = new THREE.PlaneGeometry(2.4, 1.2);
+      sg.rotateY(this.inward(side));
+      const sp = this.sidePoint(side, -SH / 2, A - 0.13, y + 3.7);
+      sg.translate(sp.x, sp.y, sp.z);
+      this.add(sm, sg);
     }
   }
 
-  /** A side's glass front: mullions, panels, transom, and three sliding doors. */
+  private signMats = new Map<number, THREE.Material>();
+  /** One stencil material per level, shared by its four. */
+  private signMat(k: number): THREE.Material {
+    let m = this.signMats.get(k);
+    if (!m) this.signMats.set(k, (m = new THREE.MeshStandardMaterial({ map: canvasTex(stencilCanvas(k)), transparent: true, roughness: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
+    return m;
+  }
+
+  /**
+   * A side's front: concrete, a band of wired-glass windows between the
+   * doors (the corridor seen through it), and three sliding steel doors with
+   * a wired-glass panel each and a lamp over: red locked, green open.
+   */
   private buildFront(side: Side, y: number, ceil: number, floor: number): void {
     const M = this.M;
     const doorsAt = [-SH, 0, SH];
-    const DW = 0.95; // half the doorway
+    const DW = 0.95;
     const DH = 2.6;
+    const W0 = 1.1;
+    const W1 = 2.4;
     let u = -A;
     const panels: [number, number][] = [];
     for (const d of doorsAt) {
-      panels.push([u, d - DW]);
-      u = d + DW;
+      panels.push([u, d - DW - 0.15]);
+      u = d + DW + 0.15;
     }
     panels.push([u, A]);
     for (const [u0, u1] of panels) {
-      this.sideBox(side, u0, u1, y, ceil, A - 0.02, A + 0.02, M.glass, true);
-      for (let m = u0; m <= u1 + 0.01; m += (u1 - u0) / Math.max(1, Math.round((u1 - u0) / 1.6))) this.sideBox(side, m - 0.04, m + 0.04, y, ceil, A - 0.05, A + 0.05, M.frame);
+      this.sideBox(side, u0, u1, y, y + W0, A - 0.12, A + 0.12, M.concrete, true);
+      this.sideBox(side, u0, u1, y + W1, ceil, A - 0.12, A + 0.12, M.concrete, true);
+      this.sideBox(side, u0 + 0.3, u1 - 0.3, y + W0, y + W1, A - 0.01, A + 0.01, M.wired, true);
+      this.sideBox(side, u0, u0 + 0.3, y + W0, y + W1, A - 0.12, A + 0.12, M.concrete, true);
+      this.sideBox(side, u1 - 0.3, u1, y + W0, y + W1, A - 0.12, A + 0.12, M.concrete, true);
+      const n = Math.max(1, Math.round((u1 - u0 - 0.6) / 1.4));
+      for (let i = 1; i < n; i++) {
+        const m = u0 + 0.3 + ((u1 - u0 - 0.6) * i) / n;
+        this.sideBox(side, m - 0.035, m + 0.035, y + W0, y + W1, A - 0.06, A + 0.06, M.darkSteel);
+      }
+      this.sideBox(side, u0 + 0.3, u1 - 0.3, y + W0 - 0.05, y + W0, A - 0.18, A + 0.06, M.darkSteel);
     }
-    this.sideBox(side, -A, A, y + DH + 0.6, y + DH + 0.68, A - 0.05, A + 0.05, M.frame);
-    this.sideBox(side, -A, A, y, y + 0.08, A - 0.06, A + 0.06, M.frame);
     for (const d of doorsAt) {
-      // header and jambs
-      this.sideBox(side, d - DW - 0.06, d + DW + 0.06, y + DH, y + DH + 0.12, A - 0.08, A + 0.08, M.frame);
-      this.sideBox(side, d - DW - 0.06, d - DW, y, y + DH, A - 0.08, A + 0.08, M.frame);
-      this.sideBox(side, d + DW, d + DW + 0.06, y, y + DH, A - 0.08, A + 0.08, M.frame);
-      this.sideBox(side, d - DW, d + DW, y + DH, ceil, A - 0.02, A + 0.02, M.glass);
-      // the leaves: glass in a frame, sliding apart along the front
+      this.sideBox(side, d - DW - 0.15, d - DW, y, y + DH, A - 0.14, A + 0.14, M.darkSteel);
+      this.sideBox(side, d + DW, d + DW + 0.15, y, y + DH, A - 0.14, A + 0.14, M.darkSteel);
+      this.sideBox(side, d - DW - 0.15, d + DW + 0.15, y + DH, y + DH + 0.15, A - 0.14, A + 0.14, M.darkSteel);
+      this.sideBox(side, d - DW - 0.15, d + DW + 0.15, y + DH + 0.15, ceil, A - 0.12, A + 0.12, M.concrete, true);
+      this.sideBox(side, d - DW - 0.15, d + DW + 0.15, y + 0.002, y + 0.008, A - 0.6, A - 0.12, M.hazard);
       const axis: 'x' | 'z' = side === 'n' || side === 's' ? 'x' : 'z';
       const at = this.sidePoint(side, d, A, y);
-      const leaves: THREE.Mesh[] = [];
-      const lp = this.sidePoint(side, d, A - 0.12, y + DH + 0.2);
+      const lp = this.sidePoint(side, d, A - 0.2, y + DH + 0.32);
       const [x0, z0, x1, z1] = this.sideRect(side, d - DW, d + DW, A - 0.05, A + 0.05);
       const collider = this.block(x0, y, z0, x1, y + DH, z1);
       const out = this.sidePoint(side, 0, -1, 0).sub(this.sidePoint(side, 0, 0, 0)).normalize();
-      // Most never open: those are folded into the floor's own meshes (eighty-odd doors of
-      // separate leaves were a third of the draw calls looking up the atrium)
+      const leaves: THREE.Mesh[] = [];
+      const leafAt = (s: number): [number, number] => [at.x + (axis === 'x' ? (s * DW) / 2 : 0), at.z + (axis === 'z' ? (s * DW) / 2 : 0)];
       if (!LIVE_DOORS.has(`${floor}${side}${d}`)) {
         for (const s of [-1, 1]) {
-          const cx = at.x + (axis === 'x' ? (s * DW) / 2 : 0);
-          const cz = at.z + (axis === 'z' ? (s * DW) / 2 : 0);
-          const hx = axis === 'x' ? DW / 2 : 0.02;
-          const hz = axis === 'z' ? DW / 2 : 0.02;
-          this.add(M.glass, span(cx - hx, y, cz - hz, cx + hx, y + DH, cz + hz));
-          const ex = axis === 'x' ? cx - (s * DW) / 2 + s * 0.02 : cx;
-          const ez = axis === 'z' ? cz - (s * DW) / 2 + s * 0.02 : cz;
-          this.add(M.frame, span(ex - 0.03, y, ez - 0.03, ex + 0.03, y + DH, ez + 0.03));
-          const bx = axis === 'x' ? DW * 0.35 : 0.04;
-          const bz = axis === 'z' ? DW * 0.35 : 0.04;
-          this.add(M.steel, span(cx - bx, y + DH / 2 - 0.125, cz - bz, cx + bx, y + DH / 2 - 0.075, cz + bz));
+          const [cx, cz] = leafAt(s);
+          const hx = axis === 'x' ? DW / 2 : 0.04;
+          const hz = axis === 'z' ? DW / 2 : 0.04;
+          this.add(M.steel, span(cx - hx, y, cz - hz, cx + hx, y + DH, cz + hz));
         }
-        this.add(M.doorLamp, span(lp.x - 0.1, lp.y - 0.04, lp.z - 0.1, lp.x + 0.1, lp.y + 0.04, lp.z + 0.1));
+        this.add(M.doorLamp, span(lp.x - 0.1, lp.y - 0.05, lp.z - 0.1, lp.x + 0.1, lp.y + 0.05, lp.z + 0.1));
         this.doors.push({ floor, side, at, axis, out, leaves, lampMat: M.doorLamp as THREE.MeshStandardMaterial, collider, k: 0, want: 0 });
         continue;
       }
       for (const s of [-1, 1]) {
-        const leaf = new THREE.Mesh(
-          axis === 'x' ? new THREE.BoxGeometry(DW, DH, 0.04) : new THREE.BoxGeometry(0.04, DH, DW),
-          new THREE.MeshStandardMaterial({ color: 0xa8d0e8, roughness: 0.05, metalness: 0.4, transparent: true, opacity: 0.3, depthWrite: false })
-        );
-        const frameEdge = new THREE.Mesh(axis === 'x' ? new THREE.BoxGeometry(0.05, DH, 0.06) : new THREE.BoxGeometry(0.06, DH, 0.05), M.frame);
-        const off = (s * DW) / 2;
-        frameEdge.position.set(axis === 'x' ? -s * DW / 2 + s * 0.02 : 0, 0, axis === 'z' ? -s * DW / 2 + s * 0.02 : 0);
-        leaf.add(frameEdge);
-        const bar = new THREE.Mesh(axis === 'x' ? new THREE.BoxGeometry(DW * 0.7, 0.05, 0.08) : new THREE.BoxGeometry(0.08, 0.05, DW * 0.7), M.steel);
-        bar.position.y = -0.1;
-        leaf.add(bar);
-        leaf.position.set(at.x + (axis === 'x' ? off : 0), y + DH / 2, at.z + (axis === 'z' ? off : 0));
+        const [cx, cz] = leafAt(s);
+        const leaf = new THREE.Mesh(axis === 'x' ? new THREE.BoxGeometry(DW, DH, 0.08) : new THREE.BoxGeometry(0.08, DH, DW), M.steel);
+        const pane = new THREE.Mesh(axis === 'x' ? new THREE.BoxGeometry(DW * 0.5, 0.7, 0.09) : new THREE.BoxGeometry(0.09, 0.7, DW * 0.5), M.wired);
+        pane.position.y = 0.45;
+        leaf.add(pane);
+        const handle = new THREE.Mesh(axis === 'x' ? new THREE.BoxGeometry(0.05, 0.3, 0.12) : new THREE.BoxGeometry(0.12, 0.3, 0.05), M.darkSteel);
+        handle.position.set(axis === 'x' ? -s * DW * 0.4 : 0, -0.15, axis === 'z' ? -s * DW * 0.4 : 0);
+        leaf.add(handle);
+        leaf.position.set(cx, y + DH / 2, cz);
         leaf.userData.home = leaf.position.clone();
         leaf.userData.dir = s;
+        leaf.userData.surface = 'metal';
         this.group.add(leaf);
+        this.shootables.push(leaf);
         leaves.push(leaf);
       }
       const lampMat = new THREE.MeshStandardMaterial({ color: 0x300000, emissive: 0xff2a1a, emissiveIntensity: 1.6 });
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.08), lampMat);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.22), lampMat);
       lamp.position.copy(lp);
-      lamp.rotation.y = this.inward(side);
       this.group.add(lamp);
       this.doors.push({ floor, side, at, axis, out, leaves, lampMat, collider, k: 0, want: 0 });
     }
   }
 
-  /** The offices behind the corridor: rows of desks with screens and chairs, a plant here and there. Floor 3's are seen close. */
-  private buildOffices(side: Side, y: number): void {
-    const M = this.M;
-    for (let row = 0; row < 3; row++) {
-      const w = COR + 1.6 + row * 2.6;
-      for (let u = -11.2; u <= 11.3; u += 3.2) {
-        if ((u + row * 7) % 5 === 0) continue;
-        const [x0, z0, x1, z1] = this.sideRect(side, u - 0.8, u + 0.8, w, w + 0.8);
-        this.add(M.desk, span(x0, y + 0.72, z0, x1, y + 0.76, z1));
-        this.add(M.deskLeg, span(x0, y, z0, x0 + 0.06, y + 0.72, z0 + 0.06));
-        this.add(M.deskLeg, span(x1 - 0.06, y, z1 - 0.06, x1, y + 0.72, z1));
-        const sp = this.sidePoint(side, u, w + 0.6, y);
-        this.add(M.screen, span(sp.x - 0.3 * (side === 'n' || side === 's' ? 1 : 0.05), y + 0.8, sp.z - 0.3 * (side === 'e' || side === 'w' ? 1 : 0.05), sp.x + 0.3 * (side === 'n' || side === 's' ? 1 : 0.05), y + 1.2, sp.z + 0.3 * (side === 'e' || side === 'w' ? 1 : 0.05)));
-        const cp = this.sidePoint(side, u, w - 0.35, y);
-        this.add(M.chair, span(cp.x - 0.25, y + 0.42, cp.z - 0.25, cp.x + 0.25, y + 0.5, cp.z + 0.25));
-        this.add(M.chair, span(cp.x - 0.25, y + 0.5, cp.z - 0.25, cp.x + 0.25, y + 1.0, cp.z + 0.25).translate(0, 0, 0));
-      }
-    }
-    for (const u of [-14, 9]) {
-      const pp = this.sidePoint(side, u, COR + 0.6, y);
-      this.add(M.planter, span(pp.x - 0.25, y, pp.z - 0.25, pp.x + 0.25, y + 0.5, pp.z + 0.25));
-      const blob = new THREE.IcosahedronGeometry(0.45, 1);
-      blob.translate(pp.x, y + 1.0, pp.z);
-      this.add(M.plant, blob);
-    }
-  }
-
-  /** The ground floor's fronts: glass to the lobby all round, the way he came in open behind him. */
-  private buildGroundFronts(): void {
+  /** The building's outside: four concrete faces, banded, from the yard to the roof (only seen from the top). */
+  private buildShell(): void {
     const M = this.M;
     for (const side of ['n', 's', 'e', 'w'] as Side[]) {
-      this.buildFront(side, 0, FH - 0.4, 0);
       const ns = side === 'n' || side === 's';
-      this.sideBox(side, ns ? -OUT : -A, ns ? OUT : A, 0, 0.01, A, OUT, M.carpet);
-      this.sideBox(side, ns ? -OUT : -A, ns ? OUT : A, FH - 0.4, FH - 0.38, A, OUT, M.ceiling);
-      this.sideBox(side, -OUT, OUT, 0, FH - 0.4, OUT - 0.15, OUT, M.outerGlass, true);
-      for (let s2 = -COR + 1.5; s2 < COR; s2 += 3.2) this.sideBox(side, s2 - 0.6, s2 + 0.6, FH - 0.44, FH - 0.4, A + 1.35, A + 1.65, M.lightStrip);
-      this.sideBox(side, -COR, COR, 0, FH - 0.4, COR, COR + 0.03, M.glass, true);
+      this.sideBox(side, ns ? -OUT : -OUT + 0.5, ns ? OUT : OUT - 0.5, 0, ROOF_Y, OUT - 0.5, OUT, M.darkConcrete);
+      for (let k = 1; k <= FLOORS; k++) this.sideBox(side, ns ? -OUT - 0.1 : -OUT, ns ? OUT + 0.1 : OUT, k * FH - 0.3, k * FH, OUT, OUT + 0.1, M.concrete);
     }
   }
 
@@ -589,90 +594,61 @@ export class Level18Builder {
     this.solid(M.roof, -OUT, y - 0.5, -A, -A, y, A);
     this.solid(M.roof, A, y - 0.5, -A, OUT, y, A);
     for (const side of ['n', 's', 'e', 'w'] as Side[]) {
-      // Parapet at the outside, a railing at the atrium's edge
       this.sideBox(side, -OUT, OUT, y, y + 1.1, OUT - 0.4, OUT, M.concrete, true);
-      this.sideBox(side, -OUT, OUT, y + 1.1, y + 1.16, OUT - 0.45, OUT + 0.05, M.slabEdge);
-      this.sideBox(side, -A, A, y, y + 1.1, A, A + 0.08, M.glass, true);
-      this.sideBox(side, -A, A, y + 1.1, y + 1.16, A - 0.02, A + 0.1, M.rail);
-      // Roof edge lights
+      for (const yy of [1.05, 0.55]) this.sideBox(side, -A, A, y + yy - 0.03, y + yy + 0.03, A - 0.04, A + 0.04, M.yellow);
+      const [x0, z0, x1, z1] = this.sideRect(side, -A, A, A - 0.05, A + 0.05);
+      this.block(x0, y, z0, x1, y + 1.1, z1);
       for (let u = -OUT + 2; u < OUT; u += 6) {
-        const p = this.sidePoint(side, u, OUT - 0.2, y + 1.2);
+        const p = this.sidePoint(side, u, OUT - 0.2, y + 1.15);
         this.add(M.redLight, span(p.x - 0.08, p.y, p.z - 0.08, p.x + 0.08, p.y + 0.12, p.z + 0.08));
       }
     }
-    // Plant on the roof: HVAC units with their fans, a water tank, a stair housing, an antenna mast, dishes, pipes
     for (const [x, z] of [[-15, 13], [-15, 17.5], [-10.5, 15.5]] as const) {
       this.solid(M.hvac, x - 1.8, y, z - 1.3, x + 1.8, y + 1.9, z + 1.3);
       for (const fx of [-0.9, 0.9]) {
         const fan = new THREE.CylinderGeometry(0.75, 0.75, 0.08, 20);
         fan.translate(x + fx, y + 1.94, z);
-        this.add(M.dark, fan);
-        const hub = new THREE.CylinderGeometry(0.12, 0.12, 0.12, 10);
-        hub.translate(x + fx, y + 2.0, z);
-        this.add(M.steel, hub);
+        this.add(M.darkSteel, fan);
       }
-      for (let i = 0; i < 6; i++) this.add(M.dark, span(x - 1.8, y + 0.3 + i * 0.25, z + 1.3, x + 1.8, y + 0.36 + i * 0.25, z + 1.33));
+      for (let i = 0; i < 6; i++) this.add(M.darkSteel, span(x - 1.8, y + 0.3 + i * 0.25, z + 1.3, x + 1.8, y + 0.36 + i * 0.25, z + 1.33));
     }
-    // water tank on legs
     {
       const [x, z] = [15, 15];
       const tank = new THREE.CylinderGeometry(2.4, 2.4, 3.2, 24);
       tank.translate(x, y + 4.0, z);
-      this.add(M.hvac, tank);
+      this.add(M.rust, tank);
       const cap = new THREE.ConeGeometry(2.5, 0.8, 24);
       cap.translate(x, y + 6.0, z);
-      this.add(M.steel, cap);
+      this.add(M.darkSteel, cap);
       for (const [lx, lz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]] as const) this.solid(M.steel, x + lx - 0.12, y, z + lz - 0.12, x + lx + 0.12, y + 2.4, z + lz + 0.12);
-      for (let i = 0; i < 8; i++) this.add(M.yellow, span(x + 2.45, y + 2.4 + i * 0.4, z - 0.25, x + 2.5, y + 2.44 + i * 0.4, z + 0.25));
       this.block(x - 2.4, y, z - 2.4, x + 2.4, y + 5.6, z + 2.4);
     }
-    // stair housing
     {
-      this.solid(M.plaster, -17.5, y, -17.5, -12.5, y + 3.2, -13.5);
-      this.solid(M.concrete, -17.7, y + 3.2, -17.7, -12.3, y + 3.45, -13.3);
-      this.add(M.frame, span(-15.6, y, -13.48, -14.4, y + 2.2, -13.42));
-      const sg = warningSign(['ROOF ACCESS', 'AUTHORISED ONLY'], 0.7, 0.4);
-      this.place(sg, -15, y + 2.55, -13.38, 0);
+      this.solid(M.concrete, -17.5, y, -17.5, -12.5, y + 3.2, -13.5);
+      this.add(M.steel, span(-15.6, y, -13.48, -14.4, y + 2.2, -13.42));
+      this.place(warningSign(['ROOF ACCESS', 'AUTHORISED ONLY'], 0.7, 0.4), -15, y + 2.55, -13.38, 0);
     }
-    // antenna mast, with its red lamps and a pair of dishes
     {
       const [x, z] = [17, -3];
       const mast = new THREE.CylinderGeometry(0.12, 0.2, 16, 8);
       mast.translate(x, y + 8, z);
       this.add(M.steel, mast);
-      for (let i = 0; i < 6; i++) {
-        const tie = new THREE.CylinderGeometry(0.015, 0.015, 9, 4);
-        tie.rotateZ(i % 2 ? 0.5 : -0.5);
-        tie.rotateY((i / 6) * Math.PI * 2);
-        tie.translate(x, y + 4.5, z);
-        this.add(M.dark, tie);
-      }
       for (const h of [8, 16]) this.add(M.redLight, span(x - 0.15, y + h, z - 0.15, x + 0.15, y + h + 0.3, z + 0.15));
-      for (const [dx, dz, ry] of [[-2, 2.5, 0.8], [1.8, 3.5, -0.6]] as const) {
-        const dish = new THREE.SphereGeometry(0.8, 16, 8, 0, Math.PI * 2, 0, Math.PI / 3.2);
-        dish.rotateX(-Math.PI / 2 + 0.6);
-        dish.rotateY(ry);
-        dish.translate(x + dx, y + 1.5, z + dz);
-        this.add(M.hvac, dish);
-        this.solid(M.steel, x + dx - 0.06, y, z + dz - 0.06, x + dx + 0.06, y + 1.4, z + dz + 0.06);
-      }
     }
-    // pipe runs along the roof
     for (const z of [-19.5, -19.1]) {
       const p = new THREE.CylinderGeometry(0.14, 0.14, 30, 10);
       p.rotateZ(Math.PI / 2);
       p.translate(0, y + 0.4, z);
-      this.add(M.steel, p);
+      this.add(M.pipe, p);
     }
   }
 
-  /** The helipad on the north-east corner: a raised steel deck, its markings, edge lights, a windsock; the chopper sat on it. */
   private buildHelipad(): Level18Data['heli'] {
     const M = this.M;
     const y = ROOF_Y;
     const [cx, cz] = [14.5, -14.5];
     const R = 5.6;
-    this.solid(M.steel, cx - R, y, cz - R, cx + R, y + 0.6, cz + R);
+    this.solid(M.darkSteel, cx - R, y, cz - R, cx + R, y + 0.6, cz + R);
     const top = new THREE.Mesh(new THREE.PlaneGeometry(2 * R - 0.2, 2 * R - 0.2), M.helipad);
     top.rotation.x = -Math.PI / 2;
     top.position.set(cx, y + 0.605, cz);
@@ -681,16 +657,13 @@ export class Level18Builder {
       const a = (i / 16) * Math.PI * 2;
       const lx = cx + Math.cos(a) * (R - 0.25);
       const lz = cz + Math.sin(a) * (R - 0.25);
-      this.add(i % 2 ? M.balconyLamp : M.redLight, span(lx - 0.07, y + 0.6, lz - 0.07, lx + 0.07, y + 0.7, lz + 0.07));
+      this.add(i % 2 ? M.lamp : M.redLight, span(lx - 0.07, y + 0.6, lz - 0.07, lx + 0.07, y + 0.7, lz + 0.07));
     }
-    // steps up to it
-    for (let i = 0; i < 3; i++) this.solid(M.steel, cx - R - 0.9 + i * 0.3, y, cz + 2 - 0.7, cx - R - 0.6 + i * 0.3, y + 0.2 + i * 0.2, cz + 2 + 0.7);
-    // the windsock
     const pole = new THREE.CylinderGeometry(0.05, 0.05, 4, 8);
     pole.translate(cx + R + 0.8, y + 2, cz + R + 0.8);
     this.add(M.steel, pole);
     const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.12, 1.6, 12, 1, true), new THREE.MeshStandardMaterial({ map: canvasTex(hazardCanvas(), 1, 1), side: THREE.DoubleSide }));
-    sock.position.set(cx + R + 0.8 + 0.8, y + 3.8, cz + R + 0.8);
+    sock.position.set(cx + R + 1.6, y + 3.8, cz + R + 0.8);
     sock.rotation.z = Math.PI / 2 + 0.2;
     this.group.add(sock);
     this.beacons.push(sock);
@@ -709,7 +682,6 @@ export class Level18Builder {
     for (const id of Object.keys(SHAFTS) as LiftId[]) {
       const [x, z] = SHAFTS[id];
       const top = id === 'C' ? ROOM_Y + 3 : CROWN_Y + 0.4;
-      // the pit: buffers on a plinth
       this.solid(M.concrete, x - 1.7, 0, z - 1.7, x + 1.7, 0.08, z + 1.7);
       for (const [bx, bz] of [[-0.9, -0.9], [0.9, 0.9], [0.9, -0.9], [-0.9, 0.9]] as const) {
         const spring = new THREE.CylinderGeometry(0.12, 0.12, 0.26, 10);
@@ -717,19 +689,16 @@ export class Level18Builder {
         this.add(M.yellow, spring);
       }
       this.add(M.hazard, span(x - 1.7, 0.081, z - 1.7, x + 1.7, 0.085, z - 1.5));
-      // the guide rails up two corners: I-beams, bracketed to the crown
       for (const [sx, sz] of [[1, -1], [-1, 1]] as const) {
         const rx = x + sx * H;
         const rz = z + sz * H;
         this.add(M.rail, span(rx - 0.04, 0, rz - 0.11, rx + 0.04, top, rz + 0.11));
-        this.add(M.rail, span(rx - 0.11, 0, rz - 0.015 - 0.1, rx + 0.11, top, rz + 0.015 - 0.1));
-        this.add(M.rail, span(rx - 0.11, 0, rz - 0.015 + 0.1, rx + 0.11, top, rz + 0.015 + 0.1));
-        // rail joints and fishplates every floor
-        for (let k = 1; k <= FLOORS + 1; k++) this.add(M.steel, span(rx - 0.14, k * FH - 0.15, rz - 0.14, rx + 0.14, k * FH + 0.15, rz + 0.14));
+        this.add(M.rail, span(rx - 0.11, 0, rz - 0.115, rx + 0.11, top, rz - 0.085));
+        this.add(M.rail, span(rx - 0.11, 0, rz + 0.085, rx + 0.11, top, rz + 0.115));
+        for (let k = 1; k <= FLOORS + 1; k++) this.add(M.rust, span(rx - 0.15, k * FH - 0.2, rz - 0.15, rx + 0.15, k * FH + 0.2, rz + 0.15));
         this.block(rx - 0.11, 0, rz - 0.11, rx + 0.11, top, rz + 0.11);
       }
     }
-    // The crown: box girders over the atrium between the shaft lines, a sheave over each shaft
     const Y0 = CROWN_Y;
     const Y1 = CROWN_Y + 0.9;
     for (const g of [-SH * 1.5, -SH / 2, SH / 2, SH * 1.5]) {
@@ -744,10 +713,8 @@ export class Level18Builder {
       wheel.rotateY(Math.PI / 4);
       wheel.translate(x, Y1 + 0.5, z);
       this.add(M.steel, wheel);
-      this.add(M.dark, span(x - 0.55, Y1, z - 0.15, x + 0.55, Y1 + 0.2, z + 0.15));
-      this.add(M.dark, span(x - 0.15, Y1, z - 0.55, x + 0.15, Y1 + 0.2, z + 0.55));
-      // motor housing on the girders
-      this.add(M.hvac, span(x + 0.7, Y1, z - 0.4, x + 1.5, Y1 + 0.7, z + 0.4));
+      this.add(M.darkSteel, span(x - 0.55, Y1, z - 0.15, x + 0.55, Y1 + 0.2, z + 0.15));
+      this.add(M.rust, span(x + 0.7, Y1, z - 0.4, x + 1.5, Y1 + 0.7, z + 0.4));
     }
   }
 
@@ -756,15 +723,11 @@ export class Level18Builder {
     const ropeMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.4, metalness: 0.8 });
     for (const id of Object.keys(SHAFTS) as LiftId[]) {
       const [x, z] = SHAFTS[id];
-      const model = liftModel({ crates: id === 'N' ? 2 : id === 'S' ? 1 : id === 'SE' ? 1 : 0, panelCorner: id === 'E' ? -1 : 1 });
+      const model = liftModel({ crates: id === 'N' ? 2 : id === 'S' ? 1 : 0, panelCorner: id === 'E' ? -1 : 1 });
       const max = id === 'C' ? ROOM_Y : LIFT_MAX;
       model.group.position.set(x, LIFT_MIN, z);
       this.group.add(model.group);
-      const colliders = model.solids.map((local) => {
-        const c: Collider = { box: local.clone().translate(V(x, LIFT_MIN, z)) };
-        return { c, local };
-      });
-      // Four ropes from the shackle (one mesh, scaled)
+      const colliders = model.solids.map((local) => ({ c: { box: local.clone().translate(V(x, LIFT_MIN, z)) } as Collider, local }));
       const geo = mergeGeometries(
         [[-0.06, -0.06], [0.06, 0.06], [0.06, -0.06], [-0.06, 0.06]].map(([a, b]) => {
           const g = new THREE.CylinderGeometry(0.014, 0.014, 1, 5);
@@ -782,98 +745,79 @@ export class Level18Builder {
     return out;
   }
 
-  // ---------------------------------------------------------------- the laser's room
-
-  /** Floor 6, the north door in the middle: the laser just inside it, pointing out across the atrium. */
+  /** The laser's level, the north door in the middle: the laser just inside it, pointing out across the shaft. */
   private buildLaser(): LaserModel {
     const L = laserModel();
-    const y = 6 * FH;
-    // (its own front is -Z: turned round to point out of the doorway into the atrium)
+    const y = EV.laser * FH;
     L.group.position.set(0, y, -A - 1.55);
     L.group.rotation.y = Math.PI;
     this.group.add(L.group);
-    this.block(-1.6, y, -A - 3.3, 1.6, y + 2.2, -A - 0.7);
+    this.block(-1.6, y, -A - 2.9, 1.6, y + 2.2, -A - 0.7);
     return L;
   }
 
-  // ---------------------------------------------------------------- control room
-
-  /** The glass room at the top of the middle shaft: a ring of floor round the lift, consoles, the glass all round. */
+  /** The control cab at the top of the middle shaft: a ring of floor round the lift, consoles, glass all round. */
   private buildControlRoom(): void {
     const M = this.M;
     const y = ROOM_Y;
     const R = 3.0;
     const h = LIFT_W / 2 + 0.05;
-    // floor ring round the shaft's opening
-    this.solid(M.steel, -R, y - 0.3, -R, R, y, -h);
-    this.solid(M.steel, -R, y - 0.3, h, R, y, R);
-    this.solid(M.steel, -R, y - 0.3, -h, -h, y, h);
-    this.solid(M.steel, h, y - 0.3, -h, R, y, h);
+    this.solid(M.darkSteel, -R, y - 0.3, -R, R, y, -h);
+    this.solid(M.darkSteel, -R, y - 0.3, h, R, y, R);
+    this.solid(M.darkSteel, -R, y - 0.3, -h, -h, y, h);
+    this.solid(M.darkSteel, h, y - 0.3, -h, R, y, h);
     this.add(M.hazard, span(-h - 0.12, y + 0.002, -h - 0.12, h + 0.12, y + 0.006, -h));
     this.add(M.hazard, span(-h - 0.12, y + 0.002, h, h + 0.12, y + 0.006, h + 0.12));
-    // under it: legs down onto the crown
     for (const [x, z] of [[-R, -R], [R, -R], [-R, R], [R, R]] as const) this.add(M.yellow, span(x - 0.15, CROWN_Y + 0.9, z - 0.15, x + 0.15, y - 0.3, z + 0.15));
-    // glass walls, posts, a roof slab with kit on it
     const top = y + 3.0;
     for (const side of ['n', 's', 'e', 'w'] as Side[]) {
-      this.sideBox(side, -R, R, y, top, R - 0.04, R, M.glass, true);
-      this.sideBox(side, -R, R, y, y + 0.12, R - 0.08, R, M.frame);
-      this.sideBox(side, -R, R, top - 0.12, top, R - 0.08, R, M.frame);
+      this.sideBox(side, -R, R, y + 0.9, top, R - 0.04, R, M.cabGlass, true);
+      this.sideBox(side, -R, R, y, y + 0.9, R - 0.08, R, M.darkSteel, true);
+      this.sideBox(side, -R, R, top - 0.12, top, R - 0.08, R, M.darkSteel);
     }
-    for (const [x, z] of [[-R, -R], [R, -R], [-R, R], [R, R], [0, -R], [0, R], [-R, 0], [R, 0]] as const) this.add(M.frame, span(x - 0.06, y, z - 0.06, x + 0.06, top, z + 0.06));
-    this.solid(M.dark, -R - 0.1, top, -R - 0.1, R + 0.1, top + 0.25, R + 0.1);
-    this.add(M.lightStrip, span(-1.2, top - 0.03, -R + 0.4, 1.2, top, -R + 0.7));
-    this.add(M.lightStrip, span(-1.2, top - 0.03, R - 0.7, 1.2, top, R - 0.4));
-    // consoles along two walls, facing in
+    for (const [x, z] of [[-R, -R], [R, -R], [-R, R], [R, R], [0, -R], [0, R], [-R, 0], [R, 0]] as const) this.add(M.darkSteel, span(x - 0.06, y, z - 0.06, x + 0.06, top, z + 0.06));
+    this.solid(M.rust, -R - 0.1, top, -R - 0.1, R + 0.1, top + 0.25, R + 0.1);
+    this.add(M.lamp, span(-1.2, top - 0.05, -R + 0.4, 1.2, top, -R + 0.7));
+    this.add(M.lamp, span(-1.2, top - 0.05, R - 0.7, 1.2, top, R - 0.4));
     for (const [x, z, yaw] of [[0, -R + 0.55, 0], [-R + 0.55, 0, Math.PI / 2], [R - 0.55, 0.6, -Math.PI / 2]] as const) {
       const c = controlConsole();
       c.scale.setScalar(0.8);
       this.place(c, x, y, z, yaw);
     }
-    // a beacon on the roof of it
     this.add(M.redLight, span(-0.12, top + 0.25, -0.12, 0.12, top + 0.45, 0.12));
   }
 
-  // ---------------------------------------------------------------- floor 3
+  // ---------------------------------------------------------------- the hall level
 
   /**
-   * The way through on floor 3: in at the west front's middle door, up the
-   * west corridor and round the north-west corner, out at the north front's
-   * middle door. A reception desk at the corner, sofas and plants to get
-   * behind, the offices through their glass.
+   * The way through on the hall level: in at the west front's middle door,
+   * up the west corridor and round the corner, out at the north front's
+   * middle door. Lockers, a workbench, drums and an electrical cabinet to
+   * get behind.
    */
-  private buildFloor3(): void {
+  private buildHall(): void {
     const M = this.M;
-    const y = 3 * FH;
-    // reception at the corner: a curved desk (blocks), a sign over it
-    this.solid(M.wood, -11.9, y, -11.9, -10.0, y + 1.05, -11.3);
-    this.solid(M.wood, -11.9, y, -11.3, -11.3, y + 1.05, -10.0);
-    this.add(M.frame, span(-11.95, y + 1.05, -11.95, -9.95, y + 1.1, -11.25));
-    // planters and a sofa along the office glass for cover
-    for (const [x, z] of [[-11.6, -1.5], [-11.6, 4.0], [-1.0, -11.6], [4.5, -11.6]] as const) {
-      const pot = flowerPot('tall');
-      this.place(pot, x, y, z);
-      this.block(x - 0.26, y, z - 0.26, x + 0.26, y + 1.1, z + 0.26);
+    const y = EV.hall * FH;
+    for (let i = 0; i < 5; i++) {
+      const z = -6.8 + i * 0.6;
+      this.solid(M.steel, -11.95, y, z - 0.29, -11.45, y + 1.9, z + 0.29);
+      this.add(M.darkSteel, span(-11.46, y + 1.3, z - 0.2, -11.44, y + 1.6, z + 0.2));
     }
-    this.solid(M.chair, -11.85, y, -7.5, -11.0, y + 0.45, -5.6);
-    this.add(M.chair, span(-11.95, y + 0.45, -7.5, -11.75, y + 0.9, -5.6));
-    this.solid(M.chair, -7.0, y, -11.85, -5.2, y + 0.45, -11.0);
-    this.add(M.chair, span(-7.0, y + 0.45, -11.95, -5.2, y + 0.9, -11.75));
-    const vm = vendingMachine();
-    this.place(vm, 7.4, y, -11.5, 0);
-    this.block(6.9, y, -11.95, 7.9, y + 1.95, -11.1);
-    const wc = waterCooler();
-    this.place(wc, -11.6, y, 7.0, Math.PI / 2);
-    this.block(-11.85, y, 6.8, -11.35, y + 1.5, 7.2);
-    // the corridor's own signs
-    for (const [x, z, yaw, text] of [[-12, 0.5, Math.PI / 2, ['FLOOR 3', 'EAST LIFTS →']], [-6, -12, 0, ['FLOOR 3', 'NORTH LANDING']]] as const) {
-      const s = warningSign([...text], 0.8, 0.4);
-      this.place(s, x + (yaw ? 0.05 : 0), y + 1.9, z + (yaw ? 0 : 0.05), yaw);
+    this.solid(M.rust, -11.9, y, -11.9, -10.2, y + 0.9, -11.2);
+    this.add(M.darkSteel, span(-11.3, y + 0.9, -11.7, -11.0, y + 1.1, -11.4));
+    for (const [x, z, k] of [[-11.5, 2.2, 'blue'], [-11.5, 2.85, 'rust'], [-2.5, -11.5, 'yellow'], [3.8, -11.5, 'rust']] as const) {
+      this.place(barrel(k), x, y, z, Math.random() * 3);
+      this.block(x - 0.3, y, z - 0.3, x + 0.3, y + 0.9, z + 0.3);
+    }
+    this.place(electricalBox(1.0, 1.6), -6.5, y, -11.75, 0);
+    this.block(-7.0, y, -12, -6.0, y + 1.6, -11.5);
+    for (const [x, z, yaw, text] of [[-11.95, 0.6, Math.PI / 2, [`LEVEL ${EV.hall}`, 'NORTH LIFTS →']], [-5, -11.95, 0, [`LEVEL ${EV.hall}`, 'NORTH LANDING']]] as const) {
+      this.place(warningSign([...text], 0.8, 0.4), x + (yaw ? 0.05 : 0), y + 1.9, z + (yaw ? 0 : 0.05), yaw);
     }
   }
 
-  private floor3Waypoints(): Waypoint[] {
-    const y = 3 * FH;
+  private hallWaypoints(): Waypoint[] {
+    const y = EV.hall * FH;
     const pts = [V(-8.2, y, 0), V(-10.5, y, 0), V(-10.5, y, 3.5), V(-10.5, y, 6.5), V(-10.5, y, -3.5), V(-10.5, y, -7.0), V(-10.2, y, -10.2), V(-7.0, y, -10.5), V(-3.5, y, -10.5), V(0, y, -10.5), V(3.5, y, -10.5), V(6.5, y, -10.5), V(0, y, -8.2)];
     const links: [number, number][] = [[0, 1], [1, 2], [2, 3], [1, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [9, 12]];
     const wps: Waypoint[] = pts.map((pos) => ({ pos, links: [] }));
@@ -886,24 +830,24 @@ export class Level18Builder {
 
   // ---------------------------------------------------------------- lights
 
-  /** Point lamps for the budget: under each balcony's two lamps on every other floor, the courtyard, floor 3, the control room. */
+  /** Sodium lamps for the budget: on the fronts every other level, the yard, the hall level, the cab. */
   private buildLights(): void {
     for (let k = 1; k <= FLOORS; k++)
       for (const side of ['n', 's', 'e', 'w'] as Side[]) {
         if ((k + (side === 'n' || side === 's' ? 0 : 1)) % 2) continue;
-        const p = this.sidePoint(side, 0, A - 0.6, k * FH + FH - 0.8);
-        const l = new THREE.PointLight(0xffd8a0, 9, 14, 1.5);
+        const p = this.sidePoint(side, 0, A - 0.6, k * FH + FH - 0.9);
+        const l = new THREE.PointLight(0xffb060, 16, 17, 1.4);
         l.position.copy(p);
         this.group.add(l);
       }
-    for (const [x, z] of [[-6, 0], [6, 0], [0, 6], [0, -6]] as const) {
-      const l = new THREE.PointLight(0xffe0b0, 8, 12, 1.5);
-      l.position.set(x, 3.5, z);
+    for (const [x, z] of [[-8.6, 3.0], [8.6, -3.0], [0, 0]] as const) {
+      const l = new THREE.PointLight(0xffc080, 18, 18, 1.4);
+      l.position.set(x, 5.6, z);
       this.group.add(l);
     }
     for (const [x, z] of [[-10.5, 3], [-10.5, -5], [-8, -10.5], [0, -10.5], [5, -10.5]] as const) {
-      const l = new THREE.PointLight(0xfff0dc, 7, 9, 1.5);
-      l.position.set(x, 3 * FH + 4.0, z);
+      const l = new THREE.PointLight(0xffd8a0, 10, 10, 1.4);
+      l.position.set(x, EV.hall * FH + 4.3, z);
       this.group.add(l);
     }
     const room = new THREE.PointLight(0xdfeeff, 6, 9, 1.4);

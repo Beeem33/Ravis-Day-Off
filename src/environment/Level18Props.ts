@@ -138,13 +138,14 @@ export function facadeCanvas(lit = 0.35, seed = 1): HTMLCanvasElement {
 export function skyCanvas(): HTMLCanvasElement {
   const [c, g] = cv(16, 512);
   const grd = g.createLinearGradient(0, 0, 0, 512);
-  grd.addColorStop(0, '#0f1630');
-  grd.addColorStop(0.35, '#2a2f5c');
-  grd.addColorStop(0.55, '#6a4a74');
-  grd.addColorStop(0.68, '#c9675a');
-  grd.addColorStop(0.75, '#f3a25a');
-  grd.addColorStop(0.8, '#ffd38a');
-  grd.addColorStop(1, '#3a2a30');
+  // (an industrial dusk: smog overhead, a dirty orange band where the sun's going down)
+  grd.addColorStop(0, '#181a20');
+  grd.addColorStop(0.35, '#2e2e36');
+  grd.addColorStop(0.55, '#4e4644');
+  grd.addColorStop(0.68, '#8a5e46');
+  grd.addColorStop(0.75, '#c4804a');
+  grd.addColorStop(0.8, '#d8a066');
+  grd.addColorStop(1, '#2e2824');
   g.fillStyle = grd;
   g.fillRect(0, 0, 16, 512);
   return c;
@@ -192,6 +193,116 @@ export function helipadCanvas(): HTMLCanvasElement {
   g.font = 'bold 26px Arial';
   g.textAlign = 'center';
   g.fillText('6.5', 256, 100);
+  return c;
+}
+
+/** Board-marked concrete: the shuttering's panel lines, tie holes, rust and water streaks down from them. */
+export function concreteCanvas(seed = 1, dark = 0): HTMLCanvasElement {
+  const [c, g] = cv(512, 512);
+  let s = seed * 7919;
+  const r = (): number => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const base = 128 - dark;
+  g.fillStyle = `rgb(${base},${base},${base - 2})`;
+  g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 9000; i++) {
+    const v = (r() - 0.5) * 26;
+    g.fillStyle = `rgba(${v > 0 ? '255,255,255' : '0,0,0'},${Math.abs(v) / 260})`;
+    g.fillRect(r() * 512, r() * 512, 2 + r() * 3, 2 + r() * 3);
+  }
+  for (let i = 0; i < 30; i++) {
+    const grd = g.createRadialGradient(0, 0, 0, 0, 0, 40 + r() * 60);
+    grd.addColorStop(0, `rgba(${r() < 0.5 ? '40,38,34' : '170,168,160'},0.12)`);
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.save();
+    g.translate(r() * 512, r() * 512);
+    g.fillStyle = grd;
+    g.fillRect(-100, -100, 200, 200);
+    g.restore();
+  }
+  g.strokeStyle = 'rgba(50,50,50,0.5)';
+  g.lineWidth = 2;
+  for (const y of [0, 170, 341]) {
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(512, y);
+    g.stroke();
+  }
+  g.beginPath();
+  g.moveTo(256, 0);
+  g.lineTo(256, 512);
+  g.stroke();
+  for (const y of [85, 255, 425])
+    for (const x of [64, 192, 320, 448]) {
+      g.fillStyle = 'rgba(30,30,30,0.7)';
+      g.beginPath();
+      g.arc(x, y, 5, 0, Math.PI * 2);
+      g.fill();
+      if (r() < 0.6) {
+        const len = 60 + r() * 200;
+        const grd = g.createLinearGradient(0, y, 0, y + len);
+        grd.addColorStop(0, r() < 0.5 ? 'rgba(120,60,20,0.45)' : 'rgba(30,30,28,0.35)');
+        grd.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = grd;
+        g.fillRect(x - 3, y, 6 + r() * 4, len);
+      }
+    }
+  return c;
+}
+
+/** Perforated steel plate for the catwalks: round holes (cut out), the plate grey and scuffed. */
+export function gratingCanvas(): HTMLCanvasElement {
+  const [c, g] = cv(256, 256);
+  g.fillStyle = '#7a7e82';
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1500; i++) {
+    g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,255,255'},${Math.random() * 0.1})`;
+    g.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+  }
+  g.globalCompositeOperation = 'destination-out';
+  for (let y = 8; y < 256; y += 16)
+    for (let x = 8 + ((y / 16) % 2) * 8; x < 256; x += 16) {
+      g.beginPath();
+      g.arc(x, y, 4.6, 0, Math.PI * 2);
+      g.fill();
+    }
+  g.globalCompositeOperation = 'source-over';
+  return c;
+}
+
+/** Wired safety glass: a faint green tint with the wire mesh in it. */
+export function wiredGlassCanvas(): HTMLCanvasElement {
+  const [c, g] = cv(128, 128);
+  g.fillStyle = 'rgba(150,180,170,0.55)';
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = 'rgba(40,46,44,0.8)';
+  g.lineWidth = 1.2;
+  for (let i = 0; i <= 128; i += 16) {
+    g.beginPath();
+    g.moveTo(i, 0);
+    g.lineTo(i, 128);
+    g.moveTo(0, i);
+    g.lineTo(128, i);
+    g.stroke();
+  }
+  return c;
+}
+
+/** A floor number stencilled on concrete: "LEVEL 05", yellow, with a hazard bar. */
+export function stencilCanvas(n: number): HTMLCanvasElement {
+  const [c, g] = cv(256, 128);
+  g.clearRect(0, 0, 256, 128);
+  g.fillStyle = 'rgba(214,170,30,0.92)';
+  g.font = 'bold 20px Courier New, monospace';
+  g.textAlign = 'center';
+  g.fillText('LEVEL', 128, 26);
+  g.font = 'bold 84px Courier New, monospace';
+  g.fillText(String(n).padStart(2, '0'), 128, 104);
+  for (let i = 0; i < 500; i++) {
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = `rgba(0,0,0,${Math.random() * 0.6})`;
+    g.fillRect(Math.random() * 256, Math.random() * 128, 2 + Math.random() * 3, 2 + Math.random() * 3);
+  }
+  g.globalCompositeOperation = 'source-over';
   return c;
 }
 
@@ -346,8 +457,8 @@ export function liftModel(opts: { crates?: number; seed?: number; panelCorner?: 
   const panelAt = new THREE.Vector3(pc * (H - 0.38), 0, pc * (H - 0.38));
   const post = new THREE.Group();
   post.position.copy(panelAt);
-  post.rotation.y = pc > 0 ? Math.PI / 4 : -3 * Math.PI / 4; // facing the middle of the deck
-  g.add(post);
+  post.rotation.y = pc > 0 ? (-3 * Math.PI) / 4 : Math.PI / 4; // its buttons (+Z) toward the middle of the deck
+  statics.add(post);
   bx(0.1, 1.0, 0.1, 0, 0.5, 0, frame, post);
   bx(0.32, 0.03, 0.28, 0, 0.015, 0, frame, post);
   const boxG = new THREE.Group();
@@ -424,7 +535,9 @@ export function liftModel(opts: { crates?: number; seed?: number; panelCorner?: 
     statics.add(lbl);
     solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(cx, s / 2, cz), new THREE.Vector3(s, s, s)));
   }
-  // Fold the static parts down
+  // Fold the static parts down: all but what the scene drives (the buttons, the screen), lifted out first
+  g.updateMatrixWorld(true);
+  for (const o of [up, down, scr]) g.attach(o);
   mergeStatic(g, [statics], []);
   for (const c of g.children) {
     const m = c as THREE.Mesh;

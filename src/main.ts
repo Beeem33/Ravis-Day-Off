@@ -16,6 +16,7 @@ import { Level7Scene } from './scenes/Level7Scene';
 import { Level8Scene } from './scenes/Level8Scene';
 import { StairwellScene } from './scenes/StairwellScene';
 import { StreetScene } from './scenes/StreetScene';
+import { WellScene } from './scenes/WellScene';
 import { RunwayScene } from './scenes/RunwayScene';
 import { HQScene } from './scenes/HQScene';
 import { Level13Scene } from './scenes/Level13Scene';
@@ -126,6 +127,12 @@ bus.on(Events.RestartLevel8, () => {
   engine.setScene(new Level8Scene(ctx, true), 'LEVEL 9 — THE PARKING LOT');
 });
 bus.on(Events.Level8Complete, () => {
+  engine.setScene(new WellScene(ctx), 'LEVEL 9 PART 2 — MAUT KA KUAN');
+});
+bus.on(Events.RestartWell, () => {
+  engine.setScene(new WellScene(ctx), 'LEVEL 9 PART 2 — MAUT KA KUAN');
+});
+bus.on(Events.WellComplete, () => {
   engine.setScene(new StreetScene(ctx), 'LEVEL 10 — THE STREET');
 });
 bus.on<{ checkpoint?: number }>(Events.RestartStreet, (p) => {
@@ -233,6 +240,7 @@ const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> =
   level7: () => ({ scene: new Level7Scene(ctx), title: 'LEVEL 7 — THE TOP FLOOR' }),
   stairwell: () => ({ scene: new StairwellScene(ctx), title: 'LEVEL 8 — STAIRWELL B' }),
   level8: () => ({ scene: new Level8Scene(ctx), title: 'LEVEL 9 — THE PARKING LOT' }),
+  well: () => ({ scene: new WellScene(ctx), title: 'LEVEL 9 PART 2 — MAUT KA KUAN' }),
   street: () => ({ scene: new StreetScene(ctx), title: 'LEVEL 10 — THE STREET' }),
   runway: () => ({ scene: new RunwayScene(ctx), title: 'LEVEL 11 — LEFT ON THE RUNWAY' }),
   hq: () => ({ scene: new HQScene(ctx), title: 'LEVEL 12 — THE EXTERMINATOR COLLECTIVE' }),

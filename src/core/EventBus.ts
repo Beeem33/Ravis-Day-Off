@@ -83,6 +83,10 @@ export const Events = {
   RestartLevel8: 'restart-level8',
   /** The General down and the Civic away up the road after the boss. */
   Level8Complete: 'level8-complete',
+  /** The Well of Death again, from the top. */
+  RestartWell: 'restart-well',
+  /** The boss out of the gate of the Maut ka Kuan: on to the street. */
+  WellComplete: 'well-complete',
   /** {checkpoint: number} — the street again: 0 from the start, 1 from the highway past the cop. */
   RestartStreet: 'restart-street',
   /** The boss up the airstair and into his jet. */
@@ -145,6 +149,7 @@ export const LEVELS = [
   { id: 'level7', n: '7', name: 'THE TOP FLOOR', blurb: 'The staff are fighting back' },
   { id: 'stairwell', n: '8', name: 'STAIRWELL B', blurb: 'All the way down, the hard way' },
   { id: 'level8', n: '9', name: 'THE PARKING LOT', blurb: 'The General' },
+  { id: 'well', n: '9 PT 2', name: 'MAUT KA KUAN', blurb: 'After him into the Well of Death, mid-race, round and round the wall' },
   { id: 'street', n: '10', name: 'THE STREET', blurb: 'After him, through traffic, to the airport' },
   { id: 'runway', n: '11', name: 'LEFT ON THE RUNWAY', blurb: 'The jet gets away, and the van turns up' },
   { id: 'hq', n: '12', name: 'THE EXTERMINATOR COLLECTIVE', blurb: 'Through the gates, the towers, and up to the headquarters' },

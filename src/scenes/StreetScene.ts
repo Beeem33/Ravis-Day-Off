@@ -173,6 +173,7 @@ export class StreetScene implements GameScene {
   private stormSet = false;
   private frontFeet: THREE.Vector3[] = [];
   private frontAlong: number[] = [];
+  private frontOut = new THREE.Vector3();
   /** The dust blowing across the road as it comes over, and on inside it. */
   private dust = new DustBlow();
   private stormRefs: { sky: THREE.Mesh | null; sun: THREE.Object3D | null; lights: [THREE.Light, number][]; fog0: THREE.Color; bg0: THREE.Color; near0: number; far0: number } | null = null;
@@ -2810,10 +2811,11 @@ export class StreetScene implements GameScene {
         // (past either end of the road, on straight along the way it was going)
         const over = along < 0 ? along : along > len ? along - len : 0;
         const p = (this.frontFeet[i] ??= new THREE.Vector3()).copy(f.pos).addScaledVector(f.tangent, over).addScaledVector(f.right, side * (D + 10));
-        p.y = f0.pos.y - 30;
+        p.y = f0.pos.y - 3;
         this.frontAlong[i] = along;
       }
-      this.backdrop.placeFront(this.frontFeet, this.frontAlong, at.s, fade);
+      this.frontOut.copy(f0.right).multiplyScalar(side).setY(0).normalize();
+      this.backdrop.placeFront(this.frontFeet, this.frontAlong, at.s, fade, this.frontOut, this.camera.position);
     } else this.backdrop.placeFront(null, null, 0, 0);
     // The dust across the road: from as the front comes up to it, and on inside it
     const dustK = at.road === 'highway' || at.road === 'exit' || at.road === 'airport' ? smo(90, -15, D) * 0.9 : 0;

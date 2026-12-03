@@ -40,6 +40,59 @@ const NOISE = /* glsl */ `
   }
 `;
 
+/**
+ * A tiling fbm of value noise (the same on every edge), for the storm's
+ * billows to churn with: cheaper to look up than to work out per pixel, and
+ * there are a great many pixels of billow when the front's close.
+ */
+function billowNoise(): THREE.Texture {
+  const N = 256;
+  const data = new Uint8Array(N * N * 4);
+  const lattice = (g: number, seed: number): Float32Array => {
+    const a = new Float32Array(g * g);
+    for (let i = 0; i < a.length; i++) {
+      const v = Math.sin((i + seed * 1013) * 12.9898) * 43758.5453;
+      a[i] = v - Math.floor(v);
+    }
+    return a;
+  };
+  const octaves = [4, 8, 16, 32, 64].map((g, i) => ({ g, l: lattice(g, i + 1), w: 0.5 / Math.pow(2, i) }));
+  const sm = (x: number): number => x * x * (3 - 2 * x);
+  let lo = Infinity;
+  let hi = -Infinity;
+  const raw = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      let v = 0;
+      for (const o of octaves) {
+        const fx = (x / N) * o.g;
+        const fy = (y / N) * o.g;
+        const ix = Math.floor(fx);
+        const iy = Math.floor(fy);
+        const ux = sm(fx - ix);
+        const uy = sm(fy - iy);
+        const at = (i: number, j: number): number => o.l[((j + o.g) % o.g) * o.g + ((i + o.g) % o.g)];
+        v += o.w * ((at(ix, iy) * (1 - ux) + at(ix + 1, iy) * ux) * (1 - uy) + (at(ix, iy + 1) * (1 - ux) + at(ix + 1, iy + 1) * ux) * uy);
+      }
+      raw[y * N + x] = v;
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+  }
+  for (let i = 0; i < N * N; i++) {
+    const v = Math.round(((raw[i] - lo) / (hi - lo)) * 255);
+    data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v;
+    data[i * 4 + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
 /** Rides on the camera (x and z only: it stands on the ground wherever he is). */
 function ride(mesh: THREE.Mesh, baseY: number): void {
   const cam = new THREE.Vector3();
@@ -160,69 +213,88 @@ export class Backdrop {
   }
 
   /**
-   * The storm's front, close to: a wall of dust standing up off the ground
-   * hundreds of metres, boiling at its top, rolling at its foot, a long way
-   * along either side. Out in the world (not on the horizon like the rest),
-   * so it can come across the fields and over the road: `placeFront` lays
-   * it along a line of points (bending with the road it's coming at).
+   * The storm's front, close to: not a sheet but hundreds of great billows
+   * of dust, each one churning on itself, banked up off the ground hundreds
+   * of metres — small rolling ones at its foot, the bulk of it behind, great
+   * heads boiling up along its top — shaded the way the storm on the
+   * horizon is. Out in the world (not on the horizon like the rest), so it
+   * can come across the fields and over the road: `placeFront` stands it
+   * along a line of points (bending with the road it's coming at).
    */
   stormFront(haze: THREE.Color): void {
-    const W = 2600;
-    const H = 520;
-    const geo = new THREE.BufferGeometry();
-    const n = Backdrop.FRONT_COLS;
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 2 * 3), 3));
-    // (its own coordinates: metres along it, metres up it, for the shader)
-    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2 * 2), 2));
-    const idx: number[] = [];
-    for (let i = 0; i < n - 1; i++) {
-      const a = i * 2;
-      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-    }
-    geo.setIndex(idx);
+    const n = Backdrop.PUFF_COLS * Backdrop.PUFF_PER;
+    const base = new THREE.PlaneGeometry(1, 1);
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = base.index;
+    geo.setAttribute('position', base.getAttribute('position'));
+    geo.setAttribute('uv', base.getAttribute('uv'));
+    this.puffCentre = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+    this.puffInfo = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
+    this.puffCentre.setUsage(THREE.DynamicDrawUsage);
+    this.puffInfo.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aCentre', this.puffCentre);
+    geo.setAttribute('aInfo', this.puffInfo);
+    geo.instanceCount = n;
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       fog: false,
-      side: THREE.DoubleSide,
-      uniforms: { uTime: { value: 0 }, uHaze: { value: haze.clone() }, uFade: { value: 0 }, uMid: { value: 0 } },
+      uniforms: { uTime: { value: 0 }, uHaze: { value: haze.clone() }, uFade: { value: 0 }, uNoise: { value: billowNoise() } },
       vertexShader: /* glsl */ `
-        varying vec2 vM;
+        attribute vec3 aCentre;
+        attribute vec4 aInfo;   // size, seed, height up the storm (0..1), along it (-1..1)
+        varying vec2 vUv;
+        varying vec4 vInfo;
+        varying float vDepth;
         void main() {
-          vM = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vUv = uv;
+          vInfo = aInfo;
+          // Each billow faces him, whichever way he's looking at it
+          vec4 mv = viewMatrix * vec4(aCentre, 1.0);
+          mv.xy += position.xy * aInfo.x;
+          vDepth = -mv.z;
+          gl_Position = projectionMatrix * mv;
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform float uTime, uFade, uMid;
+        uniform float uTime, uFade;
         uniform vec3 uHaze;
-        varying vec2 vM;
-        ${NOISE}
+        uniform sampler2D uNoise;
+        varying vec2 vUv;
+        varying vec4 vInfo;
+        varying float vDepth;
         void main() {
-          float t = uTime;
-          float u = (vM.x - uMid) / ${(W / 2).toFixed(1)};      // -1..1 along it
-          float h = vM.y / ${H.toFixed(1)};             // 0..1 up it
-          // Its top: great heads of it boiling up, rolling along
-          float top = 0.62 + 0.2 * fbm(vec2(vM.x / 260.0 + t * 0.02, t * 0.015)) + 0.1 * fbm(vec2(vM.x / 70.0 - t * 0.05, 4.0 + t * 0.03));
-          float edge = smoothstep(top, top - 0.06, h);
-          float ends = 1.0 - smoothstep(0.55, 1.0, abs(u));
-          float a = edge * ends * uFade;
+          float seed = vInfo.y;
+          vec2 p = vUv - 0.5;
+          // Churning on itself: turning, slowly, one way or the other, the dust in it boiling through
+          float dir = fract(seed * 3.17) > 0.5 ? 1.0 : -1.0;
+          float ang = uTime * (0.05 + 0.07 * fract(seed * 7.31)) * dir + seed * 6.283;
+          mat2 R = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+          float n1 = texture2D(uNoise, R * p * 0.8 + seed * 3.7 + vec2(uTime * 0.012, -uTime * 0.02)).r;
+          mat2 R2 = mat2(cos(-ang * 1.6), -sin(-ang * 1.6), sin(-ang * 1.6), cos(-ang * 1.6));
+          float n2 = texture2D(uNoise, R2 * (p + (n1 - 0.5) * 0.3) * 1.9 + seed * 1.3 - vec2(0.0, uTime * 0.035)).r;
+          float n3 = texture2D(uNoise, (p + (n2 - 0.5) * 0.2) * 4.3 + seed * 5.1 + vec2(-uTime * 0.06, uTime * 0.04)).r;
+          float n = n1 * 0.5 + n2 * 0.33 + n3 * 0.17;
+          // A billow: round, its edge ragged with the dust in it
+          float r = length(p) * 2.0;
+          float body = 1.0 - smoothstep(0.38, 1.0, r + (n - 0.5) * 0.9);
+          float a = body * uFade;
+          // (thinning out along the storm's ends; and fading as he gets right in among them, where the fog has it)
+          a *= 1.0 - smoothstep(0.75, 1.0, abs(vInfo.w));
+          // (and out there, more haze than dust)
+          float far = smoothstep(0.35, 1.0, abs(vInfo.w));
+          a *= smoothstep(5.0, 45.0, vDepth);
           if (a < 0.01) discard;
-          // Churning billows in it, big and slow, finer stuff tearing across them; darkest low down
-          float bill = fbm(vM / 55.0 + vec2(t * 0.05, -t * 0.08));
-          // (finer churn the nearer it is to the ground, where he sees it close to: rolling at its foot)
-          float fine = fbm(vM / 16.0 + vec2(-t * 0.16, t * 0.11)) * 0.5 + fbm(vM / 5.0 + vec2(t * 0.4, -t * 0.25)) * 0.3 + fbm(vM / 1.7 + vec2(-t * 0.9, t * 0.6)) * 0.2;
-          float curl = fbm(vec2(vM.x / 24.0 + t * 0.3, vM.y / 9.0 - t * 0.5));
-          vec3 dark = vec3(0.3, 0.19, 0.11);
-          vec3 mid = vec3(0.58, 0.4, 0.23);
-          vec3 lit = vec3(0.84, 0.66, 0.44);
-          float shade = clamp(h / max(top, 0.05) * 0.7 + (bill - 0.5) * 1.4 + (fine - 0.5) * 0.8 + (curl - 0.5) * 0.7 * (1.0 - smoothstep(0.0, 0.25, h)), 0.0, 1.0);
+          // Dark and thick low down, lit tan up the storm and on the top of each billow; the dust churning in it
+          float shade = clamp(vInfo.z * 0.75 + (n - 0.5) * 1.5 + (vUv.y - 0.5) * 0.55, 0.0, 1.0);
+          vec3 dark = vec3(0.31, 0.2, 0.11);
+          vec3 mid = vec3(0.6, 0.41, 0.24);
+          vec3 lit = vec3(0.86, 0.68, 0.46);
           vec3 col = mix(dark, mid, smoothstep(0.0, 0.55, shade));
           col = mix(col, lit, smoothstep(0.55, 1.0, shade));
-          col += vec3(0.08, 0.06, 0.03) * smoothstep(top - 0.1, top - 0.01, h);
-          col = mix(col, uHaze, 0.08);
-          // Thick: you can't see through it, only its very top thinning out
-          gl_FragColor = vec4(col, min(1.0, a * (0.9 + 0.3 * bill)));
+          // Far off, the haze in front of it
+          col = mix(col, uHaze, 0.06 + 0.2 * smoothstep(250.0, 1300.0, vDepth) + 0.3 * far);
+          gl_FragColor = vec4(col, min(1.0, a * (0.85 + 0.3 * n)));
           #include <colorspace_fragment>
         }
       `
@@ -238,34 +310,114 @@ export class Backdrop {
 
   /** How many points along the front `placeFront` takes. */
   static readonly FRONT_COLS = 97;
-  static readonly FRONT_H = 520;
+  /** The billows: a column of them every so many metres along it, so many to a column. */
+  private static readonly PUFF_STEP = 40;
+  private static readonly PUFF_SPAN = 2600;
+  private static readonly PUFF_COLS = Math.ceil(2600 / 40) + 1;
+  private static readonly PUFF_PER = 8;
+  private puffCentre: THREE.InstancedBufferAttribute | null = null;
+  private puffInfo: THREE.InstancedBufferAttribute | null = null;
+  private puffOrder: { d: number; c: THREE.Vector3; i: [number, number, number, number] }[] = [];
+  private puffTime = 0;
 
   /**
    * The front: its foot along `feet` (FRONT_COLS points on the ground, in
    * order along it), `along[i]` how far along it each is (metres, fixed to
-   * the world so its billows stay put), `mid` the middle of that;
-   * `fade` 0 gone … 1 there.
+   * the world so its billows stay put), `mid` the middle of that; `out`
+   * the way back into the storm from it (flat); `eye` the camera (they're
+   * drawn furthest first); `fade` 0 gone … 1 there.
    */
-  placeFront(feet: THREE.Vector3[] | null, along: number[] | null, mid: number, fade: number): void {
+  placeFront(feet: THREE.Vector3[] | null, along: number[] | null, mid: number, fade: number, out?: THREE.Vector3, eye?: THREE.Vector3): void {
     const m = this.front;
     if (!m) return;
     m.visible = fade > 0.01 && !!feet;
-    if (!m.visible || !feet || !along) return;
-    const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const uv = m.geometry.getAttribute('uv') as THREE.BufferAttribute;
-    const H = Backdrop.FRONT_H;
-    for (let i = 0; i < Backdrop.FRONT_COLS; i++) {
-      const p = feet[i];
-      pos.setXYZ(i * 2, p.x, p.y, p.z);
-      pos.setXYZ(i * 2 + 1, p.x, p.y + H, p.z);
-      uv.setXY(i * 2, along[i], 0);
-      uv.setXY(i * 2 + 1, along[i], H);
-    }
-    pos.needsUpdate = true;
-    uv.needsUpdate = true;
+    if (!m.visible || !feet || !along || !out || !eye || !this.puffCentre || !this.puffInfo) return;
     const u = (m.material as THREE.ShaderMaterial).uniforms;
     u.uFade.value = fade;
-    u.uMid.value = mid;
+    this.puffTime = u.uTime.value as number;
+    const t = this.puffTime;
+    const STEP = Backdrop.PUFF_STEP;
+    const half = Backdrop.PUFF_SPAN / 2;
+    const nF = Backdrop.FRONT_COLS;
+    const a0 = along[0];
+    const a1 = along[nF - 1];
+    const hash = (x: number): number => {
+      const v = Math.sin(x * 127.1 + 311.7) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const c0 = Math.ceil((mid - half) / STEP);
+    let k = 0;
+    const foot = new THREE.Vector3();
+    for (let ci = 0; ci < Backdrop.PUFF_COLS; ci++) {
+      const c = c0 + ci;
+      const a = c * STEP;
+      // (where on the line of feet: between the two either side of it)
+      const fi = Math.min(nF - 1, Math.max(0, ((a - a0) / (a1 - a0)) * (nF - 1)));
+      const i0 = Math.floor(fi);
+      const i1 = Math.min(nF - 1, i0 + 1);
+      foot.lerpVectors(feet[i0], feet[i1], fi - i0);
+      const uAlong = (a - mid) / half;
+      for (let j = 0; j < Backdrop.PUFF_PER; j++) {
+        const h = (q: number): number => hash(c * 13.7 + j * 3.1 + q * 0.71);
+        let depth: number;
+        let up: number;
+        let size: number;
+        if (j < 2) {
+          // At its foot: smaller ones, rolling along the ground out in front of it
+          size = 38 + 30 * h(1);
+          depth = -14 + 26 * h(2) + j * 10;
+          up = size * 0.28;
+        } else if (j < 6) {
+          // The bulk of it, banked up behind
+          size = 85 + 55 * h(1);
+          depth = 25 + 85 * h(2);
+          up = 45 + (j - 2) * 62 + 30 * h(3);
+        } else {
+          // The heads boiling up along its top — not every column has them, so the top's lumpy
+          size = h(4) < 0.35 ? 0 : 110 + 70 * h(1);
+          depth = 60 + 90 * h(2);
+          up = 260 + 60 * h(3) + (j - 6) * 55;
+        }
+        // Lower and smaller out toward its ends: it slopes away into the haze rather than stopping
+        const e = Math.min(1, Math.max(0, (Math.abs(uAlong) - 0.25) / 0.75));
+        const taper = 1 - 0.8 * e * e * (3 - 2 * e);
+        up *= taper;
+        size *= 0.55 + 0.45 * taper;
+        depth *= 0.6 + 0.4 * taper;
+        // Each one rolling and heaving in place, the foot ones most
+        const ph = h(5) * 6.283;
+        const roll = j < 2 ? 1 : 0.5;
+        const c3 = new THREE.Vector3(
+          foot.x + out.x * (depth + Math.sin(t * 0.25 + ph) * 9 * roll) + Math.cos(t * 0.17 + ph) * 6,
+          foot.y + up + Math.sin(t * 0.21 + ph * 1.3) * 7 * roll,
+          foot.z + out.z * (depth + Math.sin(t * 0.25 + ph) * 9 * roll) + Math.sin(t * 0.19 + ph) * 6
+        );
+        const o = (this.puffOrder[k] ??= { d: 0, c: new THREE.Vector3(), i: [0, 0, 0, 0] });
+        o.c.copy(c3);
+        o.d = c3.distanceToSquared(eye);
+        o.i[0] = size;
+        o.i[1] = hash(c * 1.91 + j * 7.3);
+        o.i[2] = Math.min(1, up / 360);
+        o.i[3] = uAlong;
+        k++;
+      }
+    }
+    // Furthest first, so the near ones lie over the far
+    const order = this.puffOrder.slice(0, k).sort((p, q) => q.d - p.d);
+    const C = this.puffCentre.array as Float32Array;
+    const I = this.puffInfo.array as Float32Array;
+    order.forEach((o, i) => {
+      C[i * 3] = o.c.x;
+      C[i * 3 + 1] = o.c.y;
+      C[i * 3 + 2] = o.c.z;
+      I[i * 4] = o.i[0];
+      I[i * 4 + 1] = o.i[1];
+      I[i * 4 + 2] = o.i[2];
+      I[i * 4 + 3] = o.i[3];
+    });
+    (m.geometry as THREE.InstancedBufferGeometry).instanceCount = k;
+    this.puffCentre.needsUpdate = true;
+    this.puffInfo.needsUpdate = true;
   }
 
   /** A low ragged range of mountains all the way round, far off and blue with it. */

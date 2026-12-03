@@ -18,14 +18,16 @@ import { smooth, clamp01, wrapAngle } from './cutscene';
  *  1. In (a cutscene): the drum from over the rail — cars and bikes going
  *     round its wall, the crowd going mad — and the gate at its foot banging
  *     open: the boss's car through it, onto the floor and up the wall. Then
- *     Ravi's, out of his own eyes, through the tunnel and in.
- *  2. The chase: a minute of it, on the wall. The car holds to it as long as
+ *     Ravi's, out of his own eyes, through the other gate, across the drum.
+ *  2. The chase, on the wall, till he catches him: a tap on the boss's car. The car holds to it as long as
  *     it's going fast enough (the wall pushes back on the tyres as hard as
  *     the car's swinging round; below about thirty it can't hold the weight
  *     and he slides down it). Racers everywhere at every height to get round,
  *     and the boss ahead, keeping his distance.
- *  3. Out: the gate opens, the boss drops off the wall onto the floor and
- *     dives out through it; and after him — on to the street.
+ *  3. Caught (a cutscene): the boss bolts — down off the wall, round the
+ *     floor and out through his gate, Ravi right on his bumper the whole way
+ *     (along the line the boss takes, half a second behind him), through the
+ *     tunnel after him and out — on to the street.
  *
  * The song plays the whole time. Physics on the wall: the car's state is
  * where it is on the surface (θ round the axis, v up the profile), its
@@ -36,7 +38,7 @@ import { smooth, clamp01, wrapAngle } from './cutscene';
  * wall); what's left over, it slides.
  */
 
-type Phase = 'intro' | 'chase' | 'exit' | 'failed' | 'done';
+type Phase = 'intro' | 'chase' | 'caught' | 'failed' | 'done';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
@@ -46,7 +48,8 @@ const ENGINE = 8.5;
 const TOP = 43;
 const BRAKE = 13;
 const WHEELBASE = 2.6;
-const CHASE_SECONDS = 60;
+/** On his tail out of the drum: how far behind the boss he follows his line (s). */
+const TRAIL_LAG = 0.42;
 const SONG = 'audio/big-dawgs.mp3';
 /** Where the tunnel brings a car out onto the floor (θ, v). */
 const IN_TH = 0.55;
@@ -113,6 +116,12 @@ export class WellScene implements GameScene {
   private bossGone = false;
   private goneT = 0;
   private racers: Runner[] = [];
+  /** Where the boss has been (the last few seconds): the line Ravi follows him out on. */
+  private trail: { t: number; p: THREE.Vector3; q: THREE.Quaternion }[] = [];
+  private caughtT = 0;
+  private caughtFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  private autoSpeed = 0;
+  private camAcross = 0;
 
   // ---- sound
   private engine: { setSpeed(mps: number, throttle: number): void; setGain(g: number): void; stop(): void } | null = null;
@@ -155,6 +164,9 @@ export class WellScene implements GameScene {
     return out;
   })();
 
+  /** Ravi's way in: the same, through the gate across the drum from the boss's. */
+  private static readonly RAVI_PATH: THREE.Vector3[] = WellScene.IN_PATH.map((p) => V(-p.x, p.y, -p.z));
+
   constructor(private ctx: GameContext) {}
 
   enter(): void {
@@ -189,7 +201,7 @@ export class WellScene implements GameScene {
     );
     document.addEventListener('keydown', this.keyHandler);
     document.addEventListener('click', this.clickHandler);
-    this.placeOnPath(this.rig.group, 0);
+    this.placeOnPath(this.rig.group, 0, WellScene.RAVI_PATH);
     this.rig.group.visible = false;
   }
 
@@ -432,8 +444,7 @@ export class WellScene implements GameScene {
   }
 
   /** On the path in, `s` metres along it: level, on the ground, facing along it. */
-  private placeOnPath(g: THREE.Object3D, s: number): boolean {
-    const pts = WellScene.IN_PATH;
+  private placeOnPath(g: THREE.Object3D, s: number, pts: THREE.Vector3[] = WellScene.IN_PATH): boolean {
     let acc = 0;
     for (let i = 0; i < pts.length - 1; i++) {
       const seg = pts[i].distanceTo(pts[i + 1]);
@@ -471,8 +482,10 @@ export class WellScene implements GameScene {
         this.updateIntro(dt);
         break;
       case 'chase':
-      case 'exit':
         this.updateChase(dt);
+        break;
+      case 'caught':
+        this.updateCaught(dt);
         break;
       case 'failed':
         this.failT += dt;
@@ -480,6 +493,11 @@ export class WellScene implements GameScene {
         break;
       case 'done':
         break;
+    }
+    // Where the boss has been, for following him out
+    if (this.boss.g.visible && !this.bossGone) {
+      this.trail.push({ t: this.t, p: this.boss.g.position.clone(), q: this.boss.g.quaternion.clone() });
+      while (this.trail.length > 2 && this.trail[0].t < this.t - 4) this.trail.shift();
     }
     this.updateCar(dt);
     this.updateCamera(dt);
@@ -491,8 +509,10 @@ export class WellScene implements GameScene {
 
   private updateIntro(dt: number): void {
     const t = this.t;
-    // The gate bangs open
-    this.well.setGate(smooth(clamp01((t - 0.4) / 0.6)) * (1 - smooth(clamp01((t - 6.0) / 0.6))));
+    // The boss's gate bangs open, and shuts behind him; then Ravi's, across the drum, the same
+    this.well.setGate(0, smooth(clamp01((t - 0.4) / 0.6)) * (1 - smooth(clamp01((t - 3.6) / 0.6))));
+    this.well.setGate(1, smooth(clamp01((t - 2.4) / 0.5)) * (1 - smooth(clamp01((t - 6.4) / 0.6))));
+    if (t > 2.45 && t - dt <= 2.45) this.ctx.audio.carCrash(16, true);
     if (t > 0.45 && t - dt <= 0.45) this.ctx.audio.carCrash(18, true);
     // The boss through it and onto the floor, then up the wall on his own
     if (t > 1.0 && !this.bossIn.on && this.boss.th === IN_TH && this.bossIn.s === 0) {
@@ -514,14 +534,14 @@ export class WellScene implements GameScene {
     if (t > 3.0) {
       this.rig.group.visible = true;
       const s = (t - 3.0) * 13;
-      if (this.placeOnPath(this.rig.group, s)) {
-        // On the floor: his
+      if (this.placeOnPath(this.rig.group, s, WellScene.RAVI_PATH)) {
+        // On the floor, across the drum from him: his
         this.scripted = false;
-        this.th = IN_TH;
+        this.th = wrapAngle(Math.PI + IN_TH);
         this.v = IN_V;
         const dir = WellScene.tA.set(0, 0, -1).applyQuaternion(this.rig.group.quaternion);
         // (round the floor, a touch toward the wall: his to take up it)
-        this.psi = Math.min(0.12, this.headingOf(IN_TH, IN_V, dir));
+        this.psi = Math.min(0.12, this.headingOf(this.th, IN_V, dir));
         this.vt = Math.cos(this.psi) * 15;
         this.vw = Math.sin(this.psi) * 15;
         this.startChase();
@@ -536,7 +556,7 @@ export class WellScene implements GameScene {
     this.chaseT = 0;
     this.barsEl.classList.add('off');
     (this.ui.querySelector('.wl-hud') as HTMLElement).classList.remove('off');
-    this.setObjective('AFTER HIM — KEEP YOUR SPEED UP ON THE WALL');
+    this.setObjective('CATCH HIM — TAP HIS CAR · KEEP YOUR SPEED UP ON THE WALL');
     this.ctx.input.requestPointerLock();
   }
 
@@ -544,33 +564,87 @@ export class WellScene implements GameScene {
 
   private updateChase(dt: number): void {
     this.chaseT += dt;
-    if (this.phase === 'chase') {
-      if (this.chaseT > 6 && this.chaseT - dt <= 6) this.setObjective('');
-      if (this.chaseT >= CHASE_SECONDS) {
-        this.phase = 'exit';
-        this.setObjective('THE GATE — HE\'S GOING FOR THE GATE');
-        this.ctx.audio.carCrash(20, true);
+    if (this.chaseT > 7 && this.chaseT - dt <= 7) this.setObjective('CATCH HIM — TAP HIS CAR');
+    this.runBoss(dt);
+    this.drive(dt, this.readInput());
+    this.collide();
+    if (this.phase === 'chase' && this.damage >= 100) this.fail();
+  }
+
+  /**
+   * Got him — a tap on his bumper, and he bolts: down off the wall, round the
+   * floor and out of his gate. Ravi's car goes with him, along the line he
+   * takes, half a second behind; seen from over the rail as they come down,
+   * then from Ravi's seat, through the tunnel after him. And on.
+   */
+  private catchBoss(): void {
+    this.phase = 'caught';
+    this.caughtT = 0;
+    this.scripted = true;
+    this.autoSpeed = Math.max(18, Math.hypot(this.vt, this.vw));
+    this.camAcross = wrapAngle(this.boss.th + Math.PI);
+    this.caughtFrom.p.copy(this.rig.group.position);
+    this.caughtFrom.q.copy(this.rig.group.quaternion);
+    this.boss.speed = Math.max(this.boss.speed, 26);
+    this.setObjective('GOT HIM — HE\'S BOLTING FOR THE GATE');
+    this.ctx.audio.carCrash(0, false);
+    this.ctx.audio.tyreSqueal(1.2, 4);
+    this.shake = Math.max(this.shake, 0.9);
+    this.warnEl.style.opacity = '0';
+    this.barsEl.classList.remove('off');
+    (this.ui.querySelector('.wl-hud') as HTMLElement).classList.add('off');
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  /** The boss's line, `ago` seconds back: where he was and how he sat. */
+  private trailAt(time: number, outP: THREE.Vector3, outQ: THREE.Quaternion): void {
+    const tr = this.trail;
+    if (!tr.length) return;
+    if (time <= tr[0].t) {
+      outP.copy(tr[0].p);
+      outQ.copy(tr[0].q);
+      return;
+    }
+    for (let i = tr.length - 1; i > 0; i--) {
+      const a = tr[i - 1];
+      const b = tr[i];
+      if (time >= a.t) {
+        const u = clamp01((time - a.t) / Math.max(1e-4, b.t - a.t));
+        outP.lerpVectors(a.p, b.p, u);
+        outQ.slerpQuaternions(a.q, b.q, u);
+        return;
       }
     }
-    if (this.phase === 'exit') {
-      const k = clamp01((this.chaseT - CHASE_SECONDS) / 0.6);
-      this.well.setGate(smooth(k));
-    }
+  }
+
+  private updateCaught(dt: number): void {
+    this.caughtT += dt;
+    const ct = this.caughtT;
+    // His gate, open for him
+    this.well.setGate(0, smooth(clamp01(ct / 0.5)));
     if (!this.bossGone) this.runBoss(dt);
-    else {
+    // Ravi on his tail: his line, half a second behind, eased onto it from where he was when he caught him
+    const rig = this.rig.group;
+    const was = WellScene.tC.copy(rig.position);
+    const p = WellScene.tA;
+    const q = WellScene.qB;
+    this.trailAt(this.t - TRAIL_LAG, p, q);
+    const k = smooth(clamp01(ct / 0.6));
+    rig.position.copy(this.caughtFrom.p).lerp(p, k);
+    rig.quaternion.copy(this.caughtFrom.q).slerp(q, k);
+    this.autoSpeed = was.distanceTo(rig.position) / Math.max(dt, 1e-3);
+    this.throttleNow += (1 - this.throttleNow) * Math.min(1, dt * 6);
+    this.steerNow *= Math.max(0, 1 - dt * 4);
+    // Out after him: to black, and on to the street
+    if (this.bossGone) {
       this.goneT += dt;
-      if (this.goneT > 1.2 && this.goneT - dt <= 1.2) this.setObjective('HE\'S OUT — AFTER HIM');
-      // Out after him: to black, and on to the street
-      this.fadeEl.style.opacity = String(clamp01((this.goneT - 2.2) / 1.2));
-      if (this.goneT > 3.6 && !this.handedOff) {
+      this.fadeEl.style.opacity = String(clamp01((this.goneT - 0.3) / 1.0));
+      if (this.goneT > 1.6 && !this.handedOff) {
         this.handedOff = true;
         this.phase = 'done';
         this.ctx.bus.emit(Events.WellComplete);
       }
     }
-    this.drive(dt, this.readInput());
-    this.collide();
-    if (this.damage >= 100 && this.phase !== 'done') this.fail();
   }
 
   private readInput(): { throttle: number; steer: number; handbrake: boolean } {
@@ -690,6 +764,11 @@ export class WellScene implements GameScene {
       const d = Math.hypot(du, dv);
       const min = o.rad + 1.3;
       if (d >= min || d < 1e-4) continue;
+      // The boss: touched — that's him caught
+      if (o === this.boss && this.phase === 'chase') {
+        this.catchBoss();
+        return;
+      }
       const nx = du / d;
       const ny = dv / d;
       // Shoved apart
@@ -749,15 +828,16 @@ export class WellScene implements GameScene {
         this.bossGone = true;
         b.g.visible = false;
         this.goneT = 0;
-        this.well.setGate(1);
+        this.well.setGate(0, 1);
       }
       return;
     }
-    const leaving = this.phase === 'exit';
+    const leaving = this.phase === 'caught';
     const r = prof(b.v).r;
     // How far ahead of him (metres round)
     const lead = this.scripted ? 30 : wrapAngle(b.th - this.th) * r;
-    let want = leaving ? 22 : 25 + THREE.MathUtils.clamp((22 - lead) * 0.45, -7, 10);
+    // (never quite as quick as a Civic flat out: he can be caught, by someone who keeps his foot down)
+    let want = leaving ? 27 : 24 + THREE.MathUtils.clamp((22 - lead) * 0.4, -6, 7);
     if (b.v < VF) want = Math.max(want, 17);
     b.speed += (want - b.speed) * Math.min(1, dt * 1.2);
     // Up and down; round anyone ahead at his height
@@ -829,7 +909,7 @@ export class WellScene implements GameScene {
     if (!this.scripted) this.place(rig.group, this.th, this.v, this.psi);
     rig.group.updateMatrixWorld(true);
     const speed = Math.hypot(this.vt, this.vw);
-    const vf = this.scripted ? 13 : this.vt * Math.cos(this.psi) + this.vw * Math.sin(this.psi);
+    const vf = this.phase === 'caught' ? this.autoSpeed : this.scripted ? 13 : this.vt * Math.cos(this.psi) + this.vw * Math.sin(this.psi);
     this.spinWheels(rig, vf, dt);
     rig.steer.l.rotation.y = rig.steer.r.rotation.y = -this.steerNow * 0.45;
     const a = -this.steerNow * WHEEL_TURN;
@@ -847,7 +927,7 @@ export class WellScene implements GameScene {
     this.lastPos.copy(p);
     this.interior?.update(dt, vf, Math.max(0, this.throttleNow), this.steerNow * vf * 0.3, rig.group.quaternion, this.carAcc);
     this.engine?.setSpeed(Math.abs(vf), Math.max(0.15, this.throttleNow));
-    this.tyres?.set(this.phase === 'chase' || this.phase === 'exit' ? this.slide : 0);
+    this.tyres?.set(this.phase === 'chase' ? this.slide : 0);
   }
 
   // ---- the camera
@@ -867,6 +947,21 @@ export class WellScene implements GameScene {
       this.applyShake();
       return;
     }
+    // Caught: from over the rail by his gate, the two of them coming down off the wall and round to it —
+    // then from Ravi's seat, on his tail into the tunnel
+    if (this.phase === 'caught' && this.caughtT > 0.55 && !(this.bossOut && this.bossOut.s > 7) && !this.bossGone) {
+      // (over the rail across the drum from where he caught him: the whole of it in front of the camera)
+      const a = this.camAcross;
+      cam.position.set(Math.sin(a) * (R - 0.8), 15.8, Math.cos(a) * (R - 0.8));
+      const look = WellScene.tA.copy(this.bossRig.group.position).lerp(this.rig.group.position, 0.5);
+      look.y += 0.4;
+      cam.up.set(0, 1, 0);
+      cam.lookAt(look);
+      this.driverRig?.bones.get('head')?.scale.setScalar(1);
+      this.setFov(50);
+      this.applyShake();
+      return;
+    }
     // His eyes, in his seat, in the car — whichever way up the car is (and from inside it, his own head out of the way)
     const rig = this.rig;
     this.driverRig?.bones.get('head')?.scale.setScalar(0.001);
@@ -876,7 +971,7 @@ export class WellScene implements GameScene {
     // The mouse turns his head; it comes back to the road on its own
     const input = this.ctx.input;
     const md = input.consumeMouseDelta();
-    if (input.pointerLocked && (this.phase === 'chase' || this.phase === 'exit')) {
+    if (input.pointerLocked && this.phase === 'chase') {
       this.headYaw = THREE.MathUtils.clamp(this.headYaw - md.dx * 0.0021, -1.35, 1.35);
       this.headPitch = THREE.MathUtils.clamp(this.headPitch - md.dy * 0.0021, -0.5, 0.7);
       if (Math.abs(md.dx) + Math.abs(md.dy) > 0.5) this.lookIdle = 0;
@@ -898,6 +993,7 @@ export class WellScene implements GameScene {
   }
 
   private static readonly qA = new THREE.Quaternion();
+  private static readonly qB = new THREE.Quaternion();
   private static readonly eA = new THREE.Euler();
 
   private setFov(f: number): void {
@@ -924,11 +1020,11 @@ export class WellScene implements GameScene {
     this.dmgEl.style.background = left > 55 ? '#52e07a' : left > 25 ? '#f2c419' : '#ff5a3c';
     // Sliding off: on the wall and not going fast enough round to hold it
     const f = frame(this.th, this.v, WellScene.F);
-    const sliding = !this.scripted && (this.phase === 'chase' || this.phase === 'exit') && f.dy > 0.5 && (this.vt * this.vt) / f.r < G / MU * 1.05;
+    const sliding = !this.scripted && this.phase === 'chase' && f.dy > 0.5 && (this.vt * this.vt) / f.r < G / MU * 1.05;
     this.warnEl.style.opacity = sliding ? String(0.55 + 0.45 * Math.abs(Math.sin(this.t * 8))) : '0';
     // The boss: a marker on him, wherever he is
     const b = this.boss.g;
-    const on = (this.phase === 'chase' || this.phase === 'exit') && b.visible && !this.bossGone;
+    const on = this.phase === 'chase' && b.visible && !this.bossGone;
     if (!on) {
       this.bossEl.style.display = 'none';
       return;

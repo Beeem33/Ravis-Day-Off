@@ -8,7 +8,8 @@ import * as THREE from 'three';
  * take the wall); round the top a wooden gallery packed with people leaning
  * over the rail, strings of bulbs slung across the open top, the banners,
  * and past them the fair — a lit Ferris wheel, the stalls' bulbs on poles,
- * the night. One gate at the foot of the wall (+Z) with its tunnel out
+ * the night. Two gates at the foot of the wall, opposite each other (+Z
+ * and −Z), each with its tunnel out
  * under the gallery: the way in, and the way out.
  *
  * The drivable surface is a profile swept round the axis: the floor, the
@@ -31,6 +32,8 @@ export const V_TOP = V_RIM - 2.3;
 export const V_MIN = -6;
 /** The gate: half its width (radians) and how far up the profile it goes. */
 export const GATE_HALF = 0.13;
+/** The gates' angles round the drum: the boss's (+Z), and Ravi's, across from it. */
+export const GATES = [0, Math.PI];
 export const GATE_V = VF + 1.0;
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -194,7 +197,7 @@ function bannerTexture(lines: string[], bg: string, fg: string, border: string):
 export interface Well {
   group: THREE.Group;
   /** The gate's doors, at the foot of the wall: opened (0..1). */
-  setGate(k: number): void;
+  setGate(i: number, k: number): void;
   /** The crowd, the bulbs, the wheel: once a frame. */
   update(dt: number): void;
 }
@@ -268,19 +271,23 @@ export function buildWell(scene: THREE.Scene): Well {
   // ---- the drum: planks; the gate's doors in it at the foot of the wall, +Z
   const wallMat = new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.85, side: THREE.DoubleSide });
   const TILE = (Math.PI * 2 * R) / 18;
-  group.add(sweep(GATE_HALF, Math.PI * 2 - GATE_HALF, 0, GATE_V, 240, 12, TILE, wallMat));
+  group.add(sweep(GATE_HALF, Math.PI - GATE_HALF, 0, GATE_V, 120, 12, TILE, wallMat));
+  group.add(sweep(Math.PI + GATE_HALF, Math.PI * 2 - GATE_HALF, 0, GATE_V, 120, 12, TILE, wallMat));
   group.add(sweep(0, Math.PI * 2, GATE_V, V_RIM, 256, 24, TILE, wallMat));
   const doorTex = wallTexture();
   const doorMat = new THREE.MeshStandardMaterial({ map: doorTex, color: 0x9a5a3a, roughness: 0.8, side: THREE.DoubleSide });
-  const door = sweep(-GATE_HALF, GATE_HALF, 0, GATE_V, 16, 12, 2, doorMat);
-  group.add(door);
   // Iron straps across the doors
   const iron = new THREE.MeshStandardMaterial({ color: 0x2a2a2c, roughness: 0.5, metalness: 0.7 });
-  for (const v of [0.8, 2.4, GATE_V - 0.4]) {
-    const s = sweep(-GATE_HALF, GATE_HALF, v, v + 0.16, 12, 1, 2, iron);
-    s.position.copy(frame(0, v, makeFrame()).n).multiplyScalar(0.02);
-    door.add(s);
-  }
+  const doors = GATES.map((a) => {
+    const door = sweep(a - GATE_HALF, a + GATE_HALF, 0, GATE_V, 16, 12, 2, doorMat);
+    group.add(door);
+    for (const v of [0.8, 2.4, GATE_V - 0.4]) {
+      const s = sweep(a - GATE_HALF, a + GATE_HALF, v, v + 0.16, 12, 1, 2, iron);
+      s.position.copy(frame(a, v, makeFrame()).n).multiplyScalar(0.02);
+      door.add(s);
+    }
+    return door;
+  });
   // Painted bands round the wall: red and white near the top (the line not to cross), yellow at the foot
   const band = (v: number, h: number, color: number): void => {
     const m = sweep(0, Math.PI * 2, v, v + h, 256, 1, 6, new THREE.MeshStandardMaterial({ color, roughness: 0.7, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }));
@@ -316,28 +323,32 @@ export function buildWell(scene: THREE.Scene): Well {
     }
   }
 
-  // ---- the gate's tunnel, out under the gallery
+  // ---- the gates' tunnels, out under the gallery (each built on +Z and turned round to its gate)
   const tunnelMat = new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.9, side: THREE.BackSide });
-  {
+  for (const a of GATES) {
+    const tg = new THREE.Group();
+    tg.rotation.y = a;
+    group.add(tg);
     const len = 18;
-    const tun = new THREE.Mesh(new THREE.BoxGeometry(GATE_HALF * R * 2 + 0.1, GATE_V - VF + RF + 0.6, len), tunnelMat);
+    // (open at the drum end: its −Z face, the last of the box's six, not drawn — from in the tunnel the drum shows through)
+    const tun = new THREE.Mesh(new THREE.BoxGeometry(GATE_HALF * R * 2 + 0.1, GATE_V - VF + RF + 0.6, len), [tunnelMat, tunnelMat, tunnelMat, tunnelMat, tunnelMat, new THREE.MeshBasicMaterial({ visible: false })]);
     tun.position.set(0, (GATE_V - VF + RF + 0.6) / 2 - 0.01, R - 0.6 + len / 2);
-    group.add(tun);
+    tg.add(tun);
     for (let k = 0; k < 4; k++) {
       const b = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd890 }));
       b.position.set(0, 3.3, R + 1 + k * 4);
-      group.add(b);
-      if (k % 2 === 0) {
-        const l = new THREE.PointLight(0xffc070, 6, 9, 1.5);
-        l.position.copy(b.position).add(V(0, -0.3, 0));
-        group.add(l);
+      tg.add(b);
+      if (k === 0) {
+        const l = new THREE.PointLight(0xffc070, 6, 12, 1.5);
+        l.position.copy(b.position).add(V(0, -0.3, 2));
+        tg.add(l);
       }
     }
     // Its floor, in from where the drum's own floor stops
     const tf = new THREE.Mesh(new THREE.PlaneGeometry(GATE_HALF * R * 2 + 0.1, len + RF + 1), floorMat);
     tf.rotation.x = -Math.PI / 2;
     tf.position.set(0, 0.005, R - RF - 0.5 + (len + RF + 1) / 2);
-    group.add(tf);
+    tg.add(tf);
   }
 
   // ---- the gallery round the top: the walkway, the rail, the outer wall, the roof posts
@@ -348,9 +359,18 @@ export function buildWell(scene: THREE.Scene): Well {
     walk.position.y = H;
     (walk.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
     group.add(walk);
-    const outer = new THREE.Mesh(new THREE.CylinderGeometry(R + 4.2, R + 4.2, H + 1.2, 96, 1, true), new THREE.MeshStandardMaterial({ color: 0x4a2f1c, roughness: 0.9, side: THREE.DoubleSide }));
-    outer.position.y = (H + 1.2) / 2;
-    group.add(outer);
+    // The outer wall: whole above the tunnels; below, the two of them come out through it
+    const outerMat = new THREE.MeshStandardMaterial({ color: 0x4a2f1c, roughness: 0.9, side: THREE.DoubleSide });
+    const TUN_H = GATE_V - VF + RF + 0.6;
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(R + 4.2, R + 4.2, H + 1.2 - TUN_H, 96, 1, true), outerMat);
+    upper.position.y = TUN_H + (H + 1.2 - TUN_H) / 2;
+    group.add(upper);
+    const gap = 0.12;
+    for (const a0 of GATES) {
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(R + 4.2, R + 4.2, TUN_H, 48, 1, true, a0 + gap, Math.PI - 2 * gap), outerMat);
+      lower.position.y = TUN_H / 2;
+      group.add(lower);
+    }
     // The rail: a top rail and posts
     const rail = new THREE.Mesh(new THREE.TorusGeometry(R + 0.15, 0.06, 6, 128), new THREE.MeshStandardMaterial({ color: 0xd9a23a, roughness: 0.4, metalness: 0.5 }));
     rail.rotation.x = Math.PI / 2;
@@ -574,11 +594,13 @@ export function buildWell(scene: THREE.Scene): Well {
     if (bulbMesh.instanceColor) bulbMesh.instanceColor.needsUpdate = true;
   };
 
-  const setGate = (k: number): void => {
+  const setGate = (i: number, k: number): void => {
     gate = k;
-    // Out, back into the tunnel, and away
+    // Out, back into its tunnel, and away
+    const door = doors[i];
+    const a = GATES[i];
     door.visible = gate < 0.98;
-    door.position.set(0, -gate * 0.2, gate * 2.5);
+    door.position.set(Math.sin(a) * gate * 2.5, -gate * 0.2, Math.cos(a) * gate * 2.5);
   };
 
   return { group, setGate, update };

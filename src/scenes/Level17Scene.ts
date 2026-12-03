@@ -401,6 +401,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.goo = { orange: new BloodDecalSystem(this.scene, { lit: true, max: 120, orange: true }), green: new BloodDecalSystem(this.scene, { lit: true, max: 120, alien: true }) };
     this.setupTakedown();
     this.uzis = new DualUziViewmodel(this.player.camera);
+    this.scene.add(this.uzis.heat.smoke);
     this.doorKick = new DoorKickViewmodel(this.player.camera);
     this.doorKick.onImpact = () => {
       if (this.pendingKick) this.kickIn(this.pendingKick);

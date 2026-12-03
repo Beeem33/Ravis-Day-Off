@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FirstPersonArms, grip, type Grip } from './RaviVisual';
+import { BarrelHeat } from '../fx/BarrelHeat';
 
 /**
  * Two Uzis, one in each hand: Level 17's guns. Left mouse fires the left
@@ -383,6 +384,9 @@ export class DualUziViewmodel {
   private knobK: Record<UziSide, number> = { l: 0, r: 0 };
   private knobV: Record<UziSide, number> = { l: 0, r: 0 };
   private arms: FirstPersonArms;
+  /** The cans after a long burst: the air round them wavering, smoke off the muzzles (its `smoke` goes in the scene). */
+  readonly heat = new BarrelHeat();
+  private mz = [new THREE.Vector3(), new THREE.Vector3()];
   /** 0 out of sight … 1 in his hands. */
   raise = 0;
   shown = false;
@@ -430,6 +434,8 @@ export class DualUziViewmodel {
       return { mesh: m, v: new THREE.Vector3(), spin: new THREE.Vector3(), on: false };
     };
     this.empties = { l: mk('l'), r: mk('r') };
+    // A sleeve of heat round each suppressor (the can runs z −0.265 … −0.433, 0.0165 round, at y 0.03), on past its mouth
+    for (const s of ['l', 'r'] as UziSide[]) this.heat.attach(this.guns[s].group, 0, 0.032, -0.25, -0.475, 0.026);
   }
 
   /** Where the reload is, 0..1 (or -1): each beat of it keyed off this. */
@@ -444,6 +450,7 @@ export class DualUziViewmodel {
 
   fire(s: UziSide): void {
     this.kick[s] = 1;
+    this.heat.shot(s === 'l' ? 0 : 1);
     this.flashT[s] = 0.05;
     const f = this.guns[s].flash;
     f.material.rotation = Math.random() * Math.PI * 2;
@@ -517,6 +524,8 @@ export class DualUziViewmodel {
     }
     // (out of sight until his hands are down in the crate)
     this.root.visible = this.raise > 0.02 && !(this.pickT >= 0 && this.pickT < 0.2);
+    const out = this.root.visible && this.raise > 0.5;
+    this.heat.update(dt, out ? [this.muzzleWorld('l', this.mz[0]), this.muzzleWorld('r', this.mz[1])] : [], out);
     if (!this.root.visible) return;
     this.swayX += (-look.dx * 0.0006 - this.swayX) * Math.min(1, dt * 8);
     this.swayY += (look.dy * 0.0006 - this.swayY) * Math.min(1, dt * 8);

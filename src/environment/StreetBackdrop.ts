@@ -55,6 +55,7 @@ export class Backdrop {
   private mats: THREE.ShaderMaterial[] = [];
   private storm: THREE.ShaderMaterial | null = null;
   private span0 = 1.35;
+  private front: THREE.Mesh | null = null;
 
   /**
    * Where the storm's front is: `dist` metres off from him (on its side;
@@ -156,6 +157,115 @@ export class Backdrop {
     ride(m, ground - 20);
     this.group.add(m);
     this.mats.push(mat);
+  }
+
+  /**
+   * The storm's front, close to: a wall of dust standing up off the ground
+   * hundreds of metres, boiling at its top, rolling at its foot, a long way
+   * along either side. Out in the world (not on the horizon like the rest),
+   * so it can come across the fields and over the road: `placeFront` lays
+   * it along a line of points (bending with the road it's coming at).
+   */
+  stormFront(haze: THREE.Color): void {
+    const W = 2600;
+    const H = 520;
+    const geo = new THREE.BufferGeometry();
+    const n = Backdrop.FRONT_COLS;
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 2 * 3), 3));
+    // (its own coordinates: metres along it, metres up it, for the shader)
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2 * 2), 2));
+    const idx: number[] = [];
+    for (let i = 0; i < n - 1; i++) {
+      const a = i * 2;
+      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+    geo.setIndex(idx);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      side: THREE.DoubleSide,
+      uniforms: { uTime: { value: 0 }, uHaze: { value: haze.clone() }, uFade: { value: 0 }, uMid: { value: 0 } },
+      vertexShader: /* glsl */ `
+        varying vec2 vM;
+        void main() {
+          vM = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime, uFade, uMid;
+        uniform vec3 uHaze;
+        varying vec2 vM;
+        ${NOISE}
+        void main() {
+          float t = uTime;
+          float u = (vM.x - uMid) / ${(W / 2).toFixed(1)};      // -1..1 along it
+          float h = vM.y / ${H.toFixed(1)};             // 0..1 up it
+          // Its top: great heads of it boiling up, rolling along
+          float top = 0.62 + 0.2 * fbm(vec2(vM.x / 260.0 + t * 0.02, t * 0.015)) + 0.1 * fbm(vec2(vM.x / 70.0 - t * 0.05, 4.0 + t * 0.03));
+          float edge = smoothstep(top, top - 0.06, h);
+          float ends = 1.0 - smoothstep(0.55, 1.0, abs(u));
+          float a = edge * ends * uFade;
+          if (a < 0.01) discard;
+          // Churning billows in it, big and slow, finer stuff tearing across them; darkest low down
+          float bill = fbm(vM / 55.0 + vec2(t * 0.05, -t * 0.08));
+          // (finer churn the nearer it is to the ground, where he sees it close to: rolling at its foot)
+          float fine = fbm(vM / 16.0 + vec2(-t * 0.16, t * 0.11)) * 0.5 + fbm(vM / 5.0 + vec2(t * 0.4, -t * 0.25)) * 0.3 + fbm(vM / 1.7 + vec2(-t * 0.9, t * 0.6)) * 0.2;
+          float curl = fbm(vec2(vM.x / 24.0 + t * 0.3, vM.y / 9.0 - t * 0.5));
+          vec3 dark = vec3(0.3, 0.19, 0.11);
+          vec3 mid = vec3(0.58, 0.4, 0.23);
+          vec3 lit = vec3(0.84, 0.66, 0.44);
+          float shade = clamp(h / max(top, 0.05) * 0.7 + (bill - 0.5) * 1.4 + (fine - 0.5) * 0.8 + (curl - 0.5) * 0.7 * (1.0 - smoothstep(0.0, 0.25, h)), 0.0, 1.0);
+          vec3 col = mix(dark, mid, smoothstep(0.0, 0.55, shade));
+          col = mix(col, lit, smoothstep(0.55, 1.0, shade));
+          col += vec3(0.08, 0.06, 0.03) * smoothstep(top - 0.1, top - 0.01, h);
+          col = mix(col, uHaze, 0.08);
+          // Thick: you can't see through it, only its very top thinning out
+          gl_FragColor = vec4(col, min(1.0, a * (0.9 + 0.3 * bill)));
+          #include <colorspace_fragment>
+        }
+      `
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.name = 'street-stormfront';
+    m.frustumCulled = false;
+    m.visible = false;
+    this.front = m;
+    this.group.add(m);
+    this.mats.push(mat);
+  }
+
+  /** How many points along the front `placeFront` takes. */
+  static readonly FRONT_COLS = 97;
+  static readonly FRONT_H = 520;
+
+  /**
+   * The front: its foot along `feet` (FRONT_COLS points on the ground, in
+   * order along it), `along[i]` how far along it each is (metres, fixed to
+   * the world so its billows stay put), `mid` the middle of that;
+   * `fade` 0 gone … 1 there.
+   */
+  placeFront(feet: THREE.Vector3[] | null, along: number[] | null, mid: number, fade: number): void {
+    const m = this.front;
+    if (!m) return;
+    m.visible = fade > 0.01 && !!feet;
+    if (!m.visible || !feet || !along) return;
+    const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const uv = m.geometry.getAttribute('uv') as THREE.BufferAttribute;
+    const H = Backdrop.FRONT_H;
+    for (let i = 0; i < Backdrop.FRONT_COLS; i++) {
+      const p = feet[i];
+      pos.setXYZ(i * 2, p.x, p.y, p.z);
+      pos.setXYZ(i * 2 + 1, p.x, p.y + H, p.z);
+      uv.setXY(i * 2, along[i], 0);
+      uv.setXY(i * 2 + 1, along[i], H);
+    }
+    pos.needsUpdate = true;
+    uv.needsUpdate = true;
+    const u = (m.material as THREE.ShaderMaterial).uniforms;
+    u.uFade.value = fade;
+    u.uMid.value = mid;
   }
 
   /** A low ragged range of mountains all the way round, far off and blue with it. */

@@ -40,6 +40,7 @@ import { track, smooth, clamp01, alongPath, pathLength, wrapAngle } from './cuts
 import { FireClouds, CarHail } from '../fx/FireCloud';
 import { OilSlicks } from '../fx/OilSlicks';
 import { Roadblock, type Officer } from '../fx/Roadblock';
+import { DustBlow } from '../fx/DustBlow';
 
 /** m/s → mph, for the speedo and the radar. */
 const MPH = 2.237;
@@ -167,6 +168,13 @@ export class StreetScene implements GameScene {
    * thirds of the way along and over everything after.
    */
   private stormL = 1000;
+  /** Which way the storm lies from the highway (world, flat), and whether its front's been put where he is yet. */
+  private stormDir = new THREE.Vector3();
+  private stormSet = false;
+  private frontFeet: THREE.Vector3[] = [];
+  private frontAlong: number[] = [];
+  /** The dust blowing across the road as it comes over, and on inside it. */
+  private dust = new DustBlow();
   private stormRefs: { sky: THREE.Mesh | null; sun: THREE.Object3D | null; lights: [THREE.Light, number][]; fog0: THREE.Color; bg0: THREE.Color; near0: number; far0: number } | null = null;
   private traffic!: Traffic;
   private player!: DriveCar;
@@ -509,6 +517,10 @@ export class StreetScene implements GameScene {
       const haze = new THREE.Color(A.fog.color);
       this.backdrop.mountains(-0.25, haze);
       this.backdrop.dustStorm(bearing, 1.35, -0.25, haze);
+      this.backdrop.stormFront(haze);
+      this.stormDir.set(Math.sin(bearing), 0, Math.cos(bearing));
+      this.dust.setWind(this.stormDir.clone().negate());
+      this.scene.add(this.dust.group);
       this.scene.add(this.backdrop.group);
       const lights: [THREE.Light, number][] = [];
       this.level.group.traverse((o) => {
@@ -2758,21 +2770,54 @@ export class StreetScene implements GameScene {
 
   /**
    * The storm coming in. Where he's got to says where its front should be
-   * by now (a long way off on the avenue; on the highway two thirds of the
-   * way along; well past it after); it creeps toward there and never back.
+   * by now (a long way off on the avenue; on the highway a bit under halfway
+   * along; well past it after); it creeps toward there and never back (but
+   * starting from a checkpoint, it's already where it would be by then).
+   * Close to, its front is a wall of dust out in the world, coming across
+   * the fields at the road and over it, the dust blowing across in clouds.
    * Coming in, it stands nearer and taller; over him the air goes thick and
    * brown, the sky with it, the sun goes, and he can see a couple of hundred
    * metres.
    */
   private updateStorm(dt: number): void {
     const at = this.player.at;
-    const over = this.level.exitS * 0.66;
+    const over = this.level.exitS * 0.45;
     const u = at.road === 'highway' ? at.s : at.road === 'exit' || at.road === 'airport' ? this.level.exitS + 200 : -300;
     const target = u < 0 ? 900 : u < over ? 900 * (1 - u / over) : Math.max(-900, -(u - over) * 0.5);
+    if (!this.stormSet) {
+      this.stormSet = true;
+      this.stormL = Math.min(this.stormL, target);
+    }
     this.stormL -= Math.min(30 * dt, Math.max(0, this.stormL - target)) + 0.8 * dt;
     this.stormL = Math.max(-900, this.stormL);
     const D = this.stormL;
     this.backdrop.setStorm(D);
+    const smo = (a: number, b: number, x: number): number => {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    // The front, out in the world: on his side of the road's left, D off it, facing it, until it's gone over
+    const fade = at.road === 'highway' ? smo(800, 550, D) * (1 - smo(15, -25, D)) : 0;
+    if (fade > 0) {
+      // Laid along the highway, the road's own bends in it, D off its left (its storm side) edge
+      const n = Backdrop.FRONT_COLS;
+      const f0 = this.net.sample('highway', at.s);
+      const side = Math.sign(this.stormDir.x * f0.right.x + this.stormDir.z * f0.right.z) || -1;
+      const len = this.level.roads.highway.length;
+      for (let i = 0; i < n; i++) {
+        const along = at.s + (i / (n - 1) - 0.5) * 2600;
+        const f = this.net.sample('highway', Math.min(len, Math.max(0, along)));
+        // (past either end of the road, on straight along the way it was going)
+        const over = along < 0 ? along : along > len ? along - len : 0;
+        const p = (this.frontFeet[i] ??= new THREE.Vector3()).copy(f.pos).addScaledVector(f.tangent, over).addScaledVector(f.right, side * (D + 10));
+        p.y = f0.pos.y - 30;
+        this.frontAlong[i] = along;
+      }
+      this.backdrop.placeFront(this.frontFeet, this.frontAlong, at.s, fade);
+    } else this.backdrop.placeFront(null, null, 0, 0);
+    // The dust across the road: from as the front comes up to it, and on inside it
+    const dustK = at.road === 'highway' || at.road === 'exit' || at.road === 'airport' ? smo(90, -15, D) * 0.9 : 0;
+    this.dust.update(dt, this.camera.position, this.player.position.y - 0.5, 18, dustK);
     const R = this.stormRefs;
     if (!R) return;
     const sm = (a: number, b: number, x: number): number => {

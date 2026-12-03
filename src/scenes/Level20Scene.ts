@@ -1483,7 +1483,7 @@ export class Level20Scene implements GameScene {
       if (Math.random() < 0.5) audio.groan(0.6);
       this.ctx.audio.crowdOoh(0.3);
     }
-    if (this.hp <= 0) this.die();
+    if (this.hp <= 0 && this.phase !== 'dead') this.die();
   }
 
   // ---------------------------------------------------------------- the boss in the fight
@@ -1743,30 +1743,141 @@ export class Level20Scene implements GameScene {
 
   // ================================================================ Ravi down
 
+  /** Ravi's body once he's down: legs, chest and head, the camera riding the head. */
+  private rRag: { w: CANNON.World; legs: CANNON.Body; chest: CANNON.Body; head: CANNON.Body; off: THREE.Quaternion; thuds: number } | null = null;
+  /** Down, the boss walking over to stand over him: where he's headed, and how far into the finger he is. */
+  private overK = 0;
+  private flipP = { ...this.guardPose(0) };
+
   private die(): void {
     this.phase = 'dead';
     this.promptEl.style.opacity = '0';
     this.deadT = 0;
     this.deadAt = performance.now();
+    this.overK = 0;
     this.arms.root.visible = false;
     this.ctx.input.exitPointerLock();
     this.ctx.audio.stopBossMusic();
     this.boss.pose = this.guardPose(0);
+    this.startRaviRag();
     this.ctx.bus.emit(Events.PlayerDied, { killer: 'THE BOSS' });
   }
 
+  /**
+   * Ravi goes down like a dropped coat: three bodies (legs, chest, head) on
+   * the sand's own shape, his knees going, the punch taking his top half
+   * back away from the boss. The camera is his eyes, fixed in his head.
+   */
+  private startRaviRag(): void {
+    const gy = ground(this.pos.x, this.pos.z);
+    const w = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
+    w.addBody(groundBody(ground, this.pos.x, this.pos.z, 7, 0.2, 0.02));
+    const yq = new CANNON.Quaternion().setFromAxisAngle(new CANNON.Vec3(0, 1, 0), this.yaw);
+    const part = (shape: CANNON.Shape, y: number, mass: number, damp: number): CANNON.Body => {
+      const b = new CANNON.Body({ mass, shape, position: new CANNON.Vec3(this.pos.x, gy + y, this.pos.z), quaternion: yq.clone(), angularDamping: damp, linearDamping: 0.05 });
+      b.collisionFilterGroup = 2;
+      b.collisionFilterMask = 1;
+      w.addBody(b);
+      return b;
+    };
+    const legs = part(new CANNON.Box(new CANNON.Vec3(0.15, 0.43, 0.1)), 0.45, 22, 0.4);
+    const chest = part(new CANNON.Box(new CANNON.Vec3(0.18, 0.28, 0.11)), 1.18, 26, 0.4);
+    const head = part(new CANNON.Box(new CANNON.Vec3(0.085, 0.11, 0.1)), 1.6, 5, 0.8);
+    w.addConstraint(new CANNON.ConeTwistConstraint(legs, chest, { pivotA: new CANNON.Vec3(0, 0.44, 0), pivotB: new CANNON.Vec3(0, -0.29, 0), axisA: new CANNON.Vec3(0, 1, 0), axisB: new CANNON.Vec3(0, 1, 0), angle: 1.3, twistAngle: 0.3 }));
+    w.addConstraint(new CANNON.ConeTwistConstraint(chest, head, { pivotA: new CANNON.Vec3(0, 0.3, 0), pivotB: new CANNON.Vec3(0, -0.13, 0), axisA: new CANNON.Vec3(0, 1, 0), axisB: new CANNON.Vec3(0, 1, 0), angle: 0.4, twistAngle: 0.4 }));
+    // Away from him, and a little to one side
+    const d = this.pos.clone().sub(this.bp).setY(0);
+    if (d.lengthSq() < 1e-4) d.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    d.normalize();
+    const side = V(-d.z, 0, d.x).multiplyScalar((Math.random() - 0.5) * 0.8);
+    const push = d.clone().multiplyScalar(2.2).add(side);
+    chest.velocity.set(push.x, 0.3, push.z);
+    head.velocity.set(push.x * 1.1, 0.4, push.z * 1.1);
+    legs.velocity.set(-d.x * 0.7, 0, -d.z * 0.7);
+    // Tipping back: about up × away
+    const tip = V(0, 1, 0).cross(d);
+    chest.angularVelocity.set(tip.x * 2.5, (Math.random() - 0.5) * 1.5, tip.z * 2.5);
+    head.angularVelocity.set(tip.x * 2 + side.x * 3, (Math.random() - 0.5) * 2, tip.z * 2 + side.z * 3);
+    // Where the camera sits in the head
+    const camQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+    const hq = new THREE.Quaternion(yq.x, yq.y, yq.z, yq.w);
+    const off = hq.invert().multiply(camQ);
+    this.rRag = { w, legs, chest, head, off, thuds: 0 };
+  }
+
+  private static _rq = new THREE.Quaternion();
+  private static _rq2 = new THREE.Quaternion();
+  private static _rm = new THREE.Matrix4();
+
   private updateDead(dt: number): void {
     this.deadT += dt;
-    const k = smooth(this.deadT / 0.9);
-    const gy = ground(this.pos.x, this.pos.z);
-    this.cam.position.set(this.pos.x, gy + THREE.MathUtils.lerp(EYE, 0.25, k), this.pos.z);
-    this.cam.rotation.set(THREE.MathUtils.lerp(this.pitch, 1.2, k), this.yaw, THREE.MathUtils.lerp(0, 0.5, k));
-    // Him, stood over Ravi
-    const yawTo = Math.atan2(-(this.pos.x - this.bp.x), -(this.pos.z - this.bp.z));
-    this.bYaw += wrapAngle(yawTo - this.bYaw) * Math.min(1, dt * 4);
-    this.boss.root.rotation.y = this.boss.yaw = this.bYaw;
-    this.boss.setWalk(0);
-    this.boss.pose = { ...this.guardPose(0), handL: V(-0.3, 1.0, -0.1), handR: V(0.3, 1.0, -0.1) };
+    const r = this.rRag;
+    if (!r) return;
+    r.w.step(1 / 120, dt, 6);
+    // The thumps of him hitting the sand
+    const hv = r.head.velocity.y;
+    if (r.thuds < 2 && hv > -0.3 && this.deadT > 0.25 && this.deadT > (r.thuds ? 0.7 : 0.25) && r.head.position.y < ground(r.head.position.x, r.head.position.z) + 0.4) {
+      r.thuds++;
+      this.ctx.audio.punchImpact(false);
+      if (r.thuds === 1) this.knockV.set(0, 0, 0);
+    }
+    // His eyes, where his head has gone
+    const hq = Level20Scene._rq.set(r.head.quaternion.x, r.head.quaternion.y, r.head.quaternion.z, r.head.quaternion.w);
+    const eye = V(0, 0.04, -0.09).applyQuaternion(hq).add(V(r.head.position.x, r.head.position.y, r.head.position.z));
+    const floor = ground(eye.x, eye.z) + 0.12;
+    if (eye.y < floor) eye.y = floor;
+    // (his chin coming down onto his chest as he goes: less of the world upside down past the top of his head)
+    const ragQ = hq.clone().multiply(r.off).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -0.4 * smooth(this.deadT / 0.6)));
+    // Which way along the sand he's lying: feet to head
+    const u = V(r.head.position.x - r.legs.position.x, 0, r.head.position.z - r.legs.position.z);
+    if (u.lengthSq() < 1e-4) u.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    u.normalize();
+    // Once he's still: looking up at the sky, toward his chest, where the boss will be
+    const s = smooth((this.deadT - 1.3) / 1.5);
+    const look = V(0, Math.cos(0.72), 0).addScaledVector(u, -Math.sin(0.72));
+    const lolled = u.clone().applyAxisAngle(look.clone().normalize(), 0.12 * Math.sin(this.deadT * 0.4));
+    const m = Level20Scene._rm.lookAt(eye, eye.clone().add(look), lolled);
+    const upQ = Level20Scene._rq2.setFromRotationMatrix(m);
+    this.cam.position.copy(eye);
+    this.cam.quaternion.copy(ragQ.slerp(upQ, s));
+    // Him: a beat to watch him drop, then over to stand astride him and give him the finger
+    const b = this.boss;
+    const spot = V(r.head.position.x, 0, r.head.position.z).addScaledVector(u, -1.05).add(V(-u.z, 0, u.x).multiplyScalar(0.12));
+    const to = spot.clone().sub(this.bp).setY(0);
+    const dist = to.length();
+    let face = Math.atan2(-(this.pos.x - this.bp.x), -(this.pos.z - this.bp.z));
+    let walk = 0;
+    if (this.deadT > 0.9 && dist > 0.05) {
+      const step = Math.min(dist, dt * 1.3 * smooth((this.deadT - 0.9) / 0.5));
+      this.bp.addScaledVector(to.normalize(), step);
+      if (dist > 0.4) face = Math.atan2(-to.x, -to.z);
+      walk = dist > 0.2 ? 0.6 : 0;
+    }
+    if (this.deadT > 0.9 && dist < 0.45) face = Math.atan2(-u.x, -u.z);
+    if (this.deadT > 0.9 && dist < 0.25) this.overK = Math.min(1, this.overK + dt * 1.6);
+    this.bYaw += wrapAngle(face - this.bYaw) * Math.min(1, dt * 5);
+    b.root.rotation.y = b.yaw = this.bYaw;
+    b.root.position.set(this.bp.x, ground(this.bp.x, this.bp.z), this.bp.z);
+    b.setWalk(walk);
+    const a = smooth(this.overK);
+    const pump = Math.sin(this.deadT * 7) * 0.04 * a;
+    const P = this.flipP;
+    // Both hands out over him, the backs of them to his face, the fingers up out of them
+    P.handL = V(-0.3, 1.0, -0.1).lerp(V(-0.21, 1.25 + pump, -0.4), a);
+    P.handR = V(0.3, 1.0, -0.1).lerp(V(0.21, 1.25 - pump, -0.4), a);
+    P.palmL = V(1, 0, 0).lerp(V(0, 0.75, 0.65), a).normalize();
+    P.palmR = V(-1, 0, 0).lerp(V(0, 0.75, 0.65), a).normalize();
+    P.thumbL = V(0, 1, 0).lerp(V(-1, 0, 0), a).normalize();
+    P.thumbR = V(0, 1, 0).lerp(V(1, 0, 0), a).normalize();
+    P.curl = 1;
+    P.stance = 0.8 * (1 - a) + 0.9 * a;
+    P.crouch = 0.12 * (1 - a) + 0.05 * a;
+    P.lean = 0.1 - 0.4 * a;
+    P.head = new THREE.Euler(-0.55 * a, 0, 0);
+    P.shift = V(0, 0, -0.06 * a);
+    b.pose = P;
+    b.setMiddleFingers(a > 0.5, a > 0.5);
+    if (a > 0.3) this.screamTo(0.18 + 0.06 * Math.sin(this.deadT * 3));
   }
 
   private onKey(e: KeyboardEvent): void {

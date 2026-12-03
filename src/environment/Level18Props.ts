@@ -351,7 +351,7 @@ const GAP_HW = 0.95;
  * shackle at each corner for the four hoist wires. No cage, no guide rails:
  * it hangs on its wires.
  */
-export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1; openings?: GateSide[]; keypad?: boolean } = {}): LiftModel {
+export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 | [number, number]; openings?: GateSide[]; keypad?: boolean } = {}): LiftModel {
   const g = new THREE.Group();
   const H = LIFT_W / 2;
   const plate = std(0xffffff, 0.45, 0.75, { map: canvasTex(diamondPlateCanvas(), 2, 2) });
@@ -418,11 +418,12 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1; opening
     }
   }
   // ---- Control post, in a corner, its buttons toward the middle of the deck
-  const pc = opts.panelCorner ?? 1;
-  const panelAt = new THREE.Vector3(pc * (H - 0.3), 0, pc * (H - 0.3));
+  const pcOpt = opts.panelCorner ?? 1;
+  const [psx, psz] = Array.isArray(pcOpt) ? pcOpt : [pcOpt, pcOpt];
+  const panelAt = new THREE.Vector3(psx * (H - 0.3), 0, psz * (H - 0.3));
   const post = new THREE.Group();
   post.position.copy(panelAt);
-  post.rotation.y = pc > 0 ? (-3 * Math.PI) / 4 : Math.PI / 4;
+  post.rotation.y = Math.atan2(-psx, -psz);
   statics.add(post);
   bx(0.1, 1.0, 0.1, 0, 0.5, 0, frame, post);
   const boxG = new THREE.Group();
@@ -1077,6 +1078,6 @@ export function discoRig(launcherModel: THREE.Object3D): DiscoRig {
   g.add(launcherModel);
   // (the rocket man by the launcher; the DJ at the decks; three dancing round them toward the east and south,
   // the north-west quarter left clear: from the way on in the north rail to the one in the west, and the buttons)
-  const spots = [new THREE.Vector3(0.45, 0, -0.68), new THREE.Vector3(-0.1, 0, 0.45), new THREE.Vector3(0.5, 0, -0.02), new THREE.Vector3(-0.62, 0, 0.5), new THREE.Vector3(0.48, 0, 0.56)];
+  const spots = [new THREE.Vector3(0.55, 0, -0.72), new THREE.Vector3(-0.1, 0, 0.45), new THREE.Vector3(0.56, 0, -0.02), new THREE.Vector3(-0.62, 0, 0.5), new THREE.Vector3(0.48, 0, 0.56)];
   return { group: g, ball, heads, glints, woofers, bulbs, launcher: launcherModel, spots };
 }

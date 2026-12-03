@@ -39,7 +39,7 @@ export const LIFT_MAX = CROWN_Y - 3.1;
 /** The deck's top at the bottom of travel (on the buffers). */
 export const LIFT_MIN = 0.35;
 /** Which level each part of it happens on. */
-export const EV = { barrel: 13, hall: 7, code: 9, swing: 14, laser: 17 } as const;
+export const EV = { barrel: 13, hall: 7, code: 9, swing: 14, laser: 14 } as const;
 
 export type LiftId = 'NW' | 'N' | 'NE' | 'W' | 'C' | 'E' | 'SW' | 'S' | 'SE';
 export type Side = 'n' | 's' | 'e' | 'w';
@@ -88,10 +88,15 @@ export interface Level18Data {
   hallGuards: { pos: THREE.Vector3; yaw: number }[];
   /** Where the barrel's wheeled to the edge from, and the ledge's lip. */
   barrelLedge: { from: THREE.Vector3; edge: THREE.Vector3 };
-  /** The site office: the whiteboard's material (the scene writes the code on it), the guards' posts, its middle. */
-  codeRoom: { board: THREE.MeshStandardMaterial; guards: { pos: THREE.Vector3; yaw: number }[]; centre: THREE.Vector3 };
-  /** The swing room: the floor's height, and per rope its anchor, where they grab it at the edge, where they start from. */
-  swing: { floorY: number; ropes: { anchor: THREE.Vector3; grab: THREE.Vector3; back: THREE.Vector3 }[] };
+  /** The site office: the whiteboard's material (the scene writes the code on it), the guards' posts, its middle, the lift's call button inside the door. */
+  codeRoom: { board: THREE.MeshStandardMaterial; guards: { pos: THREE.Vector3; yaw: number }[]; centre: THREE.Vector3; call: THREE.Mesh; callMat: THREE.MeshStandardMaterial };
+  /**
+   * The swing room, across the shaft from the north lift: the floor's height,
+   * its big door (blown out), and per rope its anchor on the beam over the
+   * shaft, where they grab it at the lip, where they start from, and the hook
+   * over the door it's tied off to till then.
+   */
+  swing: { floorY: number; door: THREE.Mesh; ropes: { anchor: THREE.Vector3; grab: THREE.Vector3; back: THREE.Vector3; hook: THREE.Vector3 }[] };
   /** The hatch in the cab's roof: stand at the ladder's foot. */
   hatch: THREE.Vector3;
 }
@@ -152,8 +157,8 @@ const OPENINGS: Opening[] = [
   { level: EV.hall, side: 'n', u: -SH, w: DW * 2, h: DH },
   { level: EV.hall, side: 'w', u: -3.2, w: 2.4, h: 1.3 },
   { level: EV.code, side: 'n', u: -SH, w: 2.2, h: DH },
-  { level: EV.swing, side: 'n', u: 0, w: 3.8, h: 3.0 },
-  { level: EV.laser, side: 'n', u: 0, w: 3.2, h: 3.0 }
+  { level: EV.swing, side: 's', u: 0, w: 3.8, h: 3.0 },
+  { level: EV.laser, side: 'w', u: -SH, w: 3.2, h: 3.6 }
 ];
 
 export const SHAFTS: Record<LiftId, [number, number]> = {
@@ -494,7 +499,9 @@ export class Level18Builder {
     const ropeMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.4, metalness: 0.8 });
     for (const id of Object.keys(SHAFTS) as LiftId[]) {
       const [x, z] = SHAFTS[id];
-      const model = liftModel({ crates: id === 'NW' ? 2 : 0, panelCorner: id === 'E' || id === 'C' ? -1 : 1, openings: LIFT_OPENINGS[id], keypad: id === 'N' });
+      // (the crew's lift, north-east: its post in the corner between its two ways on, like the rest; the disco clear of it)
+      const panelCorner: 1 | -1 | [number, number] = id === 'NE' ? [-1, 1] : id === 'E' || id === 'C' ? -1 : 1;
+      const model = liftModel({ crates: id === 'NW' ? 2 : 0, panelCorner, openings: LIFT_OPENINGS[id], keypad: id === 'N' });
       const max = id === 'C' ? ROOM_Y : LIFT_MAX;
       model.group.position.set(x, LIFT_MIN, z);
       this.group.add(model.group);
@@ -631,6 +638,18 @@ export class Level18Builder {
     for (const [dx, dz] of [[0.35, 0.95], [2.05, 0.95], [0.35, 1.7], [2.05, 1.7]] as const) this.solid(M.steel, u + dx - 0.03, y, back + dz - 0.03, u + dx + 0.03, y + 0.72, back + dz + 0.03, false);
     this.block(u + 0.3, y, back + 0.9, u + 2.1, y + 0.78, back + 1.75);
     this.solid(M.steel, u - 2.5, y, back + 0.05, u - 1.9, y + 1.35, back + 0.65);
+    // the lift's call button, on the wall inside the door
+    const front = -A - 0.5;
+    this.add(M.yellow, span(u + 1.38, y + 1.08, front - 0.07, u + 1.62, y + 1.42, front));
+    const callMat = new THREE.MeshStandardMaterial({ color: 0x0a4a14, roughness: 0.4, emissive: 0x2aff55, emissiveIntensity: 0.6 });
+    const call = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 16), callMat);
+    call.rotation.x = Math.PI / 2;
+    call.position.set(u + 1.5, y + 1.22, front - 0.09);
+    this.group.add(call);
+    const cs = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.16), new THREE.MeshStandardMaterial({ map: canvasTex(signCanvas('CALL LIFT')), roughness: 0.7 }));
+    cs.position.set(u + 1.5, y + 1.58, front - 0.01);
+    cs.rotation.y = Math.PI;
+    this.group.add(cs);
     this.solid(M.yellow, u + 2.0, y, back + 2.6, u + 2.5, y + 0.9, back + 3.3);
     this.place(barrel('blue'), u - 2.0, y, back + 2.9, 0.4);
     this.block(u - 2.3, y, back + 2.6, u - 1.7, y + 0.9, back + 3.2);
@@ -647,61 +666,63 @@ export class Level18Builder {
         { pos: V(u + 1.4, y, back + 2.2), yaw: 0 },
         { pos: V(u - 1.6, y, back + 1.6), yaw: 0.4 }
       ],
-      centre: V(u, y, back + 2.3)
+      centre: V(u, y, back + 2.3),
+      call,
+      callMat
     };
   }
 
   /**
-   * Level 14, north wall, over the north lift: a long bare room, and out over
-   * the shaft from the wall above its mouth a steel beam with three ropes
-   * coiled on cleats at the edge, for them to swing out on to whatever's stopped
-   * under it.
+   * Level 14, south wall, across the shaft from the north lift: a long bare
+   * room behind a big steel door, and a beam right across the shaft high
+   * over it, three ropes off it tied to hooks over the door, for them to swing
+   * the width of the shaft on to whatever's stopped over there.
    */
   private buildSwingRoom(): Level18Data['swing'] {
     const M = this.M;
     const lv = EV.swing;
     const y = lv * FH;
-    this.recess('n', -2.2, 2.2, lv, 5.0, 3.0);
-    // the hazard stripe at the lip, and a cleat for each rope just inside it
-    this.add(M.hazard, span(-1.9, y + 0.002, -A - 0.5, 1.9, y + 0.006, -A - 0.1));
-    const AY = y + 7.0;
-    const AZ = -7.8;
-    // two arms out of the wall, a cross beam on their ends
-    for (const x of [-1.75, 1.75]) {
-      this.add(M.steel, span(x - 0.1, AY + 0.1, -A, x + 0.1, AY + 0.4, AZ - 0.15));
-      // (a strut under each, back to the wall)
-      const dz = AZ - 0.15 + A;
-      const dy = 1.5;
-      const g = new THREE.BoxGeometry(0.1, Math.hypot(dz, dy), 0.1);
-      g.rotateX(Math.atan2(dz, dy));
-      g.translate(x, AY + 0.1 - dy / 2, -A + dz / 2);
-      this.add(M.steel, g);
+    this.recess('s', -2.2, 2.2, lv, 5.0, 3.0);
+    this.add(M.hazard, span(-1.9, y + 0.002, A + 0.1, 1.9, y + 0.006, A + 0.5));
+    // The door: a steel slab ribbed and striped, filling the opening, till they blow it out
+    const door = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.0, 0.14), M.yellow);
+    door.position.set(0, y + 1.5, A + 0.2);
+    for (const ry of [-1.0, 0, 1.0]) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.12, 0.06), M.steel);
+      rib.position.set(0, ry, -0.09);
+      door.add(rib);
     }
-    this.add(M.yellow, span(-1.95, AY + 0.05, AZ - 0.15, 1.95, AY + 0.4, AZ + 0.15));
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.22, 0.03), M.hazard);
+    stripe.position.set(0, -1.35, -0.08);
+    door.add(stripe);
+    door.userData.surface = 'metal';
+    this.group.add(door);
+    this.shootables.push(door);
+    // The beam over the shaft, wall to wall, and a clamp on it for each rope
+    const AY = y + 19.0;
+    const AZ = 2.2;
+    this.add(M.steel, span(-A, AY + 0.05, AZ - 0.16, A, AY + 0.45, AZ + 0.16));
+    this.add(M.steel, span(-A, AY + 0.05, AZ - 0.25, A, AY + 0.1, AZ + 0.25));
     const ropes: Level18Data['swing']['ropes'] = [];
-    for (const x of [-1.1, 0, 1.1]) {
-      const anchor = V(x, AY, AZ);
-      this.add(M.steel, span(x - 0.07, AY - 0.12, AZ - 0.07, x + 0.07, AY + 0.05, AZ + 0.07));
-      const grab = V(x, y, -A - 0.35);
-      this.add(M.steel, span(x - 0.12, y, grab.z - 0.35, x + 0.12, y + 0.12, grab.z - 0.25));
-      ropes.push({ anchor, grab, back: V(x * 0.8, y, -A - 0.5 - 4.3) });
+    for (const x of [-0.75, 0, 0.75]) {
+      this.add(M.yellow, span(x - 0.08, AY - 0.1, AZ - 0.08, x + 0.08, AY + 0.06, AZ + 0.08));
+      const hook = V(x, y + 3.25, A - 0.06);
+      this.add(M.steel, span(x - 0.06, y + 3.2, A - 0.1, x + 0.06, y + 3.32, A));
+      ropes.push({ anchor: V(x, AY, AZ), grab: V(x, y, A + 0.35), back: V(x * 0.9, y, A + 0.5 + 1.6), hook });
     }
-    // crates along the walls, a light
-    for (const [x, z, s] of [[-1.7, -12.2, 0.8], [1.6, -13.0, 0.9], [1.7, -11.6, 0.6]] as const) {
-      this.solid(M.rust, x - s / 2, y, z - s / 2, x + s / 2, y + s, z + s / 2);
-    }
-    return { floorY: y, ropes };
+    for (const [x, z, sz] of [[-1.7, 12.2, 0.8], [1.6, 13.0, 0.9], [1.7, 11.6, 0.6]] as const) this.solid(M.rust, x - sz / 2, y, z - sz / 2, x + sz / 2, y + sz, z + sz / 2);
+    return { floorY: y, door, ropes };
   }
 
-  /** Level 17, north wall, over the north lift's shaft: the laser's bay. */
+  /** Level 14, west wall, in line with the north lift's row: the laser's bay, looking east down it. */
   private buildLaserBay(): LaserModel {
-    this.recess('n', -2.6, 2.6, EV.laser, 4.5, 3.6);
+    this.recess('w', -SH - 2.6, -SH + 2.6, EV.laser, 4.5, 3.6);
     const L = laserModel();
     const y = EV.laser * FH;
-    L.group.position.set(0, y, -A - 2.2);
-    L.group.rotation.y = Math.PI;
+    L.group.position.set(-A - 2.2, y, -SH);
+    L.group.rotation.y = -Math.PI / 2;
     this.group.add(L.group);
-    this.block(-1.6, y, -A - 3.6, 1.6, y + 2.2, -A - 0.8);
+    this.block(-A - 3.6, y, -SH - 1.6, -A - 0.8, y + 2.2, -SH + 1.6);
     return L;
   }
 
@@ -754,7 +775,7 @@ export class Level18Builder {
       l.position.set(x, EV.hall * FH + 3.6, z);
       this.group.add(l);
     }
-    for (const [x, y, z] of [[-A - 1.5, EV.barrel * FH + 3, SH], [0, EV.laser * FH + 3.3, -A - 2], [-SH, EV.code * FH + 2.6, -A - 2.8], [0, EV.swing * FH + 2.6, -A - 3]] as const) {
+    for (const [x, y, z] of [[-A - 1.5, EV.barrel * FH + 3, SH], [-A - 2, EV.laser * FH + 3.3, -SH], [-SH, EV.code * FH + 2.6, -A - 2.8], [0, EV.swing * FH + 2.6, A + 3], [0, EV.swing * FH + 4.2, A - 1.2]] as const) {
       const l = new THREE.PointLight(0xeef3ff, 9, 9, 1.4);
       l.position.set(x, y, z);
       this.group.add(l);

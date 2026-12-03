@@ -68,12 +68,35 @@ const FALL_KILL = 6.5;
 const NW_TOP = 11 * FH;
 /** The site office's level: down there for the north lift's code. */
 const CODE_Y = EV.code * FH;
-/** Where they stop the north lift: under the swing room's floor. */
-const SWING_Y = EV.swing * FH - 1.5;
-/** The top of the north lift's run, under the laser's bay. */
-const N_TOP = EV.laser * FH - 3.5;
-/** The top of the north-east lift's run, where the crew's lift's brought to meet it. */
+/** Where they stop the north lift: short of level 14, the swing room's floor across the shaft above it. */
+const SWING_Y = EV.swing * FH - 2.2;
+/** The laser's bay's floor: level 14, west wall, looking down the north row. */
+const LASER_Y = EV.laser * FH;
+/** Where the north lift's brought after the swing: over the laser's line of fire at the crew. */
+const N_HOLD = LASER_Y + 5.5;
+/** As far as the north lift goes: up the shaft, crawling, at the end. */
+const N_TOP = N_HOLD + 9;
+/** The crew's lift dodging the laser: low and high. */
+const CREW_LO = LASER_Y + 0.8;
+const CREW_HI = CREW_LO + 3.0;
+/** At the last: his lift crawling up, the crew's coming up past it this much faster. */
+const N_RISE = 0.8;
+const CREW_GAIN = 0.25;
+/** The laser's rounds at the crew: the sight tracking them, locked, them jumping their lift, the shot, its sweep, the pause. */
+const LOCK_T = 0.85;
+const JUKE_T = 1.0;
+const CHARGE_T = 1.5;
+const FIRE_T = 0.9;
+const COOL_T = 1.0;
+const SWEEP = 0.18;
+/** The last of it, at his lift: how long the crew's got to get him across. */
+const FINAL_T = 6.0;
+/** A swing across the shaft on a rope, from the lip to letting go over his lift. */
+const SWING_SECS = 1.6;
+/** The top of the crew's lift's run. */
 const NE_TOP = 19 * FH;
+/** Where the east lift waits, under the crew's, till it's wanted. */
+const E_PARK = NE_TOP - 6;
 /** The top of the crew's lift's run, and the middle lift brought up beside it from where it waits below. */
 const E_TOP = 115;
 const C_WAIT = E_TOP - 0.3;
@@ -84,8 +107,7 @@ const HALL_Y = EV.hall * FH;
 const SW_STOP = HALL_Y + 2.0;
 /** The barrel's fall: about three and a half seconds from the ledge to his deck. */
 const BARREL_G = 6.2;
-/** The laser's charge once his lift's stopped under it; how far the bay lets it turn; its pivot in its own frame. */
-const LASER_SECS = 6.5;
+/** How far the laser's bay lets it turn; its pivot in its own frame. */
 const LASER_YAW = 0.5;
 const LASER_PIVOT = new THREE.Vector3(0, 0.6 + 1.35, -0.2);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -93,6 +115,7 @@ const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 
 
 type Kind = 'rider' | 'ai' | 'walk' | 'held' | 'fly' | 'gunner' | 'op' | 'swing' | 'rappel';
 type Mode = 'cycle' | 'hold' | 'player' | 'script' | 'dead' | 'wreck' | 'gone';
+type LaserPhase = 'off' | 'warm' | 'charge' | 'fire' | 'cool' | 'final' | 'ffire' | 'spent';
 type Step = 'intro' | 'start' | 'ride1' | 'hall' | 'nwait' | 'ride2' | 'code' | 'nride' | 'final' | 'top' | 'end';
 
 interface LiftState {
@@ -132,8 +155,11 @@ interface Swinger {
   phase: 'wait' | 'run' | 'grab' | 'swing' | 'jump' | 'done' | 'hang' | 'loose';
   t: number;
   L: number;
+  /** The rope's angle off straight down (toward the north lift positive), how fast it's turning; where his swing starts and where he lets go. */
   th: number;
   w: number;
+  th0: number;
+  th1: number;
   from: THREE.Vector3;
   hang: { c: CANNON.DistanceConstraint; a: CANNON.Body } | null;
 }
@@ -230,10 +256,13 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private rappellers: Rappeller[] = [];
   private ropeMat = new THREE.MeshStandardMaterial({ color: 0x8a7a52, roughness: 0.9 });
   private ropeGeo = (() => {
-    const g = new THREE.CylinderGeometry(0.022, 0.022, 1, 5, 1, true);
+    const g = new THREE.CylinderGeometry(0.03, 0.03, 1, 6, 1, true);
     g.translate(0, 0.5, 0);
     return g;
   })();
+  /** (and a hairline down each: from across the shaft a rope this thin drops in and out between pixels, in pieces; a line's never less than one) */
+  private ropeLineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0)]);
+  private ropeLineMat = new THREE.LineBasicMaterial({ color: 0x5e5034 });
   /** The bazooka, start to finish: how long since he went for it, and whether it's gone off. */
   private bz: { t: number; fired: boolean; shout: boolean; man: Crew; back: boolean } | null = null;
   private launcherRest = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
@@ -245,11 +274,20 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private barrelProp: THREE.Group | null = null;
   /** The burning rag in the barrel's bung: what you see of it, that far up. */
   private flare!: THREE.Sprite;
-  private laserK = 0;
+  /** The laser: where it is in its round (warming; at the crew three times, charging, firing, cooling; the last at him), and which round. */
+  private lz = { phase: 'off' as LaserPhase, t: 0, c: 0, k: 0, lockY: 0, lockP: 0, dir: 1, juked: false, boardT: -1, open: false, settle: 0 };
   private laserFire = 0;
   private laserOps: Guard[] = [];
   private beam!: THREE.Mesh;
   private beamCore!: THREE.Mesh;
+  /** Its sight: a thin red line down the barrel, and the dot where it lands. */
+  private aimLine!: THREE.Mesh;
+  private aimDot!: THREE.Sprite;
+  /** The swing room's door, blown out into the shaft and falling. */
+  private slab: { m: THREE.Object3D; v: THREE.Vector3; w: THREE.Vector3; t: number } | null = null;
+  private swingHold = 0;
+  /** The north-west lift, a button just pressed: its buttons dead till it's off. */
+  private nwPend = 0;
   private gunner: Guard | null = null;
   private gunT = 0;
   private gunBurst = 0;
@@ -434,7 +472,9 @@ export class Level18Scene extends CombatScene<Level18Data> {
       case 3:
         return { pos: V(L.N.x - 0.2, NW_TOP, L.N.z + 0.3), yaw: -0.6 };
       case 4:
-        return { pos: V(L.NE.x - 0.3, N_TOP, L.NE.z + 0.2), yaw: 2.6 };
+        return { pos: V(L.N.x + 0.2, N_HOLD, L.N.z + 0.3), yaw: -Math.PI / 2 };
+      case 5:
+        return { pos: V(L.NE.x - 0.6, N_HOLD + 2, L.NE.z + 0.2), yaw: Math.PI / 2 };
       default:
         return this.level.start;
     }
@@ -457,9 +497,9 @@ export class Level18Scene extends CombatScene<Level18Data> {
     put(S.W, SW_STOP + 7, 'hold');
     put(S.NW, 55, 'hold');
     put(S.N, NW_TOP, 'hold');
-    put(S.NE, 72, 'hold');
+    put(S.NE, 100, 'hold');
     put(S.C, C_LOW, 'hold');
-    put(S.E, 80, 'cycle', 66, 96, 1, 1.0);
+    put(S.E, 72, 'hold');
     put(S.SE, 34, 'cycle', 24, 52, -1, 1.8);
   }
 
@@ -539,11 +579,14 @@ export class Level18Scene extends CombatScene<Level18Data> {
     const L = this.level;
     // The crew's party
     this.disco = discoRig(rocketLauncher());
-    L.lifts.E.model.group.add(this.disco.group);
+    // (on the north-east lift: turned a quarter so its ways on are clear, as they were built for the east one's)
+    this.disco.group.rotation.y = Math.PI / 2;
+    L.lifts.NE.model.group.add(this.disco.group);
     this.launcherRest.pos.copy(this.disco.launcher.position);
     this.launcherRest.quat.copy(this.disco.launcher.quaternion);
     // (the rocket man by the launcher, the DJ at the decks, three dancing: each his own moves, on the beat)
-    this.disco.spots.forEach((local, i) => {
+    this.disco.spots.forEach((spot, i) => {
+      const local = V(spot.z, 0, -spot.x);
       const e = new Enemy(V(0, -50, 0), 0, 70 + i, { name: CREW_NAMES[i], civilian: true });
       e.restyleCrew({ cap: i % 2 === 0, glasses: i === 3 });
       e.wearCrewKit();
@@ -553,15 +596,15 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.crew.push({ e, local, ph: [0, 0, 0.8, 2.1, 1.3][i] ?? 0, style: i, yaw: 0 });
       // (solid: he squeezes past them, not through them)
       const box = new THREE.Box3().setFromCenterAndSize(V(local.x, 0.9, local.z), V(0.42, 1.8, 0.42));
-      const c = { box: box.clone().translate(V(L.lifts.E.x, L.lifts.E.y, L.lifts.E.z)) };
-      L.lifts.E.colliders.push({ c, local: box });
+      const c = { box: box.clone().translate(V(L.lifts.NE.x, L.lifts.NE.y, L.lifts.NE.z)) };
+      L.lifts.NE.colliders.push({ c, local: box });
       L.colliders.push(c);
     });
-    // The machine gun on the north-east lift, in its far corner, clear of the ways on
+    // The machine gun on the east lift, in its far corner, clear of the ways on
     const G = L.gun;
-    G.group.position.set(0.55, 0, -0.55);
-    G.group.rotation.y = -Math.PI * 0.75;
-    L.lifts.NE.model.group.add(G.group);
+    G.group.position.set(0.55, 0, 0.55);
+    G.group.rotation.y = -Math.PI * 0.25;
+    L.lifts.E.model.group.add(G.group);
     G.group.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         o.userData.surface = 'metal';
@@ -582,6 +625,20 @@ export class Level18Scene extends CombatScene<Level18Data> {
     coreGeo.translate(0, 0, 0.5);
     this.beamCore = new THREE.Mesh(coreGeo, new THREE.MeshBasicMaterial({ color: 0xfff0e0, fog: false }));
     for (const b of [this.beam, this.beamCore]) {
+      b.visible = false;
+      b.frustumCulled = false;
+      this.scene.add(b);
+    }
+    // Its sight: a red line down the barrel (a hairline in it, so it's whole from any distance), a dot where it lands
+    const aimGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 6);
+    aimGeo.rotateX(Math.PI / 2);
+    aimGeo.translate(0, 0, 0.5);
+    this.aimLine = new THREE.Mesh(aimGeo, new THREE.MeshBasicMaterial({ color: 0xff2a10, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    const hair = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(0, 0, 0), V(0, 0, 1)]), new THREE.LineBasicMaterial({ color: 0xff3a1a, transparent: true, opacity: 0.9, fog: false }));
+    hair.frustumCulled = false;
+    this.aimLine.add(hair);
+    this.aimDot = new THREE.Sprite(new THREE.SpriteMaterial({ map: L.laser.glow.material.map, color: 0xff3018, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    for (const b of [this.aimLine, this.aimDot]) {
       b.visible = false;
       b.frustumCulled = false;
       this.scene.add(b);
@@ -625,9 +682,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
     // The code's in: the north-west lift at the top of its run, the north lift beside it his
     S.NW.L.y = NW_TOP;
     S.NW.mode = 'hold';
-    this.offer(S.NW, { down: CODE_Y });
     this.beats.add('mg').add('nwTop').add('codeSeen').add('codeOk');
-    S.NE.L.y = 30;
+    S.E.L.y = 30;
     S.N.jam = null;
     if (cp === 3) {
       this.offer(S.N, { up: N_TOP });
@@ -635,13 +691,33 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.rode = S.N;
       return;
     }
-    // Past the swing room and the laser: on the north-east lift, the north lift gone
-    this.wreckNow(S.N, true);
-    this.beats.add('swing').add('swingDone').add('laser').add('nTop').add('neHere').add('laserDone');
-    this.laserFire = 2;
-    S.NE.L.y = N_TOP;
-    this.offer(S.NE, { up: NE_TOP });
+    // Past the swing room: its door gone, the ropes hanging empty, his lift brought up over the laser's line
+    this.beats.add('swing').add('doorOut').add('swingDone');
+    this.level.swing.door.removeFromParent();
+    for (const sw of this.swingers) {
+      sw.phase = 'loose';
+      sw.L = sw.anchor.distanceTo(sw.grab.clone().add(V(0, 1.95, 0)));
+      sw.th = 0;
+      sw.w = 0;
+    }
+    S.N.L.y = N_HOLD;
+    S.N.mode = 'hold';
     this.step = 'nride';
+    this.rode = S.N;
+    if (cp === 4) {
+      this.laserBeat();
+      return;
+    }
+    // Past the laser: on the crew's lift going up, the north lift and the north-west gone
+    this.wreckNow(S.N, true);
+    this.wreckNow(S.NW, true);
+    this.beats.add('laser').add('laserDone');
+    this.lz.phase = 'spent';
+    this.laserFire = 2;
+    S.NE.L.y = N_HOLD + 2;
+    S.NE.mode = 'script';
+    S.NE.target = NE_TOP;
+    S.NE.speed = 3;
     this.rode = S.NE;
   }
 
@@ -788,65 +864,63 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.beats.add('codeSeen');
       this.setObjective(`NORTH LIFT CODE: ${this.code}`);
     }
+    // The north-west lift, from here on, goes between the top and the site office either way, from either end or partway
+    if (this.beats.has('nwTop')) this.nwWays();
     if (this.onLift === S.N && this.beats.has('codeOk') && !this.beats.has('swing')) this.reach(3);
-    // ---- 6. Up the north lift: they stop it under the swing room, and out of it they come on ropes
+    // ---- 6. Up the north lift: they stop it short of level 14, and across the shaft they blow the swing room's door out and come over on ropes
     if (!this.beats.has('swing') && this.rode === S.N && S.N.mode === 'player' && S.N.L.y > SWING_Y - 6) {
       this.beats.add('swing');
       this.swingBeat();
     }
-    if (this.beats.has('swing') && !this.beats.has('swingDone') && this.swingers.length && this.swingers.every((w) => !w.g.e.alive) && this.t > this.swingT + 3) {
+    if (this.beats.has('swing') && !this.beats.has('swingDone') && this.swingers.every((w) => w.g && !w.g.e.alive) && this.t > this.swingT + 3) {
       this.beats.add('swingDone');
       this.later(1.4, () => {
         if (S.N.mode === 'wreck' || S.N.mode === 'gone') return;
         S.N.mode = 'script';
-        S.N.target = N_TOP;
-        S.N.speed = LIFT_SPEED;
+        S.N.target = N_HOLD;
+        S.N.speed = 1.2;
         S.N.jam = null;
         this.ctx.audio.electricCrackle(3);
+        this.laserBeat();
       });
     }
-    // ---- 7. The laser, over the north lift's shaft: it tracks him up; the north-east lift sent up beside him,
-    // and it only charges for real once that's there
-    if (!this.beats.has('laser') && this.beats.has('swingDone') && S.N.L.y > N_TOP - 8) {
-      this.beats.add('laser');
-      this.laserBeat();
-    }
-    if (this.beats.has('laser') && !this.beats.has('nTop') && S.N.mode === 'hold' && Math.abs(S.N.L.y - N_TOP) < 0.01) {
-      this.beats.add('nTop');
-      S.NE.mode = 'script';
-      S.NE.target = N_TOP;
-      S.NE.speed = 7;
-    }
-    if (this.beats.has('nTop') && !this.beats.has('neHere') && S.NE.mode === 'hold' && Math.abs(S.NE.L.y - N_TOP) < 0.01) {
-      this.beats.add('neHere');
-      this.offer(S.NE, { up: NE_TOP });
-    }
-    if (this.onLift === S.NE && this.beats.has('laserDone')) this.reach(4);
-    // ---- 8. Up the north-east lift: two of them come down ropes from the crown onto it; the crew's lift sent to meet him
-    if (!this.beats.has('eCall') && this.rode === S.NE && S.NE.mode === 'player') {
+    if (this.onLift === S.N && this.beats.has('swingDone') && S.N.mode === 'hold' && Math.abs(S.N.L.y - N_HOLD) < 0.01) this.reach(4);
+    // ---- 7. The laser (updateLaser): at the crew's lift beside his, three times, them dodging it; then at his, and he's to get across onto theirs
+    if (this.onLift === S.NE && this.beats.has('laserDone')) this.reach(5);
+    // ---- 8. Up on the crew's lift: two of them come down ropes from the crown onto it; the east lift brought up under it
+    if (this.beats.has('laserDone') && !this.beats.has('eCall')) {
       this.beats.add('eCall');
       S.E.mode = 'script';
-      S.E.target = NE_TOP;
-      S.E.speed = 5;
+      S.E.target = E_PARK;
+      S.E.speed = 7;
     }
-    if (!this.beats.has('rappel') && this.rode === S.NE && S.NE.mode === 'player' && S.NE.L.y > N_TOP + 2.5) {
+    if (!this.beats.has('rappel') && this.beats.has('laserDone') && this.onLift === S.NE && S.NE.L.y > N_HOLD + 5) {
       this.beats.add('rappel');
       this.rappelBeat();
     }
-    if (this.beats.has('eCall') && !this.beats.has('eHere') && S.E.mode === 'hold' && Math.abs(S.E.L.y - NE_TOP) < 0.01 && S.NE.L.y > NE_TOP - 0.01) {
+    // ---- 9. The crew's lift at the top of its run: the last of them come up on the south-east lift, and the crew's answer
+    if (this.beats.has('laserDone') && !this.beats.has('se') && S.NE.mode === 'hold' && Math.abs(S.NE.L.y - NE_TOP) < 0.01) {
+      this.beats.add('se');
+      this.seClimb();
+    }
+    // Them seen to: the east lift up alongside, his way on to the south; and once he's on it, the middle lift's brought up
+    if (this.beats.has('se') && !this.beats.has('eUp') && !this.bz && (S.SE.mode === 'wreck' || S.SE.mode === 'gone' || this.t > this.seT + 18)) {
+      this.beats.add('eUp');
+      S.E.mode = 'script';
+      S.E.target = NE_TOP;
+      S.E.speed = 4;
+    }
+    if (this.beats.has('eUp') && !this.beats.has('eHere') && S.E.mode === 'hold' && Math.abs(S.E.L.y - NE_TOP) < 0.01) {
       this.beats.add('eHere');
       this.offer(S.E, { up: E_TOP });
     }
-    // ---- 9. On the crew's lift: the last of them come up on the south-east lift, and the crew's answer;
-    // the middle lift brought up from below
-    if (!this.beats.has('se') && this.onLift === S.E) {
-      this.beats.add('se');
-      this.seClimb();
+    if (!this.beats.has('cCall') && this.beats.has('eHere') && this.onLift === S.E) {
+      this.beats.add('cCall');
       S.C.mode = 'script';
       S.C.target = C_WAIT;
       S.C.speed = 8;
     }
-    if (this.beats.has('se') && !this.beats.has('cOpen') && S.C.mode === 'hold' && Math.abs(S.C.L.y - C_WAIT) < 0.01 && Math.abs(S.E.L.y - E_TOP) < 0.05) {
+    if (this.beats.has('cCall') && !this.beats.has('cOpen') && S.C.mode === 'hold' && Math.abs(S.C.L.y - C_WAIT) < 0.01 && Math.abs(S.E.L.y - E_TOP) < 0.05) {
       this.beats.add('cOpen');
       this.offer(S.C, { up: ROOM_Y });
     }
@@ -1018,139 +1092,315 @@ export class Level18Scene extends CombatScene<Level18Data> {
   /** The machine gun coming down on the north-east lift as he goes up the north-west one. */
   private mgDescent(): void {
     const S = this.lifts;
-    S.NE.mode = 'script';
-    S.NE.target = 30;
-    S.NE.speed = 1.8;
+    S.E.mode = 'script';
+    S.E.target = 30;
+    S.E.speed = 1.8;
     const e = this.spawnEnemy(V(0, -50, 0), 0);
     e.setTurretGunner(true);
     const g = this.addGuard(e, 'gunner', 3);
-    g.lift = S.NE;
+    g.lift = S.E;
     this.gunner = g;
     this.gunT = 3.2;
   }
 
-  /** The laser: two of them out in its bay with it; it tracks him up, and charges once his lift's stopped under it. */
+  /**
+   * The laser: two of them out in its bay with it, and it wakes. The crew's
+   * lift's brought down into its line, under his: it's them it's after first.
+   */
   private laserBeat(): void {
-    for (const dx of [1.75, -1.75]) {
-      const e = this.spawnEnemy(V(dx, EV.laser * FH, -A - 1.3), Math.PI);
+    if (this.beats.has('laser')) return;
+    this.beats.add('laser');
+    for (const dz of [1.75, -1.75]) {
+      const e = this.spawnEnemy(V(-A - 1.3, LASER_Y, -SH + dz), -Math.PI / 2);
       const g = this.addGuard(e, 'op', 2);
       g.local.copy(e.position);
       g.fireT = 2.8 + Math.random();
       this.laserOps.push(g);
     }
-    this.laserK = 0.001;
+    const NE = this.lifts.NE;
+    NE.mode = 'script';
+    NE.target = CREW_LO;
+    NE.speed = 6;
+    this.lz.phase = 'warm';
+    this.lz.t = 0;
+    this.lz.settle = 0;
+    this.later(2.0, () => this.crewShout('RAVI! IT\'S US! HANG ON, WE\'RE COMING DOWN!'));
   }
 
-  /** Where the laser's barrel would point to look at `at`, in its own frame (yaw within what the bay lets it turn). */
+  /** Where the laser would point to look at `at`, in its own frame (yaw within what the bay lets it turn). */
   private laserAngles(at: THREE.Vector3): [number, number] {
     const Lz = this.level.laser;
     Lz.group.updateMatrixWorld(true);
     const d = Lz.group.worldToLocal(at.clone()).sub(LASER_PIVOT);
     const yaw = THREE.MathUtils.clamp(Math.atan2(-d.x, -d.z), -LASER_YAW, LASER_YAW);
-    const pitch = THREE.MathUtils.clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)), -1.0, 0.35);
+    const pitch = THREE.MathUtils.clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)), -1.0, 0.8);
     return [yaw, pitch];
   }
 
+  /** The laser turned toward a yaw and pitch, at a rate. */
+  private aimLaser(yaw: number, pitch: number, rate: number, dt: number): void {
+    const Lz = this.level.laser;
+    const r = Math.min(1, dt * rate);
+    Lz.yaw.rotation.y += (yaw - Lz.yaw.rotation.y) * r;
+    Lz.pitch.rotation.x += (pitch - Lz.pitch.rotation.x) * r;
+  }
+
+  /** Down the barrel from the muzzle, to the first thing in the way (or no further east than `cutX`). */
+  private laserRay(cutX: number | null): { from: THREE.Vector3; dir: THREE.Vector3; len: number; hit: boolean } {
+    const Lz = this.level.laser;
+    Lz.group.updateMatrixWorld(true);
+    const from = Lz.muzzle.getWorldPosition(new THREE.Vector3());
+    const dir = from.clone().sub(Lz.pitch.getWorldPosition(new THREE.Vector3())).normalize();
+    this.raycaster.set(from, dir);
+    this.raycaster.far = 70;
+    // (through the crew's lift's own wires: they're never what it's after)
+    const wires = this.lifts.NE.L.ropes;
+    const h = this.raycaster.intersectObjects(this.losTargets, false).find((i) => {
+      for (let o: THREE.Object3D | null = i.object; o; o = o.parent) if (o === wires) return false;
+      return true;
+    });
+    let len = h ? h.distance : 70;
+    let hit = !!h;
+    if (cutX !== null && dir.x > 0.05) {
+      const c = (cutX - from.x) / dir.x;
+      if (c > 0 && c < len) {
+        len = c;
+        hit = true;
+      }
+    }
+    return { from, dir, len, hit };
+  }
+
+  /** The sight: a red line down the barrel, a dot where it lands. */
+  private drawSight(on: boolean, cutX: number | null): void {
+    this.aimLine.visible = on;
+    this.aimDot.visible = false;
+    if (!on) return;
+    const r = this.laserRay(cutX);
+    const end = r.from.clone().addScaledVector(r.dir, r.len);
+    this.aimLine.position.copy(r.from);
+    this.aimLine.lookAt(end);
+    this.aimLine.scale.set(1, 1, r.len);
+    this.aimDot.visible = r.hit;
+    this.aimDot.position.copy(end).addScaledVector(r.dir, -0.06);
+    this.aimDot.scale.setScalar(0.4 + Math.random() * 0.12);
+  }
+
+  /** The beam, this frame: drawn, sparking where it ends, killing him if he's in it, bringing down any lift but the crew's whose wires or deck it's through. */
+  private fireBeam(dt: number, cutX: number | null): void {
+    const p = this.player;
+    const S = this.lifts;
+    const { from, dir, len, hit } = this.laserRay(cutX);
+    const end = from.clone().addScaledVector(dir, len);
+    for (const b of [this.beam, this.beamCore]) {
+      b.visible = true;
+      b.position.copy(from);
+      b.lookAt(end);
+      b.scale.set(1 + Math.random() * 0.3, 1 + Math.random() * 0.3, len);
+    }
+    (this.level.laser.glow.material as THREE.SpriteMaterial).opacity = 1;
+    if (hit) {
+      this.particles.sparks(end, dir.clone().negate(), 3);
+      if (Math.random() < dt * 20) this.particles.electricSparks(end, 3);
+    }
+    const pe = p.position.clone().add(V(0, 1.0, 0));
+    const along = THREE.MathUtils.clamp(pe.clone().sub(from).dot(dir), 0, len);
+    if (p.alive && from.clone().addScaledVector(dir, along).distanceTo(pe) < 0.7) p.kill('THE LASER', from);
+    for (const s of this.liftList) {
+      if (s === S.NE || s.mode === 'wreck' || s.mode === 'gone') continue;
+      for (let t = 0; t < len; t += 0.3) {
+        const q = from.clone().addScaledVector(dir, t);
+        if (Math.abs(q.x - s.L.x) < LIFT_W / 2 && Math.abs(q.z - s.L.z) < LIFT_W / 2 && q.y > s.L.y - 0.35 && q.y < CROWN_Y) {
+          this.wreck(s);
+          break;
+        }
+      }
+    }
+  }
+
+  /** On to the next part of its round. */
+  private laserPhase(ph: LaserPhase): void {
+    const z = this.lz;
+    const S = this.lifts;
+    const was = z.phase;
+    z.phase = ph;
+    z.t = 0;
+    const Lz = this.level.laser;
+    const dist = this.player.position.distanceTo(Lz.group.position);
+    if (was === 'fire' || was === 'ffire') {
+      this.laserSound?.fire(false);
+      this.beam.visible = this.beamCore.visible = false;
+    }
+    if (ph === 'charge') {
+      z.juked = false;
+      z.dir = z.c % 2 === 0 ? 1 : -1;
+    }
+    if (ph === 'fire' || ph === 'ffire') {
+      this.laserSound?.fire(true);
+      this.ctx.audio.explosion(dist * 0.5);
+      this.shake = Math.max(this.shake, 0.45);
+      this.drawSight(false, null);
+    }
+    if (ph === 'final') {
+      // his lift on up the shaft, crawling; the crew's coming up from under it, a little faster
+      const N = S.N;
+      if (N.mode !== 'wreck' && N.mode !== 'gone') {
+        N.mode = 'script';
+        N.target = N_TOP;
+        N.speed = N_RISE;
+      }
+      S.NE.mode = 'script';
+      S.NE.target = NE_TOP;
+      S.NE.speed = 2.2;
+      z.open = false;
+      z.boardT = this.onLift === S.NE ? 0 : -1;
+      this.ctx.audio.enemyShout(dist);
+    }
+    if (ph === 'ffire') {
+      z.lockY = Lz.yaw.rotation.y;
+      z.lockP = Lz.pitch.rotation.x;
+      z.dir = Math.random() < 0.5 ? 1 : -1;
+    }
+    if (ph === 'spent') {
+      this.laserFire = 2;
+      this.beats.add('laserDone');
+      this.laserSound?.set(0);
+      this.drawSight(false, null);
+      this.setObjective('');
+      if (S.NE.mode === 'script') S.NE.speed = 3;
+      for (const g of this.laserOps) if (g.e.alive) g.fireT = 0.8;
+    }
+  }
+
+  /**
+   * The laser's round. Warmed, and on the crew's lift: three times over the
+   * sight tracks them and locks, they jump their lift up (or drop it) out of
+   * it, and it fires where they were and sweeps across, first one way then
+   * the other; then it's at his lift, and his is crawling up into its line
+   * while theirs comes up past it: he's to get across.
+   */
   private updateLaser(dt: number): void {
     const Lz = this.level.laser;
     const S = this.lifts;
-    const p = this.player;
-    if (this.laserK > 0 && this.laserFire === 0) {
-      // On him, as far as it'll turn: off its lift he's past what the bay lets it reach
-      const [wy, wp] = this.laserAngles(p.alive ? p.position.clone().add(V(0, 1.1, 0)) : V(S.N.L.x, S.N.L.y + 1, S.N.L.z));
-      const r = Math.min(1, dt * 2.2);
-      Lz.yaw.rotation.y += (wy - Lz.yaw.rotation.y) * r;
-      Lz.pitch.rotation.x += (wp - Lz.pitch.rotation.x) * r;
-      // (it warms while he comes up; the real charge once the next lift's beside his. It runs itself: its two are only there to shoot)
-      const stopped = this.beats.has('neHere');
-      this.laserK = stopped ? Math.min(1, this.laserK + dt / LASER_SECS) : Math.min(0.06, this.laserK + dt * 0.02);
-      const k = this.laserK;
-      (Lz.coilMat as THREE.MeshStandardMaterial).emissiveIntensity = k * 3 * (0.8 + Math.random() * 0.4);
-      Lz.consoleMat.emissiveIntensity = 0.3 + k * 1.5;
-      (Lz.glow.material as THREE.SpriteMaterial).opacity = Math.min(1, k * 1.3);
-      Lz.glow.scale.setScalar(0.2 + k * 1.4 + Math.random() * 0.15 * k);
-      if (Math.random() < dt * 10 * k) this.particles.electricSparks(Lz.muzzle.getWorldPosition(new THREE.Vector3()), 3);
-      this.laserSound?.set(k);
-      if (k >= 1) {
-        this.laserFire = 1;
-        this.laserT = 0;
-        // It fires where it's pointing, and sweeps across the north lift's wires and on past them
-        const [ty, tp] = this.laserAngles(V(S.N.L.x, S.N.L.y + 1.4, S.N.L.z));
-        const y0 = Lz.yaw.rotation.y;
-        const side = Math.sign(ty - y0) || -1;
-        this.sweep = { y0, y1: THREE.MathUtils.clamp(ty + side * 0.3, -LASER_YAW, LASER_YAW), p0: Lz.pitch.rotation.x, p1: tp };
-        this.laserSound?.fire(true);
-        this.ctx.audio.explosion(p.position.distanceTo(Lz.group.position) * 0.5);
-        this.shake = Math.max(this.shake, 0.6);
+    const z = this.lz;
+    const NE = S.NE;
+    const N = S.N;
+    this.laserSound?.setDistance(this.player.position.distanceTo(Lz.group.position));
+    if (z.phase === 'off') return;
+    z.t += dt;
+    const crew = V(NE.L.x, NE.L.y + 1.0, NE.L.z);
+    const his = V(N.L.x, N.L.y + 1.2, N.L.z);
+    let charge = 0;
+    let sight = false;
+    let cut: number | null = null;
+    // (on their lift before it's time: straight to the last of it)
+    if (this.onLift === NE && (z.phase === 'warm' || z.phase === 'charge' || z.phase === 'cool')) this.laserPhase('final');
+    switch (z.phase) {
+      case 'warm': {
+        const [y, pt] = this.laserAngles(crew);
+        this.aimLaser(y, pt, 1.5, dt);
+        z.k = Math.min(0.25, z.k + dt * 0.08);
+        charge = z.k;
+        // both lifts where they're going, a moment, and it starts
+        const there = N.mode === 'hold' && NE.mode === 'hold' && Math.abs(NE.L.y - CREW_LO) < 0.05 && Math.abs(N.L.y - N_HOLD) < 0.05;
+        z.settle = there ? z.settle + dt : 0;
+        if (z.settle > 1.0) this.laserPhase('charge');
+        break;
       }
-    }
-    if (this.laserFire === 1) {
-      this.laserT += dt;
-      const sw = this.sweep;
-      const k = THREE.MathUtils.smoothstep(this.laserT, 0.15, 1.35);
-      Lz.yaw.rotation.y = sw.y0 + (sw.y1 - sw.y0) * k;
-      Lz.pitch.rotation.x = sw.p0 + (sw.p1 - sw.p0) * Math.min(1, k * 1.5);
-      // Down the barrel, as far as the first thing in the way
-      Lz.group.updateMatrixWorld(true);
-      const from = Lz.muzzle.getWorldPosition(new THREE.Vector3());
-      const dir = from.clone().sub(Lz.pitch.getWorldPosition(new THREE.Vector3())).normalize();
-      this.raycaster.set(from, dir);
-      this.raycaster.far = 70;
-      const hit = this.raycaster.intersectObjects(this.losTargets, false)[0];
-      const len = hit ? hit.distance : 70;
-      const end = from.clone().addScaledVector(dir, len);
-      for (const b of [this.beam, this.beamCore]) {
-        b.visible = true;
-        b.position.copy(from);
-        b.lookAt(end);
-        b.scale.set(1 + Math.random() * 0.3, 1 + Math.random() * 0.3, len);
-      }
-      (Lz.glow.material as THREE.SpriteMaterial).opacity = 1;
-      if (hit) {
-        this.particles.sparks(end, dir.clone().negate(), 3);
-        if (Math.random() < dt * 20) this.particles.electricSparks(end, 3);
-      }
-      // Him across the beam: he's gone
-      const pe = p.position.clone().add(V(0, 1.0, 0));
-      const along = THREE.MathUtils.clamp(pe.clone().sub(from).dot(dir), 0, len);
-      if (p.alive && from.clone().addScaledVector(dir, along).distanceTo(pe) < 0.7) p.kill('THE LASER', from);
-      // Through the north lift's wires, or its deck: down it goes
-      const N = S.N;
-      if (N.mode !== 'wreck' && N.mode !== 'gone') {
-        for (let t = 0; t < len; t += 0.4) {
-          const q = from.clone().addScaledVector(dir, t);
-          if (Math.abs(q.x - N.L.x) < LIFT_W / 2 && Math.abs(q.z - N.L.z) < LIFT_W / 2 && q.y > N.L.y - 0.4) {
-            this.wreck(N);
-            break;
-          }
+      case 'charge': {
+        if (z.t < LOCK_T) {
+          const [y, pt] = this.laserAngles(crew);
+          this.aimLaser(y, pt, 7, dt);
+          z.lockY = Lz.yaw.rotation.y;
+          z.lockP = Lz.pitch.rotation.x;
+        } else this.aimLaser(z.lockY - z.dir * SWEEP, z.lockP, 6, dt);
+        if (!z.juked && z.t >= JUKE_T) {
+          // locked on: and they're gone out of it
+          z.juked = true;
+          NE.mode = 'script';
+          NE.target = z.c % 2 === 0 ? CREW_HI : CREW_LO;
+          NE.speed = 7;
+          this.ctx.audio.electricCrackle(this.player.position.distanceTo(NE.L.model.group.position) * 0.6);
+          if (z.c === 0) this.crewShout('WHOA! UP, OWEN! UP!');
+          else if (z.c === 1) this.crewShout('MISSED! DOWN! DOWN!');
         }
+        charge = 0.25 + 0.75 * Math.min(1, z.t / CHARGE_T);
+        sight = true;
+        if (z.t >= CHARGE_T) this.laserPhase('fire');
+        break;
       }
-      if (this.laserT > 1.6) {
-        this.laserFire = 2;
-        this.laserSound?.fire(false);
-        this.laserSound?.set(0);
-        this.beam.visible = this.beamCore.visible = false;
-        this.beats.add('laserDone');
-        for (const g of this.laserOps) if (g.e.alive) g.fireT = 0.8;
+      case 'fire': {
+        // where they were, and across: one way, then the next time the other
+        const k = THREE.MathUtils.smoothstep(z.t, 0, FIRE_T);
+        Lz.yaw.rotation.y = z.lockY + z.dir * SWEEP * (2 * k - 1);
+        Lz.pitch.rotation.x = z.lockP;
+        this.fireBeam(dt, null);
+        charge = 1;
+        if (z.t >= FIRE_T) this.laserPhase('cool');
+        break;
       }
+      case 'cool':
+        charge = Math.max(0.25, 1 - z.t / 0.5);
+        if (z.t >= COOL_T) {
+          z.c++;
+          this.laserPhase(z.c < 3 ? 'charge' : 'final');
+        }
+        break;
+      case 'final': {
+        // on his lift now, the sight on it; the crew's comes up level and past, a little faster than his
+        const [y, pt] = this.laserAngles(his);
+        this.aimLaser(y, pt, 3, dt);
+        const gap = N.L.y - NE.L.y;
+        if (NE.mode === 'script') NE.speed = gap > 0.5 ? 2.2 : N_RISE + CREW_GAIN;
+        if (!z.open && gap < 0.6) {
+          z.open = true;
+          this.crewShout('RAVI! JUMP ON! NOW!');
+          this.setObjective('JUMP ACROSS TO THE CREW\'S LIFT');
+        }
+        if (z.boardT < 0 && this.onLift === NE) z.boardT = z.t;
+        const at = z.boardT >= 0 ? Math.min(FINAL_T, z.boardT + 1.5) : FINAL_T;
+        charge = 0.25 + 0.75 * Math.min(1, z.t / at);
+        sight = true;
+        cut = N.L.x + LIFT_W / 2;
+        if (z.t >= at) this.laserPhase('ffire');
+        break;
+      }
+      case 'ffire': {
+        const k = THREE.MathUtils.smoothstep(z.t, 0, 1.0);
+        Lz.yaw.rotation.y = z.lockY + z.dir * 0.12 * (2 * k - 1);
+        Lz.pitch.rotation.x = z.lockP;
+        this.fireBeam(dt, N.L.x + LIFT_W / 2);
+        charge = 1;
+        if (z.t >= 1.0) this.laserPhase('spent');
+        break;
+      }
+      default:
+        break;
     }
-    if (this.laserFire === 2) {
+    if (z.phase === 'spent') {
       // spent: smoking, the coils dull
       (Lz.coilMat as THREE.MeshStandardMaterial).emissiveIntensity *= 1 - Math.min(1, dt);
       (Lz.glow.material as THREE.SpriteMaterial).opacity *= 1 - Math.min(1, dt * 2);
       if (Math.random() < dt * 4) this.particles.smokeColumn(Lz.muzzle.getWorldPosition(new THREE.Vector3()), 0.4, 1);
+      return;
     }
-    this.laserSound?.setDistance(p.position.distanceTo(Lz.group.position));
+    if (z.phase !== 'fire' && z.phase !== 'ffire') this.drawSight(sight, cut);
+    (Lz.coilMat as THREE.MeshStandardMaterial).emissiveIntensity = charge * 3 * (0.8 + Math.random() * 0.4);
+    Lz.consoleMat.emissiveIntensity = 0.3 + charge * 1.5;
+    if (z.phase !== 'fire' && z.phase !== 'ffire') {
+      (Lz.glow.material as THREE.SpriteMaterial).opacity = Math.min(1, charge * 1.3);
+      Lz.glow.scale.setScalar(0.2 + charge * 1.4 + Math.random() * 0.15 * charge);
+    }
+    if (Math.random() < dt * 10 * charge) this.particles.electricSparks(Lz.muzzle.getWorldPosition(new THREE.Vector3()), 3);
+    this.laserSound?.set(charge);
   }
-  private laserT = 0;
-  private sweep = { y0: 0, y1: 0, p0: 0, p1: 0 };
 
 /** The south-east lift, coming up fast with the last of them aboard, firing; and the crew's answer. */
   private seClimb(): void {
     const S = this.lifts;
     S.SE.mode = 'script';
-    S.SE.target = E_TOP + 1;
-    S.SE.speed = 6.5;
+    S.SE.target = NE_TOP + 1;
+    S.SE.speed = 9;
     for (const local of [V(-0.8, 0, -0.7), V(0.7, 0, -0.8), V(0.0, 0, 0.7)]) {
       const e = this.spawnEnemy(V(S.SE.L.x + local.x, S.SE.L.y, S.SE.L.z + local.z), 0);
       this.board(this.addGuard(e, 'rider', 2), S.SE);
@@ -1165,7 +1415,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     if (this.rocketT >= 0 && !this.bz && !this.rocket && S.SE.mode !== 'wreck' && S.SE.mode !== 'gone') {
       this.rocketT += dt;
       // (once they've caught up with the crew's lift)
-      const ready = this.rocketT > 2 && Math.abs(S.SE.L.y - S.E.L.y) < 6 && S.E.mode !== 'wreck' && S.E.mode !== 'gone';
+      const ready = this.rocketT > 2 && Math.abs(S.SE.L.y - S.NE.L.y) < 6 && S.NE.mode !== 'wreck' && S.NE.mode !== 'gone';
       if (ready) {
         this.bz = { t: 0, fired: false, shout: false, man: this.crew[0], back: false };
         this.rocketMan = this.crew[0];
@@ -1336,7 +1586,12 @@ export class Level18Scene extends CombatScene<Level18Data> {
 
   // ================================================================ the swing room
 
-  /** His lift stopped under the swing room; three of them out of the back of it, one after another, for the ropes. */
+  /**
+   * His lift stopped short of level 14. Across the shaft and above him, a
+   * second later, they blow the swing room's door out; and out of it they
+   * come for the ropes, one every half second, and swing the width of the
+   * shaft onto his lift.
+   */
   private swingBeat(): void {
     const S = this.lifts;
     const W = this.level.swing;
@@ -1344,50 +1599,98 @@ export class Level18Scene extends CombatScene<Level18Data> {
     S.N.target = SWING_Y;
     S.N.speed = 1.4;
     S.N.jam = 'STOP';
+    S.N.ways = null;
     this.ctx.audio.electricCrackle(4);
     this.swingT = this.t;
+    this.swingHold = 0;
     W.ropes.forEach((r, i) => {
-      const e = this.spawnEnemy(r.back.clone(), Math.PI);
+      const e = this.spawnEnemy(r.back.clone(), 0);
       const g = this.addGuard(e, 'swing', 1);
       g.fireT = 99;
       const sw = this.swingers.find((w) => w.i === i)!;
       sw.g = g;
       sw.phase = 'wait';
-      sw.t = -(1.0 + i * 1.9);
+      sw.t = -(1.3 + i * 0.5);
     });
-    this.later(2.4, () => this.ctx.audio.enemyShout(6));
   }
 
-  /** The swing room's ropes, tied off at the edge before anyone's on them. */
+  /** The swing room's door: blown off its frame a second after his lift's stopped, out into the shaft, tumbling down it. */
+  private updateSwingRoom(dt: number): void {
+    if (this.beats.has('swing') && !this.beats.has('doorOut')) {
+      if (this.lifts.N.mode === 'hold') this.swingHold += dt;
+      if (this.swingHold >= 1.0) this.blowDoor();
+    }
+    const d = this.slab;
+    if (!d) return;
+    d.t += dt;
+    d.v.y -= 18 * dt;
+    d.m.position.addScaledVector(d.v, dt);
+    d.m.rotation.x += d.w.x * dt;
+    d.m.rotation.y += d.w.y * dt;
+    d.m.rotation.z += d.w.z * dt;
+    if (d.m.position.y < 1.2 || d.t > 8) {
+      if (d.m.position.y < 1.2) {
+        this.particles.dust(d.m.position.clone().setY(0.4), 2.5, 2);
+        this.ctx.audio.carCrash(d.m.position.distanceTo(this.player.position));
+      }
+      d.m.removeFromParent();
+      this.slab = null;
+    }
+  }
+
+  private blowDoor(): void {
+    this.beats.add('doorOut');
+    const m = this.level.swing.door;
+    const at = m.position.clone();
+    const dist = at.distanceTo(this.player.position);
+    this.ctx.audio.explosion(dist);
+    this.flashPool.flash(at, 24);
+    this.particles.dust(at.clone().add(V(0, -1, -0.6)), 2.6, 3);
+    this.particles.sparks(at, V(0, 0.4, -1), 30);
+    this.particles.smokeColumn(at.clone().add(V(0, 0, -0.8)), 1.0, 3);
+    this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - dist / 30, 0, 0.5));
+    this.slab = { m, v: V(0.4, 2.6, -4.6), w: V(-2.4, 0.5, 0.8), t: 0 };
+    this.later(0.25, () => this.ctx.audio.enemyShout(dist));
+  }
+
+  /** A rope: a thin cylinder from its root up its +Y, a hairline down it. */
+  private makeRope(): THREE.Mesh {
+    const rope = new THREE.Mesh(this.ropeGeo, this.ropeMat);
+    rope.frustumCulled = false;
+    const line = new THREE.Line(this.ropeLineGeo, this.ropeLineMat);
+    line.frustumCulled = false;
+    rope.add(line);
+    this.scene.add(rope);
+    return rope;
+  }
+
+  /** The swing room's ropes, off the beam across the shaft, tied off on their hooks over its door. */
   private setupRopes(): void {
     const W = this.level.swing;
     W.ropes.forEach((r, i) => {
-      const rope = new THREE.Mesh(this.ropeGeo, this.ropeMat);
-      rope.frustumCulled = false;
-      this.scene.add(rope);
+      const rope = this.makeRope();
       const L = r.anchor.distanceTo(r.grab.clone().add(V(0, 1.95, 0)));
-      this.swingers.push({ g: null as unknown as Guard, i, rope, anchor: r.anchor, grab: r.grab, phase: 'wait', t: -99, L, th: 0, w: 0, from: new THREE.Vector3(), hang: null });
-      this.setRope(rope, r.anchor, r.grab.clone().add(V(0, 0.12, -0.3)));
+      this.swingers.push({ g: null as unknown as Guard, i, rope, anchor: r.anchor, grab: r.grab, phase: 'wait', t: -99, L, th: 0, w: 0, th0: 0, th1: 0, from: new THREE.Vector3(), hang: null });
+      this.setRope(rope, r.anchor, r.hook);
     });
   }
 
-  /** Where the hand on a rope is, at angle th off straight down (toward the shaft positive). */
+  /** Where the hand on a rope is, at angle th off straight down (toward the north lift positive). */
   private ropeEnd(sw: Swinger, th = sw.th): THREE.Vector3 {
-    return V(sw.anchor.x, sw.anchor.y - Math.cos(th) * sw.L, sw.anchor.z + Math.sin(th) * sw.L);
+    return V(sw.anchor.x, sw.anchor.y - Math.cos(th) * sw.L, sw.anchor.z - Math.sin(th) * sw.L);
   }
 
   private updateSwinger(sw: Swinger, dt: number): void {
     const e = sw.g.e;
-    const S = this.lifts;
-    const N = S.N;
+    const N = this.lifts.N;
     sw.t += dt;
     switch (sw.phase) {
       case 'wait':
-        // (the count to his go only starts once the lift's stopped under them: one after another)
+        // (behind the door: his go counted from the lift's stop, half a second after the one before him)
         if (N.mode !== 'hold') sw.t -= dt;
         e.setWalk(0);
         e.faceToward(sw.grab, dt, 6);
-        if (sw.t >= 0 && N.mode === 'hold') {
+        if (sw.t >= 0 && this.beats.has('doorOut')) {
           sw.phase = 'run';
           sw.t = 0;
         }
@@ -1397,43 +1700,48 @@ export class Level18Scene extends CombatScene<Level18Data> {
         const len = d.length();
         e.setWalk(1);
         e.setRun(true);
-        e.faceToward(sw.grab, dt, 10);
-        e.position.addScaledVector(d.divideScalar(Math.max(len, 1e-4)), Math.min(len, 3.6 * dt));
+        e.faceToward(sw.grab, dt, 12);
+        e.position.addScaledVector(d.divideScalar(Math.max(len, 1e-4)), Math.min(len, 5.5 * dt));
         if (len < 0.08) {
           e.setWalk(0);
           e.setRun(false);
           sw.phase = 'grab';
           sw.t = 0;
+          // From the lip, right across: let go over the near rail of his lift
           const hand = sw.grab.clone().add(V(0, 1.95, 0));
-          sw.th = Math.atan2(hand.z - sw.anchor.z, sw.anchor.y - hand.y);
           sw.L = hand.distanceTo(sw.anchor);
+          sw.th0 = Math.atan2(sw.anchor.z - hand.z, sw.anchor.y - hand.y);
+          sw.th = sw.th0;
+          const over = N.L.z + LIFT_W / 2 - 0.3;
+          sw.th1 = Math.asin(THREE.MathUtils.clamp((sw.anchor.z - over) / sw.L, -1, 1));
         }
         break;
       }
       case 'grab': {
-        // up for the rope, and off the edge
-        const k = THREE.MathUtils.smoothstep(sw.t, 0, 0.3);
-        e.pose = { handR: V(0.06, 1.5 + 0.45 * k, -0.25 + 0.2 * k), handL: V(-0.06, 1.45 + 0.4 * k, -0.25 + 0.2 * k), curl: k, crouch: 0.35 * Math.sin(Math.min(1, sw.t / 0.4) * Math.PI) };
-        e.root.rotation.y = Math.PI;
-        e.yaw = Math.PI;
-        if (sw.t > 0.4) {
+        // up for the rope, and off the lip
+        const k = THREE.MathUtils.smoothstep(sw.t, 0, 0.2);
+        e.pose = { handR: V(0.06, 1.5 + 0.45 * k, -0.25 + 0.2 * k), handL: V(-0.06, 1.45 + 0.4 * k, -0.25 + 0.2 * k), curl: k, crouch: 0.35 * Math.sin(Math.min(1, sw.t / 0.25) * Math.PI) };
+        e.root.rotation.y = 0;
+        e.yaw = 0;
+        if (sw.t > 0.25) {
           sw.phase = 'swing';
           sw.t = 0;
-          sw.w = 0.75;
+          sw.w = 0;
           this.ctx.audio.punchSwish();
         }
         break;
       }
       case 'swing': {
-        // a pendulum off the beam; at the top of it, he lets go over the lift
-        for (let i = 0; i < 4; i++) sw.w -= (9.8 / sw.L) * Math.sin(sw.th) * (dt / 4);
-        sw.th += sw.w * dt;
+        // flung across: down through the bottom of it, fast, and up the far side to let go over the lift
+        const u = Math.min(1, sw.t / SWING_SECS);
+        const f = u - Math.sin(2 * Math.PI * u) / (2 * Math.PI);
+        sw.th = sw.th0 + (sw.th1 - sw.th0) * f;
+        sw.w = ((sw.th1 - sw.th0) * (1 - Math.cos(2 * Math.PI * u))) / SWING_SECS;
         const hand = this.ropeEnd(sw);
-        const up = V(0, Math.cos(sw.th), -Math.sin(sw.th));
-        e.position.copy(hand).addScaledVector(up, -1.95);
-        e.yaw = Math.PI;
+        e.position.copy(hand).addScaledVector(V(0, Math.cos(sw.th), Math.sin(sw.th)), -1.95);
+        e.yaw = 0;
         e.pose = { handR: V(0.05, 2.0, -0.04), handL: V(-0.05, 1.9, -0.04), curl: 1, liftL: 0.6, liftR: 0.35 };
-        if (sw.th > 0.27 || (sw.w < 0 && sw.th > 0)) {
+        if (u >= 1) {
           sw.phase = 'jump';
           sw.t = 0;
           sw.from.copy(e.position);
@@ -1441,18 +1749,18 @@ export class Level18Scene extends CombatScene<Level18Data> {
         break;
       }
       case 'jump': {
-        // off it, over the rail, onto the deck
-        const to = V(N.L.x + (sw.i - 1) * 0.7, N.L.y, N.L.z - 0.45 + (sw.i === 1 ? 0.35 : 0));
-        const k = Math.min(1, sw.t / 0.55);
+        // off it, over the rail, down onto the deck
+        const to = V(N.L.x + (sw.i - 1) * 0.8, N.L.y, N.L.z + 0.5 - (sw.i === 1 ? 0.55 : 0));
+        const k = Math.min(1, sw.t / 0.35);
         e.position.lerpVectors(sw.from, to, k);
-        e.position.y += Math.sin(k * Math.PI) * 0.45;
-        e.pose = { crouch: 0.4 * k, handR: V(0.3, 1.3, -0.2), handL: V(-0.3, 1.3, -0.2), curl: 1 };
+        e.position.y += Math.sin(k * Math.PI) * 0.3;
+        e.pose = { crouch: 0.45 * k, handR: V(0.3, 1.3, -0.2), handL: V(-0.3, 1.3, -0.2), curl: 1 };
         if (k >= 1) {
           sw.phase = 'done';
           e.pose = null;
           e.root.rotation.x = 0;
           this.board(sw.g, N);
-          sw.g.fireT = 0.7 + sw.i * 0.3;
+          sw.g.fireT = 0.5 + sw.i * 0.25;
           this.ctx.audio.bodyThud(this.player.position.distanceTo(e.position));
           return;
         }
@@ -1463,10 +1771,14 @@ export class Level18Scene extends CombatScene<Level18Data> {
     }
     e.update(dt);
     // (along the rope while he's on it)
-    e.root.rotation.x = sw.phase === 'swing' ? -sw.th : sw.phase === 'jump' ? -sw.th * (1 - Math.min(1, sw.t / 0.3)) : 0;
+    e.root.rotation.x = sw.phase === 'swing' ? sw.th : sw.phase === 'jump' ? sw.th * (1 - Math.min(1, sw.t / 0.2)) : 0;
   }
 
-  /** Shot on the rope: he hangs off it by the wrist, swinging. */
+  /**
+   * Shot on the rope: he hangs off it by the wrist, swinging on. Heavy in
+   * the air, so he turns and sways rather than flailing; and the rope's
+   * pull is held under what his joints take, so it can't tear him apart.
+   */
   private hang(sw: Swinger): void {
     const e = sw.g.e;
     this.pooled.add(e);
@@ -1476,17 +1788,27 @@ export class Level18Scene extends CombatScene<Level18Data> {
       sw.phase = 'loose';
       return;
     }
+    for (const b of e.ragdollParts().values()) {
+      b.linearDamping = 0.3;
+      b.angularDamping = 0.6;
+    }
     const a = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC });
     a.position.set(sw.anchor.x, sw.anchor.y, sw.anchor.z);
     this.world.addBody(a);
     const dist = Math.hypot(fore.position.x - sw.anchor.x, fore.position.y - sw.anchor.y, fore.position.z - sw.anchor.z);
-    const c = new CANNON.DistanceConstraint(a, fore, dist, 1e5);
+    const c = new CANNON.DistanceConstraint(a, fore, dist, 6e3);
     this.world.addConstraint(c);
     sw.hang = { c, a };
     sw.phase = 'hang';
     // (still going the way the swing had him going)
     const v = sw.w * sw.L;
-    e.launch(V(0, Math.sin(sw.th) * v, Math.cos(sw.th) * v));
+    e.launch(V(0, Math.sin(sw.th) * v, -Math.cos(sw.th) * v));
+  }
+
+  /** The hand of a body hung by the forearm: down the forearm from its middle. */
+  private handOf(fore: CANNON.Body): THREE.Vector3 {
+    const q = new THREE.Quaternion(fore.quaternion.x, fore.quaternion.y, fore.quaternion.z, fore.quaternion.w);
+    return V(fore.position.x, fore.position.y, fore.position.z).add(V(0, -0.13, 0).applyQuaternion(q));
   }
 
   /** Every swing rope drawn: tied off, in a hand, under a body, or swinging empty. */
@@ -1494,13 +1816,13 @@ export class Level18Scene extends CombatScene<Level18Data> {
     for (const sw of this.swingers) {
       if (sw.g && sw.phase !== 'hang' && sw.phase !== 'loose' && sw.phase !== 'wait' && sw.phase !== 'run' && (!sw.g.e.alive || sw.g.kind !== 'swing')) {
         // let go of (thrown off by the grabber, shot off it in the air, landed): the rope swings on, empty
-        if (sw.phase === 'grab') sw.w = 0.4;
+        if (sw.phase === 'grab') sw.w = -0.3;
         sw.phase = 'loose';
       }
       switch (sw.phase) {
         case 'hang': {
           const f = sw.g.e.ragdollPart('foreR');
-          if (f) this.setRope(sw.rope, sw.anchor, V(f.position.x, f.position.y, f.position.z));
+          if (f) this.setRope(sw.rope, sw.anchor, this.handOf(f));
           break;
         }
         case 'loose':
@@ -1537,19 +1859,49 @@ export class Level18Scene extends CombatScene<Level18Data> {
     rope.scale.set(1, len, 1);
   }
 
+  // ================================================================ the north-west lift, after the top
+
+  /** Its buttons: up to the top, down to the office, whichever it isn't at (both, stopped partway). */
+  private nwWays(): void {
+    const s = this.lifts.NW;
+    if (s.mode !== 'hold' && s.mode !== 'player') return;
+    if (this.t < this.nwPend) {
+      s.ways = null;
+      return;
+    }
+    const y = s.L.y;
+    s.ways = { up: y < NW_TOP - 0.05 ? NW_TOP : undefined, down: y > CODE_Y + 0.05 ? CODE_Y : undefined };
+    // (gone down without him and him stuck up on the locked lift: it comes back up for him)
+    if (s.mode === 'hold' && y < NW_TOP - 0.05 && this.onLift === this.lifts.N && this.lifts.N.jam === 'CODE') {
+      s.mode = 'script';
+      s.target = NW_TOP;
+      s.speed = LIFT_SPEED * 1.5;
+      s.ways = null;
+    }
+  }
+
+  /** The site office's call button: the north-west lift brought down to it. */
+  private callNW(): void {
+    const s = this.lifts.NW;
+    this.ctx.audio.uiBeep(true);
+    s.mode = 'script';
+    s.target = CODE_Y;
+    s.speed = LIFT_SPEED * 1.5;
+    s.ways = null;
+    s.escort = null;
+  }
+
   // ================================================================ the men on ropes
 
   /** Two of them come down ropes from the crown, onto the north-east lift as he rides it up. */
   private rappelBeat(): void {
     const S = this.lifts;
-    for (const [lx, lz] of [[-0.85, -0.85], [-0.85, 0.85]] as const) {
+    for (const [lx, lz] of [[-0.3, 0.95], [0.95, -1.0]] as const) {
       const y = CROWN_Y - 2.4;
-      const e = this.spawnEnemy(V(S.NE.L.x + lx * 1.2, y, S.NE.L.z + lz * 1.2), 0);
+      const e = this.spawnEnemy(V(S.NE.L.x + lx, y, S.NE.L.z + lz), 0);
       const g = this.addGuard(e, 'rappel', 1);
       g.fireT = 2.2 + Math.random();
-      const rope = new THREE.Mesh(this.ropeGeo, this.ropeMat);
-      rope.frustumCulled = false;
-      this.scene.add(rope);
+      const rope = this.makeRope();
       const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.level.laser.glow.material.map, color: 0xfff0cc, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
       lamp.scale.setScalar(0.9);
       this.scene.add(lamp);
@@ -1565,7 +1917,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     // down the rope, braking as the deck comes up at him
     const gap = r.y - NE.L.y;
     r.y -= (gap > 4 ? 6 : 2.5) * dt;
-    const at = V(NE.L.x + r.local.x * 1.2, Math.max(r.y, NE.L.y), NE.L.z + r.local.z * 1.2);
+    const at = V(NE.L.x + r.local.x, Math.max(r.y, NE.L.y), NE.L.z + r.local.z);
     e.position.copy(at);
     e.faceToward(V(NE.L.x, at.y, NE.L.z), dt, 8);
     e.setWalk(0);
@@ -1764,8 +2116,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
         lamp.pos.set(L.x + m.lampAt.x, L.y + m.lampAt.y + 0.15, L.z + m.lampAt.z);
         const gone = s.mode === 'wreck' || s.mode === 'gone';
         // (the crew's lamp goes round the colours with the music)
-        if (L.id === 'E') lamp.src.color.setHSL((this.t * 0.12) % 1, 0.85, 0.62);
-        lamp.src.intensity = gone ? 0 : L.id === 'E' ? 9 : 7;
+        if (L.id === 'NE') lamp.src.color.setHSL((this.t * 0.12) % 1, 0.85, 0.62);
+        lamp.src.intensity = gone ? 0 : L.id === 'NE' ? 9 : 7;
       }
       // Buttons (the one that'll take him on, flashing), screen
       const live = s.mode !== 'dead' && s.mode !== 'wreck' && s.mode !== 'gone';
@@ -1837,8 +2189,25 @@ export class Level18Scene extends CombatScene<Level18Data> {
         act = () => this.press(s, dir);
       } else if (w?.up !== undefined) text = 'UP ONLY';
       else if (w?.down !== undefined) text = 'DOWN ONLY';
-      else if (Math.abs(s.vy) < 0.05) text = 'LOCKED OUT';
+      else if (Math.abs(s.vy) < 0.05 && !(s === this.lifts.NW && this.t < this.nwPend)) text = 'LOCKED OUT';
     }
+    // The site office's call button, inside its door: the north-west lift brought back down to it
+    const NW = this.lifts.NW;
+    const calling = NW.mode === 'script' && NW.target === CODE_Y;
+    if (!text && free && this.beats.has('nwTop')) {
+      const at = this.level.codeRoom.call.getWorldPosition(new THREE.Vector3());
+      const d = at.sub(cam.position);
+      if (d.length() < 2.2 && d.normalize().angleTo(cam.getWorldDirection(new THREE.Vector3())) < 0.4) {
+        if (NW.mode === 'wreck' || NW.mode === 'gone' || NW.mode === 'dead') text = 'NO POWER';
+        else if (calling) text = 'LIFT ON ITS WAY';
+        else if (NW.mode === 'hold' && Math.abs(NW.L.y - CODE_Y) < 0.05) text = 'THE LIFT IS HERE';
+        else {
+          text = '[ E ]  CALL LIFT';
+          act = () => this.callNW();
+        }
+      }
+    }
+    this.level.codeRoom.callMat.emissiveIntensity = calling ? 0.6 + Math.max(0, Math.sin(this.t * 8)) * 2.4 : 0.6;
     // The cab's hatch, up the ladder
     if (!text && free && this.step === 'top') {
       const h = this.level.hatch;
@@ -1872,6 +2241,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.setObjective('');
     }
     if (s === S.C) this.step = 'final';
+    if (s === S.NW) this.nwPend = this.t + 0.8;
     s.ways = null;
     s.mode = 'hold';
     s.escort = null;
@@ -2181,13 +2551,13 @@ export class Level18Scene extends CombatScene<Level18Data> {
    * the deck, the mirror ball turns, its glints with it.
    */
   private updateCrew(dt: number): void {
-    const s = this.lifts.E;
+    const s = this.lifts.NE;
     const D = this.disco;
     const L = s.L;
     const beat = this.t * (122 / 60) * Math.PI * 2;
     // (forty-odd meshes a man: from further off than this they're specks in the haze)
     const near = this.player.camera.position.distanceTo(L.model.group.position) < 36 || this.bz !== null;
-    const djAt = V(L.x - 0.1, L.y, L.z + 1.6);
+    const djAt = V(L.x + 1.6, L.y, L.z + 0.1);
     for (const c of this.crew) {
       const e = c.e;
       e.root.visible = near;
@@ -2232,7 +2602,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
           e.pose = { handR: V(0.26 + half * 0.1, 1.95, -0.05), handL: V(-0.24 + half * 0.1, 1.95, -0.05), curl: 0.1, twist: half * 0.25, crouch: 0.1 * on, head: new THREE.Euler(-0.2, half * 0.3, 0) };
       }
       // Stood where he dances (a shuffle sideways), facing the decks
-      const look = c.style === 1 ? djAt : V(L.x - 0.1, L.y, L.z + 0.98);
+      const look = c.style === 1 ? djAt : V(L.x + 0.98, L.y, L.z + 0.1);
       const fx = look.x - (L.x + c.local.x);
       const fz = look.z - (L.z + c.local.z);
       const f = Math.hypot(fx, fz) || 1;
@@ -2327,6 +2697,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.updateFall(wasGrounded);
     if (this.step !== 'intro') this.updateStory(dt);
     this.updateDoors(dt);
+    this.updateSwingRoom(dt);
     this.updateBarrel(dt);
     this.updateLaser(dt);
     this.updateRocket(dt);

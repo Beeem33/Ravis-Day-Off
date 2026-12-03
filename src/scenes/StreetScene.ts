@@ -125,6 +125,8 @@ const EJECT_SPEED = 20;
 const STORM_TURN = 0.0;
 /** Closing speed (m/s) into another car that kills him; under it, it's a knock — damage, not death. */
 const SLAM_SPEED = 11;
+/** Into a roadblock cruiser this fast (m/s) and it's knocked out of the way, not a wall. */
+const SMASH_SPEED = 12;
 /** Half a hole's length along the road (HighwayCollapse's HALF). */
 const HOLE_HALF = 18;
 /** Round the rim (WheelGrip's grip), the finger, and a pistol's grip: what his hands go between. */
@@ -1326,6 +1328,7 @@ export class StreetScene implements GameScene {
     }
 
     if (this.phase !== 'airport' && this.phase !== 'done') {
+      this.smashRoadblock(dt);
       this.boss.update(dt, this.player, this.traffic, this.cop.car);
       this.cop.update(dt, this.player, this.traffic, this.boss.car);
       if (this.fall) this.updateFall(dt);
@@ -3314,10 +3317,11 @@ export class StreetScene implements GameScene {
     const rb = this.roadblock;
     if (!rb) return;
     rb.update(dt);
-    // The open lane: nobody else in it between him and the block (waved through, or held back)
+    // The way up to it, every lane his way: nobody else between him and the block (waved through, or
+    // held back) — so the gap is his to take, or a cruiser to put his foot down into
     if (p.at.road === 'highway' && p.at.s < rb.s + 20) {
       for (const c of this.traffic.cars) {
-        if (c.wrecked || c.at.road !== 'highway' || Math.abs(c.at.d - rb.openD) > 1.6) continue;
+        if (c.wrecked || c.at.road !== 'highway' || c.at.d < -9) continue;
         if (c.at.s > p.at.s + 90 && c.at.s < p.at.s + 250 && c.at.s < rb.s + 14) this.traffic.clear('highway', c.at.s - 0.05, c.at.s + 0.05);
       }
     }
@@ -3364,6 +3368,79 @@ export class StreetScene implements GameScene {
         }
       }
     }
+  }
+
+  /**
+   * Through the roadblock the hard way: any car (his, the boss's, the cop's)
+   * about to run into one of the cruisers fast enough knocks it flying —
+   * it's gone from everyone's way — for some of its speed and, his, some of
+   * the Civic. Slower than that, it's a wall.
+   */
+  private smashRoadblock(dt: number): void {
+    const rb = this.roadblock;
+    if (!rb || this.roadblockDone) return;
+    const { audio } = this.ctx;
+    const cars: [DriveCar, boolean][] = [
+      [this.player, true],
+      [this.boss.car, false],
+      [this.cop.car, false]
+    ];
+    for (const [car, ravi] of cars) {
+      if (ravi && (this.phase !== 'drive' || this.fall || this.wreck || this.jump)) continue;
+      if (Math.abs(car.speed) < SMASH_SPEED) continue;
+      // Where it'll be in a moment: so it's knocked aside before the collisions ever stop him
+      const ahead = dt * 2.5;
+      const i = rb.hitBy(car.position.x + car.velocity.x * ahead, car.position.z + car.velocity.z * ahead, car.yaw, car.halfWidth + 0.1, car.halfLength + 0.2, car.position.y);
+      if (i < 0) continue;
+      const hit = rb.cars[i].group.position.clone().lerp(car.position, 0.45).setY(car.position.y + 0.8);
+      rb.knock(i, car.velocity, car.position);
+      for (const c of [this.player, this.boss.car, this.cop.car]) c.blockers = [...this.level.blockers, ...rb.blockers];
+      car.velocity.multiplyScalar(0.85);
+      const d = this.camera.position.distanceTo(hit);
+      audio.carCrash(d, true);
+      this.particles.sparks(hit, StreetScene.tmpA.set(0, 0.9, 0), 36);
+      this.particles.glassShards(hit, StreetScene.tmpA.set(0, 0.7, 0), car.position.y);
+      this.particles.dust(hit, 1.4, 1);
+      if (ravi) {
+        audio.glassShatter(0);
+        this.shake = Math.min(1.4, this.shake + 0.8);
+        this.damage = Math.min(100, this.damage + 6);
+        this.crashCd = 0.4;
+        this.hitMark = 0.6;
+      }
+    }
+  }
+
+  /**
+   * The officers a round from his eye down `dir` could hit before `far`:
+   * the first one, where, and which part of him; or null.
+   */
+  private rayOfficer(o: THREE.Vector3, dir: THREE.Vector3, far: number): { off: Officer; at: THREE.Vector3; part: string; d: number } | null {
+    const rb = this.roadblock;
+    if (!rb) return null;
+    const parts: THREE.Object3D[] = [];
+    for (const off of rb.officers) {
+      if (off.down || off.e.position.distanceTo(o) > far + 3) continue;
+      off.e.root.updateMatrixWorld(true);
+      parts.push(...off.e.parts);
+    }
+    if (!parts.length) return null;
+    const hit = new THREE.Raycaster(o, dir, 0.3, far).intersectObjects(parts, false)[0];
+    if (!hit) return null;
+    const off = rb.officers.find((x) => x.e === hit.object.userData.enemy);
+    if (!off) return null;
+    return { off, at: hit.point.clone(), part: (hit.object.userData.part as string) ?? 'torso', d: hit.distance };
+  }
+
+  /** An officer shot: down he goes, his ragdoll going, where it hit him. */
+  private shootOfficer(off: Officer, at: THREE.Vector3, dir: THREE.Vector3, part: string): void {
+    off.down = true;
+    const e = off.e;
+    e.die(at, dir, this.ensureRunWorld(), part, 1.3);
+    this.runOvers.push({ e, t: 0, cracked: true, ravi: false });
+    this.particles.bloodSpray(at, StreetScene.tmpC.copy(dir), part === 'head', off.at.y);
+    this.ctx.audio.fleshHit();
+    this.hitMark = 1;
   }
 
   /**
@@ -3805,12 +3882,17 @@ export class StreetScene implements GameScene {
     dir.y += (Math.random() - 0.5) * 0.02;
     dir.normalize();
     let end = o.clone().addScaledVector(dir, 160);
+    const cop = this.rayOfficer(o, dir, 160);
+    if (cop) {
+      end = cop.at;
+      this.shootOfficer(cop.off, cop.at, dir, cop.part);
+    }
     const h = this.heli;
     if (h && (h.state === 'in' || h.state === 'fight')) {
       const c = h.centre(StreetScene.tmpC);
       const ray = new THREE.Ray(o, dir);
       const hitP = new THREE.Vector3();
-      if (ray.intersectSphere(new THREE.Sphere(c, 2.5), hitP)) {
+      if (!cop && ray.intersectSphere(new THREE.Sphere(c, 2.5), hitP)) {
         end = hitP;
         this.hitHeli(h, hitP, dir, o);
       }
@@ -3972,6 +4054,12 @@ export class StreetScene implements GameScene {
     if (manT !== null && (what as string | null) === 'boss' && manT - best < 2.5) {
       best = manT;
       what = 'man';
+    }
+    // An officer at the roadblock, nearer than anything else it'd hit
+    const cop = this.rayOfficer(o, dir, best);
+    if (cop) {
+      this.shootOfficer(cop.off, cop.at, dir, cop.part);
+      return cop.at;
     }
     const end = o.clone().addScaledVector(dir, best);
     if (!what) return end;

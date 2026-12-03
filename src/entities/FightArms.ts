@@ -79,6 +79,8 @@ export class FightArms {
   blocking = false;
   /** Fists dropped, out of the fight. */
   lowered = false;
+  /** A handful of sand: the right hand open, dragged low across the beach and flicked up (0..1), or −1. */
+  private sweepK = -1;
   // ---- the bat
   readonly bat: THREE.Group;
   private batHold = new THREE.Group();
@@ -101,6 +103,17 @@ export class FightArms {
 
   get ready(): boolean {
     return this.arms.ready;
+  }
+
+  /** The right hand open, down to the sand (or back to a fist). */
+  sweep(k: number | null): void {
+    if (k === null) {
+      if (this.sweepK >= 0) this.arms.set('r', this.hands.r, fistGrip('r'));
+      this.sweepK = -1;
+      return;
+    }
+    if (this.sweepK < 0) this.arms.set('r', this.hands.r, grip([0, 0, 0], [0, 0, -1], [0, -1, 0], [0.25, 0.2, 1], HAND.open));
+    this.sweepK = Math.min(1, Math.max(0, k));
   }
 
   /** Throw one; false if that hand's still coming back. */
@@ -262,6 +275,20 @@ export class FightArms {
         p.lerp(lo.p, this.lowK);
         along.lerp(lo.along, this.lowK).normalize();
         palm.lerp(lo.palm, this.lowK).normalize();
+      }
+      if (this.sweepK >= 0) {
+        // Down and across, right to left, fingers in the sand, then up and out at him
+        const k = this.sweepK;
+        if (sd === 'r') {
+          const fl = Math.max(0, (k - 0.6) / 0.4);
+          p.set(0.3 - k * 0.46, -0.33 + fl * 0.17, -0.5 - k * 0.1);
+          along.set(-0.35 - 0.2 * fl, -0.55 + 0.9 * fl, -0.75).normalize();
+          palm.set(-0.55, 0.25 + 0.4 * fl, -0.8).normalize();
+        } else {
+          p.copy(LOW.l.p);
+          along.copy(LOW.l.along);
+          palm.copy(LOW.l.palm);
+        }
       }
       p.add(this.recoil);
       const h = this.hands[sd];

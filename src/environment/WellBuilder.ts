@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 
 /**
- * WellBuilder — the Maut ka Kuan: a Well of Death at a night mela, built
+ * WellBuilder — the Maut ka Kuan: a Well of Death at a mela by day, built
  * big enough to race cars round. A drum of vertical wooden planks seventeen
  * metres across the middle and fourteen high, its foot curving up off a
  * packed-dirt floor (the apron the riders get their speed up on before they
  * take the wall); round the top a wooden gallery packed with people leaning
  * over the rail, strings of bulbs slung across the open top, the banners,
  * and past them the fair — a lit Ferris wheel, the stalls' bulbs on poles,
- * the night. Two gates at the foot of the wall, opposite each other (+Z
+ * the sky. Two gates at the foot of the wall, opposite each other (+Z
  * and −Z), each with its tunnel out
  * under the gallery: the way in, and the way out.
  *
@@ -239,34 +239,63 @@ export function buildWell(scene: THREE.Scene): Well {
   const group = new THREE.Group();
   scene.add(group);
 
-  // ---- the night
-  scene.background = new THREE.Color(0x070a18);
-  scene.fog = new THREE.Fog(0x0a0d1c, 60, 260);
-  scene.add(new THREE.HemisphereLight(0x6070a8, 0x2a1a10, 0.9));
-  scene.add(new THREE.AmbientLight(0xffd9a8, 0.35));
-  // The floodlights on the gallery, down into the well
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + 0.3;
-    const l = new THREE.PointLight(0xffd7a0, 55, 46, 1.25);
-    l.position.set(Math.sin(a) * (R - 2), H + 3, Math.cos(a) * (R - 2));
-    scene.add(l);
-  }
-  const low = new THREE.PointLight(0xffb070, 8, 26, 1.6);
-  low.position.set(0, 7, 0);
-  scene.add(low);
-  // Stars
+  // ---- the day: a hot, hazy afternoon at the mela
+  scene.background = new THREE.Color(0x9cc8ec);
+  scene.fog = new THREE.Fog(0xd6e2e6, 90, 380);
   {
-    const n = 500;
-    const p = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const e = 0.15 + Math.random() * 1.3;
-      p.set([Math.cos(a) * Math.cos(e) * 240, 40 + Math.sin(e) * 200, Math.sin(a) * Math.cos(e) * 240], i * 3);
+    // The sky: deep blue overhead, paling to dusty haze at the horizon
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(470, 32, 16),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: { top: { value: new THREE.Color(0x3f86d6) }, mid: { value: new THREE.Color(0x9cc8ec) }, low: { value: new THREE.Color(0xe4e6dc) } },
+        vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader:
+          'uniform vec3 top, mid, low; varying vec3 vP; void main(){ float h = normalize(vP).y; vec3 c = h > 0.12 ? mix(mid, top, smoothstep(0.12, 0.75, h)) : mix(low, mid, smoothstep(-0.05, 0.12, h)); gl_FragColor = vec4(c, 1.0); }'
+      })
+    );
+    sky.renderOrder = -1;
+    sky.frustumCulled = false;
+    scene.add(sky);
+    // A few soft clouds
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    const cg = cv.getContext('2d')!;
+    for (let k = 0; k < 14; k++) {
+      const x = 22 + Math.random() * 84;
+      const y = 50 + Math.random() * 30;
+      const r = 14 + Math.random() * 18;
+      const gr = cg.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(255,255,255,0.9)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      cg.fillStyle = gr;
+      cg.fillRect(0, 0, 128, 128);
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-    scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xd8e0ff, size: 0.9, sizeAttenuation: true, fog: false })));
+    const ctex = new THREE.CanvasTexture(cv);
+    ctex.colorSpace = THREE.SRGBColorSpace;
+    const cmat = new THREE.MeshBasicMaterial({ map: ctex, transparent: true, depthWrite: false, fog: false, opacity: 0.85 });
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 9) * Math.PI * 2 + Math.random() * 0.4;
+      const d = 300 + Math.random() * 80;
+      const c = new THREE.Mesh(new THREE.PlaneGeometry(140 + Math.random() * 80, 60), cmat);
+      c.position.set(Math.sin(a) * d, 80 + Math.random() * 70, Math.cos(a) * d);
+      c.lookAt(0, c.position.y * 0.6, 0);
+      c.renderOrder = -1;
+      scene.add(c);
+    }
   }
+  scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x8a6a48, 1.35));
+  scene.add(new THREE.AmbientLight(0xfff0da, 0.3));
+  // The sun, high and a little round to the west
+  const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
+  sun.position.set(-60, 120, 40);
+  scene.add(sun);
+  // (and some of it back off the sunlit side of the wall into the shaded side)
+  const bounce = new THREE.DirectionalLight(0xffd9a8, 0.5);
+  bounce.position.set(60, 20, -40);
+  scene.add(bounce);
 
   // ---- the drum: planks; the gate's doors in it at the foot of the wall, +Z
   const wallMat = new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.85, side: THREE.DoubleSide });
@@ -396,14 +425,14 @@ export function buildWell(scene: THREE.Scene): Well {
   const banners: [string[], string, string, string][] = [
     [['MAUT KA KUAN', 'मौत का कुआँ'], '#c8261c', '#ffe9a8', '#f2c419'],
     [['WELL OF DEATH'], '#151515', '#f2c419', '#c8261c'],
-    [['RACE NIGHT', 'आज रात रेस'], '#1d5fb0', '#ffffff', '#f2c419'],
+    [['RACE DAY', 'आज की रेस'], '#1d5fb0', '#ffffff', '#f2c419'],
     [['₹10 ENTRY'], '#f2c419', '#151515', '#151515'],
     [['DEATH WELL DAREDEVILS'], '#2b7a3c', '#fff3c4', '#f2c419'],
     [['MCCARLS', 'NOW IN NAGPUR'], '#d21f1f', '#ffd300', '#ffd300']
   ];
   banners.forEach(([lines, bg, fg, border], i) => {
     const a = (i / banners.length) * Math.PI * 2 + 0.5;
-    const b = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 1.4), new THREE.MeshStandardMaterial({ map: bannerTexture(lines, bg, fg, border), roughness: 0.8, emissive: 0xffffff, emissiveIntensity: 0.12, emissiveMap: null }));
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 1.4), new THREE.MeshStandardMaterial({ map: bannerTexture(lines, bg, fg, border), roughness: 0.8, emissive: 0xffffff, emissiveIntensity: 0.04, emissiveMap: null }));
     b.position.set(Math.sin(a) * (R + 0.05), H + 0.25, Math.cos(a) * (R + 0.05));
     b.lookAt(0, H + 0.25, 0);
     group.add(b);
@@ -542,7 +571,7 @@ export function buildWell(scene: THREE.Scene): Well {
     pbm.frustumCulled = false;
     group.add(pbm);
     // The ground out there
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 32), new THREE.MeshStandardMaterial({ color: 0x1a1510, roughness: 1 }));
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 32), new THREE.MeshStandardMaterial({ color: 0xa08a68, roughness: 1 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.02;
     group.add(ground);

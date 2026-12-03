@@ -797,7 +797,9 @@ export class WellScene implements GameScene {
   /** A racer: round at its own speed, up and down the wall in its own long weave. */
   private runRacer(r: Runner, dt: number): void {
     const T = this.t + r.ph * 10;
-    const target = THREE.MathUtils.clamp(r.base + r.amp * Math.sin(T * r.w), VF + 1.2, V_TOP - 0.4);
+    let target = THREE.MathUtils.clamp(r.base + r.amp * Math.sin(T * r.w), VF + 1.2, V_TOP - 0.4);
+    // The boss bolting for his gate: everyone up out of the bottom of the wall, out of his way
+    if (this.phase === 'caught') target = Math.max(target, V_TOP - 3.2 + (r.ph % 1) * 2.6);
     r.vv += ((target - r.v) * 1.1 - r.vv) * Math.min(1, dt * 1.8);
     // Coming up on the boss in his lane: they sit behind him, not into him
     let cruise = r.cruise;
@@ -846,8 +848,12 @@ export class WellScene implements GameScene {
     // (never quite as quick as a Civic flat out: he can be caught, by someone who keeps his foot down)
     let want = leaving ? 27 : 24 + THREE.MathUtils.clamp((22 - lead) * 0.4, -6, 7);
     if (b.v < VF) want = Math.max(want, 17);
+    // Leaving: down off the wall when the gate's the right way ahead to come down onto the
+    // floor just short of it (about a third of a lap); till then he holds his height
+    const toGate = (((0 - b.th) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const goDown = leaving && (b.v < VF || toGate < 3.3);
     // Up and down (or down to the gate); round anyone in his way, never through them
-    let target = leaving ? IN_V - 0.5 : THREE.MathUtils.clamp(b.base + b.amp * Math.sin(this.t * b.w), VF + 1.6, V_TOP - 0.6);
+    let target = leaving ? (goDown ? IN_V - 0.5 : b.v) : THREE.MathUtils.clamp(b.base + b.amp * Math.sin(this.t * b.w), VF + 1.6, V_TOP - 0.6);
     const LO = leaving ? V_MIN : VF + 1.2;
     const HI = V_TOP - 0.4;
     // Anyone alongside or close ahead fences him into the lane he's in; anyone
@@ -858,6 +864,8 @@ export class WellScene implements GameScene {
     let blocker: Runner | null = null;
     let avoiding = false;
     for (const o of this.racers) {
+      // (bolting, he goes where he likes; they're climbing out of his way, and keepClear has the rest)
+      if (leaving) break;
       if (o.v < VF - 0.5 && b.v >= VF) continue;
       const ahead = wrapAngle(o.th - b.th) * r;
       if (ahead < -5 || ahead > 24) continue;
@@ -890,7 +898,7 @@ export class WellScene implements GameScene {
       if (blocker && Math.abs(blocker.v - b.v) < (blocker.bike ? 2.0 : 2.6)) want = Math.min(want, blocker.speed - 1);
     }
     b.speed += (want - b.speed) * Math.min(1, dt * (blocker ? 2.4 : 1.2));
-    const gain = avoiding ? 2.2 : leaving ? 1.4 : 1.2;
+    const gain = avoiding ? 2.2 : leaving ? 1.6 : 1.2;
     b.vv += ((target - b.v) * gain - b.vv) * Math.min(1, dt * (avoiding ? 3 : 2));
     b.v += b.vv * dt;
     b.v = THREE.MathUtils.clamp(b.v, V_MIN, V_TOP);
@@ -899,10 +907,8 @@ export class WellScene implements GameScene {
     this.place(b.g, b.th, b.v, Math.atan2(b.vv, b.speed));
     this.spinWheels(this.bossRig, b.speed, dt);
     // Down on the floor and the gate coming up: out through it
-    if (leaving && b.v < IN_V + 0.6) {
-      const toGate = wrapAngle(0 - b.th);
-      if (toGate > 0.3 && toGate < 1.0) this.startBossOut();
-    }
+    // (anywhere from just short of it to well back: the line out swings wide of the middle)
+    if (leaving && b.v < IN_V + 0.6 && toGate > 0.3 && toGate < 1.35) this.startBossOut();
   }
 
   /**

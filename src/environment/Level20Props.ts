@@ -160,6 +160,8 @@ export function rollableSleeves(rig: RaviRig): Sleeves {
     (sd === 'l' ? uni.uLenL : uni.uLenR).value = len;
   }
   let cuffMat: THREE.MeshStandardMaterial | null = null;
+  let shirtMat: THREE.MeshStandardMaterial | null = null;
+  let tubeMat: THREE.MeshStandardMaterial | null = null;
   if (shirtMesh) {
     const src = shirtMesh.material as THREE.MeshStandardMaterial;
     // How thick the forearm is down its length, from his skin
@@ -208,7 +210,9 @@ if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR
     };
     m.customProgramCacheKey = () => 'rollableSleeves';
     shirtMesh.material = m;
+    shirtMat = m;
     cuffMat = new THREE.MeshStandardMaterial({ color: src.color.clone().multiplyScalar(0.92), roughness: 0.9, side: THREE.DoubleSide });
+    tubeMat = new THREE.MeshStandardMaterial({ color: src.color.clone(), roughness: src.roughness, side: THREE.DoubleSide });
   }
   // The cuffs: a fat roll of shirt round each forearm, on the forearm bone
   const cuffs: Record<'l' | 'r', THREE.Group | null> = { l: null, r: null };
@@ -231,10 +235,78 @@ if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR
       cuffs[sd] = g;
     }
   }
+  // The rest of each sleeve, elbow to wrist: his own shirt stops just under the elbow, so
+  // down to the cuff it's this, a tube round the forearm bone, cut back as it's rolled up
+  const RINGS = 6;
+  const SEG = 18;
+  const tubes: Record<'l' | 'r', { mesh: THREE.Mesh; to: number } | null> = { l: null, r: null };
+  if (tubeMat) {
+    for (const sd of ['l', 'r'] as const) {
+      const bone = rig.bones.get(`lowerarm_${sd}`);
+      if (!bone) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(RINGS * SEG * 3), 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(RINGS * SEG * 3), 3));
+      const idx: number[] = [];
+      for (let r = 0; r < RINGS - 1; r++) {
+        for (let j = 0; j < SEG; j++) {
+          const a = r * SEG + j;
+          const b = r * SEG + ((j + 1) % SEG);
+          idx.push(a, a + SEG, b, b, a + SEG, b + SEG);
+        }
+      }
+      g.setIndex(idx);
+      const mesh = new THREE.Mesh(g, tubeMat);
+      mesh.frustumCulled = false;
+      bone.add(mesh);
+      tubes[sd] = { mesh, to: -1 };
+    }
+  }
+  const shapeTube = (sd: 'l' | 'r', to: number): void => {
+    const t = tubes[sd];
+    if (!t) return;
+    t.mesh.visible = to > 0.26;
+    if (!t.mesh.visible || Math.abs(t.to - to) < 1e-4) return;
+    t.to = to;
+    const f = fore[sd];
+    const rest = RaviVisual.restBone(`lowerarm_${sd}`);
+    const inv = rest.modelQ.clone().invert();
+    const dl = f.dir.clone().applyQuaternion(inv);
+    const a = new THREE.Vector3(1, 0, 0);
+    if (Math.abs(a.dot(dl)) > 0.9) a.set(0, 0, 1);
+    const e1 = a.addScaledVector(dl, -a.dot(dl)).normalize();
+    const e2 = new THREE.Vector3().crossVectors(dl, e1);
+    const pos = t.mesh.geometry.attributes.position as THREE.BufferAttribute;
+    const nrm = t.mesh.geometry.attributes.normal as THREE.BufferAttribute;
+    const from = 0.2;
+    for (let r = 0; r < RINGS; r++) {
+      const u = from + ((to - from) * r) / (RINGS - 1);
+      const bin = Math.max(0, Math.min(9, Math.floor(u * 10)));
+      // Loose on him, a little fuller at the cuff
+      const rad = f.rad[bin] + 0.014 + (r === RINGS - 1 && to > 0.85 ? 0.004 : 0);
+      for (let j = 0; j < SEG; j++) {
+        const th = (j / SEG) * Math.PI * 2;
+        const n = e1.clone().multiplyScalar(Math.cos(th)).addScaledVector(e2, Math.sin(th));
+        const p = dl.clone().multiplyScalar(u * f.len).addScaledVector(n, rad);
+        pos.setXYZ(r * SEG + j, p.x, p.y, p.z);
+        nrm.setXYZ(r * SEG + j, n.x, n.y, n.z);
+      }
+    }
+    pos.needsUpdate = true;
+    nrm.needsUpdate = true;
+  };
   const place = (sd: 'l' | 'r', k: number): void => {
     const c = cuffs[sd];
     const cut = k <= 0.001 ? 2 : THREE.MathUtils.lerp(1.0, 0.16, k);
     (sd === 'l' ? uni.uCutL : uni.uCutR).value = cut;
+    // (the same cloth as the shirt, wet or not, as it is now)
+    if (shirtMat && tubeMat && cuffMat) {
+      tubeMat.color.copy(shirtMat.color);
+      tubeMat.roughness = shirtMat.roughness;
+      cuffMat.color.copy(shirtMat.color).multiplyScalar(0.92);
+    }
+    // Down to his wrist till it's rolled; then only as far as the roll
+    shapeTube(sd, Math.min(cut, 0.92));
     if (!c) return;
     c.visible = k > 0.02;
     if (!c.visible) return;
@@ -243,7 +315,7 @@ if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR
     // The forearm's line in the bone's own frame
     const inv = rest.modelQ.clone().invert();
     const dl = f.dir.clone().applyQuaternion(inv);
-    const u = Math.min(cut, 0.97);
+    const u = Math.min(cut, 0.92);
     c.position.copy(dl).multiplyScalar(u * f.len - 0.01);
     c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dl);
     const bin = Math.max(0, Math.min(9, Math.floor(u * 10)));
@@ -262,7 +334,7 @@ if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR
 
 export interface HeadCave {
   /** 0 a head .. 1 the bat's whole depth into it. Call every frame it's > 0, after the boss has posed. */
-  update(k: number): void;
+  update(k: number, beat?: number): void;
 }
 
 /**
@@ -292,6 +364,7 @@ float cvNoise(vec3 x) {
 export function headCave(model: THREE.Object3D, head: () => { c: THREE.Vector3; up: THREE.Vector3; fw: THREE.Vector3 }, skip: (o: THREE.Object3D) => boolean = () => false): HeadCave {
   const uni = {
     uCave: { value: 0 },
+    uBeat: { value: 0 },
     uCaveC: { value: new THREE.Vector3() },
     uCaveU: { value: new THREE.Vector3(0, 1, 0) },
     uCaveF: { value: new THREE.Vector3(0, 0, 1) },
@@ -313,6 +386,7 @@ export function headCave(model: THREE.Object3D, head: () => { c: THREE.Vector3; 
             '#include <common>',
             `#include <common>
 uniform float uCave;
+uniform float uBeat;
 uniform vec3 uCaveC, uCaveU, uCaveF, uCaveR;
 uniform mat4 uMeshInv;
 varying float vDent;
@@ -325,7 +399,11 @@ ${CAVE_NOISE}`
             `#include <skinning_vertex>
 vDent = 0.0;
 vDentAll = 0.0;
-vCave = vec3(0.0);
+vCave = vec3(0.0, 0.0, -1.0);
+if (uBeat > 0.0 && uCave <= 0.0) {
+  vec3 cd = (modelMatrix * vec4(transformed, 1.0)).xyz - uCaveC;
+  vCave = vec3(dot(cd, uCaveR), dot(cd, uCaveU), dot(cd, uCaveF));
+}
 if (uCave > 0.0) {
   vec4 cw = modelMatrix * vec4(transformed, 1.0);
   vec3 cd = cw.xyz - uCaveC;
@@ -351,6 +429,7 @@ if (uCave > 0.0) {
           );
         sh.fragmentShader = sh.fragmentShader
           .replace('#include <common>', `#include <common>
+uniform float uBeat;
 varying float vDent;
 varying float vDentAll;
 varying vec3 vCave;
@@ -358,6 +437,26 @@ ${CAVE_NOISE}`)
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
+// Beaten: bruised round the eyes and down one cheek and his jaw, blood from his nose,
+// a split brow and the corner of his mouth (head frame: y up, z out of his face)
+if (uBeat > 0.0 && vCave.z > 0.02) {
+  vec3 f = vCave;
+  float front = smoothstep(0.03, 0.075, f.z) * (1.0 - smoothstep(0.16, 0.2, length(f)));
+  float n = cvNoise(f * 140.0);
+  float b1 = (1.0 - smoothstep(0.012, 0.032, length(f.xy - vec2(0.034, 0.016)))) * smoothstep(0.12, 0.32, uBeat);
+  float b2 = (1.0 - smoothstep(0.012, 0.03, length(f.xy - vec2(-0.034, 0.016)))) * smoothstep(0.5, 0.7, uBeat);
+  float b3 = (1.0 - smoothstep(0.01, 0.036, length((f.xy - vec2(-0.05, -0.034)) * vec2(1.0, 1.3)))) * smoothstep(0.3, 0.5, uBeat);
+  float b4 = (1.0 - smoothstep(0.008, 0.03, length((f.xy - vec2(0.045, -0.07)) * vec2(1.2, 1.0)))) * smoothstep(0.7, 0.9, uBeat);
+  float bruise = clamp(max(max(b1, b2), max(b3, b4)) * (0.7 + 0.4 * n), 0.0, 1.0) * front;
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.36, 0.13, 0.24), vec3(0.16, 0.05, 0.11), n), bruise * 0.78);
+  float nose = (1.0 - smoothstep(0.008, 0.013 + 0.004 * n, abs(f.x))) * step(f.y, -0.026) * step(-0.07 - 0.03 * smoothstep(0.35, 0.7, uBeat) - 0.01 * n, f.y) * smoothstep(0.22, 0.38, uBeat);
+  float brow = (1.0 - smoothstep(0.004, 0.009, length(f.xy - vec2(0.032, 0.05))))
+    + (1.0 - smoothstep(0.003, 0.006, abs(f.x - 0.046 - 0.005 * sin(f.y * 90.0)))) * step(f.y, 0.05) * step(0.05 - 0.13 * smoothstep(0.55, 0.95, uBeat), f.y);
+  brow *= smoothstep(0.55, 0.7, uBeat);
+  float lip = (1.0 - smoothstep(0.003, 0.006, abs(f.x + 0.022 + 0.004 * sin(f.y * 70.0)))) * step(f.y, -0.068) * step(-0.068 - 0.06 * smoothstep(0.45, 0.85, uBeat), f.y) * smoothstep(0.45, 0.6, uBeat);
+  float bl = clamp(nose + brow + lip, 0.0, 1.0) * front;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.4, 0.02, 0.02) * (0.8 + 0.3 * n), bl * 0.92);
+}
 if (vDentAll > 0.001) {
   vec3 q = vCave * 95.0;
   float g = clamp(vDent / max(vDentAll, 1e-4), 0.0, 1.0);
@@ -389,9 +488,10 @@ roughnessFactor = mix(roughnessFactor, 0.28, clamp(vDentAll * 1.6, 0.0, 1.0));`
     if ((m as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(m);
   });
   return {
-    update(k: number) {
+    update(k: number, beat = 0) {
       uni.uCave.value = k;
-      if (k <= 0) return;
+      uni.uBeat.value = beat;
+      if (k <= 0 && beat <= 0) return;
       const h = head();
       uni.uCaveC.value.copy(h.c);
       uni.uCaveU.value.copy(h.up);

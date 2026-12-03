@@ -78,6 +78,23 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   return t;
 }
 
+/** The radio's face: dark when it's off; the station big, and under it the song, when it's on. */
+function drawRadio(g: CanvasRenderingContext2D, station: string | null, song: string | null): void {
+  g.fillStyle = station ? '#041008' : '#020302';
+  g.fillRect(0, 0, 256, 64);
+  if (!station) return;
+  g.fillStyle = '#5dff8a';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `bold ${song ? 24 : 30}px Courier New`;
+  g.fillText(station, 128, song ? 22 : 34);
+  if (song) {
+    g.font = 'bold 15px Courier New';
+    g.fillStyle = '#3fcf6a';
+    g.fillText(song.length > 26 ? `${song.slice(0, 25)}…` : song, 128, 48);
+  }
+}
+
 /** One dial: ticks every `step` from 0 to `max` over 270°, numbers every `label`, a red zone from `red`. */
 function drawDial(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, max: number, step: number, label: number, red: number, title: string, scale = 1): void {
   g.fillStyle = '#0b0c0e';
@@ -127,6 +144,12 @@ export class CivicInterior {
   private swing = 0;
   private swingV = 0;
   private revs = 0;
+  private readonly radioTex: THREE.CanvasTexture;
+  private readonly radioDisp: THREE.Mesh;
+  private readonly radioGlow: THREE.Mesh;
+  /** The radio's right-hand knob (the passenger's side, the driver's right): the one he reaches for. */
+  private radioKnob!: THREE.Mesh;
+  private radioShown = 'FM 101.9|';
   /** Where the rear-view mirror hangs (for CarMirrors), group frame. */
   static readonly MIRROR_AT: [number, number, number] = [-0.13, 1.27, 0.06];
 
@@ -216,7 +239,7 @@ export class CivicInterior {
     cover.position.z = 0.012;
     cluster.add(cover);
 
-    // ---- The centre stack: vents, the radio, the heater
+    // ---- The centre stack (its face leaning back, so higher up is further forward): the radio up top (where he can see it past his hand on the wheel), the vents, the heater
     const stack = new THREE.Group();
     stack.position.set(0.0, 0.0, 0.0);
     G.add(stack);
@@ -224,32 +247,37 @@ export class CivicInterior {
     for (const x of [-0.065, 0.065]) {
       const v = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 18), MAT.dark);
       v.rotation.x = Math.PI / 2 + 0.12;
-      v.position.set(x, 0.85, -0.215);
+      v.position.set(x, 0.765, -0.215);
       stack.add(v);
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.006, 6, 20), MAT.alu);
-      ring.position.set(x, 0.85, -0.2);
+      ring.position.set(x, 0.765, -0.2);
       ring.rotation.x = 0.12;
       stack.add(ring);
-      for (let k = -2; k <= 2; k++) stack.add(box(0.07, 0.005, 0.01, x, 0.85 + k * 0.016, -0.2, MAT.plastic, 0.12));
+      for (let k = -2; k <= 2; k++) stack.add(box(0.07, 0.005, 0.01, x, 0.765 + k * 0.016, -0.2, MAT.plastic, 0.12));
     }
-    const radio = canvasTex(256, 64, (g) => {
-      g.fillStyle = '#041008';
-      g.fillRect(0, 0, 256, 64);
-      g.fillStyle = '#5dff8a';
-      g.font = 'bold 30px Courier New';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('FM 101.9', 128, 34);
-    });
+    const radio = canvasTex(256, 64, (g) => drawRadio(g, 'FM 101.9', null));
+    this.radioTex = radio;
     const disp = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.038), new THREE.MeshBasicMaterial({ map: radio }));
-    disp.position.set(0, 0.765, -0.212);
+    disp.position.set(0, 0.855, -0.197);
     disp.rotation.x = -0.12;
     stack.add(disp);
+    this.radioDisp = disp;
+    // A thin glow round the radio's face, for when he's looking right at it
+    const glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.25, 0.062),
+      new THREE.MeshBasicMaterial({ color: 0xffd85e, transparent: true, opacity: 0, depthWrite: false })
+    );
+    glow.position.set(0, 0.855, -0.1985);
+    glow.rotation.x = -0.12;
+    glow.renderOrder = -1;
+    stack.add(glow);
+    this.radioGlow = glow;
     for (const x of [-0.105, 0.105]) {
       const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.025, 14), MAT.alu);
       knob.rotation.x = Math.PI / 2 - 0.12;
-      knob.position.set(x, 0.765, -0.208);
+      knob.position.set(x, 0.855, -0.193);
       stack.add(knob);
+      if (x > 0) this.radioKnob = knob;
     }
     for (const x of [-0.07, 0, 0.07]) {
       const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.025, 16), MAT.dark);
@@ -511,6 +539,33 @@ export class CivicInterior {
     this.twist += this.twistV * dt;
     // The cord along the bob, the bowl hanging off it, turned by the twist
     this.freshener.quaternion.setFromUnitVectors(_down, _r.copy(this.bob).normalize()).multiply(_tw.setFromAxisAngle(_up, this.twist));
+  }
+
+  /** The middle of the radio's display, in the world. */
+  radioWorld(out = new THREE.Vector3()): THREE.Vector3 {
+    this.radioDisp.updateWorldMatrix(true, false);
+    return this.radioDisp.getWorldPosition(out);
+  }
+
+  /** The radio's knob (the one nearest his right hand), in the world. */
+  radioKnobWorld(out = new THREE.Vector3()): THREE.Vector3 {
+    this.radioKnob.updateWorldMatrix(true, false);
+    return this.radioKnob.getWorldPosition(out);
+  }
+
+  /** What the radio's display says: the station and the song, or (null) dark, switched off. */
+  setRadio(station: string | null, song: string | null = null): void {
+    const key = `${station ?? ''}|${song ?? ''}`;
+    if (key === this.radioShown) return;
+    this.radioShown = key;
+    const c = this.radioTex.image as HTMLCanvasElement;
+    drawRadio(c.getContext('2d')!, station, song);
+    this.radioTex.needsUpdate = true;
+  }
+
+  /** Lit round its edge (0..1): he's looking at it. */
+  setRadioHover(k: number): void {
+    (this.radioGlow.material as THREE.MeshBasicMaterial).opacity = 0.55 * k;
   }
 
   dispose(): void {

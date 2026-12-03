@@ -7,6 +7,8 @@ import type { HitmanVisual } from '../entities/HitmanVisual';
 import { RaviVisual, HAND, mixShape, type RaviRig, type SeatPose, type HandShape } from '../entities/RaviVisual';
 import * as CANNON from 'cannon-es';
 import { FightArms, type BatKey } from '../entities/FightArms';
+import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import type { FPSPlayer } from '../entities/FPSPlayer';
 import { ParticleManager } from '../fx/ParticleManager';
 import { FPSHUD } from '../ui/FPSHUD';
 import { buildBeach, sandY, type Beach } from '../environment/Level19Beach';
@@ -37,7 +39,7 @@ import { smooth, clamp01, wrapAngle, yawPitchTo } from './cutscene';
  * on its +X side looking −X at the boss.
  */
 
-type Phase = 'intro' | 'fight' | 'finish' | 'dead' | 'credits';
+type Phase = 'intro' | 'fight' | 'sand' | 'finish' | 'dead' | 'credits';
 type Attack = 'jab' | 'cross' | 'hook';
 type BState = 'circle' | 'step' | 'windup' | 'strike' | 'recover' | 'block' | 'dodge' | 'stagger';
 
@@ -170,6 +172,24 @@ export class Level20Scene implements GameScene {
   private staggerImmune = 0;
   /** Ravi swinging himself out: punches thrown close together. */
   private flurry = 0;
+  // ---- the dirty trick: sand in his eyes, and both boots
+  private sandUsed = false;
+  private sandT = 0;
+  private sandStep = 0;
+  private kick!: DropKickViewmodel;
+  private grains!: THREE.InstancedMesh;
+  private grain: { p: THREE.Vector3; v: THREE.Vector3; life: number }[] = [];
+  /** The boss flat on his back off the kick: how long, and which way he went. */
+  private downT = -1;
+  private downDir = new THREE.Vector3();
+  private promptEl!: HTMLElement;
+  // ---- how Ravi's doing: blur and the world swimming
+  private dizzyEl!: HTMLElement;
+  private hitBlur = 0;
+  private filterNow = '';
+  /** The boss's face, how far gone (0..1). */
+  private beatK = 0;
+  private tauntDone = false;
   /** Slipping one: which way he leans (+ his right), and not again till this runs out. */
   private dodgeSide = 1;
   private dodgeCd = 0;
@@ -224,6 +244,7 @@ export class Level20Scene implements GameScene {
     this.scene.add(this.cam, this.cine);
     this.particles = new ParticleManager(this.scene, { lit: true });
     this.arms = new FightArms(this.cam);
+    this.buildSand();
     this.arms.root.visible = false;
     this.buildRavi();
     this.buildBoss();
@@ -265,6 +286,7 @@ export class Level20Scene implements GameScene {
     this.ctx.audio.stopBossMusic();
     this.ctx.audio.hushSfx(false, 0.2);
     this.ctx.engine.timeScale = 1;
+    this.ctx.engine.renderer.domElement.style.filter = '';
   }
 
   // ================================================================ building
@@ -275,6 +297,8 @@ export class Level20Scene implements GameScene {
       this.rig = rig;
       this.sleeves = rollableSleeves(rig);
       wetten(rig, false);
+      // (down to his wrists, till he rolls them up)
+      this.sleeves.set(0, 0);
       for (const m of rig.meshes) m.frustumCulled = false;
       rig.root.position.copy(RAVI_AT).setY(ground(RAVI_AT.x, RAVI_AT.z));
       rig.root.rotation.y = -Math.PI / 2;
@@ -462,6 +486,10 @@ export class Level20Scene implements GameScene {
           font-size:22px; letter-spacing:1px; text-shadow:0 2px 4px #000; opacity:0; transition:opacity .2s; white-space:nowrap; }
         .l20-sub b { color:#ffd54a; }
         .l20-fade { position:absolute; inset:0; background:#000; opacity:0; }
+        .l20-dizzy { position:absolute; inset:0; opacity:0; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(40,0,0,.55) 82%, rgba(10,0,0,.85) 100%); }
+        .l20-prompt { position:absolute; left:50%; bottom:24%; transform:translateX(-50%); color:#fff; font-size:26px; letter-spacing:3px; text-shadow:0 2px 6px #000, 0 0 2px #000;
+          opacity:0; transition:opacity .25s; white-space:nowrap; }
+        .l20-prompt b { display:inline-block; min-width:30px; padding:2px 8px; margin-right:10px; border:2px solid #ffd54a; border-radius:5px; color:#ffd54a; }
         .l20-credits { position:absolute; inset:0; background:#000; overflow:hidden; display:none; color:#e8e4dc; text-align:center; font-family: 'Courier New', monospace; }
         .l20-roll { position:absolute; left:0; right:0; top:0; }
         .l20-roll h1 { font-family: Impact, 'Arial Black', sans-serif; font-size:72px; letter-spacing:8px; margin:0 0 10px; color:#fff; }
@@ -472,7 +500,9 @@ export class Level20Scene implements GameScene {
         .l20-skip { position:absolute; right:24px; bottom:20px; font-size:12px; letter-spacing:3px; color:#6d685f; }
       </style>
       <div class="l20-lb"></div>
+      <div class="l20-dizzy"></div>
       <div class="l20-big"></div>
+      <div class="l20-prompt"><b>F</b>SAND IN HIS EYES</div>
       <div class="l20-sub"></div>
       <div class="l20-fade"></div>
       <div class="l20-credits"><div class="l20-roll">
@@ -501,6 +531,8 @@ export class Level20Scene implements GameScene {
     this.bigEl = q('.l20-big');
     this.subEl = q('.l20-sub');
     this.fadeEl = q('.l20-fade');
+    this.dizzyEl = q('.l20-dizzy');
+    this.promptEl = q('.l20-prompt');
     this.creditsEl = q('.l20-credits');
     this.rollEl = q('.l20-roll');
   }
@@ -642,6 +674,15 @@ export class Level20Scene implements GameScene {
       this.poseRavi('idle', 0);
       this.sleeves?.set(1, 1);
       this.bossCrack(c);
+      // Over his knuckles, at Ravi
+      if (c > 0.2 && !this.tauntDone) {
+        this.tauntDone = true;
+        this.sub('THE BOSS', 'This will be your last day off, Ravi!!', 2.9);
+        this.ctx.audio.enemyShout(1.2);
+      }
+      const talking = c > 0.2 && c < 2.5;
+      this.boss.speaking = talking;
+      if (talking && Math.floor(c / 0.09) !== Math.floor((c - dt) / 0.09)) this.ctx.audio.dialogueBlip(0.62);
     } else {
       // Over his shoulder at the boss, the guards come up — FIGHT — and into his eyes
       const c = t - SHOT_D;
@@ -805,6 +846,13 @@ export class Level20Scene implements GameScene {
         this.landPunch(sd);
       }
     }
+    // Under 60% he's there for the taking: a fistful of beach in his face
+    const canSand = !this.sandUsed && this.bHp <= BOSS_HP * 0.6 && this.bState !== 'stagger';
+    this.promptEl.style.opacity = canSand ? '1' : '0';
+    if (canSand && input.wasPressed('KeyF')) {
+      this.startSand();
+      return;
+    }
     this.updateBoss(dt);
     this.placeCamera(dt);
     this.hud.setHealth(this.hp);
@@ -945,7 +993,270 @@ export class Level20Scene implements GameScene {
     const gy = ground(this.pos.x, this.pos.z);
     this.cam.position.set(this.pos.x + this.knock.x * 0.3, gy + EYE + bob + this.knock.y * 0.2, this.pos.z + this.knock.z * 0.3);
     this.cam.rotation.order = 'YXZ';
-    this.cam.rotation.set(this.pitch + this.knock.y, this.yaw + this.knock.x, this.roll + this.knock.z);
+    // Hurt, the world swims: slow, out of step, worse the less he has left
+    const dz = this.dizzy();
+    const t = this.time;
+    const sw = dz * dz;
+    this.cam.rotation.set(
+      this.pitch + this.knock.y + Math.sin(t * 0.71) * 0.025 * sw,
+      this.yaw + this.knock.x + Math.sin(t * 0.53 + 1) * 0.04 * sw,
+      this.roll + this.knock.z + Math.sin(t * 0.83) * 0.07 * sw
+    );
+  }
+
+  // ================================================================ sand in his eyes
+
+  private buildSand(): void {
+    const N = 170;
+    this.grains = new THREE.InstancedMesh(new THREE.BoxGeometry(0.011, 0.011, 0.011), new THREE.MeshStandardMaterial({ color: 0xd9c69c, roughness: 1 }), N);
+    this.grains.frustumCulled = false;
+    this.grains.visible = false;
+    this.scene.add(this.grains);
+    for (let i = 0; i < N; i++) this.grain.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0 });
+    this.kick = new DropKickViewmodel(this.cam);
+    this.kick.onEvent = (e) => {
+      const { audio } = this.ctx;
+      if (e === 'launch') audio.kickWhoosh();
+      else if (e === 'impact') {
+        const d = this.bp.clone().sub(this.pos).setY(0);
+        if (d.length() > 2.5) return;
+        this.kick.hit = true;
+        this.downT = 0;
+        this.downDir.copy(d.normalize());
+        // (the kick takes a lump out of him, but the fists have to finish it)
+        this.bHp = Math.max(6, this.bHp - 12);
+        this.heat += 2;
+        audio.punchImpact(true);
+        audio.knockoutHit(2.5);
+        audio.enemyGrunt('oof');
+        this.roar?.set(1);
+        audio.crowdOoh(0.6);
+        this.ctx.bus.emit(Events.HitMarker, { lethal: false });
+        const at = this.boss.headWorld(new THREE.Vector3()).add(V(0, -0.45, 0));
+        this.particles.spit(at, this.downDir.clone().add(V(0, 0.4, 0)), ground(at.x, at.z));
+      } else if (e === 'land') audio.backLanding();
+      else if (e === 'up') audio.scuff();
+    };
+  }
+
+  private startSand(): void {
+    this.phase = 'sand';
+    this.sandUsed = true;
+    this.sandT = 0;
+    this.sandStep = 0;
+    this.kickT = 0;
+    this.promptEl.style.opacity = '0';
+    this.arms.blocking = false;
+    this.vel.set(0, 0, 0);
+    this.bVel.set(0, 0, 0);
+    this.ctx.audio.effortGrunt(0.4);
+  }
+  private kickT = 0;
+
+  /**
+   * Down on one knee, a hand through the sand and a fistful of it up into his face; he's
+   * clawing at his eyes; Ravi's up and running, and both boots into his chest. Then both
+   * of them up off the sand, and on.
+   */
+  private updateSand(dt: number): void {
+    const { audio } = this.ctx;
+    this.sandT += dt;
+    const t = this.sandT;
+    const b = this.boss;
+    const h = this.bossHV;
+    const gy = ground(this.pos.x, this.pos.z);
+    const head = b.headWorld(new THREE.Vector3());
+    const toB = this.bp.clone().sub(this.pos).setY(0);
+    const dist = toB.length();
+    toB.normalize();
+    const eye = V(this.pos.x, gy + EYE, this.pos.z);
+    const yp = yawPitchTo(eye, head);
+    let wantPitch = yp.pitch;
+    let dip = 0;
+    // 1. Down to the sand, a hand through it, and up into his face
+    if (this.sandStep <= 2 && t < 0.8) {
+      const k = smooth(t / 0.22) * (1 - smooth((t - 0.55) / 0.25));
+      dip = 0.62 * k;
+      wantPitch = yp.pitch - 0.3 * k;
+      this.arms.sweep(clamp01((t - 0.1) / 0.38));
+      if (this.sandStep === 0 && t > 0.34) {
+        this.sandStep = 1;
+        this.throwSand(head);
+        audio.punchSwish();
+        audio.scuff();
+      }
+    } else this.arms.sweep(null);
+    // It gets him: blind, clawing at his eyes, backing off
+    if (this.sandStep === 1 && t > 0.52) {
+      this.sandStep = 2;
+      audio.enemyShout(1);
+      audio.enemyGrunt('strain');
+      audio.crowdOoh(0.5);
+      this.roar?.set(1);
+      b.flinch(1);
+    }
+    if (this.sandStep >= 2 && this.downT < 0) {
+      const w = this.time;
+      b.pose = {
+        handL: V(-0.045 + Math.sin(w * 9) * 0.02, 1.56, -0.15),
+        handR: V(0.045 + Math.sin(w * 8 + 1) * 0.02, 1.55, -0.14),
+        curl: 0.45,
+        lean: 0.32,
+        crouch: 0.14,
+        head: new THREE.Euler(0.38, Math.sin(w * 6) * 0.25, Math.sin(w * 4.3) * 0.12)
+      };
+      h?.setEyes(0.04);
+      h?.setScream(0.6);
+      if (t < 1.6) this.bp.addScaledVector(toB, 0.45 * dt);
+    }
+    // 2. Up, and at him
+    if (this.sandStep === 2 && t > 0.8) {
+      const step = Math.min(Math.max(0, dist - 1.75), 6.5 * dt);
+      this.pos.addScaledVector(toB, step);
+      this.stepAcc += step;
+      if (this.stepAcc > 0.7) {
+        this.stepAcc = 0;
+        audio.footstep(false, false);
+        this.particles.dust(V(this.pos.x, gy + 0.05, this.pos.z), 0.25, 0.3);
+      }
+      if (dist - step <= 1.8 || t > 1.9) {
+        this.sandStep = 3;
+        this.kickT = 0;
+        this.kick.start();
+        this.arms.hideArms(true);
+      }
+    }
+    // 3. Both boots
+    if (this.sandStep === 3) {
+      this.kickT += dt;
+      this.kick.update(dt);
+      // (carried on into him till they land)
+      if (this.kickT < DropKickViewmodel.IMPACT_T && dist > 1.05) this.pos.addScaledVector(toB, Math.min(dist - 1.05, 3.4 * dt));
+      if (!this.kick.engaged) {
+        this.sandStep = 4;
+        this.arms.hideArms(false);
+      }
+    }
+    if (this.downT >= 0) this.updateBossDown(dt);
+    // 4. Both up: back to it
+    if (this.sandStep === 4 && this.downT < 0) {
+      this.phase = 'fight';
+      this.bState = 'circle';
+      this.bT = 0;
+      this.bCool = 1.1;
+      b.root.rotation.x = 0;
+      h?.setEyes(1);
+    }
+    b.yaw = this.bYaw;
+    if (this.downT < 0) {
+      b.root.rotation.set(0, this.bYaw, 0);
+      b.root.position.set(this.bp.x, ground(this.bp.x, this.bp.z), this.bp.z);
+    }
+    // His eyes on the boss throughout (except where the kick takes them)
+    if (this.sandStep < 3 || this.sandStep === 4) {
+      this.yaw += wrapAngle(yp.yaw - this.yaw) * Math.min(1, dt * 6);
+      this.pitch += (wantPitch - this.pitch) * Math.min(1, dt * 6);
+    }
+    this.vel.set(0, 0, 0);
+    this.keepInRing(this.pos, false);
+    this.placeCamera(dt);
+    this.cam.position.y -= dip;
+    if (this.sandStep === 3) this.kick.applyCamera({ camera: this.cam, eyeHeight: EYE, pitch: this.pitch, yaw: this.yaw } as unknown as FPSPlayer);
+    this.hud.setBoss('THE BOSS', this.bHp / BOSS_HP);
+    this.hud.setHealth(this.hp);
+  }
+
+  /** Kicked flat: back into the sand, a moment there, and up again. */
+  private updateBossDown(dt: number): void {
+    const b = this.boss;
+    this.downT += dt;
+    const k = this.downT;
+    const fall = smooth(k / 0.42);
+    const rise = smooth((k - 2.2) / 0.9);
+    const lie = fall * (1 - rise);
+    if (k < 0.6) this.bp.addScaledVector(this.downDir, 2.4 * (1 - k / 0.6) * dt);
+    this.keepInRing(this.bp, false);
+    b.root.rotation.order = 'YXZ';
+    b.root.rotation.set(lie * 1.42, this.bYaw, 0);
+    b.root.position.set(this.bp.x, ground(this.bp.x, this.bp.z) + lie * 0.13, this.bp.z);
+    b.pose = rise > 0
+      ? { handL: V(-0.3, 0.75, -0.2), handR: V(0.3, 0.75, -0.2), curl: 0.6, lean: 0.3 * rise }
+      : { handL: V(-0.5, 1.15, 0.05), handR: V(0.5, 1.2, 0.0), curl: 0.2, head: new THREE.Euler(-0.3, 0.2, 0) };
+    this.bossHV?.setEyes(k < 1.4 ? 0.2 : 0.7);
+    if (k > 0.42 && k - dt <= 0.42) {
+      this.ctx.audio.bodyThud(2);
+      const at = this.bp.clone().addScaledVector(this.downDir, 0.8);
+      this.particles.dust(V(at.x, ground(at.x, at.z) + 0.05, at.z), 0.8, 1);
+    }
+    if (k > 2.4 && k - dt <= 2.4) this.ctx.audio.enemyGrunt('strain');
+    if (k > 3.1) {
+      this.downT = -1;
+      b.root.rotation.set(0, this.bYaw, 0);
+    }
+  }
+
+  /** A fistful of the beach, from by his knee up into the boss's face. */
+  private throwSand(head: THREE.Vector3): void {
+    const fw = V(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const rt = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const from = this.pos.clone().addScaledVector(fw, 0.5).addScaledVector(rt, -0.05);
+    from.y = ground(from.x, from.z) + 0.08;
+    const T = 0.2;
+    for (const g of this.grain) {
+      const tgt = head.clone().add(V((Math.random() - 0.5) * 0.5, (Math.random() - 0.75) * 0.4, (Math.random() - 0.5) * 0.4));
+      g.p.copy(from).add(V((Math.random() - 0.5) * 0.25, Math.random() * 0.05, (Math.random() - 0.5) * 0.25));
+      const tt = T * (0.8 + Math.random() * 0.6);
+      g.v.subVectors(tgt, g.p).divideScalar(tt);
+      g.v.y += 0.5 * 9.8 * tt;
+      g.life = 1.4;
+    }
+    this.grains.visible = true;
+    this.particles.dust(from.clone(), 0.35, 0.8);
+  }
+
+  private updateGrains(dt: number): void {
+    if (!this.grains.visible) return;
+    const m = new THREE.Matrix4();
+    let alive = 0;
+    this.grain.forEach((g, i) => {
+      if (g.life > 0) {
+        g.life -= dt;
+        g.v.y -= 9.8 * dt;
+        g.v.multiplyScalar(1 - dt * 0.6);
+        g.p.addScaledVector(g.v, dt);
+        if (g.p.y < ground(g.p.x, g.p.z)) g.life = 0;
+      }
+      if (g.life > 0) {
+        alive++;
+        m.makeTranslation(g.p.x, g.p.y, g.p.z);
+      } else m.makeScale(0, 0, 0);
+      this.grains.setMatrixAt(i, m);
+    });
+    this.grains.instanceMatrix.needsUpdate = true;
+    if (!alive) this.grains.visible = false;
+  }
+
+  // ================================================================ how Ravi's doing
+
+  /** Hurt: the picture goes soft and drained, darker at the edges, worse after every one that lands. */
+  private updateHurtView(dt: number): void {
+    this.hitBlur = Math.max(0, this.hitBlur - dt * 1.4);
+    const fighting = this.phase === 'fight' || this.phase === 'sand';
+    const hurt = fighting ? clamp01((1 - this.hp / MAX_HP - 0.25) / 0.7) : 0;
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 1.7);
+    const blur = fighting ? hurt * (1.5 + 1.3 * pulse) + this.hitBlur * 2.2 : 0;
+    const f = blur > 0.05 ? `blur(${blur.toFixed(1)}px) saturate(${(1 - 0.45 * hurt).toFixed(2)})` : '';
+    if (f !== this.filterNow) {
+      this.filterNow = f;
+      this.ctx.engine.renderer.domElement.style.filter = f;
+    }
+    this.dizzyEl.style.opacity = fighting ? Math.min(1, hurt * (0.7 + 0.3 * pulse) + this.hitBlur * 0.25).toFixed(2) : '0';
+  }
+
+  /** How dizzy he is: nothing till he's a third down, all of it near the end. */
+  private dizzy(): number {
+    if (this.phase !== 'fight' && this.phase !== 'sand') return 0;
+    return clamp01((1 - this.hp / MAX_HP - 0.3) / 0.6);
   }
 
   /** Ravi takes one. */
@@ -962,6 +1273,7 @@ export class Level20Scene implements GameScene {
     this.vel.addScaledVector(d, 2.2 * k);
     this.arms.knock(V(0, -0.05, 0.12), k);
     if (!blocked) {
+      this.hitBlur = Math.min(1.5, this.hitBlur + 1);
       bus.emit(Events.PlayerDamaged, { health: this.hp, maxHealth: MAX_HP });
       if (Math.random() < 0.5) audio.groan(0.6);
       this.ctx.audio.crowdOoh(0.3);
@@ -1923,6 +2235,9 @@ export class Level20Scene implements GameScene {
       case 'fight':
         this.updateFight(dt);
         break;
+      case 'sand':
+        this.updateSand(dt);
+        break;
       case 'finish':
         if (this.celebT >= 0) this.updateCelebration(dt);
         else this.updateFinish(dt);
@@ -1938,7 +2253,12 @@ export class Level20Scene implements GameScene {
       this.updateCrowd(dt);
       const bdt = dt * this.slow;
       this.boss.update(bdt);
-      this.cave?.update(this.caveK);
+      // His face, the more he's taken the worse it gets
+      const beat = this.phase === 'intro' ? 0 : 1 - this.bHp / BOSS_HP;
+      this.beatK += (beat - this.beatK) * Math.min(1, dt * 3);
+      this.cave?.update(this.caveK, this.beatK);
+      this.updateGrains(dt);
+      this.updateHurtView(dt);
       this.arms.update(dt);
       this.particles.update(dt * this.slow);
       this.beach.update(dt, this.time, this.view);

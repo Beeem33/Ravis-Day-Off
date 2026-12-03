@@ -31,6 +31,7 @@ import { rocketLauncher } from '../entities/General';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CarMirrors } from '../fx/CarMirrors';
 import { CivicInterior } from '../environment/CivicInterior';
+import { Controls } from '../core/Controls';
 import { CabinJunk } from '../fx/CabinJunk';
 import { RaviRagdoll } from '../entities/RaviRagdoll';
 import { AimSway } from '../entities/AimSway';
@@ -94,6 +95,16 @@ const SLOWMO_SCALE = 0.3;
  */
 /** The drive's song: in 23 s, and round from there to the end (public/audio). */
 const STREET_SONG = { url: 'audio/street-camaro.mp3', loopStart: 23, loopEnd: 0, startAt: 23 };
+/**
+ * The Civic's radio: what's on it, in order (each a file in public/audio, looped like
+ * the drive's song). Look at it and E goes to the next one, and on past the last one,
+ * off; with just the one song, that's off and back on again. A song added here is on
+ * the radio; `name` shows under the station on its display.
+ */
+const RADIO: { url: string; loopStart: number; loopEnd: number; startAt: number; station: string; name?: string }[] = [{ ...STREET_SONG, station: 'FM 101.9' }];
+/** How close to the middle of his view the radio has to be for E to reach it (radians), and how near. */
+const RADIO_LOOK = 0.17;
+const RADIO_REACH = 1.3;
 /** Out of the window: how far round to his left he can turn to aim (back along the car), past the usual look. */
 const LEAN_LOOK_BACK = 0.75;
 /** The window pistol up on his sights: how far out from his eye, and how far its sight line sits above its grip (the group's origin). */
@@ -648,8 +659,8 @@ export class StreetScene implements GameScene {
 
     this.engine = audio.engineLoop();
     this.tyres = audio.tyreSlideLoop();
-    // The song, from the moment he pulls out
-    audio.startTrackMusic(STREET_SONG.url, STREET_SONG.loopStart, STREET_SONG.loopEnd, 0.6, 0, STREET_SONG.startAt);
+    // The song, on the radio from the moment he pulls out
+    this.radioTo(0);
 
     this.placeCast();
     if (this.checkpoint >= 1) this.startDrive(true);
@@ -744,11 +755,13 @@ export class StreetScene implements GameScene {
     const flip = this.flipK();
     const fo = smooth(this.flipOutK);
     grip.free.l = lean > 0.001;
-    grip.free.r = flip > 0.001;
+    const radio = flip > 0.001 ? 0 : smooth(this.radioArmK);
+    grip.free.r = flip > 0.001 || radio > 0.001;
     grip.update(a);
     if (lean > 0.001) this.layPistolArm(lean);
     if (flip > 0.001) this.layFlipArm(flip, fo);
-    if (lean > 0.001 || flip > 0.001) r.apply();
+    else if (radio > 0.001) this.layRadioArm(radio);
+    if (lean > 0.001 || flip > 0.001 || radio > 0.001) r.apply();
     // (the pistol itself is placed once the camera's set for the frame: see updateCamera)
   }
 
@@ -825,6 +838,96 @@ export class StreetScene implements GameScene {
     return clamp01((Math.hypot(w.vel.x, w.vel.z) - 3) / 5);
   }
 
+  // ---------------------------------------------------- the radio
+
+  /** Which of RADIO is on (−1: off), and how lit its edge is (he's looking at it). */
+  private radioIdx = -1;
+  private radioHover = 0;
+  private radioPrompt: HTMLElement | null = null;
+  /** His right hand off the wheel to the radio's knob (0..1), and the turn of it on E (seconds, −1 none). */
+  private radioArmK = 0;
+  private radioTwistT = -1;
+
+  /** Put the radio on song `i` (−1 for off). */
+  private radioTo(i: number): void {
+    const { audio } = this.ctx;
+    this.radioIdx = i;
+    const r = RADIO[i];
+    if (r) {
+      audio.startTrackMusic(r.url, r.loopStart, r.loopEnd, 0.6, 0.15, r.startAt);
+      this.interior?.setRadio(r.station, r.name ?? null);
+    } else {
+      audio.stopTrackMusic(0.2);
+      this.interior?.setRadio(null);
+    }
+  }
+
+  /**
+   * His right hand off the rim to the radio while he's looking at it (out of the way of the display,
+   * which it hides on the wheel from his seat): fingers on its knob, a twist of it when he changes it.
+   */
+  private layRadioArm(k: number): void {
+    const r = this.driverRig!;
+    const hold = this.wheelGrip!.hold('r');
+    if (!hold || !this.interior) return;
+    const S = hold.shoulder;
+    r.root.updateWorldMatrix(true, false);
+    this.civicRig.group.updateWorldMatrix(true, false);
+    const toModel = r.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(this.civicRig.group.getWorldQuaternion(new THREE.Quaternion()));
+    const knob = r.root.worldToLocal(this.interior.radioKnobWorld(new THREE.Vector3()));
+    // In at the knob, along the car (forward, a little down), palm down; turned on E
+    const along = new THREE.Vector3(0, -0.25, -1).applyQuaternion(toModel).normalize();
+    const tw = this.radioTwistT >= 0 ? Math.sin(Math.min(1, this.radioTwistT / 0.3) * Math.PI) * 0.8 : 0;
+    const palm = new THREE.Vector3(0, -1, -0.25).applyQuaternion(toModel).applyAxisAngle(along, tw);
+    const wrist = hold.grip.wrist.clone().lerp(knob.addScaledVector(along, -0.15), k);
+    const al = hold.grip.along.clone().lerp(along, k).normalize();
+    const pa = hold.grip.palm.clone().lerp(palm, k);
+    pa.addScaledVector(al, -pa.dot(al)).normalize();
+    // (the elbow down and out to his right, under the line from his eyes to the display)
+    const toward = elbowToward(wrist, S, new THREE.Vector3(-0.5, -1, 0));
+    r.reach('r', wrist, al, pa, toward, S, 0.5, false).hand('r', blendHand(WHEEL_HAND, HAND.relaxed, k));
+  }
+
+  /** Looking at the radio while he drives: lit up, a prompt, and E on it changes the song or turns it off. */
+  private updateRadio(dt: number): void {
+    const { input, audio } = this.ctx;
+    let looking = false;
+    if (this.interior && this.phase === 'drive' && !this.fall && !this.wreck && !this.smash && !this.armsAway && this.leanK < 0.05 && this.flipT < 0) {
+      const at = this.interior.radioWorld(StreetScene.tmpA);
+      const eye = this.camera.getWorldPosition(StreetScene.tmpB);
+      const dir = this.camera.getWorldDirection(StreetScene.tmpC);
+      const to = at.sub(eye);
+      const d = to.length();
+      looking = d < RADIO_REACH && dir.angleTo(to) < RADIO_LOOK;
+    }
+    this.radioHover = THREE.MathUtils.clamp(this.radioHover + (looking ? dt : -dt) / 0.15, 0, 1);
+    this.interior?.setRadioHover(this.radioHover);
+    this.radioArmK = THREE.MathUtils.clamp(this.radioArmK + (looking ? dt / 0.3 : -dt / 0.3), 0, 1);
+    if (this.radioTwistT >= 0) {
+      this.radioTwistT += dt;
+      if (this.radioTwistT > 0.3) this.radioTwistT = -1;
+    }
+    if (looking && input.wasPressed('KeyE')) {
+      audio.mouseClick();
+      this.radioTwistT = 0;
+      this.radioTo(this.radioIdx + 1 >= RADIO.length ? -1 : this.radioIdx + 1);
+    }
+    // The prompt, in the game's own style, under his view
+    if (!this.radioPrompt) {
+      const el = document.createElement('div');
+      el.className = 'hud-prompt';
+      this.ui.appendChild(el);
+      this.radioPrompt = el;
+    }
+    const el = this.radioPrompt;
+    if (looking) {
+      const what = this.radioIdx < 0 ? 'RADIO ON' : RADIO.length > 1 && this.radioIdx < RADIO.length - 1 ? 'NEXT SONG' : 'RADIO OFF';
+      const html = `<span class="key">${Controls.label('E')}</span>${what}`;
+      if (el.innerHTML !== html) el.innerHTML = html;
+    }
+    el.classList.toggle('show', looking);
+  }
+
   /** How far up the finger is (0 on the wheel, 1 up). */
   private flipK(): number {
     const t = this.flipT;
@@ -847,24 +950,35 @@ export class StreetScene implements GameScene {
     const S = hold.shoulder;
     const t = this.flipT;
     const jab = out > 0 ? Math.max(0, Math.sin(this.lightT * 9)) * 0.04 * out : t > 0.3 && t < FLIP_T - 0.4 ? Math.max(0, Math.sin((t - 0.3) * 9)) * 0.05 : 0;
-    // Model space: he faces +Z, his left is +X
-    const up = new THREE.Vector3(S.x + 0.12, S.y + 0.2 + jab * 0.4, S.z + 0.42 + jab);
-    const upAlong = new THREE.Vector3(0.05, 1, 0.22).normalize();
-    const upPalm = new THREE.Vector3(0, 0.1, -1).normalize();
+    // Model space: he faces +Z, his left is +X. The hand goes where he's looking: up in front of his
+    // eyes a little right of the middle, back of the hand to whatever he's looking at, the finger up his
+    // view; within what his arm reaches, and never round behind him. Leant out of the window with the
+    // pistol, it's out there with him, up beside the gun to the right of his sights.
+    const g = this.civicRig.group;
+    g.updateMatrixWorld();
+    const m = StreetScene.tmpM.multiplyMatrices(g.matrixWorld, this.camInCar);
+    r.root.updateWorldMatrix(true, false);
+    const camQ = new THREE.Quaternion();
+    m.decompose(StreetScene.tmpA, camQ, StreetScene.tmpC);
+    camQ.premultiply(r.root.getWorldQuaternion(new THREE.Quaternion()).invert());
+    const camUp = new THREE.Vector3(0.12, 1, 0).applyQuaternion(camQ).normalize();
+    const camBack = new THREE.Vector3(0, 0, 1).applyQuaternion(camQ);
+    const camFwd = camBack.clone().negate();
+    const inCar = r.root.worldToLocal(new THREE.Vector3(0.15, -0.11 + jab * 0.4, -0.4 - jab).applyMatrix4(m));
+    {
+      const d = inCar.clone().sub(S);
+      if (d.length() > 0.6) inCar.copy(S).addScaledVector(d.normalize(), 0.6);
+      inCar.z = Math.max(inCar.z, S.z + 0.16);
+      inCar.y = Math.max(inCar.y, S.y - 0.28);
+    }
+    // Looking well round (over a shoulder, out of a side window) the hand turns only so far with him
+    const facing = smooth(clamp01((camFwd.z + 0.25) / 0.75));
+    const up = inCar;
+    const upAlong = new THREE.Vector3(0.05, 1, 0.22).normalize().lerp(camUp, facing).normalize();
+    const upPalm = new THREE.Vector3(0, 0.1, -1).normalize().lerp(camBack, facing).normalize();
     let pole = new THREE.Vector3(-0.7, -0.7, -0.1);
     if (out > 0) {
-      // Where his eyes are now (out of the window, on the car as it is this frame), and a point up to the
-      // right of his sights in them: the hand there, the finger up his view, its back to what he's looking at
-      const g = this.civicRig.group;
-      g.updateMatrixWorld();
-      const m = StreetScene.tmpM.multiplyMatrices(g.matrixWorld, this.camInCar);
-      r.root.updateWorldMatrix(true, false);
       const there = r.root.worldToLocal(new THREE.Vector3(0.21, -0.1 + jab, -0.44 - jab).applyMatrix4(m));
-      const camQ = new THREE.Quaternion();
-      m.decompose(StreetScene.tmpA, camQ, StreetScene.tmpC);
-      camQ.premultiply(r.root.getWorldQuaternion(new THREE.Quaternion()).invert());
-      const camUp = new THREE.Vector3(0.12, 1, 0).applyQuaternion(camQ).normalize();
-      const camBack = new THREE.Vector3(0, 0, 1).applyQuaternion(camQ);
       up.lerp(there, out);
       upAlong.lerp(camUp, out).normalize();
       upPalm.lerp(camBack, out).normalize();
@@ -1373,6 +1487,7 @@ export class StreetScene implements GameScene {
     this.updateMissiles(dt);
     this.updateRifle(dt);
     this.updateHands(dt);
+    this.updateRadio(dt);
     this.updateRamp(dt);
     // Up a ramp, his wheels are off the road: the cars beside it only stand as high as their roofs
     this.player.lift = this.ramp && this.onRamp > 0 ? this.onRamp * this.ramp.height : 0;

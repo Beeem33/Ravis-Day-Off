@@ -581,8 +581,10 @@ export class Level18Scene extends CombatScene<Level18Data> {
       if (left === 0 || (at.z < -8.8 && Math.abs(at.y - 15) < 1)) {
         this.beats.add('hallDone');
         this.door(3, 'n', 0, true);
-        S.N.L.y = 3 * FH;
-        S.N.mode = 'hold';
+        // (brought to the landing, not put there: he may be watching it through the glass)
+        S.N.mode = 'script';
+        S.N.target = 3 * FH;
+        S.N.speed = 3;
         S.N.beckon = true;
         this.ctx.audio.elevatorDing();
         this.setObjective('THE NORTH LIFT — GREEN TO GO UP');

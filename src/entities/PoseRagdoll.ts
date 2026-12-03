@@ -138,21 +138,40 @@ export function layoutPose(L: Layout, out?: LimbPose): LimbPose {
   return o;
 }
 
+/**
+ * Uneven ground as physics, a square `size` across round (cx, cz): a heightfield
+ * off the height function, lifted `lift` (the limbs' boxes are a little slimmer
+ * than the clothes on them, which would otherwise sink into it).
+ */
+export function groundBody(height: (x: number, z: number) => number, cx: number, cz: number, size = 6, step = 0.2, lift = 0.03): CANNON.Body {
+  const n = Math.ceil(size / step) + 1;
+  const x0 = cx - size / 2;
+  const z0 = cz + size / 2;
+  const data: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    const row: number[] = [];
+    for (let j = 0; j < n; j++) row.push(height(x0 + i * step, z0 - j * step) + lift);
+    data.push(row);
+  }
+  const body = new CANNON.Body({ mass: 0, shape: new CANNON.Heightfield(data, { elementSize: step }) });
+  // (a heightfield's heights are along its own Z: laid down flat, its Y runs to the world's −Z)
+  body.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+  body.position.set(x0, 0, z0);
+  return body;
+}
+
 export class PoseRagdoll {
   readonly world: CANNON.World;
   readonly bodies = new Map<LimbName, CANNON.Body>();
   private pose: LimbPose;
 
-  /** Bodies where his limbs are this moment, joined as die() joins them, over the ground plane given. */
+  /** Bodies where his limbs are this moment, joined as die() joins them, on the floor given (see groundBody). */
   constructor(
     private e: Enemy,
-    ground: { at: THREE.Vector3; normal: THREE.Vector3 }
+    floor: CANNON.Body
   ) {
     const w = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
     this.world = w;
-    const floor = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
-    floor.quaternion.setFromVectors(new CANNON.Vec3(0, 0, 1), new CANNON.Vec3(ground.normal.x, ground.normal.y, ground.normal.z));
-    floor.position.set(ground.at.x, ground.at.y, ground.at.z);
     w.addBody(floor);
     this.pose = captureLimbs(e);
     for (const n of LIMB_ORDER) {

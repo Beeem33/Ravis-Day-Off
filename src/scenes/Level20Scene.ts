@@ -8,7 +8,7 @@ import { RaviVisual, HAND, mixShape, type RaviRig, type SeatPose, type HandShape
 import * as CANNON from 'cannon-es';
 import { FightArms, type BatKey } from '../entities/FightArms';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
-import { PoseRagdoll, captureLimbs, applyLimbs, blendLimbs, layoutPose, type LimbPose, type Layout } from '../entities/PoseRagdoll';
+import { PoseRagdoll, groundBody, captureLimbs, applyLimbs, blendLimbs, layoutPose, type LimbPose, type Layout } from '../entities/PoseRagdoll';
 import type { FPSPlayer } from '../entities/FPSPlayer';
 import { ParticleManager } from '../fx/ParticleManager';
 import { FPSHUD } from '../ui/FPSHUD';
@@ -51,7 +51,9 @@ const C = V(-21, 0, -2.5);
 const RING = 3.6;
 const EYE = 1.62;
 const MAX_HP = 100;
-const BOSS_HP = 120;
+const BOSS_HP = 150;
+/** Seconds the bat's up in the air, thrown from the crowd. */
+const BAT_AIR = 1.55;
 /** One RA-VI every. */
 const BEAT = 0.92;
 /** The bat on his head: the crown above the head frame's middle; her barrel's radius; how far it goes in. */
@@ -226,7 +228,7 @@ export class Level20Scene implements GameScene {
   private fT = 0;
   private fStep = 0;
   private worldBat: THREE.Group | null = null;
-  private batFly: { from: THREE.Vector3; to: THREE.Vector3; t: number; q0: THREE.Quaternion } | null = null;
+  private batFly: { from: THREE.Vector3; to: THREE.Vector3; t: number; q0: THREE.Quaternion; caught: boolean } | null = null;
   private impactT = -1;
   /** Story time since the bat landed (slowed). */
   private sT = 0;
@@ -1223,11 +1225,7 @@ export class Level20Scene implements GameScene {
   private startBossRag(dir: THREE.Vector3): void {
     const b = this.boss;
     b.root.updateMatrixWorld(true);
-    const x = this.bp.x;
-    const z = this.bp.z;
-    const e = 0.6;
-    const n = V(ground(x - e, z) - ground(x + e, z), 2 * e, ground(x, z - e) - ground(x, z + e)).normalize();
-    const rag = new PoseRagdoll(b, { at: V(x, ground(x, z), z), normal: n });
+    const rag = new PoseRagdoll(b, groundBody(ground, this.bp.x, this.bp.z));
     // As far as the crowd lets him go
     const o = this.bp.clone().sub(C).setY(0);
     const bd = o.dot(dir);
@@ -1848,56 +1846,66 @@ export class Level20Scene implements GameScene {
         this.dazedFace();
       }
     }
-    // --- Ravi's eyes: on him, then round to Sanjay, the bat, and back
+    // --- Ravi's eyes: on him, then round to the shout from the crowd, the bat up in the air, and back
     const eye = V(this.pos.x, ground(this.pos.x, this.pos.z) + EYE, this.pos.z);
     const toBoss = yawPitchTo(eye, head);
-    const sj = this.sanjay;
-    // Sanjay out of the crowd behind him with the bat
+    const { input } = this.ctx;
+    // Someone in the crowd behind him has a bat, and holds it up
     if (f > 1.2 && this.fStep === 1) {
       this.fStep = 2;
+      const behind = this.pos.clone().sub(this.bp).setY(0).normalize();
+      const spot = this.pos.clone().addScaledVector(behind, 4.5);
+      let best = this.fans[0];
+      for (const fan of this.fans) if (fan.home.distanceTo(C) < 4.9 && fan.home.distanceTo(spot) < best.home.distanceTo(spot)) best = fan;
+      this.thrower = best;
       const bat = lucilleBat();
       const holder = new THREE.Group();
       bat.rotation.z = -Math.PI / 2;
       bat.position.x = -0.12;
       holder.add(bat);
       this.worldBat = holder;
-      sj.e.holdProp(holder, 0.02, 'R');
-      sj.e.setSerious();
-      sj.e.pose = { handR: V(0.28, 1.02, -0.06), curl: 1 };
-      const behind = this.pos.clone().sub(this.bp).setY(0).normalize();
-      sj.run = this.pos.clone().addScaledVector(behind, 2.5);
+      best.e.holdProp(holder, 0.02, 'R');
     }
-    if (f > 2.1 && this.fStep === 2) {
+    const tw = this.thrower;
+    if (tw && this.fStep >= 2 && this.fStep < 4) {
+      // (up over his head, shaken, till he throws it)
+      const w = this.time;
+      if (this.fStep === 2 || f < 2.5) tw.e.pose = { handR: V(0.22, 1.95 + Math.sin(w * 9) * 0.05, -0.05), handL: V(-0.25, 1.3, -0.2), curl: 1, lean: -0.05 };
+    }
+    if (f > 1.5 && this.fStep === 2) {
       this.fStep = 3;
-      this.sub('SANJAY', 'RAVI!', 1.6);
+      this.sub('SOMEONE IN THE CROWD', 'RAVI, TAKE THIS!', 2);
       audio.enemyShout(2);
+      this.roar?.set(1);
     }
     let wantYaw = toBoss.yaw;
     let wantPitch = toBoss.pitch;
     let rate = 3;
-    if (f > 2.25 && f < 6.9) {
+    if (tw && this.fStep >= 3 && this.fStep < 5) {
       // Round to him
-      const sh = sj.e.headWorld(new THREE.Vector3()).add(V(0, -0.25, 0));
+      const sh = tw.e.headWorld(new THREE.Vector3()).add(V(0, -0.1, 0));
       const yp = yawPitchTo(eye, sh);
       wantYaw = yp.yaw;
       wantPitch = yp.pitch;
       rate = 4;
-      if (this.batFly) {
+      if (this.batFly || this.batDown) {
+        // and after it, up and over, and down
         const yb = yawPitchTo(eye, this.worldBat!.position);
         wantYaw = yb.yaw;
         wantPitch = yb.pitch;
-        rate = 8;
-      }
-      if (this.fStep >= 5) {
-        // Looking at her, in his hands
-        wantPitch = -0.12;
-        rate = 3;
+        rate = this.batDown ? 4 : 6;
       }
     }
-    // The throw: his arm comes through, she leaves his hand turning over, into Ravi's
-    if (f > 3.1 && this.fStep === 3) {
-      const k = clamp01((f - 3.1) / 0.45);
-      sj.e.pose = { handR: V(0.25, 1.35 + k * 0.35, 0.15 - k * 0.75), lean: 0.1 + k * 0.2, twist: 0.4 - k * 0.8 };
+    if (this.fStep >= 5) {
+      // Looking at her, in his hands
+      wantPitch = -0.12;
+      rate = 3;
+    }
+    // The throw: his arm back and through, and she goes up, turning over, high over the ring
+    if (tw && f > 2.5 && this.fStep === 3) {
+      const k = clamp01((f - 2.5) / 0.5);
+      const back = Math.sin(Math.min(1, k * 1.6) * Math.PI * 0.5) * (1 - smooth((k - 0.55) / 0.45));
+      tw.e.pose = { handR: V(0.25, 1.75 + k * 0.35, 0.15 * back - 0.55 * smooth((k - 0.5) / 0.5)), lean: 0.1 + 0.2 * k, twist: 0.4 * back - 0.5 * k, curl: 1 };
       if (k >= 1) {
         this.fStep = 4;
         const wb = this.worldBat!;
@@ -1907,29 +1915,59 @@ export class Level20Scene implements GameScene {
         wb.position.copy(p);
         wb.quaternion.copy(q);
         const to = this.cam.localToWorld(V(0.02, -0.28, -0.45));
-        this.batFly = { from: p, to, t: 0, q0: q };
+        this.batFly = { from: p, to, t: 0, q0: q, caught: false };
         audio.batWhoosh();
+        this.ctx.audio.crowdOoh(0.5);
       }
     }
     if (this.batFly && this.worldBat) {
       const bf = this.batFly;
-      bf.t += dt / 0.62;
+      bf.t += dt / BAT_AIR;
       const k = Math.min(1, bf.t);
       const wb = this.worldBat;
       wb.position.lerpVectors(bf.from, bf.to, k);
-      wb.position.y += Math.sin(k * Math.PI) * 0.55;
-      wb.quaternion.copy(bf.q0).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), k * Math.PI * 3));
+      wb.position.y += Math.sin(k * Math.PI) * 3.2;
+      wb.quaternion.copy(bf.q0).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), k * Math.PI * 4));
+      // F as she comes down: his hands up for her
+      const open = !bf.caught && k > 0.5;
+      this.batPrompt(open ? 'CATCH IT' : null);
+      if (open && input.wasPressed('KeyF')) {
+        bf.caught = true;
+        this.arms.lowered = false;
+      }
       if (k >= 1) {
         this.batFly = null;
-        wb.visible = false;
-        this.arms.lowered = false;
-        this.arms.holdBat(true, 'catch');
-        this.arms.batTo_('look', 0.55);
-        audio.batCatch();
-        this.fStep = 5;
-        this.fLook = f;
-        sj.e.pose = null;
-        sj.run = sj.home.clone();
+        if (bf.caught) this.takeBat(f);
+        else {
+          // Missed: past his hands and into the sand at his feet
+          const fw = V(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+          const rt = V(-fw.z, 0, fw.x);
+          const land = this.pos.clone().addScaledVector(fw, 0.75).addScaledVector(rt, 0.3);
+          land.y = ground(land.x, land.z) + 0.05;
+          this.batDown = { from: wb.position.clone(), to: land, t: 0, q0: wb.quaternion.clone(), q1: new THREE.Quaternion().setFromUnitVectors(V(1, 0, 0), rt.clone().addScaledVector(fw, 0.4).normalize()), landed: false };
+          audio.crowdOoh(0.6);
+        }
+      }
+    }
+    if (this.batDown && this.worldBat) {
+      const bd = this.batDown;
+      const wb = this.worldBat;
+      if (!bd.landed) {
+        bd.t += dt / 0.3;
+        const k = Math.min(1, bd.t);
+        wb.position.lerpVectors(bd.from, bd.to, k * k);
+        wb.quaternion.slerpQuaternions(bd.q0, bd.q1, k);
+        if (k >= 1) {
+          bd.landed = true;
+          audio.bodyThud(0.6);
+          this.particles.dust(bd.to.clone(), 0.3, 0.5);
+        }
+      }
+      // F to pick her up out of the sand
+      this.batPrompt('PICK UP THE BAT');
+      if (input.wasPressed('KeyF')) {
+        this.batDown = null;
+        this.takeBat(f);
       }
     }
     // Two seconds on her; then back round to him
@@ -1987,24 +2025,56 @@ export class Level20Scene implements GameScene {
       this.placeCamera(dt);
       this.view = this.cam;
     } else this.updateImpact(dt);
-    // Sanjay, walking out and back
-    if (sj.run) this.runFan(sj, dt, 1.6);
   }
   private fLook = 0;
+  /** Who in the crowd throws Ravi the bat. */
+  private thrower: Fan | null = null;
+  /** Missed it: in the sand at his feet (falling, then lying there). */
+  private batDown: { from: THREE.Vector3; to: THREE.Vector3; t: number; q0: THREE.Quaternion; q1: THREE.Quaternion; landed: boolean } | null = null;
+
+  /** The [F] prompt for the bat (null to hide it). */
+  private batPrompt(what: string | null): void {
+    if (what) {
+      const html = `<b>F</b>${what}`;
+      if (this.promptEl.innerHTML !== html) this.promptEl.innerHTML = html;
+    }
+    this.promptEl.style.opacity = what ? '1' : '0';
+  }
+
+  /** She's his: in his hands, and a look at her. */
+  private takeBat(f: number): void {
+    this.batPrompt(null);
+    this.worldBat!.visible = false;
+    this.arms.lowered = false;
+    this.arms.holdBat(true, 'catch');
+    this.arms.batTo_('look', 0.55);
+    this.ctx.audio.batCatch();
+    this.roar?.set(1);
+    this.fStep = 5;
+    this.fLook = f;
+    if (this.thrower) this.thrower.e.pose = null;
+  }
 
   /** On his knees and out on them: his arms hanging at his sides, his head rolling, swaying where he kneels. */
   private dazedPose(): NonNullable<Enemy['pose']> {
     const w = this.dazeW;
     const sway = Math.sin(w * 0.7);
+    const lean = 0.08 + Math.sin(w * 0.5) * 0.04;
+    const shift = sway * 0.03;
+    // Hanging straight down from his shoulders (0.17 out, 0.97 up, kneeling; an arm's 0.56 long),
+    // going where his sway takes them, swinging a touch
+    const z = 0.05 - (lean - 0.1) * 0.47;
     return {
-      handL: V(-0.3 + sway * 0.02, 0.42 + Math.sin(w * 1.4) * 0.012, 0.03 + Math.sin(w * 1.1 + 1) * 0.02),
-      handR: V(0.3 + sway * 0.02, 0.41 + Math.sin(w * 1.3 + 2) * 0.012, 0.04 + Math.sin(w * 1.2) * 0.02),
+      handL: V(-0.225 + shift + Math.sin(w * 1.1 + 1) * 0.008, 0.42, z + Math.sin(w * 1.3) * 0.012),
+      handR: V(0.225 + shift + Math.sin(w * 1.2) * 0.008, 0.42, z + Math.sin(w * 1.4 + 2) * 0.012),
       palmL: V(1, 0, 0),
       palmR: V(-1, 0, 0),
-      curl: 0.15,
+      thumbL: V(0, 0, -1),
+      thumbR: V(0, 0, -1),
+      curl: 0.25,
       head: new THREE.Euler(0.36 + Math.sin(w * 0.8) * 0.12, Math.sin(w * 0.55) * 0.22, Math.sin(w * 0.9) * 0.2 + sway * 0.08),
-      lean: 0.1 + Math.sin(w * 0.5) * 0.05,
-      shift: V(sway * 0.035, 0, 0)
+      lean,
+      shift: V(shift, 0, 0)
     };
   }
 
@@ -2191,15 +2261,8 @@ export class Level20Scene implements GameScene {
     const b = this.boss;
     const w = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
     w.allowSleep = true;
-    // The sand where he is, as a plane on its slope
-    const x = this.bp.x;
-    const z = this.bp.z;
-    const e = 0.6;
-    const n = V(ground(x - e, z) - ground(x + e, z), 2 * e, ground(x, z - e) - ground(x, z + e)).normalize();
-    const sand = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
-    sand.quaternion.setFromVectors(new CANNON.Vec3(0, 0, 1), new CANNON.Vec3(n.x, n.y, n.z));
-    sand.position.set(x, ground(x, z), z);
-    w.addBody(sand);
+    // The sand where he is, every rise and dip of it
+    w.addBody(groundBody(ground, this.bp.x, this.bp.z));
     this.phys = w;
     this.ragT = 0;
     // (his face, in his head's own frame, to keep the gore and the dent the right way round)
@@ -2446,7 +2509,7 @@ export class Level20Scene implements GameScene {
     const celebrating = this.celebT >= 0;
     const lifting = celebrating && this.celebT > 4;
     for (const f of this.fans) {
-      if (f === this.sanjay && this.phase === 'finish' && this.fStep >= 2 && this.fStep < 5) {
+      if (f === this.thrower && this.phase === 'finish' && this.fStep >= 2 && this.fStep < 4) {
         f.e.update(dt * this.slow);
         continue;
       }

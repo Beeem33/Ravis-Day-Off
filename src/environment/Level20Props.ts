@@ -1,0 +1,442 @@
+import * as THREE from 'three';
+import { RaviVisual, type RaviRig } from '../entities/RaviVisual';
+
+/**
+ * Level 20's props and effects: Lucille (the bat), the sleeves he rolls up,
+ * the boss's head giving under her, and what comes out of it into the sand.
+ */
+
+// ------------------------------------------------------------------ Lucille
+
+/** The bat's length (m). */
+export const BAT_LEN = 0.84;
+
+/**
+ * A wooden baseball bat with LUCILLE dug into the side of the barrel in big
+ * scratched capitals, and black tape round the handle. The knob is at the
+ * origin, the barrel up +Y; the lettering faces +Z.
+ */
+export function lucilleBat(): THREE.Group {
+  const pts: THREE.Vector2[] = [];
+  const N = 64;
+  for (let i = 0; i <= N; i++) {
+    const y = (i / N) * BAT_LEN;
+    let r: number;
+    if (y < 0.012) r = 0.016 + (y / 0.012) * 0.016; // the knob's face
+    else if (y < 0.03) r = 0.032 - ((y - 0.012) / 0.018) * 0.018;
+    else if (y < 0.3) r = 0.0135 + (y - 0.03) * 0.004;
+    else if (y < 0.58) r = 0.0146 + Math.pow((y - 0.3) / 0.28, 1.6) * 0.0194;
+    else if (y < BAT_LEN - 0.03) r = 0.034;
+    else r = 0.034 * Math.sqrt(Math.max(0, 1 - Math.pow((y - (BAT_LEN - 0.03)) / 0.03, 2)));
+    pts.push(new THREE.Vector2(Math.max(0.0005, r), y));
+  }
+  const geo = new THREE.LatheGeometry(pts, 28, -Math.PI);
+  const mat = new THREE.MeshStandardMaterial({ map: batTexture(), roughness: 0.55, metalness: 0 });
+  const bat = new THREE.Mesh(geo, mat);
+  bat.castShadow = true;
+  const g = new THREE.Group();
+  g.add(bat);
+  return g;
+}
+
+/** Around the bat across, along it up; the top of the canvas is the barrel's end. */
+function batTexture(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 1024;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const g = cv.getContext('2d')!;
+  // Stained ash, the grain running the length of it
+  const grad = g.createLinearGradient(0, 0, W, 0);
+  grad.addColorStop(0, '#7a4a26');
+  grad.addColorStop(0.25, '#8d5a30');
+  grad.addColorStop(0.5, '#7c4c27');
+  grad.addColorStop(0.75, '#6b3f20');
+  grad.addColorStop(1, '#7a4a26');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 140; i++) {
+    const x = Math.random() * W;
+    g.strokeStyle = `rgba(${40 + Math.random() * 30},${20 + Math.random() * 15},8,${0.15 + Math.random() * 0.25})`;
+    g.lineWidth = 0.6 + Math.random() * 2;
+    g.beginPath();
+    g.moveTo(x, 0);
+    for (let y = 0; y <= H; y += 64) g.lineTo(x + Math.sin(y * 0.01 + i) * 3, y);
+    g.stroke();
+  }
+  // Knocks and dents from use
+  for (let i = 0; i < 70; i++) {
+    g.fillStyle = `rgba(40,20,8,${0.15 + Math.random() * 0.3})`;
+    g.beginPath();
+    g.ellipse(Math.random() * W, Math.random() * H * 0.6, 1 + Math.random() * 4, 1 + Math.random() * 2, Math.random() * 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  // The handle (the bottom third): black tape, wound
+  const tapeTop = H * (1 - 0.34);
+  g.fillStyle = '#141212';
+  g.fillRect(0, tapeTop, W, H - tapeTop);
+  g.strokeStyle = 'rgba(90,90,90,0.5)';
+  g.lineWidth = 2;
+  for (let y = tapeTop; y < H; y += 26) {
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(W, y + 26);
+    g.stroke();
+  }
+  // LUCILLE, dug into the barrel with a knife: written along it, reading from the handle up
+  g.save();
+  const cx = W * 0.5;
+  const cy = H * 0.25;
+  g.translate(cx, cy);
+  g.rotate(-Math.PI / 2);
+  g.font = 'bold 116px Impact, "Arial Black", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  // The cut: dark in the groove, pale raw wood on the lip, gone over and over
+  g.lineJoin = 'miter';
+  for (let pass = 0; pass < 9; pass++) {
+    const jx = (Math.random() - 0.5) * 5;
+    const jy = (Math.random() - 0.5) * 4;
+    g.strokeStyle = pass < 3 ? 'rgba(25,12,4,0.8)' : `rgba(${225 + Math.random() * 25},${195 + Math.random() * 25},${150 + Math.random() * 30},${0.35 + Math.random() * 0.3})`;
+    g.lineWidth = pass < 3 ? 9 : 1.5 + Math.random() * 2.5;
+    g.strokeText('LUCILLE', jx, jy);
+  }
+  g.fillStyle = 'rgba(55,28,10,0.55)';
+  g.fillText('LUCILLE', 0, 0);
+  // Stray scratches off the letters where the blade slipped
+  for (let i = 0; i < 26; i++) {
+    const x = (Math.random() - 0.5) * 470;
+    const y = (Math.random() - 0.5) * 110;
+    g.strokeStyle = `rgba(230,205,165,${0.3 + Math.random() * 0.4})`;
+    g.lineWidth = 1 + Math.random();
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + (Math.random() - 0.5) * 60, y + (Math.random() - 0.5) * 30);
+    g.stroke();
+  }
+  g.restore();
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+// ------------------------------------------------------------------ the sleeves
+
+export interface Sleeves {
+  /** How far each sleeve is rolled: 0 down at the wrist .. 1 up at the elbow. */
+  set(l: number, r: number): void;
+}
+
+/**
+ * Let a rig's shirt sleeves roll up: the shirt over the forearm stops being
+ * drawn below the roll (his own skin is modelled under it), and a turned-back
+ * cuff of shirt rides the forearm at the roll's edge.
+ */
+export function rollableSleeves(rig: RaviRig): Sleeves {
+  const shirtMesh = rig.meshes.find((m) => (m.material as THREE.Material).name === 'G_Shirt');
+  const uni = {
+    uElL: { value: new THREE.Vector3() },
+    uDirL: { value: new THREE.Vector3() },
+    uElR: { value: new THREE.Vector3() },
+    uDirR: { value: new THREE.Vector3() },
+    uLenL: { value: 0.25 },
+    uLenR: { value: 0.25 },
+    uCutL: { value: 2 },
+    uCutR: { value: 2 }
+  };
+  const fore: Record<'l' | 'r', { el: THREE.Vector3; dir: THREE.Vector3; len: number; rad: number[] }> = { l: null!, r: null! };
+  for (const sd of ['l', 'r'] as const) {
+    const el = RaviVisual.restBone(`lowerarm_${sd}`).modelP.clone();
+    const wr = RaviVisual.restBone(`hand_${sd}`).modelP.clone();
+    const dir = wr.clone().sub(el);
+    const len = dir.length();
+    dir.normalize();
+    fore[sd] = { el, dir, len, rad: [] };
+    const U = sd === 'l' ? uni.uElL : uni.uElR;
+    U.value.copy(el);
+    (sd === 'l' ? uni.uDirL : uni.uDirR).value.copy(dir);
+    (sd === 'l' ? uni.uLenL : uni.uLenR).value = len;
+  }
+  let cuffMat: THREE.MeshStandardMaterial | null = null;
+  if (shirtMesh) {
+    const src = shirtMesh.material as THREE.MeshStandardMaterial;
+    // How thick the forearm is down its length, from his skin
+    const skin = rig.meshes.find((mm) => (mm.material as THREE.Material).name === 'SkinGame') ?? shirtMesh;
+    const pos = skin.geometry.attributes.position as THREE.BufferAttribute;
+    const v = new THREE.Vector3();
+    for (const sd of ['l', 'r'] as const) {
+      const f = fore[sd];
+      const sum = new Array(10).fill(0);
+      const cnt = new Array(10).fill(0);
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).sub(f.el);
+        const u = v.dot(f.dir) / f.len;
+        if (u < 0 || u >= 1) continue;
+        const r = v.addScaledVector(f.dir, -u * f.len).length();
+        if (r > 0.07) continue;
+        const b = Math.floor(u * 10);
+        sum[b] += r;
+        cnt[b]++;
+      }
+      f.rad = sum.map((s, i) => (cnt[i] ? s / cnt[i] : 0.035));
+    }
+    const m = src.clone();
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, uni);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRestP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRestP = position;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec3 vRestP;
+uniform vec3 uElL, uDirL, uElR, uDirR;
+uniform float uLenL, uLenR, uCutL, uCutR;
+float sleeveCut(vec3 p, vec3 el, vec3 d, float len, float cut) {
+  vec3 q = p - el;
+  float u = dot(q, d) / len;
+  float r = length(q - d * u * len);
+  return (u > cut && u < 1.4 && r < 0.11) ? 1.0 : 0.0;
+}`
+        )
+        .replace(
+          '#include <clipping_planes_fragment>',
+          `#include <clipping_planes_fragment>
+if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR, uLenR, uCutR) > 0.5) discard;`
+        );
+    };
+    m.customProgramCacheKey = () => 'rollableSleeves';
+    shirtMesh.material = m;
+    cuffMat = new THREE.MeshStandardMaterial({ color: src.color.clone().multiplyScalar(0.92), roughness: 0.9, side: THREE.DoubleSide });
+  }
+  // The cuffs: a fat roll of shirt round each forearm, on the forearm bone
+  const cuffs: Record<'l' | 'r', THREE.Group | null> = { l: null, r: null };
+  if (cuffMat) {
+    for (const sd of ['l', 'r'] as const) {
+      const bone = rig.bones.get(`lowerarm_${sd}`);
+      if (!bone) continue;
+      const g = new THREE.Group();
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.04, 1, 18, 1, true), cuffMat);
+      band.scale.set(1, 0.058, 1);
+      const lipA = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.13, 6, 18), cuffMat);
+      lipA.rotation.x = Math.PI / 2;
+      lipA.position.y = 0.029;
+      lipA.scale.z = 0.09;
+      const lipB = lipA.clone();
+      lipB.position.y = -0.029;
+      g.add(band, lipA, lipB);
+      g.visible = false;
+      bone.add(g);
+      cuffs[sd] = g;
+    }
+  }
+  const place = (sd: 'l' | 'r', k: number): void => {
+    const c = cuffs[sd];
+    const cut = k <= 0.001 ? 2 : THREE.MathUtils.lerp(1.0, 0.16, k);
+    (sd === 'l' ? uni.uCutL : uni.uCutR).value = cut;
+    if (!c) return;
+    c.visible = k > 0.02;
+    if (!c.visible) return;
+    const f = fore[sd];
+    const rest = RaviVisual.restBone(`lowerarm_${sd}`);
+    // The forearm's line in the bone's own frame
+    const inv = rest.modelQ.clone().invert();
+    const dl = f.dir.clone().applyQuaternion(inv);
+    const u = Math.min(cut, 0.97);
+    c.position.copy(dl).multiplyScalar(u * f.len - 0.01);
+    c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dl);
+    const bin = Math.max(0, Math.min(9, Math.floor(u * 10)));
+    const r = f.rad[bin] + 0.011 + k * 0.003;
+    c.scale.set(r, 1, r);
+  };
+  return {
+    set(l: number, r: number) {
+      place('l', l);
+      place('r', r);
+    }
+  };
+}
+
+// ------------------------------------------------------------------ the head
+
+export interface HeadCave {
+  /** 0 a head .. 1 the bat's whole depth into it. Call every frame it's > 0, after the boss has posed. */
+  update(k: number): void;
+}
+
+/**
+ * The boss's head, crushed: a trough pressed down into the top of his skull
+ * from front to back, the sides left standing — a U, seen from in front —
+ * and the inside of it dark with blood. Done in his own materials (cloned,
+ * so nobody else's head goes with his), after the skinning.
+ */
+export function headCave(model: THREE.Object3D, head: () => { c: THREE.Vector3; up: THREE.Vector3; fw: THREE.Vector3 }, skip: (o: THREE.Object3D) => boolean = () => false): HeadCave {
+  const uni = {
+    uCave: { value: 0 },
+    uCaveC: { value: new THREE.Vector3() },
+    uCaveU: { value: new THREE.Vector3(0, 1, 0) },
+    uCaveF: { value: new THREE.Vector3(0, 0, 1) },
+    uCaveR: { value: new THREE.Vector3(1, 0, 0) },
+    uMeshInv: { value: new THREE.Matrix4() }
+  };
+  const meshes: THREE.SkinnedMesh[] = [];
+  model.traverse((o) => {
+    const m = o as THREE.SkinnedMesh;
+    if (!m.isMesh) return;
+    for (let p: THREE.Object3D | null = o; p; p = p.parent) if (skip(p)) return;
+    const patch = (src: THREE.Material): THREE.Material => {
+      const c = src.clone();
+      c.onBeforeCompile = (sh, r) => {
+        src.onBeforeCompile?.call(src, sh, r);
+        Object.assign(sh.uniforms, uni);
+        sh.vertexShader = sh.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform float uCave;
+uniform vec3 uCaveC, uCaveU, uCaveF, uCaveR;
+uniform mat4 uMeshInv;
+varying float vDent;`
+          )
+          .replace(
+            '#include <skinning_vertex>',
+            `#include <skinning_vertex>
+vDent = 0.0;
+if (uCave > 0.0) {
+  vec4 cw = modelMatrix * vec4(transformed, 1.0);
+  vec3 cd = cw.xyz - uCaveC;
+  float cx = dot(cd, uCaveR);
+  float cy = dot(cd, uCaveU);
+  float cz = dot(cd, uCaveF);
+  float inHead = 1.0 - smoothstep(0.12, 0.16, length(vec3(cx, cy * 0.8, cz)));
+  float top = smoothstep(-0.035, 0.07, cy);
+  float groove = max(0.0, 1.0 - (cx * cx) / (0.07 * 0.07));
+  float along = 1.0 - smoothstep(0.08, 0.15, abs(cz));
+  float dent = uCave * inHead * top * along;
+  vDent = dent * groove;
+  // Down the middle, the bat's width; the walls of the U pushed out a little either side
+  cw.xyz += -uCaveU * dent * groove * 0.11 + uCaveR * sign(cx) * dent * (1.0 - groove) * 0.03 - uCaveU * dent * 0.02;
+  transformed = (uMeshInv * cw).xyz;
+}`
+          );
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vDent;')
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.015, 0.01), clamp(vDent * 2.2, 0.0, 0.92));');
+      };
+      c.customProgramCacheKey = () => `headCave:${src.customProgramCacheKey?.() ?? ''}`;
+      return c;
+    };
+    m.material = Array.isArray(m.material) ? m.material.map(patch) : patch(m.material);
+    if ((m as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(m);
+  });
+  return {
+    update(k: number) {
+      uni.uCave.value = k;
+      if (k <= 0) return;
+      const h = head();
+      uni.uCaveC.value.copy(h.c);
+      uni.uCaveU.value.copy(h.up);
+      const f = h.fw.clone().addScaledVector(h.up, -h.fw.dot(h.up)).normalize();
+      uni.uCaveF.value.copy(f);
+      uni.uCaveR.value.crossVectors(f, h.up).normalize();
+      const m0 = meshes[0];
+      if (m0) {
+        m0.updateWorldMatrix(true, false);
+        uni.uMeshInv.value.copy(m0.matrixWorld).invert();
+      }
+    }
+  };
+}
+
+// ------------------------------------------------------------------ blood in the sand
+
+function poolTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d')!;
+  const c = S / 2;
+  // A wet, dark middle, and round it blood soaked into sand: browner, patchier, fading out
+  const blob = (r: number, fill: string, n: number, wob: number): void => {
+    g.fillStyle = fill;
+    g.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const rr = r * (1 + wob * (Math.sin(a * 3 + 1) * 0.5 + Math.sin(a * 5 + 2) * 0.3 + Math.sin(a * 9) * 0.2));
+      const x = c + Math.cos(a) * rr;
+      const y = c + Math.sin(a) * rr * 0.85;
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.fill();
+  };
+  g.filter = 'blur(6px)';
+  blob(118, 'rgba(110,40,25,0.45)', 64, 0.12);
+  g.filter = 'blur(3px)';
+  blob(98, 'rgba(105,12,8,0.8)', 64, 0.14);
+  g.filter = 'none';
+  blob(80, 'rgba(70,4,4,0.97)', 64, 0.12);
+  // Sand stuck in it, and a shine where it's still pooled
+  for (let i = 0; i < 400; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(Math.random()) * 110;
+    g.fillStyle = `rgba(${150 + Math.random() * 60},${100 + Math.random() * 40},70,${Math.random() * 0.35})`;
+    g.fillRect(c + Math.cos(a) * r, c + Math.sin(a) * r * 0.85, 1.5, 1.5);
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export interface BloodPool {
+  mesh: THREE.Mesh;
+  /** Lay it at a spot, following the sand. */
+  at(x: number, z: number, ground: (x: number, z: number) => number): void;
+  /** 0..1, how far it has spread. */
+  grow(k: number): void;
+}
+
+/** A pool of blood soaking into the sand, laid on the sand's own shape. */
+export function bloodPool(size = 2.4): BloodPool {
+  const geo = new THREE.PlaneGeometry(size, size, 12, 12);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshStandardMaterial({ map: poolTexture(), transparent: true, depthWrite: false, roughness: 0.25, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 2;
+  mesh.visible = false;
+  const base = (geo.attributes.position as THREE.BufferAttribute).array.slice();
+  let ground: ((x: number, z: number) => number) | null = null;
+  const fit = (): void => {
+    if (!ground) return;
+    const p = geo.attributes.position as THREE.BufferAttribute;
+    const s = mesh.scale.x || 1;
+    const cs = Math.cos(mesh.rotation.y);
+    const sn = Math.sin(mesh.rotation.y);
+    for (let i = 0; i < p.count; i++) {
+      const bx = base[i * 3] * s;
+      const bz = base[i * 3 + 2] * s;
+      const x = bx * cs + bz * sn + mesh.position.x;
+      const z = -bx * sn + bz * cs + mesh.position.z;
+      p.setY(i, (ground(x, z) - mesh.position.y + 0.012) / s);
+    }
+    p.needsUpdate = true;
+    geo.computeBoundingSphere();
+  };
+  return {
+    mesh,
+    at(x, z, g) {
+      ground = g;
+      mesh.position.set(x, g(x, z), z);
+      mesh.rotation.y = Math.random() * Math.PI * 2;
+      fit();
+    },
+    grow(k) {
+      const s = Math.max(0.02, k);
+      mesh.visible = k > 0.001;
+      if (Math.abs(mesh.scale.x - s) < 0.01) return;
+      mesh.scale.setScalar(s);
+      fit();
+    }
+  };
+}

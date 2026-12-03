@@ -17,6 +17,7 @@ import { Level8Scene } from './scenes/Level8Scene';
 import { StairwellScene } from './scenes/StairwellScene';
 import { StreetScene } from './scenes/StreetScene';
 import { WellScene } from './scenes/WellScene';
+import { Level20Scene } from './scenes/Level20Scene';
 import { RunwayScene } from './scenes/RunwayScene';
 import { HQScene } from './scenes/HQScene';
 import { Level13Scene } from './scenes/Level13Scene';
@@ -186,6 +187,13 @@ bus.on<{ checkpoint?: number }>(Events.RestartLevel19b, (p) => {
   engine.setScene(new Level19SkyScene(ctx, p?.checkpoint ?? 0), 'LEVEL 19 PART 2 — FREEFALL');
 });
 bus.on(Events.Level19Complete, () => {
+  // On the same beach: Level 20, the boss
+  engine.setScene(new Level20Scene(ctx), 'LEVEL 20 — THE BOSS');
+});
+bus.on<{ checkpoint?: number }>(Events.RestartLevel20, (p) => {
+  engine.setScene(new Level20Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 20 — THE BOSS');
+});
+bus.on(Events.Level20Complete, () => {
   engine.setScene(new MainMenuScene(ctx));
 });
 bus.on(Events.Level16Complete, () => {
@@ -252,7 +260,8 @@ const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> =
   level17: () => ({ scene: new Level17Scene(ctx), title: 'LEVEL 17 — THE B WING' }),
   level18: () => ({ scene: new Level18Scene(ctx), title: 'LEVEL 18 — THE LIFT LOBBY' }),
   level19: () => ({ scene: new Level19Scene(ctx), title: 'LEVEL 19 — THE FLYING LOUNGE' }),
-  level19b: () => ({ scene: new Level19SkyScene(ctx), title: 'LEVEL 19 PART 2 — FREEFALL' })
+  level19b: () => ({ scene: new Level19SkyScene(ctx), title: 'LEVEL 19 PART 2 — FREEFALL' }),
+  level20: () => ({ scene: new Level20Scene(ctx), title: 'LEVEL 20 — THE BOSS' })
 };
 bus.on<{ level: LevelId }>(Events.SelectLevel, ({ level }) => {
   const make = LEVEL_SCENES[level];

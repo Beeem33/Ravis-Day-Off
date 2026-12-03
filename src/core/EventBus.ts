@@ -131,6 +131,10 @@ export const Events = {
   RestartLevel19b: 'restart-level19b',
   /** Washed up on the island: to be continued. */
   Level19Complete: 'level19-complete',
+  /** {checkpoint: number} — Level 20 again: 0 the walk-out, 1 the bell. */
+  RestartLevel20: 'restart-level20',
+  /** The boss done, the credits rolled: back to the menu. */
+  Level20Complete: 'level20-complete',
   /** {level: LevelId} — jump straight to a level from the menu's test page. */
   SelectLevel: 'select-level',
   /** {lethal: boolean} */
@@ -161,7 +165,8 @@ export const LEVELS = [
   { id: 'level17', n: '17', name: 'THE B WING', blurb: 'Home through the receiver, the floor stormed, two Uzis and room B-7' },
   { id: 'level18', n: '18', name: 'THE LIFT LOBBY', blurb: 'Nine open lifts up the tower: the barrel, the laser, the crew disco, the control room' },
   { id: 'level19', n: '19', name: 'THE FLYING LOUNGE', blurb: 'Stowed away on the boss\'s plane: the security, the cockpit, the back door' },
-  { id: 'level19b', n: '19 PT 2', name: 'FREEFALL', blurb: 'After him, down through the birds, the planes and the FBI' }
+  { id: 'level19b', n: '19 PT 2', name: 'FREEFALL', blurb: 'After him, down through the birds, the planes and the FBI' },
+  { id: 'level20', n: '20', name: 'THE BOSS', blurb: 'On the beach, in the ring, with his bare hands' }
 ] as const;
 
 export type LevelId = (typeof LEVELS)[number]['id'];

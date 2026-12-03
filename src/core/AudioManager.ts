@@ -5977,6 +5977,265 @@ export class AudioManager {
     };
   }
 
+  // ---------------------------------------------------------------- Level 20: the ring
+
+  /**
+   * One shouted syllable from a whole crowd: a pack of rough voices, each its
+   * own pitch and a hair early or late, through two vowel formants, with the
+   * consonant on the front ('r' a tapped burst, 'v' a buzz of breath).
+   */
+  private crowdSyllable(at: number, vowel: 'a' | 'i' | 'o', cons: 'r' | 'v' | '', level: number, len = 0.26, voices = 14): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const F = vowel === 'a' ? [760, 1250, 2500] : vowel === 'i' ? [330, 2300, 3000] : [380, 820, 2400];
+    const out = ctx.createGain();
+    out.gain.value = Math.max(0, fin(level, 0));
+    out.connect(this.sfxBus);
+    const grit = ctx.createWaveShaper();
+    grit.curve = softClipCurve();
+    const fIn = ctx.createGain();
+    fIn.gain.value = 0.9;
+    fIn.connect(grit);
+    for (const [i, f] of F.entries()) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f;
+      bp.Q.value = i === 0 ? 5 : 7;
+      const g = ctx.createGain();
+      g.gain.value = [1.4, 0.9, 0.35][i];
+      grit.connect(bp).connect(g).connect(out);
+    }
+    for (let v = 0; v < voices; v++) {
+      const t = at + (Math.random() - 0.5) * 0.06;
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      const p0 = 105 + Math.random() * 120;
+      const up = vowel === 'i' ? 1.12 : vowel === 'o' ? 0.8 : 1.0;
+      o.frequency.setValueAtTime(p0, t);
+      o.frequency.linearRampToValueAtTime(p0 * up, t + len * 0.5);
+      o.frequency.linearRampToValueAtTime(p0 * up * 0.92, t + len);
+      o.detune.value = (Math.random() - 0.5) * 40;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.05, t + 0.03);
+      g.gain.setValueAtTime(0.05, t + len * 0.6);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(g).connect(fIn);
+      o.start(t);
+      o.stop(t + len + 0.05);
+    }
+    if (cons) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = cons === 'r' ? 'bandpass' : 'lowpass';
+      bp.frequency.value = cons === 'r' ? 1600 : 900;
+      const g = ctx.createGain();
+      const t = at - 0.02;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(cons === 'r' ? 0.25 : 0.18, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (cons === 'r' ? 0.05 : 0.07));
+      src.connect(bp).connect(g).connect(out);
+      src.start(t, Math.random());
+      src.stop(t + 0.1);
+    }
+    window.setTimeout(() => out.disconnect(), (at - ctx.currentTime + len + 0.4) * 1000);
+  }
+
+  /** "RA-VI!" from the whole ring, once (the scene keeps the beat). */
+  chantRavi(level = 0.5): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + 0.02;
+    this.crowdSyllable(t, 'a', 'r', level, 0.24);
+    this.crowdSyllable(t + 0.3, 'i', 'v', level * 1.1, 0.34);
+  }
+
+  /** The whole ring going "ooooh" as one, sliding down. */
+  crowdOoh(level = 0.45): void {
+    if (!this.ctx) return;
+    this.crowdSyllable(this.ctx.currentTime + 0.02, 'o', '', level, 1.4, 18);
+  }
+
+  /**
+   * A beach full of people yelling: a bed of roar that breathes, and every
+   * so often somebody whoops over the top of it. set() takes it from a
+   * murmur (0) to a stadium (1).
+   */
+  crowdRoar(): { set(k: number): void; stop(): void } {
+    const idle = { set: (): void => {}, stop: (): void => {} };
+    if (!this.ctx) return idle;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0, ctx.currentTime);
+    out.connect(this.sfxBus);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 700;
+    bp.Q.value = 0.7;
+    const bp2 = ctx.createBiquadFilter();
+    bp2.type = 'bandpass';
+    bp2.frequency.value = 1700;
+    bp2.Q.value = 1.4;
+    const swell = ctx.createGain();
+    swell.gain.value = 0.6;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.31;
+    const lg = ctx.createGain();
+    lg.gain.value = 0.25;
+    lfo.connect(lg).connect(swell.gain);
+    src.connect(bp).connect(swell);
+    src.connect(bp2).connect(swell);
+    swell.connect(out);
+    src.start();
+    lfo.start();
+    let k = 0;
+    let alive = true;
+    const whoop = (): void => {
+      if (!alive) return;
+      if (k > 0.15) {
+        const t = ctx.currentTime;
+        const o = ctx.createOscillator();
+        o.type = 'triangle';
+        const f = 500 + Math.random() * 500;
+        o.frequency.setValueAtTime(f, t);
+        o.frequency.exponentialRampToValueAtTime(f * (1.4 + Math.random() * 0.5), t + 0.25);
+        o.frequency.exponentialRampToValueAtTime(f * 0.8, t + 0.55);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.03 * k, t + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+        o.connect(g).connect(out);
+        o.start(t);
+        o.stop(t + 0.6);
+      }
+      window.setTimeout(whoop, 250 + Math.random() * 900 * (1.3 - k));
+    };
+    whoop();
+    return {
+      set: (v: number) => {
+        k = Math.max(0, Math.min(1, fin(v, 0)));
+        if (alive) out.gain.setTargetAtTime(0.06 + k * 0.5, ctx.currentTime, 0.3);
+      },
+      stop: () => {
+        if (!alive) return;
+        alive = false;
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.5);
+        src.stop(ctx.currentTime + 3);
+        lfo.stop(ctx.currentTime + 3);
+        window.setTimeout(() => out.disconnect(), 3200);
+      }
+    };
+  }
+
+  /** Knuckles cracking: a run of little dry pops. */
+  knuckleCrack(n = 4): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    let t = ctx.currentTime;
+    for (let i = 0; i < n; i++) {
+      t += 0.035 + Math.random() * 0.05;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.value = 2200 + Math.random() * 1800;
+      hp.Q.value = 2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.45, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.018);
+      src.connect(hp).connect(g).connect(this.sfxBus);
+      src.start(t, Math.random());
+      src.stop(t + 0.03);
+    }
+  }
+
+  /** A neck going over: a slower, deeper crackle. */
+  neckCrack(): void {
+    if (!this.ctx) return;
+    this.knuckleCrack(3);
+    this.noise(0.08, 'bandpass', 900, 0.2, true, 3);
+  }
+
+  /** A bat through the air: long, low and heavy. */
+  batWhoosh(slow = false): void {
+    if (slow) this.whoosh(0.9, 120, 520, 140, 0.5, 1.1);
+    else this.whoosh(0.32, 260, 1500, 380, 0.5, 1.2);
+  }
+
+  /** Wood slapped into two palms. */
+  batCatch(): void {
+    this.noise(0.05, 'lowpass', 900, 0.4);
+    this.tone('sine', 320, 140, 0.08, 0.2);
+  }
+
+  /**
+   * A bat coming down on a skull: the knock of the wood, the crunch of bone
+   * giving under it, and the wet after. Slowed, it drops an octave and draws
+   * out, the crunch a long grinding crackle.
+   */
+  skullCrush(slow = false): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const k = slow ? 2.6 : 1;
+    const out = ctx.createGain();
+    out.gain.value = 0.9;
+    out.connect(this.sfxBus);
+    const t0 = ctx.currentTime;
+    // The knock
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(slow ? 110 : 190, t0);
+    o.frequency.exponentialRampToValueAtTime(slow ? 22 : 40, t0 + 0.35 * k);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t0);
+    og.gain.exponentialRampToValueAtTime(0.8, t0 + 0.006);
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45 * k);
+    o.connect(og).connect(out);
+    o.start(t0);
+    o.stop(t0 + 0.5 * k);
+    // The crunch: many small breaks over a quarter of a second
+    const n = slow ? 40 : 22;
+    for (let i = 0; i < n; i++) {
+      const t = t0 + 0.005 + (i / n) * 0.22 * k + Math.random() * 0.01 * k;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.playbackRate.value = slow ? 0.45 : 1;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = (slow ? 500 : 1100) + Math.random() * (slow ? 700 : 1800);
+      bp.Q.value = 3;
+      const g = ctx.createGain();
+      const a = 0.5 * (1 - (i / n) * 0.6);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(a, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03 * k);
+      src.connect(bp).connect(g).connect(out);
+      src.start(t, Math.random());
+      src.stop(t + 0.05 * k);
+    }
+    // The wet
+    const w = ctx.createBufferSource();
+    w.buffer = this.noiseBuffer;
+    w.playbackRate.value = slow ? 0.4 : 0.8;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 6;
+    lp.frequency.setValueAtTime(slow ? 700 : 1400, t0 + 0.05 * k);
+    lp.frequency.exponentialRampToValueAtTime(slow ? 90 : 160, t0 + 0.5 * k);
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.0001, t0 + 0.04 * k);
+    wg.gain.exponentialRampToValueAtTime(0.35, t0 + 0.08 * k);
+    wg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.6 * k);
+    w.connect(lp).connect(wg).connect(out);
+    w.start(t0, Math.random());
+    w.stop(t0 + 0.7 * k);
+    window.setTimeout(() => out.disconnect(), 2500 * k);
+  }
+
   /**
    * Nylon tearing in a gale (Level 19's canopy): a fast crackle of small
    * snaps climbing in pitch as the rip runs, over a loud flap. `big` for the

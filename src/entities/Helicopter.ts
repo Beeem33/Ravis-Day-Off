@@ -28,7 +28,7 @@ interface HeliParts {
 }
 
 /** Model frame: nose toward −Z, its right +X (the open door), skids at y 0. */
-function heliModel(): { group: THREE.Group; rotor: THREE.Object3D; tail: THREE.Object3D; beacon: THREE.MeshStandardMaterial; hit: THREE.Vector3; parts: HeliParts } {
+export function heliModel(): { group: THREE.Group; rotor: THREE.Object3D; tail: THREE.Object3D; beacon: THREE.MeshStandardMaterial; hit: THREE.Vector3; parts: HeliParts } {
   const g = new THREE.Group();
   const body = new THREE.MeshLambertMaterial({ color: 0x1e2530 });
   const trim = new THREE.MeshLambertMaterial({ color: 0xd8dde2 });

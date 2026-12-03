@@ -24,6 +24,7 @@ import { Level15Scene } from './scenes/Level15Scene';
 import { Level16Scene } from './scenes/Level16Scene';
 import { Level19Scene } from './scenes/Level19Scene';
 import { Level17Scene } from './scenes/Level17Scene';
+import { Level18Scene } from './scenes/Level18Scene';
 import { Level19SkyScene } from './scenes/Level19SkyScene';
 import { FPSPlayer } from './entities/FPSPlayer';
 import { HitmanVisual } from './entities/HitmanVisual';
@@ -188,6 +189,13 @@ bus.on<{ checkpoint?: number }>(Events.RestartLevel17, (p) => {
   engine.setScene(new Level17Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 17 — THE B WING');
 });
 bus.on(Events.Level17Complete, () => {
+  // Up the tower after him: Level 18
+  engine.setScene(new Level18Scene(ctx), 'LEVEL 18 — THE LIFT LOBBY');
+});
+bus.on<{ checkpoint?: number }>(Events.RestartLevel18, (p) => {
+  engine.setScene(new Level18Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 18 — THE LIFT LOBBY');
+});
+bus.on(Events.Level18Complete, () => {
   // To be continued: back to the menu
   engine.setScene(new MainMenuScene(ctx));
 });
@@ -234,6 +242,7 @@ const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> =
   level16: () => ({ scene: new Level16Scene(ctx), title: 'LEVEL 16 — THE FAR SIDE' }),
   level16b: () => ({ scene: new Level16Scene(ctx, 0, 2), title: 'LEVEL 16 PART 2 — THE CAVE' }),
   level17: () => ({ scene: new Level17Scene(ctx), title: 'LEVEL 17 — THE B WING' }),
+  level18: () => ({ scene: new Level18Scene(ctx), title: 'LEVEL 18 — THE LIFT LOBBY' }),
   level19: () => ({ scene: new Level19Scene(ctx), title: 'LEVEL 19 — THE FLYING LOUNGE' }),
   level19b: () => ({ scene: new Level19SkyScene(ctx), title: 'LEVEL 19 PART 2 — FREEFALL' })
 };

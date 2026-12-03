@@ -5994,4 +5994,205 @@ export class AudioManager {
     // The cloth whipping as it goes
     this.burst(out, { D: len + 0.25, type: 'lowpass', f: 700, f1: 160, gain: big ? 0.5 : 0.3, attack: 0.01, rate: 0.6 });
   }
+  /**
+   * The crew's party (Level 18's disco lift): four bars of four-on-the-floor
+   * rendered once, offline — kick, open hats on the off-beat, a clap on two
+   * and four, an octave bass line and a stab of strings — then looped. Muffled
+   * and quieter the further off it is.
+   */
+  discoLoop(): { setDistance(m: number): void; stop(): void } {
+    const idle = { setDistance: (): void => {}, stop: (): void => {} };
+    if (!this.ctx) return idle;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 6000;
+    lp.connect(out).connect(this.sfxBus);
+    let stopped = false;
+    let src: AudioBufferSourceNode | null = null;
+    const BPM = 122;
+    const beat = 60 / BPM;
+    const bars = 4;
+    const len = beat * 4 * bars;
+    const rate = 22050;
+    const off = new OfflineAudioContext(1, Math.ceil(len * rate), rate);
+    const noise = off.createBuffer(1, rate, rate);
+    const nd = noise.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    const bass = [55, 55, 82.4, 73.4];
+    for (let b = 0; b < bars * 4; b++) {
+      const t = b * beat;
+      // kick
+      const k = off.createOscillator();
+      const kg = off.createGain();
+      k.frequency.setValueAtTime(140, t);
+      k.frequency.exponentialRampToValueAtTime(42, t + 0.12);
+      kg.gain.setValueAtTime(0.9, t);
+      kg.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      k.connect(kg).connect(off.destination);
+      k.start(t);
+      k.stop(t + 0.32);
+      // open hat on the off-beat
+      const h = off.createBufferSource();
+      h.buffer = noise;
+      const hf = off.createBiquadFilter();
+      hf.type = 'highpass';
+      hf.frequency.value = 7000;
+      const hg = off.createGain();
+      hg.gain.setValueAtTime(0.22, t + beat / 2);
+      hg.gain.exponentialRampToValueAtTime(0.001, t + beat / 2 + 0.16);
+      h.connect(hf).connect(hg).connect(off.destination);
+      h.start(t + beat / 2, Math.random() * 0.5, 0.2);
+      // clap on two and four
+      if (b % 2 === 1) {
+        const c = off.createBufferSource();
+        c.buffer = noise;
+        const cf = off.createBiquadFilter();
+        cf.type = 'bandpass';
+        cf.frequency.value = 1500;
+        cf.Q.value = 0.8;
+        const cg = off.createGain();
+        cg.gain.setValueAtTime(0.35, t);
+        cg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        c.connect(cf).connect(cg).connect(off.destination);
+        c.start(t, Math.random() * 0.5, 0.2);
+      }
+      // bass: root then its octave, on the eighths
+      const root = bass[Math.floor(b / 4) % bass.length];
+      for (const [dt, f] of [[0, root], [beat / 2, root * 2]] as const) {
+        const o = off.createOscillator();
+        o.type = 'square';
+        o.frequency.value = f;
+        const of = off.createBiquadFilter();
+        of.type = 'lowpass';
+        of.frequency.value = 900;
+        const og = off.createGain();
+        og.gain.setValueAtTime(0.12, t + dt);
+        og.gain.exponentialRampToValueAtTime(0.001, t + dt + beat / 2 - 0.02);
+        o.connect(of).connect(og).connect(off.destination);
+        o.start(t + dt);
+        o.stop(t + dt + beat / 2);
+      }
+      // a string stab on the first beat of each bar
+      if (b % 4 === 0)
+        for (const m of [2, 2.52, 3]) {
+          const o = off.createOscillator();
+          o.type = 'sawtooth';
+          o.frequency.value = root * 2 * m;
+          const sg = off.createGain();
+          sg.gain.setValueAtTime(0.05, t);
+          sg.gain.exponentialRampToValueAtTime(0.001, t + beat * 1.5);
+          const sf = off.createBiquadFilter();
+          sf.type = 'lowpass';
+          sf.frequency.value = 2400;
+          o.connect(sf).connect(sg).connect(off.destination);
+          o.start(t);
+          o.stop(t + beat * 1.6);
+        }
+    }
+    void off.startRendering().then((buf) => {
+      if (stopped) return;
+      src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(lp);
+      src.start();
+    });
+    return {
+      setDistance: (m: number): void => {
+        if (stopped) return;
+        const d = Math.max(0, fin(m, 40));
+        out.gain.setTargetAtTime(Math.min(0.55, 9 / (d + 6)) * 0.55, ctx.currentTime, 0.2);
+        lp.frequency.setTargetAtTime(Math.max(500, 7000 - d * 160), ctx.currentTime, 0.2);
+      },
+      stop: (): void => {
+        if (stopped) return;
+        stopped = true;
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.2);
+        src?.stop(ctx.currentTime + 1);
+      }
+    };
+  }
+
+  /**
+   * A big laser charging (Level 18): a whine climbing an octave and a half
+   * over `k` 0..1, a throb under it, and on `fire()` a tearing crack and a
+   * roar while the beam's on.
+   */
+  laserLoop(): { set(k: number): void; fire(on: boolean): void; setDistance(m: number): void; stop(): void } {
+    const idle = { set: (): void => {}, fire: (): void => {}, setDistance: (): void => {}, stop: (): void => {} };
+    if (!this.ctx) return idle;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    out.connect(this.sfxBus);
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.value = 180;
+    const o2 = ctx.createOscillator();
+    o2.type = 'sine';
+    o2.frequency.value = 45;
+    const trem = ctx.createGain();
+    trem.gain.value = 0.15;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 9;
+    const lg = ctx.createGain();
+    lg.gain.value = 0.1;
+    lfo.connect(lg).connect(trem.gain);
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.value = 900;
+    flt.Q.value = 2;
+    o.connect(flt).connect(trem).connect(out);
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.3;
+    o2.connect(g2).connect(out);
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    n.loop = true;
+    const nf = ctx.createBiquadFilter();
+    nf.type = 'lowpass';
+    nf.frequency.value = 2500;
+    const ng = ctx.createGain();
+    ng.gain.value = 0;
+    n.connect(nf).connect(ng).connect(out);
+    o.start();
+    o2.start();
+    lfo.start();
+    n.start();
+    let k = 0;
+    let dist = 10;
+    let stopped = false;
+    const apply = (): void => {
+      out.gain.setTargetAtTime(Math.min(1, 14 / (dist + 8)) * (0.15 + k * 0.5), ctx.currentTime, 0.1);
+    };
+    return {
+      set: (v: number): void => {
+        if (stopped) return;
+        k = Math.max(0, Math.min(1, fin(v, 0)));
+        o.frequency.setTargetAtTime(180 + k * 900, ctx.currentTime, 0.1);
+        flt.frequency.setTargetAtTime(900 + k * 2600, ctx.currentTime, 0.1);
+        lfo.frequency.setTargetAtTime(9 + k * 30, ctx.currentTime, 0.1);
+        apply();
+      },
+      fire: (on: boolean): void => {
+        if (stopped) return;
+        ng.gain.setTargetAtTime(on ? 0.9 : 0, ctx.currentTime, on ? 0.01 : 0.3);
+        o2.frequency.setTargetAtTime(on ? 70 : 45, ctx.currentTime, 0.05);
+      },
+      setDistance: (m: number): void => {
+        if (stopped) return;
+        dist = Math.max(0, fin(m, 20));
+        apply();
+      },
+      stop: (): void => {
+        if (stopped) return;
+        stopped = true;
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+        for (const x of [o, o2, lfo, n]) x.stop(ctx.currentTime + 1.5);
+      }
+    };
+  }
 }

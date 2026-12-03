@@ -31,8 +31,8 @@ const TORCH_ON = 16;
  *
  * Opens on the approach corridor, where a man Ravi knows is sat against the
  * wall with a hole in him, entirely unbothered by it. He hands over his
- * shotgun (Ravi has carried one since the office; this one comes with a full
- * tube and goes straight into his hands), tells Ravi to find the boss, and then gets up and walks off as
+ * shotgun (Ravi's first; it comes with a full tube and goes straight into
+ * his hands), tells Ravi to find the boss, and then gets up and walks off as
  * though nothing has happened. The power goes as he leaves.
  *
  * Layout pass: no enemies and no props in the maze yet.
@@ -40,7 +40,7 @@ const TORCH_ON = 16;
 export class Level4Scene extends CombatScene<Level4Data> {
   private lampBudget!: LightBudget;
   private eye = new THREE.Vector3();
-  /** Pistol and shotgun, both carried from the start: 1 and 2. */
+  /** The pistol; then the shotgun on 2, once Sanjay's handed it over. */
   private arsenal!: Arsenal;
   /** Middle-finger emote on T; the left hand goes back to work on reload. */
   private emote!: EmoteViewmodel;
@@ -201,8 +201,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
     this.flashPool = new MuzzleFlashPool(this.scene);
     Enemy.flashPool = this.flashPool;
 
-    // Both guns he has carried since the office. Pistol in hand on the walk
-    // in; the shotgun on 2 until Sanjay's comes up in its place.
+    // Just the pistol on the walk in: the shotgun is Sanjay's, till he gives it.
     this.arsenal = new Arsenal(
       {
         player: this.player,
@@ -349,7 +348,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
     this.leaveWalk = -1;
 
     // Sanjay's shotgun is the one in his hands now
-    this.arsenal.equip('shotgun');
+    this.arsenal.give('shotgun', true);
     this.arsenal.shells = TUBE_SIZE;
     this.hud.setAmmo(...this.arsenal.ammoReadout());
 
@@ -472,13 +471,12 @@ export class Level4Scene extends CombatScene<Level4Data> {
   }
 
   /**
-   * He passes it up, and it comes straight into Ravi's hands. Ravi already
-   * carries a shotgun, so this is a fresh, full one in place of his own
-   * rather than a new slot.
+   * He passes it up, and it comes straight into Ravi's hands: his first
+   * shotgun, on 2 from now on.
    */
   private handOverShotgun(): void {
     this.propGun.visible = false; // it is in Ravi's hands now
-    this.arsenal.equip('shotgun');
+    this.arsenal.give('shotgun', true);
     this.arsenal.shells = TUBE_SIZE;
     this.ctx.audio.slideRack();
     this.hud.setAmmo(...this.arsenal.ammoReadout());

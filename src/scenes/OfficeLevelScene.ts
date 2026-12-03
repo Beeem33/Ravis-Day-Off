@@ -27,7 +27,7 @@ import { FPSHUD } from '../ui/FPSHUD';
 export class OfficeLevelScene extends CombatScene<LevelData> {
   private lights!: LightBudget;
   private eye = new THREE.Vector3();
-  /** Pistol on 1, the shotgun on 2. The AK isn't his yet — that's Level 6. */
+  /** Just the pistol: the shotgun is Sanjay's to give him, in Level 4. */
   private arsenal!: Arsenal;
   private takedownVm!: TakedownViewmodel;
   /** Middle-finger emote on T; the left hand goes back to work on reload. */
@@ -224,8 +224,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     };
 
     this.particles = new ParticleManager(this.scene);
-    // The guns go in once the particles exist (the host is read as-is). He
-    // starts on the pistol; the shotgun rides along stowed until 2 brings it up
+    // The gun goes in once the particles exist (the host is read as-is): the pistol
     this.arsenal = new Arsenal(
       {
         player: this.player,

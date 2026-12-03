@@ -1700,7 +1700,12 @@ export class Level20Scene implements GameScene {
     b.yaw = this.bYaw;
     b.root.rotation.y = this.bYaw;
     b.root.position.set(this.bp.x, ground(this.bp.x, this.bp.z), this.bp.z);
-    b.setWalk(Math.min(1, this.bVel.length() / 2.6));
+    // On the move his feet come up off the sand and walk; stood still, they plant wide in his stance
+    // (a planted stance takes the legs over from the walk entirely)
+    const mv = smooth(clamp01((this.bVel.length() - 0.15) / 0.55));
+    pose.stance = (pose.stance ?? 0) * (1 - mv);
+    pose.crouch = (pose.crouch ?? 0) * (1 - 0.9 * mv);
+    b.setWalk(Math.min(1, this.bVel.length() / 2.2));
     b.pose = pose;
   }
 

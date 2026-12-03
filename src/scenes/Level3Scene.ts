@@ -48,7 +48,7 @@ const STAFF_FLOOR = 4;
 export class Level3Scene extends CombatScene<Level3Data> {
   private lights!: LightBudget;
   private eye = new THREE.Vector3();
-  /** Pistol and the shotgun he brought from the office (1 / 2). */
+  /** The pistol (the shotgun is still to come, in Level 4). */
   private arsenal!: Arsenal;
   /** Middle-finger emote on T; the left hand goes back to work on reload. */
   private emote!: EmoteViewmodel;
@@ -179,7 +179,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     Enemy.flashPool = this.flashPool;
     this.decals = new BloodDecalSystem(this.scene);
 
-    // He walks in with the pistol out; the shotgun from the office is on 2.
+    // He walks in with the pistol out.
     // Built after the particles, which the arsenal holds on to.
     this.arsenal = new Arsenal(
       {

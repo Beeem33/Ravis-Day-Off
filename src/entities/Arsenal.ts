@@ -15,17 +15,18 @@ export type Gun = 'pistol' | 'shotgun' | 'rifle';
 
 /**
  * What Ravi is carrying when a level starts. He keeps everything he picks up:
- * the pistol out of the drawer on the call floor, the shotgun from the office
- * on, and the AK he takes off the boss's man in Level 6 (that level hands it
- * over itself, mid-cutscene, so it is not on this list for level6).
+ * the pistol out of the drawer on the call floor, the shotgun Sanjay hands him
+ * in Level 4 (that level gives it to him itself, so he goes in with just the
+ * pistol), and the AK he takes off the boss's man in Level 6 (handed over
+ * mid-cutscene, so it is not on this list for level6).
  */
 export function loadoutFor(level: LevelId): Gun[] {
   switch (level) {
     case 'intro':
-      return ['pistol'];
     case 'office':
     case 'level3':
     case 'level4':
+      return ['pistol'];
     case 'level5':
     case 'level6':
       return ['pistol', 'shotgun'];

@@ -275,6 +275,12 @@ export class Level19SkyScene implements GameScene {
   private arms!: FirstPersonArms;
   private armAnchor!: THREE.Object3D;
   private armGrip!: Grip;
+  /** His right arm out on the wind too (out of the door, before he's got the gun out), and its reach for it. */
+  private armAnchorR!: THREE.Object3D;
+  private armGripR!: Grip;
+  /** 1 out on the wind … 0 gone for the gun; and how long he's had control with it out. */
+  private rightOut = 0;
+  private grabT = 0;
   /** Deadbull on G, as on foot. */
   private drink!: DrinkViewmodel;
   /** T: the finger, with his left hand (the right's got the pistol); the wind arm tucks away while it's up. */
@@ -849,7 +855,11 @@ export class Level19SkyScene implements GameScene {
     this.armAnchor = new THREE.Object3D();
     cam.add(this.armAnchor);
     this.armGrip = grip([-0.5, -0.04, -0.46], [-0.55, 0.2, -0.8], [0, -1, 0], [-0.2, -0.35, 0.9], FLAT_HAND);
-    this.arms = new FirstPersonArms(cam, cam).set('l', this.armAnchor, this.armGrip);
+    this.armAnchorR = new THREE.Object3D();
+    cam.add(this.armAnchorR);
+    this.armGripR = grip([0.5, -0.04, -0.46], [0.55, 0.2, -0.8], [0, -1, 0], [0.2, -0.35, 0.9], FLAT_HAND);
+    this.armAnchorR.visible = false;
+    this.arms = new FirstPersonArms(cam, cam).set('l', this.armAnchor, this.armGrip).set('r', this.armAnchorR, this.armGripR);
     // A Deadbull, on G: both hands off the gun, three seconds, full health
     this.drink = new DrinkViewmodel(cam);
     this.emote = new EmoteViewmodel(cam);
@@ -948,6 +958,43 @@ export class Level19SkyScene implements GameScene {
    * the elbow out and a little down, the way a spread arm's is.
    */
   private static readonly SHOULDER_L = V(-0.172, -0.22, 0.08);
+  private static readonly SHOULDER_R = V(0.172, -0.22, 0.08);
+
+  /**
+   * His right arm, out on the wind the other side the way the left is — until
+   * he goes for the gun: down and in to his hip, out of the view, and the
+   * pistol comes up in that hand.
+   */
+  private layArmR(flail: number): void {
+    const vis = this.rightOut > 0.04;
+    this.armAnchorR.visible = vis;
+    if (!vis) return;
+    const t = this.time;
+    const g = this.armGripR;
+    const cam = this.player.camera;
+    const reach = Level19SkyScene.armLen * 0.92;
+    const fl = (k: number): number => Math.sin(t * (9.4 + k) + k) * 0.006 + Math.sin(t * (2.1 + k * 0.4) + k * 2) * 0.012;
+    const S = Level19SkyScene.SHOULDER_R;
+    const steer = this.steer;
+    const out = V(0.4 - steer.x * 0.06, 0.16 - steer.x * 0.08, -0.9);
+    out.x += Math.sin(t * 6.7 + 2) * 0.35 * flail + fl(5) * 2;
+    out.y += Math.cos(t * 6.1 + 1) * 0.4 * flail + fl(6) * 2;
+    out.z += Math.sin(t * 5.6) * 0.2 * flail;
+    const W = S.clone().addScaledVector(out.normalize(), reach);
+    // For the gun: down to his right hip, under the view
+    const k = 1 - this.rightOut;
+    const kk = k * k * (3 - 2 * k);
+    W.lerp(S.clone().add(V(0.04, -0.5, -0.12)), kk);
+    const d = W.clone().sub(S);
+    if (d.length() > reach) W.copy(S).addScaledVector(d.normalize(), reach);
+    const toward = elbowToward(W, S, V(1, -0.45, 0.15).normalize());
+    const elbow = W.clone().addScaledVector(toward, RaviRig.len('lowerarm_l', 'hand_l'));
+    g.wrist.copy(W);
+    g.along.copy(W).sub(elbow).normalize().add(V(0.2, 0.1 + fl(7) * 3, -0.15).multiplyScalar(1 - kk)).normalize();
+    g.palm.set(0, -1, 0).applyQuaternion(Level19SkyScene._q.copy(cam.quaternion).invert());
+    g.palm.addScaledVector(g.along, -g.palm.dot(g.along)).normalize();
+    g.toward.copy(toward);
+  }
   private static armLen = 0;
 
   private layArm(flail: number, pk: number, fetch: number, gone: boolean): void {
@@ -987,6 +1034,7 @@ export class Level19SkyScene implements GameScene {
     g.palm.addScaledVector(g.along, -g.palm.dot(g.along)).normalize();
     g.toward.copy(toward);
     this.armAnchor.visible = !gone && k < 0.92;
+    this.layArmR(flail);
     this.arms.update();
   }
 
@@ -1004,6 +1052,9 @@ export class Level19SkyScene implements GameScene {
     this.phase = 'exit';
     this.tt = 0;
     this.pt = 0;
+    // Both arms out on the wind; the right goes for the gun once he's steadied and it's his
+    this.rightOut = 1;
+    this.grabT = 0;
     this.pos.set(0, Y_DOOR, 0);
     this.hv.set(-3.5, 0, -88);
     this.yaw = 0;
@@ -1049,7 +1100,8 @@ export class Level19SkyScene implements GameScene {
     this.yaw = look.yaw;
     this.pitch = look.pitch;
     this.steer.x = 0;
-    this.drive(dt, look, 1 - smooth((tt - 1.6) / 2.4), tt < 4.1, false);
+    // (the gun stays down while both his arms are out: it comes up in his right hand once the fall's his)
+    this.drive(dt, look, 1 - smooth((tt - 1.6) / 2.4), tt < 4.1 || this.rightOut > 0, false);
     // The world's camera follows his eyes (the markers and the sky read it)
     this.syncCamera();
     this.wind?.set(0.45 + 0.5 * smooth(tt / 2.5));
@@ -1133,7 +1185,11 @@ export class Level19SkyScene implements GameScene {
 
     // ---- the pistol: the same as on foot, put away while he's pencilled in
     if (input.wasPressed('KeyG') && !tumbling && pk < 0.2 && !this.arsenal.reloading && this.hp < MAX_HP + 1) this.drink.start();
-    const busy = pk > 0.35 || tumbling || this.drink.engaged;
+    if (this.rightOut > 0) {
+      this.grabT += dt;
+      if (this.grabT > 0.6) this.rightOut = Math.max(0, this.rightOut - dt / 0.4);
+    }
+    const busy = pk > 0.35 || tumbling || this.drink.engaged || this.rightOut > 0;
     // T: the finger, left-handed. Down again on T, or for a reload, the can, the dive or a tumble
     if (input.wasPressed('KeyT') && input.pointerLocked && !busy && !this.arsenal.reloading) this.emote.toggle();
     if (busy || this.arsenal.reloading) this.emote.cancel();
@@ -1234,18 +1290,23 @@ export class Level19SkyScene implements GameScene {
   /** Out the door and back into the fall: on his own line again, where he left it, the airliner going away over him. */
   private endPlane(): void {
     const at = new THREE.Vector3();
-    const yaw = this.planeEv.exitPose(at);
-    // (he fell a long way onto it: the fall picks up again where its clock stopped, the airliner with him)
-    this.planeEv.shift(V(this.planeFrom.x - at.x, this.planeFrom.y + 0.4 - at.y, this.planeFrom.z - at.z));
+    const pose = this.planeEv.exitPose(at);
     this.phase = 'fall';
     this.pos.copy(this.planeFrom);
-    this.yaw = yaw;
-    this.pitch = -0.7;
+    this.yaw = pose.yaw;
+    this.pitch = THREE.MathUtils.clamp(pose.pitch, -1.45, 0.3);
     this.hv.set(0, 0, 0);
-    this.tumble = 0.9;
-    this.tumbleAxis.set(1, 0, 0);
-    this.shake = 1.2;
-    this.arsenal.pistol.stow = this.stowWas;
+    this.tumble = 0;
+    this.shake = 0.6;
+    // (he fell a long way onto it: the fall picks up again where its clock stopped, the airliner moved
+    // so that his eyes in the fall are exactly where they were in the doorway — no jump in the view)
+    const eye = this.eyeAt(new THREE.Vector3());
+    this.planeEv.shift(eye.sub(at));
+    // Both arms out on the wind, as they went out of the door; the right one goes for the gun in a moment
+    this.rightOut = 1;
+    this.grabT = 0;
+    this.arsenal.pistol.stow = 1;
+    void this.stowWas;
     const hint = document.querySelector<HTMLElement>('#hud .hud-bottom');
     if (hint && this.hintWas) hint.innerHTML = this.hintWas;
     this.setObjective('AFTER HIM — STAY ALIVE TILL THE PULL');

@@ -564,6 +564,12 @@ export interface Aircraft {
   props: THREE.Object3D[];
   /** Is a local point inside the airframe (with `pad` metres to spare)? */
   hits(p: THREE.Vector3, pad: number): boolean;
+  /**
+   * The flight deck's glass, on the nose: the two front panes (`front`) and
+   * the side ones (`sides`); `screenAt` the middle of the front pair, on the
+   * glass, and `screenN` straight out of it (all local).
+   */
+  cockpit?: { front: THREE.Mesh; sides: THREE.Mesh; screenAt: THREE.Vector3; screenN: THREE.Vector3 };
 }
 
 function liveryTexture(L: Livery, len: number, R: number, cabin: [number, number]): THREE.CanvasTexture {
@@ -603,10 +609,6 @@ function liveryTexture(L: Livery, len: number, R: number, cabin: [number, number
       g.fill();
     }
   }
-  // The flight deck's windscreen, wrapped round the nose
-  g.fillStyle = '#121a22';
-  const vNose = 0.035;
-  for (const u of [0.13, 0.19, 0.81, 0.87]) g.fillRect(u * W - 22, vNose * H, 40, 0.014 * H);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
@@ -641,29 +643,110 @@ export function aircraft(o: { length: number; radius: number; span: number; live
   const group = new THREE.Group();
   // ---- fuselage: lathed profile, nose (top of the profile) to tail
   const prof: THREE.Vector2[] = [];
-  const N = 48;
+  // (the nose: the last 14% of it, an ogive rather than a blunt dome, and close-spaced so its curve is smooth)
+  const NOSE = props ? 0.1 : 0.14;
+  const noseR = (k: number): number => Math.sqrt(Math.max(0, 1 - Math.pow(k, 2.3)));
+  const N = 64;
   for (let i = 0; i <= N; i++) {
-    const u = i / N; // 0 tail .. 1 nose
+    const w = i / N;
+    // More of the rings out toward the nose
+    const u = w < 0.7 ? (w / 0.7) * (1 - NOSE) : 1 - NOSE + ((w - 0.7) / 0.3) * NOSE;
     const y = -L / 2 + u * L;
     let r = R;
-    if (u > 0.9) r = R * Math.sqrt(Math.max(0, 1 - Math.pow((u - 0.9) / 0.1, 2.2)));
+    if (u > 1 - NOSE) r = R * noseR((u - (1 - NOSE)) / NOSE);
     if (u < 0.22) r = R * (0.18 + 0.82 * Math.pow(u / 0.22, 0.75));
     prof.push(new THREE.Vector2(Math.max(0.001, r), y));
   }
-  const fus = new THREE.LatheGeometry(prof, 40);
+  const fus = new THREE.LatheGeometry(prof, 48);
   // Lathe's v runs up the profile, tail (0) to nose (1); the canvas is flipped onto it, so its top row is the nose
   fus.rotateX(-Math.PI / 2);
-  // Tail cone swept up: lift the aft end so the keel line rises to the tail
+  // Tail cone swept up: lift the aft end so the keel line rises to the tail; and the nose drooped,
+  // its tip well below the cabin's centreline, the crown curving down over the flight deck to it
+  const noseStart = -L / 2 + NOSE * L;
+  const droop = (z: number): number => {
+    if (z >= noseStart) return 0;
+    const k = (noseStart - z) / (NOSE * L);
+    return -R * 0.3 * Math.pow(k, 1.7);
+  };
   const p = fus.getAttribute('position') as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
     const z = p.getZ(i);
     const u = (z + L / 2) / L; // 0 nose .. 1 tail
     if (u > 0.74) p.setY(i, p.getY(i) + Math.pow((u - 0.74) / 0.26, 1.6) * R * 0.72);
+    p.setY(i, p.getY(i) + droop(z));
   }
   fus.computeVertexNormals();
+  // A point on the skin of the nose: `k` along it (0 where it starts to taper, 1 the tip), `phi` round from the crown
+  const skin = (k: number, phi: number, out: THREE.Vector3): THREE.Vector3 => {
+    const z = noseStart - k * NOSE * L;
+    const r = R * noseR(k);
+    return out.set(r * Math.sin(phi), r * Math.cos(phi) + droop(z), z);
+  };
   const tex = liveryTexture(o.livery, L, R, [0.12, 0.8]);
-  const skin = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.38, metalness: 0.25 });
-  group.add(new THREE.Mesh(fus, skin));
+  const skinMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.38, metalness: 0.25 });
+  group.add(new THREE.Mesh(fus, skinMat));
+  // ---- the flight deck's glass: dark panes on the skin of the nose, wrapped round it —
+  // the two big ones at the front, two smaller each side, the frames between them the paint
+  let cockpit: Aircraft['cockpit'];
+  {
+    const pane = (k0: number, k1: number, p0: number, p1: number): THREE.BufferGeometry => {
+      const pos: number[] = [];
+      const idx: number[] = [];
+      const nu = 6;
+      const nv = 4;
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      const c = new THREE.Vector3();
+      for (let j = 0; j <= nv; j++) {
+        for (let i = 0; i <= nu; i++) {
+          const k = k0 + ((k1 - k0) * j) / nv;
+          const phi = p0 + ((p1 - p0) * i) / nu;
+          skin(k, phi, a);
+          // Out along the skin's normal a touch, so it sits on it
+          skin(k + 0.01, phi, b).sub(a);
+          skin(k, phi + 0.01, c).sub(a);
+          const n = new THREE.Vector3().crossVectors(c, b).normalize();
+          if (n.dot(a.clone().setZ(0)) < 0) n.negate();
+          a.addScaledVector(n, 0.018);
+          pos.push(a.x, a.y, a.z);
+        }
+      }
+      for (let j = 0; j < nv; j++) {
+        for (let i = 0; i < nu; i++) {
+          const q = j * (nu + 1) + i;
+          idx.push(q, q + 1, q + nu + 1, q + 1, q + nu + 2, q + nu + 1);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    };
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0c131b, roughness: 0.06, metalness: 0.85, emissive: 0x05090e, side: THREE.DoubleSide });
+    const k0 = props ? 0.42 : 0.56;
+    const k1 = props ? 0.6 : 0.72;
+    const front = new THREE.Mesh(mergeGeometries([pane(k0, k1, -0.66, -0.03), pane(k0, k1, 0.03, 0.66)].map((g) => g.toNonIndexed()), false)!, glassMat);
+    const sides = new THREE.Mesh(
+      mergeGeometries(
+        [pane(k0 - 0.03, k1 - 0.05, 0.72, 1.04), pane(k0 - 0.03, k1 - 0.05, -1.04, -0.72), pane(k0 - 0.06, k1 - 0.1, 1.1, 1.34), pane(k0 - 0.06, k1 - 0.1, -1.34, -1.1)].map((g) => g.toNonIndexed()),
+        false
+      )!,
+      glassMat
+    );
+    group.add(front, sides);
+    const at = skin((k0 + k1) / 2, 0, new THREE.Vector3());
+    const n = skin((k0 + k1) / 2 + 0.01, 0, new THREE.Vector3()).sub(at);
+    // (out of the glass: square to the skin, up and forward)
+    const screenN = new THREE.Vector3(0, n.z, -n.y).normalize();
+    if (screenN.y < 0) screenN.negate();
+    cockpit = { front, sides, screenAt: at, screenN };
+    // The radome: a dark tip on the very front of the nose
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(R * 0.2, 16, 10), new THREE.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.5 }));
+    skin(0.985, 0, tip.position).setY(droop(-L / 2) + 0.0);
+    tip.scale.set(1, 0.9, 0.8);
+    group.add(tip);
+  }
   // ---- wings, tailplane, fin (one material, merged)
   const parts: THREE.BufferGeometry[] = [];
   const wingZ = props ? -L * 0.06 : L * 0.02;
@@ -736,6 +819,24 @@ export function aircraft(o: { length: number; radius: number; span: number; live
     }
     const z = zc - engL * 0.3;
     exhausts.push(new THREE.Vector3(x, y, zc + engL * 0.5));
+    if (!props) {
+      // In the intake: the dark fan, the spinner out of its middle; out of the back, the exhaust cone
+      const fan = new THREE.Mesh(new THREE.CircleGeometry(engR * 0.76, 24), new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.5, metalness: 0.6 }));
+      fan.position.set(x, y, zc - engL / 2 + 0.12);
+      fan.rotation.y = Math.PI;
+      group.add(fan);
+      const spin = new THREE.Mesh(new THREE.ConeGeometry(engR * 0.26, engR * 0.5, 16), new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.3, metalness: 0.6 }));
+      spin.rotation.x = -Math.PI / 2;
+      spin.position.set(x, y, zc - engL / 2 + 0.05);
+      group.add(spin);
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(engR * 0.8, engR * 0.07, 8, 28), new THREE.MeshStandardMaterial({ color: 0xe8ebee, roughness: 0.25, metalness: 0.7 }));
+      lip.position.set(x, y, zc - engL / 2);
+      group.add(lip);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(engR * 0.42, engR * 0.9, 16), new THREE.MeshStandardMaterial({ color: 0x5a5e64, roughness: 0.5, metalness: 0.5 }));
+      cone.rotation.x = Math.PI / 2;
+      cone.position.set(x, y, zc + engL / 2 + engR * 0.4);
+      group.add(cone);
+    }
     if (props) {
       const hub = new THREE.Group();
       hub.position.set(x, y, z - engL * 0.22);
@@ -775,7 +876,7 @@ export function aircraft(o: { length: number; radius: number; span: number; live
     }
     return false;
   };
-  return { group, length: L, span: S, radius: R, wingZ, chord, exhausts, props: propList, hits };
+  return { group, length: L, span: S, radius: R, wingZ, chord, exhausts, props: propList, hits, cockpit };
 }
 
 /** The boss's widebody: white, the navy belly and stripe, the thin gold line between. */

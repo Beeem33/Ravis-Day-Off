@@ -13,11 +13,14 @@ import { smooth } from './cutscene';
 /**
  * Level19PlaneEvent — part way down the fall, an airliner comes out of the
  * haze dead at him. No getting out of its way: his eyes are stuck on it as
- * it comes, bigger and bigger, his hands up, and he goes in through the
- * cockpit windscreen. He comes down in a heap behind the pilots; then he's
- * on his feet, and it's a run down the aisle of a plane full of screaming
- * passengers — the masks down, the alarm going, the wind howling in at the
- * front — to the doors at the back. One of them open (E), it's torn off
+ * it comes, bigger and bigger, his hands up, and he comes down through the
+ * windscreen — onto the captain, who doesn't get up again. The co-pilot's
+ * torn out of his seat and away up through the hole he came in by,
+ * screaming; with nobody flying it the nose goes down, and Ravi's thrown back
+ * out of the flight deck. Then he's on his feet, and it's a run down the
+ * aisle of a full plane diving for the sea — everyone screaming, the masks
+ * down, papers everywhere on the wind howling in at the front, the alarm,
+ * the whole thing shaking — to the doors at the back. One of them open (E), it's torn off
  * into the slipstream, and he goes out after it, back into the fall.
  *
  * The cabin is its own little world (its scene, colliders and a player of
@@ -52,17 +55,6 @@ const SEAT_X = [0.66, 1.1, 1.54];
 const DOOR_Z0 = 8.45;
 const DOOR_Z1 = 9.35;
 const DOOR_ZC = (DOOR_Z0 + DOOR_Z1) / 2;
-/** The airliner's own skin over the nose (its lathe: radius R at z), for the windscreen on it. */
-function skinR(z: number): number {
-  const u = (-z + LENGTH / 2) / LENGTH;
-  if (u <= 0.9) return 2.0;
-  return 2.0 * Math.sqrt(Math.max(0, 1 - Math.pow((u - 0.9) / 0.1, 2.2)));
-}
-/** The windscreen: across the top of the nose, sloping down to the front. Its middle, and its slope. */
-const SCREEN_Z = -17.05;
-const SCREEN_TILT = Math.atan2(skinR(SCREEN_Z + 0.3) - skinR(SCREEN_Z - 0.3), 0.6);
-/** Where he goes in: the middle of the glass, just above it. */
-const SCREEN = V(0, skinR(SCREEN_Z) + 0.06, SCREEN_Z);
 /**
  * How long he sees it coming; and the two speeds that bring them together:
  * his fall (straight down: he doesn't stop falling for it) and its flight
@@ -73,7 +65,14 @@ const CLOSING = 45;
 const DROP = 35;
 /** Its speed through the air once he's aboard. */
 const AIRSPEED = 80;
-const SMASH = 2.9;
+const SMASH = 3.95;
+/** Where the pilots sit: the captain on the left, the co-pilot on the right. */
+const CAPTAIN = V(-0.55, FLOOR, -15.95);
+const COPILOT = V(0.55, FLOOR, -15.95);
+/** How far the nose goes down with nobody flying it (radians), aboard and once he's out. */
+const DIVE = -0.2;
+const DIVE_OUT = -0.6;
+const PAPERS = 190;
 const DOOR = 2.45;
 
 /** The cabin wall's inside radius at z (the airliner's own lathe, a little in). */
@@ -197,8 +196,24 @@ export class PlaneEvent {
   private lines: { at: number; who: string; text: string; pitch: number; done?: boolean }[] = [];
   private smashKeys: Key[] = [];
   private doorKeys: Key[] = [];
-  /** The glass on the outside of the nose, until he goes through it. */
-  private screen!: THREE.Mesh;
+  /** Where he goes in: just over the middle of the windscreen (the airliner's frame). */
+  private screenPt = new THREE.Vector3();
+  /** The two up front: the captain (he lands on him) and the co-pilot (the hole has him). */
+  private captain!: Enemy;
+  private copilot!: Enemy;
+  private copScream: { set(distance: number): void; stop(): void } | null = null;
+  /** Nobody flying it: how far into the dive. */
+  private diveT = -1;
+  private pitchNow = 0;
+  /** The papers on the wind through the cabin. */
+  private papers!: THREE.InstancedMesh;
+  private paper: { p: THREE.Vector3; v: THREE.Vector3; r: THREE.Euler; w: THREE.Vector3 }[] = [];
+  private lights!: THREE.MeshBasicMaterial;
+  private runPhase = 0;
+  private runK = 0;
+  private joltT = 1;
+  /** The baked passengers (everyone but the few who move), in chunks down the cabin. */
+  private crowd: THREE.InstancedMesh[] = [];
   /** His hands for the door, off the cabin camera. */
   private handsRoot = new THREE.Group();
   private hands: Record<'l' | 'r', THREE.Group> = { l: new THREE.Group(), r: new THREE.Group() };
@@ -220,17 +235,10 @@ export class PlaneEvent {
       tr.position.copy(ex);
       this.plane.group.add(tr);
     }
-    // The windscreen on top of the nose: dark glass, framed
-    {
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.04, 1.05), new THREE.MeshStandardMaterial({ color: 0x14202c, roughness: 0.08, metalness: 0.7 }));
-      glass.position.copy(SCREEN).y -= 0.05;
-      glass.rotation.x = -SCREEN_TILT;
-      const frameMat = new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5 });
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1.05), frameMat);
-      glass.add(bar);
-      this.plane.group.add(glass);
-      this.screen = glass;
-    }
+    // Its windscreen: where he goes in, just off the glass
+    const ck = this.plane.cockpit!;
+    this.screenPt.copy(ck.screenAt).addScaledVector(ck.screenN, 0.06);
+    this.plane.group.rotation.order = 'YXZ';
     this.plane.group.visible = false;
     world.add(this.plane.group);
 
@@ -375,6 +383,7 @@ export class PlaneEvent {
       for (let r = 0; r < ROWS; r += 2) this.box(0.008, 0.36, 0.02, s * 0.915, 1.2, ROW0 + r * PITCH + 0.43, new THREE.MeshStandardMaterial({ color: 0x9c988f }));
     }
     const lightMat = new THREE.MeshBasicMaterial({ color: 0xfff6e2 });
+    this.lights = lightMat;
     for (const s of [-1, 1]) this.box(0.06, 0.02, ROW_LAST - ROW0 + 1.2, s * 0.55, 1.62, (ROW0 + ROW_LAST) / 2, lightMat);
     // The emergency strip down the floor, and the red strobe over the doors
     this.strobe = new THREE.MeshBasicMaterial({ color: 0xff2a1a });
@@ -435,26 +444,159 @@ export class PlaneEvent {
     this.solid(-2, FLOOR - 1, -19, 2, FLOOR, 12);
     this.solid(-2, 1.72, -19, 2, 4, 12);
 
-    // ---- the passengers: a few in their seats, terrified; the two up front at the controls
+    // ---- a full plane: every seat but the odd one taken. A few by the aisle are people who move —
+    // look at him, scream as he goes by; everyone else baked (posed once, then drawn by the rowful)
     const seats: [number, number][] = [];
     for (let r = 0; r < ROWS; r++) for (const s of [-1, 1]) for (const x of SEAT_X) seats.push([s * x, ROW0 + r * PITCH]);
-    // (shuffled, then the first few)
     for (let i = seats.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [seats[i], seats[j]] = [seats[j], seats[i]];
     }
-    let picked = 0;
-    for (const [x, z] of seats) {
-      if (picked >= 11) break;
-      // (not two in a row's same seat block next to each other: spread them down the cabin)
-      if (this.people.some((p) => Math.abs(p.e.root.position.z - z) < 1.3 && Math.sign(p.e.root.position.x) === Math.sign(x))) continue;
-      this.person(V(x, FLOOR, z + 0.02), 0, false, 70 + picked);
-      picked++;
+    const live: [number, number][] = [];
+    const rest: [number, number][] = [];
+    for (const st of seats) {
+      // (aisle seats, spread down the cabin, for the ones who move)
+      const aisle = Math.abs(st[0]) < 0.8;
+      if (aisle && live.length < 12 && !live.some((l) => Math.abs(l[1] - st[1]) < 1.6 && Math.sign(l[0]) === Math.sign(st[0]))) live.push(st);
+      else if (Math.random() > 0.07) rest.push(st);
     }
-    for (const s of [-1, 1]) this.person(V(s * 0.55, FLOOR, -15.95), 0, true, 90 + (s > 0 ? 1 : 0));
+    live.forEach(([x, z], i) => this.person(V(x, FLOOR, z + 0.02), 0, false, 70 + i));
+    this.bakeCrowd(rest);
+    this.captain = this.person(CAPTAIN.clone(), 0, true, 90);
+    this.copilot = this.person(COPILOT.clone(), 0, true, 91);
+
+    // ---- the papers: magazines' pages, the safety cards, napkins — up off everything on the wind
+    const pg = new THREE.PlaneGeometry(0.21, 0.28);
+    this.papers = new THREE.InstancedMesh(pg, new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), PAPERS);
+    const tints = [0xffffff, 0xf4f1e6, 0xfff6c2, 0xe8f0ff, 0xffffff];
+    const c = new THREE.Color();
+    for (let i = 0; i < PAPERS; i++) {
+      this.paper.push({
+        p: V((Math.random() - 0.5) * 3, FLOOR + 0.1 + Math.random() * 1.6, -14.5 + Math.random() * 24),
+        v: V(0, 0, 2 + Math.random() * 3),
+        r: new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6),
+        w: V((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9)
+      });
+      this.papers.setColorAt(i, c.setHex(tints[i % tints.length]));
+    }
+    this.papers.frustumCulled = false;
+    this.papers.visible = false;
+    sc.add(this.papers);
   }
 
-  private person(at: THREE.Vector3, yaw: number, pilot: boolean, seed: number): void {
+  /**
+   * Everyone who doesn't move, baked: a few passengers made and sat down,
+   * scared, their posed skins read off once into plain geometry, and then
+   * drawn into every seat at once — one draw per part per chunk of rows, the
+   * shirts in all colours.
+   */
+  private bakeCrowd(seats: [number, number][]): void {
+    type Part = { geo: THREE.BufferGeometry; mats: THREE.Material[]; many: boolean };
+    const variants = [73, 88, 102].map((seed, vi) => {
+      const e = new Enemy(V(0, FLOOR, 0), 0, seed, { name: 'PASSENGER', civilian: true });
+      e.setSitting(true, true);
+      e.setScared();
+      e.restyleCrew({ cap: false, glasses: vi % 2 === 0, shirt: 0xffffff });
+      this.cabin.add(e.root);
+      for (let i = 0; i < 24; i++) e.update(1 / 30);
+      e.root.updateMatrixWorld(true);
+      const inv = new THREE.Matrix4().copy(e.root.matrixWorld).invert();
+      const parts: Part[] = [];
+      const shown = (o: THREE.Object3D): boolean => {
+        for (let x: THREE.Object3D | null = o; x; x = x.parent) if (!x.visible) return false;
+        return true;
+      };
+      e.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !shown(m)) return;
+        // (the head's several materials at once — as groups; the rest just the one)
+        const many = Array.isArray(m.material);
+        const mats = (many ? m.material : [m.material]) as THREE.Material[];
+        if (!mats.some((x) => x.visible)) return;
+        // (nobody sees their feet past the seat in front, nor into their mouths)
+        if (!many && /shoe|sole|teeth|mouth/i.test(mats[0].name)) return;
+        const src = m.geometry;
+        const pos = src.getAttribute('position');
+        const out = new Float32Array(pos.count * 3);
+        const v = new THREE.Vector3();
+        const toRoot = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+        const skinned = (m as THREE.SkinnedMesh).isSkinnedMesh;
+        if (skinned) (m as THREE.SkinnedMesh).skeleton.update();
+        for (let i = 0; i < pos.count; i++) {
+          // Skinned: where the bones have it now; rigid (the hair, the eyes, on their bones): as it hangs
+          if (skinned) m.getVertexPosition(i, v);
+          else v.fromBufferAttribute(pos, i);
+          v.applyMatrix4(toRoot);
+          out[i * 3] = v.x;
+          out[i * 3 + 1] = v.y;
+          out[i * 3 + 2] = v.z;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(out, 3));
+        // Everything else it carries as it was (the uvs, the skin's vertex colours) but the bones
+        for (const name of Object.keys(src.attributes)) {
+          if (name === 'position' || name === 'normal' || name === 'skinIndex' || name === 'skinWeight') continue;
+          geo.setAttribute(name, src.getAttribute(name));
+        }
+        // Nothing below the knee (behind the seat in front): those triangles dropped, group by group
+        if (src.index) {
+          const idx = src.index.array;
+          const keep: number[] = [];
+          const groups = src.groups.length ? src.groups : [{ start: 0, count: idx.length, materialIndex: 0 }];
+          for (const gr of groups) {
+            const from = keep.length;
+            for (let i = gr.start; i < gr.start + gr.count; i += 3) {
+              const a = idx[i];
+              const b2 = idx[i + 1];
+              const c2 = idx[i + 2];
+              if (out[a * 3 + 1] < 0.42 && out[b2 * 3 + 1] < 0.42 && out[c2 * 3 + 1] < 0.42) continue;
+              keep.push(a, b2, c2);
+            }
+            if (src.groups.length) geo.addGroup(from, keep.length - from, gr.materialIndex ?? 0);
+          }
+          geo.setIndex(keep);
+        }
+        geo.computeVertexNormals();
+        parts.push({ geo, mats: mats.map((x) => x.clone()), many });
+      });
+      this.cabin.remove(e.root);
+      return parts;
+    });
+    const shirts = [0xc0392b, 0x2e86c1, 0xf1c40f, 0x27ae60, 0x8e44ad, 0xe67e22, 0x16a085, 0xd35400, 0x7f8c8d, 0xe84393, 0x34495e, 0xf5f5f0, 0x1a1a1a, 0x5dade2, 0xa93226, 0x58d68d];
+    // Down the cabin in chunks (so the rows behind him aren't drawn), each chunk's people in their own shirts
+    const sorted = [...seats].sort((p, q2) => p[1] - q2[1]);
+    const chunks = 4;
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    let colourN = 0;
+    for (let c = 0; c < chunks; c++) {
+      const mine = sorted.slice(Math.floor((c * sorted.length) / chunks), Math.floor(((c + 1) * sorted.length) / chunks));
+      variants.forEach((parts, vi) => {
+        const at = mine.filter((_, i) => (i + c) % variants.length === vi);
+        if (!at.length) return;
+        const shirt = shirts[colourN++ % shirts.length];
+        for (const part of parts) {
+          const mats = part.mats.map((m) => {
+            if (!/shirt/i.test(m.name)) return m;
+            const own = m.clone() as THREE.MeshStandardMaterial;
+            own.color.setHex(shirt);
+            return own;
+          });
+          const im = new THREE.InstancedMesh(part.geo, part.many ? mats : mats[0], at.length);
+          at.forEach(([x, z], i) => {
+            q.setFromAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 0.25);
+            m4.compose(V(x, FLOOR, z + 0.02), q, V(1, 1, 1));
+            im.setMatrixAt(i, m4);
+          });
+          im.computeBoundingSphere();
+          this.cabin.add(im);
+          this.crowd.push(im);
+        }
+      });
+    }
+  }
+
+  private person(at: THREE.Vector3, yaw: number, pilot: boolean, seed: number): Enemy {
     const e = new Enemy(at, yaw, seed, { name: pilot ? 'PILOT' : 'PASSENGER', civilian: true });
     e.setSitting(true, true);
     e.setScared();
@@ -466,6 +608,7 @@ export class PlaneEvent {
     }
     this.cabin.add(e.root);
     this.people.push({ e, next: 0.5 + Math.random() * 3, pilot });
+    return e;
   }
 
   // ------------------------------------------------------------- running it
@@ -479,9 +622,11 @@ export class PlaneEvent {
     this.fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
     // Coming straight at him: its nose his way
     this.heading.copy(this.fwd).negate();
-    this.plane.group.rotation.set(0, Math.atan2(-this.heading.x, -this.heading.z), 0);
+    this.plane.group.rotation.set(0, Math.atan2(-this.heading.x, -this.heading.z), 0, 'YXZ');
     this.plane.group.visible = true;
-    this.screen.visible = true;
+    this.plane.cockpit!.front.visible = true;
+    this.diveT = -1;
+    this.pitchNow = 0;
     this.placeComing();
     this.sound = this.ctx.audio.jetEngine();
     this.sound.setThrust(1);
@@ -507,7 +652,7 @@ export class PlaneEvent {
     const g = this.plane.group;
     const at = PlaneEvent._a.copy(this.eye).setY(this.eye.y - DROP * COME).addScaledVector(this.fwd, CLOSING * (COME - this.t));
     g.updateMatrixWorld(true);
-    const off = SCREEN.clone().applyQuaternion(g.quaternion);
+    const off = this.screenPt.clone().applyQuaternion(g.quaternion);
     g.position.copy(at).sub(off);
   }
 
@@ -537,14 +682,16 @@ export class PlaneEvent {
       if (this.t >= COME) this.startSmash();
       return false;
     }
-    // Aboard: it flies on, level, a little roll and pitch in it
-    g.position.addScaledVector(this.heading, AIRSPEED * dt);
-    g.rotation.z = Math.sin(this.T * 0.7) * 0.025 + Math.sin(this.T * 2.3) * 0.008;
-    g.rotation.x = Math.sin(this.T * 0.5 + 1) * 0.012;
+    // Aboard: it flies on — and once there's nobody flying it, the nose goes down, rolling about
+    this.fly(dt, DIVE);
     this.sound?.setDistance(this.stage === 'door' ? 25 : 45);
     this.strobe.color.setHex(Math.sin(this.T * 9) > 0.2 ? 0xff2a1a : 0x3a0a06);
+    // The cabin lights stuttering
+    this.lights.color.setHex(Math.random() < 0.06 ? 0x5a5650 : 0xfff6e2);
     this.updatePeople(dt);
+    this.updateCopilot(dt);
     this.updateMasks();
+    this.updatePapers(dt);
     this.particles.update(dt);
     if (this.stage === 'smash') this.updateSmash(dt);
     else if (this.stage === 'run') this.updateRun(dt, mouse);
@@ -559,33 +706,37 @@ export class PlaneEvent {
     this.stage = 'smash';
     this.t = 0;
     this.panic.hide();
-    this.screen.visible = false;
+    this.plane.cockpit!.front.visible = false;
+    this.papers.visible = true;
     audio.glassShatter(0);
     audio.carCrash(0, true);
     window.setTimeout(() => audio.glassShatter(0), 90);
     this.shake = 1.6;
-    for (let i = 0; i < 5; i++) this.particles.glassShards(V((Math.random() - 0.5) * 1.2, 1.35, -17.0 + Math.random() * 0.4), V(0, -1, 0.4), FLOOR);
+    for (let i = 0; i < 5; i++) this.particles.glassShards(V((Math.random() - 0.5) * 1.2, this.screenPt.y - 0.3, this.screenPt.z + Math.random() * 0.4), V(0, -1, 0.4), FLOOR);
     this.klaxon = audio.klaxonLoop();
     this.klaxon.set(0.35);
     this.windK = 1;
-    // In through the glass and down in a heap behind them; up; facing down the aisle
+    // Down through the glass, onto the captain; up off him, the co-pilot going; thrown back out of the
+    // flight deck as the nose goes down; in a heap in the galley; up, facing down the aisle
     const eh = this.walker.eyeHeight;
+    const S = this.screenPt;
     this.smashKeys = [
-      // Down through the glass from above, face first, between the two of them
-      { t: 0, p: V(0, SCREEN.y + 0.35, SCREEN_Z - 0.1), yaw: Math.PI, pitch: -1.15, roll: 0 },
-      { t: 0.2, p: V(0, 0.55, -16.75), yaw: Math.PI, pitch: -0.95, roll: 0.25 },
-      // Off the console between the seats, over and back through the door
-      { t: 0.42, p: V(0.08, -0.35, -15.9), yaw: Math.PI + 0.25, pitch: -0.4, roll: 1.2 },
-      { t: 0.7, p: V(0.1, -0.55, -14.8), yaw: Math.PI - 0.35, pitch: 0.55, roll: 2.6 },
-      { t: 0.95, p: V(0.08, -0.72, -14.0), yaw: Math.PI - 0.2, pitch: 1.15, roll: 0.5 },
-      { t: 1.85, p: V(0.08, -0.74, -13.95), yaw: Math.PI - 0.15, pitch: 1.25, roll: 0.3 },
-      { t: 2.45, p: V(0.02, FLOOR + eh * 0.6, -13.5), yaw: Math.PI, pitch: 0.25, roll: 0.05 },
+      { t: 0, p: V(-0.2, S.y + 0.3, S.z - 0.05), yaw: Math.PI, pitch: -1.2, roll: 0 },
+      { t: 0.25, p: V(-0.5, 0.15, -16.05), yaw: Math.PI + 0.15, pitch: -0.9, roll: 0.2 },
+      { t: 0.5, p: V(-0.45, 0.06, -15.85), yaw: Math.PI - 0.4, pitch: -0.2, roll: 0.1 },
+      { t: 1.7, p: V(-0.42, 0.08, -15.8), yaw: Math.PI - 0.7, pitch: 0.35, roll: 0 },
+      { t: 2.0, p: V(-0.2, -0.3, -15.0), yaw: Math.PI + 0.3, pitch: 0.6, roll: 1.6 },
+      { t: 2.35, p: V(0.1, -0.55, -14.4), yaw: Math.PI - 0.3, pitch: 0.9, roll: 2.4 },
+      { t: 2.6, p: V(0.08, -0.72, -14.0), yaw: Math.PI - 0.2, pitch: 1.15, roll: 0.5 },
+      { t: 3.3, p: V(0.08, -0.74, -13.95), yaw: Math.PI - 0.15, pitch: 1.25, roll: 0.3 },
+      { t: 3.65, p: V(0.02, FLOOR + eh * 0.6, -13.5), yaw: Math.PI, pitch: 0.25, roll: 0.05 },
       { t: SMASH, p: V(0, FLOOR + eh, -13.3), yaw: Math.PI, pitch: 0, roll: 0 }
     ];
     this.lines.push(
-      { at: COME + 0.5, who: 'PILOT', text: 'WHAT THE— WHAT THE HELL WAS THAT?!', pitch: 0.8 },
-      { at: COME + 1.6, who: 'RAVI', text: '...Hi.', pitch: 1.0 },
-      { at: COME + SMASH + 0.4, who: 'RAVI', text: 'Sorry! SORRY. Wrong plane. Back door. BACK DOOR.', pitch: 1.0 }
+      { at: COME + 0.35, who: 'CO-PILOT', text: 'WHAT THE—', pitch: 0.8 },
+      { at: COME + 0.8, who: 'CO-PILOT', text: 'AAAAAAAAAAHHHHH—!', pitch: 0.75 },
+      { at: COME + 2.0, who: 'RAVI', text: '...Oh no. Who’s flying the plane?', pitch: 1.0 },
+      { at: COME + SMASH + 0.3, who: 'RAVI', text: 'Okay. OKAY. Back door. BACK DOOR.', pitch: 1.0 }
     );
     for (const p of this.people) p.next = Math.random() * 0.6;
   }
@@ -612,16 +763,50 @@ export class PlaneEvent {
   }
 
   private updateSmash(dt: number): void {
+    const { audio } = this.ctx;
     this.walker.cinematic = true;
     this.walker.update(dt, this.colliders);
     this.along(this.smashKeys, this.t);
-    if (this.t > 0.42 && this.t - dt <= 0.42) {
-      this.ctx.audio.bodyThud(0);
-      this.shake = Math.max(this.shake, 1.1);
+    // Up off the captain, his eyes go to the co-pilot — out of his seat and up through the hole
+    const cam = this.walker.camera;
+    const look = smooth(Math.min(1, Math.max(0, (this.t - 0.5) / 0.25))) * (1 - smooth(Math.min(1, Math.max(0, (this.t - 1.65) / 0.25))));
+    if (look > 0 && this.copilot.root.visible) {
+      const from = cam.quaternion.clone();
+      const at = this.copilot.root.position.clone().add(V(0, 0.9, 0));
+      cam.lookAt(at);
+      cam.quaternion.copy(from.slerp(cam.quaternion, look));
+      cam.updateMatrixWorld(true);
     }
+    // Onto the captain: all of him, from above, at that speed
+    this.beat('crush', 0.25, () => {
+      audio.bodyThud(0);
+      audio.punchImpact(true);
+      audio.carCrash(0, false);
+      this.shake = Math.max(this.shake, 1.4);
+      const chest = this.captain.root.position.clone().add(V(0, 0.75, 0));
+      for (let i = 0; i < 3; i++) this.particles.bloodSpray(chest, V((Math.random() - 0.5) * 0.6, 0.6, -0.4), true, FLOOR);
+      this.captain.setSlumped(true);
+    });
+    // The co-pilot: the hole has him
+    this.beat('suck', 0.6, () => {
+      this.copilot.setSitting(false, true);
+      this.copilot.setHandsUp(true);
+      this.copScream = audio.fallScream();
+      audio.kickWhoosh();
+    });
+    // With nobody flying it: over the yoke the captain goes, and the nose with him
+    this.beat('dive', 1.7, () => {
+      this.diveT = 0;
+      audio.kickWhoosh();
+      audio.carCrash(0, true);
+      this.shake = Math.max(this.shake, 1.2);
+      this.klaxon?.set(0.6);
+      for (const p of this.people) p.next = Math.random() * 0.3;
+    });
     if (this.t >= SMASH) {
       this.stage = 'run';
       this.t = 0;
+      this.beats.clear();
       const w = this.walker;
       w.position.set(0, FLOOR, -13.3);
       w.yaw = Math.PI;
@@ -637,8 +822,20 @@ export class PlaneEvent {
     w.pitch -= mouse.y * 0.0021 * FPSPlayer.lookScale * (FPSPlayer.invertY ? -1 : 1);
     w.pitch = THREE.MathUtils.clamp(w.pitch, -1.45, 1.45);
     w.update(dt, this.colliders);
+    // Shaking all the time, diving; and every so often a lurch that throws everything about
+    this.shake = Math.max(this.shake, 0.45);
+    this.joltT -= dt;
+    if (this.joltT <= 0) {
+      this.joltT = 1.1 + Math.random() * 2;
+      this.shake = Math.max(this.shake, 1.0);
+      this.ctx.audio.bodyThud(4);
+      for (const p of this.paper) p.v.y += (Math.random() - 0.3) * 3;
+    }
     this.shakeCam();
+    w.camera.position.x += (Math.random() - 0.5) * this.shake * 0.02;
+    w.camera.position.y += (Math.random() - 0.5) * this.shake * 0.02;
     w.camera.updateMatrixWorld(true);
+    this.runHands(dt);
     // The wind howling in at the front, less of it the further back he gets
     this.windK = 0.35 + 0.4 * (1 - smooth((w.position.z + 14) / 10));
     // A door: near one, facing it near enough
@@ -679,11 +876,110 @@ export class PlaneEvent {
       { t: 1.05, p: V(out * 1.18, FLOOR + eh, DOOR_ZC), yaw, pitch: -0.08, roll: 0 },
       { t: 1.4, p: V(out * 1.52, FLOOR + eh, DOOR_ZC + 0.05), yaw: yaw + out * 0.08, pitch: -0.15, roll: 0 },
       { t: 1.65, p: V(out * 1.56, FLOOR + eh - 0.38, DOOR_ZC + 0.05), yaw: yaw + out * 0.1, pitch: -0.32, roll: 0 },
-      { t: 2.0, p: V(out * 2.7, FLOOR + eh + 0.15, DOOR_ZC + 1.4), yaw: yaw + out * 0.3, pitch: -0.45, roll: out * 0.3 },
-      { t: DOOR, p: V(out * 4.6, FLOOR + eh - 1.3, DOOR_ZC + 5.0), yaw: yaw + out * 0.6, pitch: -0.9, roll: out * 0.8 }
+      { t: 2.0, p: V(out * 2.7, FLOOR + eh + 0.15, DOOR_ZC + 1.4), yaw: yaw + out * 0.3, pitch: -0.5, roll: out * 0.15 },
+      // (ending as the fall begins: flat, face down, no roll — so the cut into it is no cut at all)
+      { t: DOOR, p: V(out * 4.6, FLOOR + eh - 1.3, DOOR_ZC + 5.0), yaw: yaw + out * 0.5, pitch: -0.95, roll: 0 }
     ];
     this.beats.clear();
     this.handsRoot.visible = true;
+  }
+
+  /** The co-pilot, out of his seat and up through the broken windscreen, flailing, and away over the roof. */
+  private updateCopilot(dt: number): void {
+    if (this.stage !== 'smash' || this.t < 0.6) return;
+    const e = this.copilot;
+    if (!e.root.visible) return;
+    const k = Math.min(1, (this.t - 0.6) / 1.15);
+    const S = this.screenPt;
+    // Seat → forward and up at the hole → through it → up and back over the roof, the air going past at eighty metres a second
+    const pts = [COPILOT, V(0.3, -0.2, -16.6), V(0.05, S.y - 0.9, S.z + 0.1), V(0, S.y + 0.6, S.z + 0.6), V(-0.2, S.y + 2.6, S.z + 6)];
+    const f = k * (pts.length - 1);
+    const i = Math.min(pts.length - 2, Math.floor(f));
+    const u = f - i;
+    e.root.position.lerpVectors(pts[i], pts[i + 1], u * u * (3 - 2 * u));
+    e.root.rotation.set(-k * 2.8, k * 2.2, Math.sin(this.t * 13) * 0.5, 'YXZ');
+    this.copScream?.set(Math.max(1, e.root.position.distanceTo(this.walker.camera.position) * (k > 0.8 ? 4 : 1)));
+    if (k >= 1) {
+      e.root.visible = false;
+      window.setTimeout(() => {
+        this.copScream?.stop();
+        this.copScream = null;
+      }, 900);
+    }
+    void dt;
+  }
+
+  /**
+   * The airliner on its way: on along its nose at its airspeed, rolling about
+   * a little — and once nobody's flying it, the nose going down to `dive`.
+   */
+  private fly(dt: number, dive: number): void {
+    const g = this.plane.group;
+    if (this.diveT >= 0) this.diveT += dt;
+    const want = this.diveT >= 0 ? dive * smooth(Math.min(1, this.diveT / 2.5)) : 0;
+    this.pitchNow += (want - this.pitchNow) * Math.min(1, dt * 1.5);
+    g.rotation.x = this.pitchNow + Math.sin(this.T * 0.5 + 1) * 0.012;
+    g.rotation.z = Math.sin(this.T * 0.7) * (this.diveT >= 0 ? 0.06 : 0.025) + Math.sin(this.T * 2.3) * 0.012;
+    g.updateMatrixWorld(true);
+    g.position.addScaledVector(PlaneEvent._a.set(0, 0, -1).applyQuaternion(g.quaternion), AIRSPEED * dt);
+  }
+
+  /** The papers: in at the front on the wind, tumbling down the cabin, and round again. */
+  private updatePapers(dt: number): void {
+    if (!this.papers.visible) return;
+    const m4 = PlaneEvent._m;
+    const q = new THREE.Quaternion();
+    const one = V(1, 1, 1);
+    const wind = this.stage === 'door' ? 7 : 4.5;
+    const eye = this.walker.camera.position;
+    this.paper.forEach((p, i) => {
+      p.v.z += (wind - p.v.z) * Math.min(1, dt * 0.9);
+      p.v.x += (Math.sin(this.T * 2.7 + i) * 2.5 - p.v.x * 0.6) * dt;
+      p.v.y += (Math.cos(this.T * 2.1 + i * 1.3) * 2.2 - 0.6 - p.v.y * 0.5) * dt;
+      p.p.addScaledVector(p.v, dt);
+      // (out of his face: one flattened over the camera would be all he could see)
+      const off = PlaneEvent._a.subVectors(p.p, eye);
+      const dd = off.length();
+      if (dd < 0.75) p.p.addScaledVector(off.normalize(), 0.75 - dd);
+      if (p.p.y < FLOOR + 0.05) {
+        p.p.y = FLOOR + 0.05;
+        p.v.y = Math.abs(p.v.y) * 0.5 + 0.6;
+      }
+      if (p.p.y > 1.6) p.v.y = -Math.abs(p.v.y);
+      if (Math.abs(p.p.x) > 1.7) p.v.x = -Math.sign(p.p.x) * Math.abs(p.v.x);
+      if (p.p.z > 10) p.p.set((Math.random() - 0.5) * 3, FLOOR + 0.2 + Math.random() * 1.4, -14.5 + Math.random() * 2);
+      p.r.x += p.w.x * dt;
+      p.r.y += p.w.y * dt;
+      p.r.z += p.w.z * dt;
+      q.setFromEuler(p.r);
+      m4.compose(p.p, q, one);
+      this.papers.setMatrixAt(i, m4);
+    });
+    this.papers.instanceMatrix.needsUpdate = true;
+  }
+
+  /** His arms pumping as he runs (down out of the way when he stops). */
+  private runHands(dt: number): void {
+    const w = this.walker;
+    const sp = (w as unknown as { currentSpeed: number }).currentSpeed ?? 0;
+    this.runK += ((sp > 0.6 ? 1 : 0) - this.runK) * Math.min(1, dt * 6);
+    this.runPhase += dt * (3 + sp * 1.25);
+    this.handsRoot.visible = this.runK > 0.02;
+    if (!this.handsRoot.visible) return;
+    for (const [h, s] of [
+      [this.hands.l, -1],
+      [this.hands.r, 1]
+    ] as [THREE.Group, number][]) {
+      const sw = Math.sin(this.runPhase + (s > 0 ? Math.PI : 0));
+      // Forward and up on the swing in, back and down on the way out; down out of sight as he slows
+      h.position.set(s * (0.21 + 0.03 * Math.cos(this.runPhase)), -0.25 + 0.08 * sw - (1 - this.runK) * 0.45, -0.42 - 0.12 * sw);
+      h.rotation.set(Math.PI / 2 - 0.95 + 0.35 * sw, -s * 0.35, -s * 0.55, 'YXZ');
+    }
+    const fist = mixShape(HAND.relaxed, HAND.fist, 0.75);
+    this.doorArms.shape('l', fist);
+    this.doorArms.shape('r', fist);
+    this.handsRoot.updateMatrixWorld(true);
+    this.doorArms.update();
   }
 
   /** Once, the first frame past `at`. */
@@ -721,9 +1017,9 @@ export class PlaneEvent {
     // The frame either side
     const frameL = V(-0.46, 0.0, -0.48);
     const frameR = V(0.46, 0.02, -0.48);
-    // Out wide as he goes
-    const wideL = V(-0.42, -0.05, -0.42);
-    const wideR = V(0.44, -0.02, -0.42);
+    // Out wide as he goes: where the fall has them, spread on the wind
+    const wideL = V(-0.39, -0.13, -0.41);
+    const wideR = V(0.39, -0.13, -0.41);
     const at = (rest: THREE.Vector3, on: THREE.Vector3, push: THREE.Vector3, fr: THREE.Vector3, wide: THREE.Vector3, out: THREE.Vector3): void => {
       out.copy(rest).lerp(on, ease(0.1, 0.38));
       if (t > 0.78) out.lerp(push, ease(0.78, 0.92));
@@ -737,12 +1033,15 @@ export class PlaneEvent {
       [L, -1],
       [R, 1]
     ] as [THREE.Group, number][]) {
-      const shake = t > 1.0 ? Math.sin(t * 31 + s) * 0.02 : 0;
+      const shake = t > 1.0 && t < 2.1 ? Math.sin(t * 31 + s) * 0.02 : 0;
       h.position.x += shake;
-      h.rotation.set(Math.PI / 2 - 0.15, -s * 0.2, -s * (t > 1.1 && t < 1.78 ? 0.9 : 0.15), 'YXZ');
+      // (palms down onto the wind by the end, as the fall holds them)
+      const flat = smooth(Math.min(1, Math.max(0, (t - 1.9) / 0.4)));
+      h.rotation.set((Math.PI / 2 - 0.15) * (1 - flat), -s * 0.2 * (1 - flat), -s * (t > 1.1 && t < 1.78 ? 0.9 : 0.15) * (1 - flat), 'YXZ');
     }
     const grab = t < 0.78 ? ease(0.3, 0.42) : t < 1.1 ? 0 : t < 1.78 ? ease(1.25, 1.4) * 0.8 : 0;
     const shape = mixShape(HAND.open, HAND.fist, grab * 0.85);
+    void wideL;
     this.doorArms.shape('l', shape);
     this.doorArms.shape('r', shape);
     this.handsRoot.updateMatrixWorld(true);
@@ -854,7 +1153,7 @@ export class PlaneEvent {
   comingCamera(cam: THREE.PerspectiveCamera): void {
     const g = this.plane.group;
     g.updateMatrixWorld(true);
-    const screen = SCREEN.clone().applyMatrix4(g.matrixWorld);
+    const screen = this.screenPt.clone().applyMatrix4(g.matrixWorld);
     const mid = g.position.clone();
     const k = smooth((this.t - 2.4) / 1.8);
     const look = mid.lerp(screen, 0.3 + 0.7 * k);
@@ -895,13 +1194,13 @@ export class PlaneEvent {
     this.panic.hide();
   }
 
-  /** Where he is in the sky right now, and which way he's facing (the cabin camera, put out in the world). */
-  exitPose(pos: THREE.Vector3): number {
+  /** Where his eyes are in the sky right now, which way he's facing, and how far down he's looking. */
+  exitPose(pos: THREE.Vector3): { yaw: number; pitch: number } {
     const g = this.plane.group;
     g.updateMatrixWorld(true);
     pos.copy(this.walker.camera.position).applyMatrix4(g.matrixWorld);
     const f = V(0, 0, -1).applyQuaternion(this.walker.camera.quaternion).applyQuaternion(g.quaternion);
-    return Math.atan2(-f.x, -f.z);
+    return { yaw: Math.atan2(-f.x, -f.z), pitch: Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)) };
   }
 
   /** Move the airliner by `by` (the fall is put back on its own line; this goes with it). */
@@ -913,8 +1212,11 @@ export class PlaneEvent {
   after(dt: number, camera: THREE.Vector3): void {
     if (this.stage !== 'out') return;
     this.afterT += dt;
+    this.T += dt;
     const g = this.plane.group;
-    g.position.addScaledVector(this.heading, AIRSPEED * dt);
+    // Still nobody flying it: steeper and steeper, down to the sea
+    if (this.diveT < 0) this.diveT = 0;
+    this.fly(dt, DIVE_OUT);
     this.sound?.setDistance(g.position.distanceTo(camera));
     if (this.afterT > 25) {
       this.sound?.stop();

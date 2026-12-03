@@ -324,12 +324,8 @@ export interface LiftModel {
   downMat: THREE.MeshStandardMaterial;
   /** The little screen on the control box: arrow and level. */
   screen: { c: HTMLCanvasElement; tex: THREE.CanvasTexture };
-  /**
-   * The rail's gate on each side: a boom that swings up off its post to
-   * open (`obj` is its hinge: rotation.z lifts it). Its lamp, on the post,
-   * goes green when it's open.
-   */
-  gates: Record<GateSide, { obj: THREE.Object3D; lamp: THREE.MeshStandardMaterial; box: THREE.Box3 }>;
+  /** The keypad under the box, on a lift that has one. */
+  keypad: THREE.Mesh | null;
   /** Where the four hoist wires leave the deck's corners (local). */
   wires: THREE.Vector3[];
   /** Where the work lamp is (local): on top of the control box. */
@@ -341,25 +337,21 @@ export interface LiftModel {
 /**
  * Where the rails stop him: well over the rail itself (which he can't jump
  * anyway), so there's no getting up on it from the control post or a crate
- * and over. You only leave a lift where its gate's been opened for you.
+ * and over. A lift's way on and off is a gap in its rail, and only that.
  */
 const WALL_TOP = 2.4;
-const GATE_HW = 0.95;
+/** Half the width of a gap in the rail. */
+const GAP_HW = 0.95;
 
 /**
  * An open works lift: a diamond-plate deck on a channel frame, the motor
- * slung under it, a yellow hand rail round it with a swing-up gate in the
- * middle of each side, the control post in one corner (green UP, red DOWN, a
- * screen), and a shackle at each corner for the four hoist wires. No cage,
- * no guide rails: it hangs on its wires.
- *
- * Static parts are folded into a few meshes; the gates, buttons, lamps and
- * screen stay their own.
+ * slung under it, a yellow hand rail round it with a gap in it where you get
+ * on and off (`openings`: which sides), the control post in one corner
+ * (green UP, red DOWN, a screen, a keypad if it's locked by one), and a
+ * shackle at each corner for the four hoist wires. No cage, no guide rails:
+ * it hangs on its wires.
  */
-const gateYellow = std(0xc8a020, 0.5, 0.35, { emissive: 0x201400 });
-const gateBlack = std(0x16181a, 0.6, 0.3);
-
-export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}): LiftModel {
+export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1; openings?: GateSide[]; keypad?: boolean } = {}): LiftModel {
   const g = new THREE.Group();
   const H = LIFT_W / 2;
   const plate = std(0xffffff, 0.45, 0.75, { map: canvasTex(diamondPlateCanvas(), 2, 2) });
@@ -368,6 +360,7 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
   const steel = std(0x8c939a, 0.35, 0.8);
   // (the rails are their own material: thin bars you see and shoot past)
   const rail = std(0xd0a826, 0.5, 0.35);
+  const hazard = std(0xffffff, 0.6, 0.2, { map: canvasTex(hazardCanvas(), 1, 1) });
   const statics = new THREE.Group();
   g.add(statics);
   const bx = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, parent: THREE.Object3D = statics): THREE.Mesh => {
@@ -396,67 +389,33 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
       bx(0.05, 0.12, 0.05, px, RAIL_H + 0.16, pz, steel);
       wires.push(new THREE.Vector3(px, RAIL_H + 0.22, pz));
     }
-  // ---- The rail: fixed either side of each gate; the gate a boom off one post
-  const runLen = H - 0.05 - GATE_HW;
-  const gates = {} as LiftModel['gates'];
+  // ---- The rail: whole along a side, or in two either side of the gap where you get on
+  const open = new Set(opts.openings ?? []);
   const sides: [GateSide, number, number][] = [['n', 0, -1], ['s', 0, 1], ['e', 1, 0], ['w', -1, 0]];
+  const e = H - 0.05;
   for (const [name, sx, sz] of sides) {
     const alongX = sx === 0;
-    const e = H - 0.05;
-    const at = (u: number, y: number): [number, number, number] => (alongX ? [u, y, sz * e] : [sx * e, y, u]);
-    const bar = (u0: number, u1: number, y: number, t: number): void => {
-      const [x, , z] = at((u0 + u1) / 2, y);
-      bx(alongX ? u1 - u0 : t, t, alongX ? t : u1 - u0, x, y, z, rail);
-    };
-    for (const k of [-1, 1]) {
-      const u0 = k < 0 ? -e : GATE_HW;
-      const u1 = k < 0 ? -GATE_HW : e;
-      bar(u0, u1, RAIL_H, 0.06);
-      bar(u0, u1, RAIL_H * 0.5, 0.04);
-      bar(u0, u1, 0.06, 0.12);
-      // the post the gate hangs from / closes against
-      const [px, , pz] = at(k * GATE_HW, 0);
-      bx(0.07, RAIL_H, 0.07, px, RAIL_H / 2, pz, rail);
-      const c = (u0 + u1) / 2;
-      const [cx, , cz] = at(c, 0);
+    const at = (u: number): [number, number] => (alongX ? [u, sz * e] : [sx * e, u]);
+    const runs: [number, number][] = open.has(name) ? [[-e, -GAP_HW], [GAP_HW, e]] : [[-e, e]];
+    for (const [u0, u1] of runs) {
+      const [cx, cz] = at((u0 + u1) / 2);
+      const len = u1 - u0;
+      for (const [y, t] of [[RAIL_H, 0.06], [RAIL_H * 0.5, 0.04], [0.06, 0.12]] as const) bx(alongX ? len : t, t, alongX ? t : len, cx, y, cz, rail);
       solids.push(
         alongX
-          ? new THREE.Box3(new THREE.Vector3(cx - runLen / 2, 0, cz - 0.05), new THREE.Vector3(cx + runLen / 2, WALL_TOP, cz + 0.05))
-          : new THREE.Box3(new THREE.Vector3(cx - 0.05, 0, cz - runLen / 2), new THREE.Vector3(cx + 0.05, WALL_TOP, cz + runLen / 2))
+          ? new THREE.Box3(new THREE.Vector3(cx - len / 2, 0, cz - 0.05), new THREE.Vector3(cx + len / 2, WALL_TOP, cz + 0.05))
+          : new THREE.Box3(new THREE.Vector3(cx - 0.05, 0, cz - len / 2), new THREE.Vector3(cx + 0.05, WALL_TOP, cz + len / 2))
       );
     }
-    // The gate: a hinge on the -u post, the bars along its +x to the other post
-    const pivot = new THREE.Group();
-    const [hx, , hz] = at(-GATE_HW, 0);
-    pivot.position.set(hx, 0, hz);
-    // (its local +x runs along the side, from the hinge post across the gap)
-    pivot.rotation.y = alongX ? 0 : -Math.PI / 2;
-    g.add(pivot);
-    const hinge = new THREE.Group();
-    pivot.add(hinge);
-    // (two meshes a gate: its yellow bars, and the black banding on the top one)
-    const yb: THREE.BufferGeometry[] = [];
-    const kb: THREE.BufferGeometry[] = [];
-    const part = (list: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number): void => {
-      list.push(new THREE.BoxGeometry(w, h, d).translate(x, y, 0));
-    };
-    part(yb, GATE_HW * 2 - 0.06, 0.07, 0.07, GATE_HW, RAIL_H);
-    part(yb, GATE_HW * 2 - 0.06, 0.045, 0.045, GATE_HW, RAIL_H * 0.5);
-    part(yb, 0.05, RAIL_H, 0.05, GATE_HW * 2 - 0.05, RAIL_H / 2);
-    for (let i = 0; i < 6; i++) part(kb, 0.12, 0.074, 0.074, 0.22 + i * 0.29, RAIL_H);
-    for (const [list, m] of [[yb, gateYellow], [kb, gateBlack]] as const) {
-      const o = new THREE.Mesh(mergeGeometries(list, false)!, m);
-      o.userData.seeThrough = true;
-      hinge.add(o);
+    if (open.has(name)) {
+      // posts either side of the gap, hazard-striped, and a striped edge on the deck across it
+      for (const k of [-1, 1]) {
+        const [px, pz] = at(k * GAP_HW);
+        bx(0.08, RAIL_H, 0.08, px, RAIL_H / 2, pz, hazard);
+      }
+      const [mx, mz] = at(0);
+      bx(alongX ? GAP_HW * 2 : 0.12, 0.006, alongX ? 0.12 : GAP_HW * 2, mx, 0.003, mz, hazard);
     }
-    // its lamp, on top of the hinge post
-    const lamp = std(0x0a2a12, 0.4, 0.1, { emissive: 0x2aff55, emissiveIntensity: 0 });
-    const [lx, , lz] = at(-GATE_HW, 0);
-    bx(0.09, 0.06, 0.09, lx, RAIL_H + 0.05, lz, lamp, g);
-    const box = alongX
-      ? new THREE.Box3(new THREE.Vector3(-GATE_HW, 0, sz * e - 0.06), new THREE.Vector3(GATE_HW, WALL_TOP, sz * e + 0.06))
-      : new THREE.Box3(new THREE.Vector3(sx * e - 0.06, 0, -GATE_HW), new THREE.Vector3(sx * e + 0.06, WALL_TOP, GATE_HW));
-    gates[name] = { obj: hinge, lamp, box };
   }
   // ---- Control post, in a corner, its buttons toward the middle of the deck
   const pc = opts.panelCorner ?? 1;
@@ -488,6 +447,18 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
   const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.08), new THREE.MeshBasicMaterial({ map: tex }));
   scr.position.set(0, -0.11, 0.081);
   boxG.add(scr);
+  // A keypad, on a plate bolted under the box, its label above the keys
+  let keypad: THREE.Mesh | null = null;
+  if (opts.keypad) {
+    const kpG = new THREE.Group();
+    kpG.position.set(0, 0.8, 0.07);
+    kpG.rotation.x = -0.35;
+    post.add(kpG);
+    bx(0.24, 0.3, 0.04, 0, 0, 0, std(0x3a3e44, 0.5, 0.6), kpG);
+    keypad = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.27), new THREE.MeshStandardMaterial({ map: canvasTex(keypadCanvas()), roughness: 0.6 }));
+    keypad.position.set(0, 0, 0.021);
+    kpG.add(keypad);
+  }
   // (a work lamp on top of the box)
   bx(0.3, 0.05, 0.1, 0, 1.36, -0.06, frame, post);
   const lampAt = panelAt.clone().add(new THREE.Vector3(0, 1.4, 0));
@@ -496,7 +467,7 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
   const crates = opts.crates ?? 0;
   const wood = std(0x6e5a3e, 0.85, 0.0);
   for (let i = 0; i < crates; i++) {
-    // (against the west rail, its gate never used: clear of the post, the other gates and the way to the buttons)
+    // (against the west rail: clear of the post, the gaps in the rail and the way to the buttons)
     const cx = i === 0 ? -0.8 : -0.85;
     const cz = i === 0 ? -0.05 : 0.8;
     const s = i === 0 ? 0.8 : 0.6;
@@ -505,7 +476,7 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
     solids.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(cx, s / 2, cz), new THREE.Vector3(s, s, s)));
   }
   g.updateMatrixWorld(true);
-  for (const o of [up, down, scr]) g.attach(o);
+  for (const o of [up, down, scr, ...(keypad ? [keypad] : [])]) g.attach(o);
   mergeStatic(g, [statics], []);
   for (const c of g.children) {
     const m = c as THREE.Mesh;
@@ -515,7 +486,33 @@ export function liftModel(opts: { crates?: number; panelCorner?: 1 | -1 } = {}):
       if (m.material === rail) m.userData.seeThrough = true;
     }
   }
-  return { group: g, up, down, upMat, downMat, screen: { c: sc, tex }, gates, wires, lampAt, solids };
+  return { group: g, up, down, upMat, downMat, screen: { c: sc, tex }, keypad, wires, lampAt, solids };
+}
+
+/** A lift keypad's face: a label strip, then twelve keys. */
+function keypadCanvas(): HTMLCanvasElement {
+  const [c, g] = cv(168, 216);
+  g.fillStyle = '#2a2e33';
+  g.fillRect(0, 0, 168, 216);
+  g.fillStyle = '#e8c23a';
+  g.fillRect(6, 6, 156, 30);
+  g.fillStyle = '#111';
+  g.font = 'bold 15px Arial';
+  g.textAlign = 'center';
+  g.fillText('ACCESS CODE', 84, 27);
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+  keys.forEach((k, i) => {
+    const x = 14 + (i % 3) * 50;
+    const y = 46 + Math.floor(i / 3) * 42;
+    g.fillStyle = '#c9ccd0';
+    g.fillRect(x, y, 40, 34);
+    g.fillStyle = '#9a9ea4';
+    g.fillRect(x, y + 30, 40, 4);
+    g.fillStyle = '#16181a';
+    g.font = 'bold 22px Arial';
+    g.fillText(k, x + 20, y + 25);
+  });
+  return c;
 }
 
 /** Draw a lift's display: the arrow it's going, the floor it's at. */
@@ -547,6 +544,67 @@ export function drawLiftScreen(c: HTMLCanvasElement, dir: number, floor: string,
 // ---------------------------------------------------------------- the barrel
 
 /** A red drum of something that goes up: ribbed, lidded, the flame diamond on its side. Origin at its base. */
+/** Draw a line of text on a lift's screen: a locked keypad lift's prompt, what's been keyed. */
+export function drawScreenText(c: HTMLCanvasElement, text: string, color = '#5aff7a'): void {
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#05100a';
+  g.fillRect(0, 0, 128, 64);
+  g.fillStyle = color;
+  g.font = `bold ${text.length > 5 ? 24 : 34}px monospace`;
+  g.textAlign = 'center';
+  g.fillText(text, 64, 44);
+}
+
+/**
+ * The site office whiteboard: a scrawl of a rota and a few figures, and in
+ * the middle, ringed, the north lift's code.
+ */
+export function codeBoardCanvas(code: string): HTMLCanvasElement {
+  const [c, g] = cv(512, 320);
+  g.fillStyle = '#f2f2ee';
+  g.fillRect(0, 0, 512, 320);
+  g.strokeStyle = '#9aa0a6';
+  g.lineWidth = 10;
+  g.strokeRect(5, 5, 502, 310);
+  g.fillStyle = '#1a3a8a';
+  g.font = 'italic bold 28px Arial';
+  g.textAlign = 'left';
+  g.fillText('N. LIFT (LV 11) — KEYPAD', 30, 58);
+  g.font = 'italic 20px Arial';
+  g.fillStyle = '#3a3a3a';
+  g.fillText('nights: D. / K. / M.', 30, 270);
+  g.fillText('NO RIDING THE CREW LIFT!!', 250, 296);
+  g.fillStyle = '#b01818';
+  g.font = 'bold 96px Arial';
+  g.textAlign = 'center';
+  g.fillText(code.split('').join(' '), 256, 180);
+  g.strokeStyle = '#b01818';
+  g.lineWidth = 5;
+  g.beginPath();
+  g.ellipse(256, 148, 170, 66, -0.04, 0, Math.PI * 2);
+  g.stroke();
+  return c;
+}
+
+/** A painted sign: white letters on blue, a smaller line under them. */
+export function signCanvas(text: string, sub = ''): HTMLCanvasElement {
+  const [c, g] = cv(512, 160);
+  g.fillStyle = '#1c3f7a';
+  g.fillRect(0, 0, 512, 160);
+  g.strokeStyle = '#e8e8e8';
+  g.lineWidth = 6;
+  g.strokeRect(8, 8, 496, 144);
+  g.fillStyle = '#f0f0f0';
+  g.textAlign = 'center';
+  g.font = 'bold 60px Arial';
+  g.fillText(text, 256, sub ? 82 : 100);
+  if (sub) {
+    g.font = 'bold 30px Arial';
+    g.fillText(sub, 256, 128);
+  }
+  return c;
+}
+
 export function explosiveBarrel(): THREE.Group {
   const g = new THREE.Group();
   const red = std(0xa81a12, 0.5, 0.35);
@@ -771,92 +829,238 @@ export function mountedGun(): MountedGun {
 
 // ---------------------------------------------------------------- the disco
 
+export interface DiscoHead {
+  /** Turns about Y (the yoke), then `tilt` about X: the beam leaves the lens along -Y. */
+  pan: THREE.Object3D;
+  tilt: THREE.Object3D;
+  beam: THREE.Mesh;
+  /** Where the beam lands on the deck: a pool of its colour. */
+  spot: THREE.Mesh;
+  lens: THREE.MeshBasicMaterial;
+  color: THREE.Color;
+}
+
 export interface DiscoRig {
   group: THREE.Group;
   ball: THREE.Object3D;
-  /** The coloured spot beams (cones), swung by the scene. */
-  beams: THREE.Mesh[];
+  /** The moving heads on the truss, swung by the scene. */
+  heads: DiscoHead[];
+  /** The mirror ball's light thrown round the deck: turned with it. */
+  glints: THREE.Points;
   /** The speakers' woofers, pumped in time. */
   woofers: THREE.Object3D[];
   /** Fairy lights, their material flashed. */
   bulbs: THREE.MeshBasicMaterial[];
   /** The rocket launcher, leant against a speaker (local). */
   launcher: THREE.Object3D;
+  /** Where each of the crew stands on the deck (local): the DJ second. */
+  spots: THREE.Vector3[];
+}
+
+/** Box truss: two silver chords down each face and a zigzag between, the rest see-through. */
+function trussCanvas(): HTMLCanvasElement {
+  const [c, g] = cv(64, 64);
+  g.clearRect(0, 0, 64, 64);
+  g.strokeStyle = '#c8ccd2';
+  g.lineWidth = 7;
+  g.beginPath();
+  g.moveTo(4, 0);
+  g.lineTo(4, 64);
+  g.moveTo(60, 0);
+  g.lineTo(60, 64);
+  g.stroke();
+  g.lineWidth = 4;
+  g.beginPath();
+  g.moveTo(4, 0);
+  g.lineTo(60, 32);
+  g.lineTo(4, 64);
+  g.stroke();
+  return c;
+}
+
+/** A soft pool of light, white in the middle to nothing at the edge. */
+function poolCanvas(): HTMLCanvasElement {
+  const [c, g] = cv(64, 64);
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)');
+  r.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+  r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  return c;
+}
+
+/** A beam's falloff: bright at the lens, nothing by the deck. */
+function beamCanvas(): HTMLCanvasElement {
+  const [c, g] = cv(4, 64);
+  const r = g.createLinearGradient(0, 0, 0, 64);
+  r.addColorStop(0, '#ffffff');
+  r.addColorStop(0.35, '#7a7a7a');
+  r.addColorStop(1, '#000000');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 4, 64);
+  return c;
 }
 
 /**
- * The crew's party on a lift: a mirror ball off the crosshead, two big
- * speaker stacks, a DJ table with decks, a crate of beer, coloured spots
- * swinging and a string of party lights round the rails. And, leant on a
+ * The crew's party on their lift. Truss stands up off three corners of the
+ * deck (the fourth is the lift's control post) with a top chord along the
+ * east and south sides and one corner to corner across the middle: the
+ * mirror ball hangs off that on a chain, four moving heads hang under the
+ * others, their beams landing as pools of colour on the deck. Speaker stacks
+ * against the east rail, the DJ's table against the south one, the beer
+ * between the speakers, fairy lights round the rail; the north and west
+ * gaps in the rail, the way on and off, left clear. And, leant on a
  * speaker, the rocket launcher they took off the Collective's armoury.
  */
 export function discoRig(launcherModel: THREE.Object3D): DiscoRig {
   const g = new THREE.Group();
   const black = std(0x111214, 0.6, 0.2);
   const grille = std(0x26282c, 0.8, 0.3);
+  const alu = std(0xb8bcc2, 0.35, 0.85);
   const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g): THREE.Mesh => {
     const o = new THREE.Mesh(geo, m);
     o.position.set(x, y, z);
     parent.add(o);
     return o;
   };
-  // Mirror ball, on a chain from the crosshead
+  // ---- Truss: three towers, three top chords (all one mesh)
+  const T = 0.22;
+  const TOP = 2.95;
+  const trussMat = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(trussCanvas()), color: 0xffffff, roughness: 0.35, metalness: 0.8, alphaTest: 0.5, side: THREE.DoubleSide });
+  const parts: THREE.BufferGeometry[] = [];
+  /** A truss length from a to b, its texture repeating every quarter metre along it. */
+  const truss = (a: THREE.Vector3, b: THREE.Vector3): void => {
+    const len = a.distanceTo(b);
+    const geo = new THREE.BoxGeometry(T, len, T);
+    const p = geo.getAttribute('position');
+    const n = geo.getAttribute('normal');
+    const uv = geo.getAttribute('uv');
+    for (let i = 0; i < p.count; i++) {
+      const across = Math.abs(n.getX(i)) > 0.5 ? p.getZ(i) : p.getX(i);
+      uv.setXY(i, across / T + 0.5, p.getY(i) / 0.25);
+    }
+    const dir = b.clone().sub(a).normalize();
+    geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
+    geo.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+    parts.push(geo);
+  };
+  const C = 1.1;
+  const NE = new THREE.Vector3(C, 0, -C);
+  const SE = new THREE.Vector3(C, 0, C);
+  const SW = new THREE.Vector3(-C, 0, C);
+  for (const p of [NE, SE, SW]) {
+    truss(p.clone(), p.clone().setY(TOP + T / 2));
+    add(new THREE.BoxGeometry(0.4, 0.03, 0.4), alu, p.x, 0.015, p.z);
+  }
+  const top = (p: THREE.Vector3): THREE.Vector3 => p.clone().setY(TOP);
+  truss(top(NE), top(SE));
+  truss(top(SE), top(SW));
+  truss(top(SW), top(NE));
+  const tm = new THREE.Mesh(mergeGeometries(parts, false)!, trussMat);
+  tm.userData.seeThrough = true;
+  g.add(tm);
+  // ---- The mirror ball, on a chain off the diagonal chord
   const ball = new THREE.Group();
-  ball.position.set(0, 2.05, 0);
+  ball.position.set(0, TOP - 0.62, 0);
   g.add(ball);
-  add(new THREE.CylinderGeometry(0.008, 0.008, 0.45, 4), std(0x888888, 0.3, 0.9), 0, 2.45, 0);
-  const facets = new THREE.Mesh(new THREE.IcosahedronGeometry(0.26, 2), new THREE.MeshStandardMaterial({ color: 0xdfe6ee, roughness: 0.05, metalness: 1, flatShading: true, emissive: 0x334455, emissiveIntensity: 0.6 }));
+  add(new THREE.BoxGeometry(0.12, 0.06, 0.12), alu, 0, TOP - T / 2 - 0.03, 0);
+  add(new THREE.CylinderGeometry(0.01, 0.01, 0.36, 4), std(0x999999, 0.3, 0.9), 0, TOP - 0.32, 0);
+  const facets = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.2, 2),
+    new THREE.MeshStandardMaterial({ color: 0xe6ecf2, roughness: 0.08, metalness: 1, flatShading: true, emissive: 0x556070, emissiveIntensity: 0.7 })
+  );
   ball.add(facets);
-  // Speaker stacks, facing into the deck
+  // Its glints round the deck and the crew: points turned with the ball
+  const gp: number[] = [];
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 0.3 + Math.random() * 1.0;
+    gp.push(Math.cos(a) * r, 0.02 + Math.random() * 1.9, Math.sin(a) * r);
+  }
+  const glintGeo = new THREE.BufferGeometry();
+  glintGeo.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
+  const glints = new THREE.Points(
+    glintGeo,
+    new THREE.PointsMaterial({ size: 0.06, map: new THREE.CanvasTexture(poolCanvas()), color: 0xdfe8ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+  );
+  glints.position.y = 0;
+  g.add(glints);
+  // ---- Moving heads, clamped under the chords, each throwing a coloured beam onto the deck
+  const beamTex = new THREE.CanvasTexture(beamCanvas());
+  const poolTex = new THREE.CanvasTexture(poolCanvas());
+  const beamGeo = new THREE.ConeGeometry(0.3, 1, 18, 1, true);
+  beamGeo.translate(0, -0.5, 0);
+  const heads: DiscoHead[] = [];
+  const mounts = [
+    new THREE.Vector3(C, TOP - T / 2, -0.4),
+    new THREE.Vector3(C, TOP - T / 2, 0.45),
+    new THREE.Vector3(0.35, TOP - T / 2, C),
+    new THREE.Vector3(-0.5, TOP - T / 2, C)
+  ];
+  const cols = [0xff2a8a, 0x2affd0, 0xffd02a, 0x8a3aff];
+  mounts.forEach((m, i) => {
+    add(new THREE.BoxGeometry(0.1, 0.06, 0.26), black, m.x, m.y - 0.03, m.z);
+    const pan = new THREE.Group();
+    pan.position.set(m.x, m.y - 0.06, m.z);
+    g.add(pan);
+    // the yoke: a base, two arms
+    add(new THREE.CylinderGeometry(0.09, 0.09, 0.07, 14), black, 0, -0.035, 0, pan);
+    for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.025, 0.2, 0.06), black, s * 0.1, -0.16, 0, pan);
+    const tilt = new THREE.Group();
+    tilt.position.set(0, -0.22, 0);
+    pan.add(tilt);
+    // the head: a can, its lens at the bottom
+    const can = add(new THREE.CylinderGeometry(0.075, 0.09, 0.2, 14), grille, 0, 0, 0, tilt);
+    void can;
+    const lens = new THREE.MeshBasicMaterial({ color: cols[i] });
+    add(new THREE.CircleGeometry(0.068, 14).rotateX(Math.PI / 2), lens, 0, -0.101, 0, tilt);
+    const color = new THREE.Color(cols[i]);
+    const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color, map: beamTex, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    beam.position.y = -0.1;
+    beam.userData.seeThrough = true;
+    tilt.add(beam);
+    const spot = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, map: poolTex, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    spot.renderOrder = 2;
+    spot.userData.seeThrough = true;
+    g.add(spot);
+    heads.push({ pan, tilt, beam, spot, lens, color });
+  });
+  // ---- Speaker stacks against the east rail, facing in
   const woofers: THREE.Object3D[] = [];
-  for (const sx of [-1, 1]) {
+  for (const z of [-0.45, 0.5]) {
     const stack = new THREE.Group();
-    stack.position.set(sx * 1.05, 0, 0.85);
-    stack.rotation.y = sx * 0.5 + Math.PI;
+    stack.position.set(0.92, 0, z);
+    stack.rotation.y = Math.PI / 2;
     g.add(stack);
-    add(new THREE.BoxGeometry(0.62, 1.2, 0.55), black, 0, 0.6, 0, stack);
-    add(new THREE.BoxGeometry(0.56, 1.1, 0.02), grille, 0, 0.6, -0.28, stack);
-    for (const [y, r] of [[0.38, 0.2], [0.85, 0.11]] as const) {
-      const cone = add(new THREE.CylinderGeometry(r, r * 0.6, 0.06, 20), std(0x0a0a0a, 0.7, 0.1), 0, y, -0.3, stack);
+    add(new THREE.BoxGeometry(0.6, 1.2, 0.5), black, 0, 0.6, 0, stack);
+    add(new THREE.BoxGeometry(0.54, 1.1, 0.02), grille, 0, 0.6, -0.255, stack);
+    for (const [y, r] of [[0.38, 0.19], [0.85, 0.11]] as const) {
+      const cone = add(new THREE.CylinderGeometry(r, r * 0.6, 0.06, 20), std(0x0a0a0a, 0.7, 0.1), 0, y, -0.275, stack);
       cone.rotation.x = Math.PI / 2;
       woofers.push(cone);
-      const ring = add(new THREE.TorusGeometry(r, 0.015, 6, 20), std(0x666666, 0.3, 0.8), 0, y, -0.295, stack);
-      void ring;
+      add(new THREE.TorusGeometry(r, 0.015, 6, 20), std(0x666666, 0.3, 0.8), 0, y, -0.27, stack);
     }
-    add(new THREE.BoxGeometry(0.5, 0.4, 0.45), black, 0, 1.4, 0, stack);
-    const tw = add(new THREE.CylinderGeometry(0.08, 0.05, 0.06, 16), grille, 0, 1.4, -0.24, stack);
+    add(new THREE.BoxGeometry(0.48, 0.38, 0.42), black, 0, 1.39, 0, stack);
+    const tw = add(new THREE.CylinderGeometry(0.08, 0.05, 0.06, 16), grille, 0, 1.39, -0.22, stack);
     tw.rotation.x = Math.PI / 2;
   }
-  // DJ table, decks and a laptop
-  add(new THREE.BoxGeometry(1.2, 0.05, 0.55), std(0x2a2a2a, 0.5, 0.4), 0, 0.95, -0.95);
-  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.05, 0.95, 0.5), std(0x2a2a2a, 0.5, 0.4), sx * 0.56, 0.475, -0.95);
-  for (const sx of [-0.33, 0.33]) {
-    add(new THREE.BoxGeometry(0.36, 0.06, 0.34), black, sx, 1.0, -0.95);
-    const plat = add(new THREE.CylinderGeometry(0.13, 0.13, 0.015, 24), std(0x111111, 0.2, 0.3), sx, 1.04, -0.95);
+  // The beer, between them
+  add(new THREE.BoxGeometry(0.32, 0.28, 0.3), std(0x1d5a2a, 0.7, 0.1), 0.98, 0.14, 0.03);
+  for (let i = 0; i < 6; i++) add(new THREE.CylinderGeometry(0.03, 0.03, 0.22, 8), std(0x5a3a10, 0.15, 0.1, { transparent: true, opacity: 0.85 }), 0.9 + (i % 2) * 0.12, 0.36, -0.06 + Math.floor(i / 2) * 0.09);
+  // ---- The DJ's table against the south rail: decks and a laptop
+  const tz = 0.98;
+  add(new THREE.BoxGeometry(1.1, 0.05, 0.46), std(0x2a2a2a, 0.5, 0.4), -0.1, 0.95, tz);
+  for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.05, 0.95, 0.42), std(0x2a2a2a, 0.5, 0.4), -0.1 + sx * 0.51, 0.475, tz);
+  for (const sx of [-0.4, 0.2]) {
+    add(new THREE.BoxGeometry(0.34, 0.06, 0.32), black, sx, 1.0, tz);
+    const plat = add(new THREE.CylinderGeometry(0.12, 0.12, 0.015, 24), std(0x111111, 0.2, 0.3), sx, 1.04, tz);
     plat.userData.spin = true;
   }
-  add(new THREE.BoxGeometry(0.22, 0.05, 0.3), std(0x333333, 0.4, 0.5), 0, 1.0, -0.95);
-  const lap = add(new THREE.BoxGeometry(0.3, 0.2, 0.01), std(0x777777, 0.3, 0.7), 0, 1.12, -0.82);
-  lap.rotation.x = 0.3;
-  // A crate of beer, bottles in it
-  add(new THREE.BoxGeometry(0.45, 0.28, 0.32), std(0x1d5a2a, 0.7, 0.1), 0.9, 0.14, -0.7);
-  for (let i = 0; i < 6; i++) add(new THREE.CylinderGeometry(0.03, 0.03, 0.22, 8), std(0x5a3a10, 0.15, 0.1, { transparent: true, opacity: 0.85 }), 0.78 + (i % 3) * 0.12, 0.36, -0.76 + Math.floor(i / 3) * 0.12);
-  // Coloured spots on the masts' tops, their beams
-  const beams: THREE.Mesh[] = [];
-  const cols = [0xff2a8a, 0x2affd0, 0xffe02a, 0x7a2aff];
-  cols.forEach((c, i) => {
-    const pivot = new THREE.Group();
-    const a = (i / cols.length) * Math.PI * 2;
-    pivot.position.set(Math.cos(a) * 1.2, 2.55, Math.sin(a) * 1.2);
-    g.add(pivot);
-    add(new THREE.CylinderGeometry(0.07, 0.09, 0.16, 12), black, 0, 0, 0, pivot);
-    const geo = new THREE.ConeGeometry(0.6, 4, 16, 1, true);
-    geo.translate(0, -2, 0);
-    const beam = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
-    pivot.add(beam);
-    beams.push(beam);
-  });
-  // Party lights round the top rails
+  add(new THREE.BoxGeometry(0.2, 0.05, 0.28), std(0x333333, 0.4, 0.5), -0.1, 1.0, tz);
+  const lap = add(new THREE.BoxGeometry(0.3, 0.2, 0.01), std(0x777777, 0.3, 0.7), -0.1, 1.12, tz + 0.12);
+  lap.rotation.x = -0.3;
+  // ---- Party lights round the top rail
   const bulbs: THREE.MeshBasicMaterial[] = [0xff4a4a, 0x4aff7a, 0x4a9aff, 0xffd24a].map((c) => new THREE.MeshBasicMaterial({ color: c }));
   const H = LIFT_W / 2 - 0.04;
   for (let i = 0; i < 28; i++) {
@@ -866,9 +1070,13 @@ export function discoRig(launcherModel: THREE.Object3D): DiscoRig {
     const p = side === 0 ? [u * H, -H] : side === 1 ? [H, u * H] : side === 2 ? [-u * H, H] : [-H, -u * H];
     add(new THREE.SphereGeometry(0.03, 6, 4), bulbs[i % 4], p[0], 1.12 + Math.sin(t * Math.PI * 8) * 0.03, p[1]);
   }
-  // The launcher, leant on the left speaker
-  launcherModel.position.set(-1.3, 0.62, 0.25);
-  launcherModel.rotation.set(0.15, 0.4, 1.2);
+  // ---- The launcher, leant on the north speaker
+  launcherModel.position.set(0.55, 0.5, -0.9);
+  launcherModel.rotation.set(0, Math.PI / 2, 0);
+  launcherModel.rotateX(1.15);
   g.add(launcherModel);
-  return { group: g, ball, beams, woofers, bulbs, launcher: launcherModel };
+  // (the rocket man by the launcher; the DJ at the decks; three dancing round them toward the east and south,
+  // the north-west quarter left clear: from the way on in the north rail to the one in the west, and the buttons)
+  const spots = [new THREE.Vector3(0.45, 0, -0.68), new THREE.Vector3(-0.1, 0, 0.45), new THREE.Vector3(0.5, 0, -0.02), new THREE.Vector3(-0.62, 0, 0.5), new THREE.Vector3(0.48, 0, 0.56)];
+  return { group: g, ball, heads, glints, woofers, bulbs, launcher: launcherModel, spots };
 }

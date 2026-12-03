@@ -45,7 +45,7 @@ const LOW: Record<Side, FistKey> = {
 };
 
 /** Bat poses: where the knob end sits and which way the bat and its lettered face (+Z) point. */
-interface BatKey {
+export interface BatKey {
   p: THREE.Vector3;
   axis: THREE.Vector3;
   face: THREE.Vector3;
@@ -87,6 +87,8 @@ export class FightArms {
   private batTo: BatKey = BAT.catch;
   private batK = 1;
   private batDur = 0.4;
+  /** Speeding up all the way in (a swing), rather than easing in and out. */
+  private batAccel = false;
 
   constructor(camera: THREE.Camera) {
     camera.add(this.root);
@@ -145,33 +147,65 @@ export class FightArms {
   /** Move the bat to a pose over `dur` seconds. */
   batTo_(pose: BatPose, dur: number): void {
     this.batFrom = this.currentBat();
+    this.batAccel = false;
     this.batTo = BAT[pose];
     this.batK = 0;
     this.batDur = Math.max(0.01, dur);
   }
 
+  /** Move the bat to a worked-out pose (camera space) over `dur` seconds. */
+  batToKey(key: BatKey, dur: number, accel = false): void {
+    this.batFrom = this.currentBat();
+    this.batAccel = accel;
+    this.batTo = key;
+    this.batK = 0;
+    this.batDur = Math.max(0.01, dur);
+  }
+
+  /** The bat put straight there, this frame. */
+  setBat(key: BatKey): void {
+    this.batFrom = this.batTo = key;
+    this.batK = 1;
+  }
+
+  /** Where the bat's going, moved (mid-swing, to follow what it's aimed at). */
+  retarget(key: BatKey): void {
+    this.batTo = key;
+  }
+
+  /** How far through the move the bat is (0..1). */
+  get batDone(): number {
+    return this.batK;
+  }
+
   private currentBat(): BatKey {
     const k = this.batEase(this.batK);
+    const q = FightArms.keyQ(this.batFrom).slerp(FightArms.keyQ(this.batTo), k);
     return {
       p: this.batFrom.p.clone().lerp(this.batTo.p, k),
-      axis: this.batFrom.axis.clone().lerp(this.batTo.axis, k).normalize(),
-      face: this.batFrom.face.clone().lerp(this.batTo.face, k).normalize()
+      axis: V(0, 1, 0).applyQuaternion(q),
+      face: V(0, 0, 1).applyQuaternion(q)
     };
   }
 
   private batEase(k: number): number {
     const x = Math.min(1, Math.max(0, k));
-    return x * x * (3 - 2 * x);
+    return this.batAccel ? x * x : x * x * (3 - 2 * x);
+  }
+
+  /** A pose's turn: its axis up the bat (+Y), its lettered face +Z. */
+  private static keyQ(b: BatKey): THREE.Quaternion {
+    const y = b.axis.clone().normalize();
+    const z = b.face.clone().addScaledVector(y, -b.face.dot(y)).normalize();
+    const x = new THREE.Vector3().crossVectors(y, z);
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
   }
 
   /** Put the bat (knob, axis, face) in camera space. */
   private placeBat(b: BatKey): void {
-    const y = b.axis.clone().normalize();
-    const z = b.face.clone().addScaledVector(y, -b.face.dot(y)).normalize();
-    const x = new THREE.Vector3().crossVectors(y, z);
     this.bat.position.set(0, 0, 0);
     this.batHold.position.copy(b.p);
-    this.batHold.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+    this.batHold.quaternion.copy(FightArms.keyQ(b));
   }
 
   /** The bat's world transform now (for handing it to the world). */

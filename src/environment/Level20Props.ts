@@ -271,6 +271,24 @@ export interface HeadCave {
  * and the inside of it dark with blood. Done in his own materials (cloned,
  * so nobody else's head goes with his), after the skinning.
  */
+const CAVE_NOISE = `
+float cvHash(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float cvNoise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(cvHash(i), cvHash(i + vec3(1, 0, 0)), f.x), mix(cvHash(i + vec3(0, 1, 0)), cvHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(cvHash(i + vec3(0, 0, 1)), cvHash(i + vec3(1, 0, 1)), f.x), mix(cvHash(i + vec3(0, 1, 1)), cvHash(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z
+  );
+}
+`;
+
 export function headCave(model: THREE.Object3D, head: () => { c: THREE.Vector3; up: THREE.Vector3; fw: THREE.Vector3 }, skip: (o: THREE.Object3D) => boolean = () => false): HeadCave {
   const uni = {
     uCave: { value: 0 },
@@ -297,12 +315,17 @@ export function headCave(model: THREE.Object3D, head: () => { c: THREE.Vector3; 
 uniform float uCave;
 uniform vec3 uCaveC, uCaveU, uCaveF, uCaveR;
 uniform mat4 uMeshInv;
-varying float vDent;`
+varying float vDent;
+varying float vDentAll;
+varying vec3 vCave;
+${CAVE_NOISE}`
           )
           .replace(
             '#include <skinning_vertex>',
             `#include <skinning_vertex>
 vDent = 0.0;
+vDentAll = 0.0;
+vCave = vec3(0.0);
 if (uCave > 0.0) {
   vec4 cw = modelMatrix * vec4(transformed, 1.0);
   vec3 cd = cw.xyz - uCaveC;
@@ -311,18 +334,53 @@ if (uCave > 0.0) {
   float cz = dot(cd, uCaveF);
   float inHead = 1.0 - smoothstep(0.12, 0.16, length(vec3(cx, cy * 0.8, cz)));
   float top = smoothstep(-0.035, 0.07, cy);
-  float groove = max(0.0, 1.0 - (cx * cx) / (0.07 * 0.07));
+  // The bat's width, its edges broken and splintered rather than clean
+  float jag = cvNoise(vec3(cz * 38.0, cy * 20.0, sign(cx) * 3.0));
+  float hw = 0.07 * (0.78 + 0.5 * jag);
+  float groove = max(0.0, 1.0 - (cx * cx) / (hw * hw));
   float along = 1.0 - smoothstep(0.08, 0.15, abs(cz));
   float dent = uCave * inHead * top * along;
   vDent = dent * groove;
-  // Down the middle, the bat's width; the walls of the U pushed out a little either side
-  cw.xyz += -uCaveU * dent * groove * 0.11 + uCaveR * sign(cx) * dent * (1.0 - groove) * 0.03 - uCaveU * dent * 0.02;
+  vDentAll = dent;
+  vCave = vec3(cx, cy, cz);
+  // Down the middle, caved in (its floor lumpy with what's under it); the walls of the U burst out either side
+  float floorN = cvNoise(vec3(cx * 55.0, cz * 55.0, 1.7));
+  cw.xyz += -uCaveU * dent * groove * (0.112 + floorN * 0.028) + uCaveR * sign(cx) * dent * (1.0 - groove) * (0.026 + jag * 0.022) - uCaveU * dent * 0.02;
   transformed = (uMeshInv * cw).xyz;
 }`
           );
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying float vDent;')
-          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.015, 0.01), clamp(vDent * 2.2, 0.0, 0.92));');
+          .replace('#include <common>', `#include <common>
+varying float vDent;
+varying float vDentAll;
+varying vec3 vCave;
+${CAVE_NOISE}`)
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+if (vDentAll > 0.001) {
+  vec3 q = vCave * 95.0;
+  float g = clamp(vDent / max(vDentAll, 1e-4), 0.0, 1.0);
+  // In the trough: what was inside him, folded and pink-grey, and blood pooled through it
+  float folds = smoothstep(0.38, 0.62, cvNoise(q) * 0.65 + cvNoise(q * 2.3 + 7.1) * 0.35);
+  vec3 brain = mix(vec3(0.5, 0.24, 0.24), vec3(0.8, 0.55, 0.53), folds);
+  vec3 blood = vec3(0.24, 0.01, 0.008);
+  float pooled = smoothstep(0.42, 0.68, cvNoise(q * 0.55 + 3.0));
+  vec3 inside = mix(brain, blood, pooled * 0.75);
+  // At its edges: broken skull, white through the blood
+  float shard = smoothstep(0.1, 0.28, g) * (1.0 - smoothstep(0.38, 0.62, g)) * step(0.66, cvNoise(q * 0.8 + 2.0));
+  vec3 rim = mix(blood * 1.5, vec3(0.88, 0.82, 0.72), shard);
+  vec3 gore = mix(rim, inside, smoothstep(0.45, 0.75, g));
+  // And over the rest of the top of him, blood
+  float k = clamp(vDentAll * 1.8, 0.0, 1.0) * (g > 0.08 ? 1.0 : 0.8);
+  diffuseColor.rgb = mix(diffuseColor.rgb, g > 0.08 ? gore : blood * (0.8 + 0.4 * cvNoise(q * 0.4)), k);
+}`
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.28, clamp(vDentAll * 1.6, 0.0, 1.0));`
+          );
       };
       c.customProgramCacheKey = () => `headCave:${src.customProgramCacheKey?.() ?? ''}`;
       return c;

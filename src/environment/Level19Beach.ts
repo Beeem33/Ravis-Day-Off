@@ -33,6 +33,8 @@ export interface Beach {
   water: THREE.ShaderMaterial;
   /** Where the boss starts crawling from and where his drag mark in the sand leads. */
   bossFrom: THREE.Vector3;
+  /** Draw his drag mark on up to here (where his feet are now). */
+  dragTo(p: THREE.Vector3): void;
   update(dt: number, time: number, cam: THREE.Camera): void;
 }
 
@@ -209,56 +211,19 @@ export function buildBeach(): Beach {
   const sandMesh = new THREE.Mesh(sand, new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTexture(), roughness: 0.96 }));
   scene.add(sandMesh);
 
-  // ---- the boss's drag mark: a dark, smoothed furrow from where he came out of the sea
+  // ---- the boss's drag mark: a wet, dark furrow from where he came out of the sea, the
+  // scuffs of his toes down it, the sand banked up either side; it grows behind him as he goes
   const bossFrom = new THREE.Vector3(-22.5, 0, 2.4);
+  const drag = dragTrail();
+  scene.add(drag.mesh);
   {
-    const pos: number[] = [];
-    const N = 40;
-    const from = bossFrom;
-    const to = new THREE.Vector3(-24.6, 0, -3.6);
-    for (let k = 0; k < N; k++) {
-      const a = from.clone().lerp(to, k / N);
-      const b = from.clone().lerp(to, (k + 1) / N);
-      const wob = (u: number): number => Math.sin(u * 9) * 0.12;
-      const w = 0.32;
-      // Across the furrow: square to its run, in the ground's plane
-      const dx = to.x - from.x;
-      const dz = to.z - from.z;
-      const dl = Math.hypot(dx, dz);
-      const sx = (-dz / dl) * w;
-      const sz = (dx / dl) * w;
-      const ax = a.x + wob(k / N);
-      const bx = b.x + wob((k + 1) / N);
-      const y = (x: number, z: number): number => sandY(x, z) + 0.02;
-      pos.push(ax - sx, y(ax - sx, a.z - sz), a.z - sz, bx - sx, y(bx - sx, b.z - sz), b.z - sz, bx + sx, y(bx + sx, b.z + sz), b.z + sz);
-      pos.push(ax - sx, y(ax - sx, a.z - sz), a.z - sz, bx + sx, y(bx + sx, b.z + sz), b.z + sz, ax + sx, y(ax + sx, a.z + sz), a.z + sz);
+    // (to under his thighs as he lies at the start: from there it's drawn on behind him)
+    const to = new THREE.Vector3(-24.51, 0, -3.31);
+    for (let k = 0; k <= 40; k++) {
+      const p = bossFrom.clone().lerp(to, k / 40);
+      p.x += Math.sin((k / 40) * 9) * 0.12;
+      drag.add(p);
     }
-    // Across it, soft at the edges and streaked along its length where his clothes dragged
-    const uvs: number[] = [];
-    for (let k = 0; k < N; k++) {
-      const v0 = k / N;
-      const v1 = (k + 1) / N;
-      uvs.push(0, v0, 0, v1, 1, v1, 0, v0, 1, v1, 1, v0);
-    }
-    const cv = document.createElement('canvas');
-    cv.width = 64;
-    cv.height = 256;
-    const cg = cv.getContext('2d')!;
-    for (let x = 0; x < 64; x++) {
-      const e = Math.sin((x / 63) * Math.PI);
-      for (let y = 0; y < 256; y += 2) {
-        const streak = 0.6 + 0.4 * Math.sin(x * 1.7 + Math.sin(y * 0.05) * 2);
-        cg.fillStyle = `rgba(110,88,55,${(e * 0.8 * streak).toFixed(3)})`;
-        cg.fillRect(x, y, 1, 2);
-      }
-    }
-    const tex = new THREE.CanvasTexture(cv);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, side: THREE.DoubleSide }));
-    scene.add(m);
   }
 
   // ---- the water: shallow and clear over the sand, turquoise out over the reef, deep blue past it
@@ -459,5 +424,107 @@ export function buildBeach(): Beach {
     water.uniforms.uTime.value = time;
     sky.position.copy(cam.position);
   };
-  return { scene, sun, water, bossFrom, update };
+  return { scene, sun, water, bossFrom, update, dragTo: (p: THREE.Vector3) => drag.to(p) };
+}
+
+/** A furrow in the sand, laid point by point along the ground. */
+function dragTrail(): { mesh: THREE.Mesh; add(p: THREE.Vector3): void; to(p: THREE.Vector3): void } {
+  const MAX = 700;
+  const W = 0.36;
+  const pos = new Float32Array(MAX * 2 * 3);
+  const uv = new Float32Array(MAX * 2 * 2);
+  const idx: number[] = [];
+  for (let i = 0; i < MAX - 1; i++) {
+    const a = i * 2;
+    idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const nrm = new Float32Array(MAX * 2 * 3);
+  for (let i = 0; i < MAX * 2; i++) nrm[i * 3 + 1] = 1;
+  g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  g.setIndex(idx);
+  g.setDrawRange(0, 0);
+  // Across it: banked-up pale lips, a dark wet trough, two toe scuffs; streaked along its run
+  const cv = document.createElement('canvas');
+  cv.width = 64;
+  cv.height = 128;
+  const cg = cv.getContext('2d')!;
+  const img = cg.createImageData(64, 128);
+  const gauss = (u: number, c: number, w: number): number => Math.exp(-((u - c) * (u - c)) / (w * w));
+  for (let y = 0; y < 128; y++) {
+    for (let x = 0; x < 64; x++) {
+      const u = x / 63;
+      const streak = 0.75 + 0.25 * Math.sin(x * 1.3 + Math.sin(y * 0.09 + x) * 2.2);
+      const trough = Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.1) / 0.8))), 0.7) * 0.62 * streak;
+      const toes = (gauss(u, 0.36, 0.035) + gauss(u, 0.64, 0.035)) * (0.6 + 0.4 * Math.sin(y * 0.4 + x * 0.2));
+      const lip = gauss(u, 0.06, 0.04) + gauss(u, 0.94, 0.04);
+      let r = 118, gg = 94, b = 62;
+      let al = trough;
+      if (toes > 0.05) {
+        const t = Math.min(1, toes);
+        r = r * (1 - t) + 88 * t;
+        gg = gg * (1 - t) + 68 * t;
+        b = b * (1 - t) + 44 * t;
+        al = Math.max(al, 0.8 * t);
+      }
+      if (lip > al) {
+        r = 252;
+        gg = 243;
+        b = 220;
+        al = lip * 0.55;
+      }
+      const o = (y * 64 + x) * 4;
+      img.data[o] = r;
+      img.data[o + 1] = gg;
+      img.data[o + 2] = b;
+      img.data[o + 3] = Math.round(Math.min(1, al) * 255);
+    }
+  }
+  cg.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    g,
+    new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide })
+  );
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 1;
+  const pts: THREE.Vector3[] = [];
+  let run = 0;
+  const put = (i: number): void => {
+    const p = pts[i];
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const L = Math.hypot(dx, dz) || 1;
+    const sx = (-dz / L) * W;
+    const sz = (dx / L) * W;
+    const v = p.y; // (the run so far, kept in y)
+    pos.set([p.x - sx, sandY(p.x - sx, p.z - sz) + 0.012, p.z - sz, p.x + sx, sandY(p.x + sx, p.z + sz) + 0.012, p.z + sz], i * 6);
+    uv.set([0, v, 1, v], i * 4);
+  };
+  const add = (q: THREE.Vector3): void => {
+    if (pts.length >= MAX) return;
+    const last = pts[pts.length - 1];
+    if (last) run += Math.hypot(q.x - last.x, q.z - last.z) / 1.4;
+    pts.push(new THREE.Vector3(q.x, run, q.z));
+    const n = pts.length;
+    put(n - 1);
+    if (n > 1) put(n - 2);
+    (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (g.getAttribute('uv') as THREE.BufferAttribute).needsUpdate = true;
+    g.setDrawRange(0, Math.max(0, (n - 1) * 6));
+  };
+  return {
+    mesh,
+    add,
+    to(p: THREE.Vector3): void {
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(p.x - last.x, p.z - last.z) > 0.12) add(p);
+    }
+  };
 }

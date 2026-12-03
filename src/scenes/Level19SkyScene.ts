@@ -2375,6 +2375,26 @@ export class Level19SkyScene implements GameScene {
     enemyCrawl(b, k);
   }
 
+  /**
+   * His legs, dead weight behind him: down on the sand, turned out and splayed, a knee
+   * gone soft, swinging a little each time his arms haul him on.
+   */
+  private limpLegs(b: Enemy, k: number): void {
+    const e = b as unknown as { legL: THREE.Object3D; legR: THREE.Object3D; shinL: THREE.Object3D; shinR: THREE.Object3D; hitman?: { sync(d: unknown): void }; drive?: unknown };
+    const haul = Math.sin(k * Math.PI * 2);
+    const drag = Math.sin(k * Math.PI * 2 - 0.9);
+    // (+x on a thigh is toward his front, which is the sand)
+    // (twisted about the thigh first, so the left, rolled right out at the hip, has its bent
+    // knee lying along the sand rather than up off it; +x lets them down onto the sand)
+    for (const g of [e.legL, e.legR, e.shinL, e.shinR]) g.rotation.order = 'XZY';
+    e.legL.rotation.set(0.13 + drag * 0.02, -1.45 - haul * 0.06, -0.1 - haul * 0.04);
+    e.legR.rotation.set(0.1 - drag * 0.02, 0.4, 0.1 - haul * 0.04);
+    e.shinL.rotation.set(-0.8 + drag * 0.08, 0, 0);
+    e.shinR.rotation.set(-0.14, 0, 0);
+    b.root.updateMatrixWorld(true);
+    if (e.hitman && e.drive) e.hitman.sync(e.drive);
+  }
+
   private beachLines1(): DialogueLine[] {
     return [
       { speaker: 'SANJAY', text: 'Ravi? Ravi! He is breathing. Dev, he is breathing.', pitch: SANJAY },
@@ -2513,6 +2533,9 @@ export class Level19SkyScene implements GameScene {
     this.bossCrawlS += dt * 0.12 * Math.max(0, Math.sin(pull * Math.PI * 2));
     this.placeBeachBoss(pull);
     this.beachBoss!.update(dt);
+    this.limpLegs(this.beachBoss!, pull);
+    // (on up under his thighs, where the legs cover the end of it)
+    b.dragTo(this.beachBoss!.root.position.clone().add(V(-0.3, 0, -0.95).normalize().multiplyScalar(0.7)));
     b.update(dt, this.time, this.fpCam);
   }
 

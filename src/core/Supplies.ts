@@ -13,10 +13,15 @@ import { sodaCan } from '../environment/OfficeProps';
  * Checkpoints: the count he had when he reached the last one is what he's
  * given back when he's put back there after dying. The engine tells this
  * module about every scene change and every frame; it watches the scene's
- * own checkpoint number, so no level has to say anything. The count is kept
- * in the browser between visits.
+ * own checkpoint number, so no level has to say anything.
+ *
+ * The count belongs to one run. A new game, or a level started from the
+ * menu, begins on START. It used to live in the browser between visits and
+ * was never reset, so every replay of a level started on everything picked up
+ * in all the runs before it — 37 cans by Level 5.
  */
-const KEY = 'ravi.deadbull';
+const OLD_KEY = 'ravi.deadbull';
+const START = 2;
 const DROP_CHANCE = 0.2;
 
 interface Can {
@@ -35,7 +40,7 @@ interface Host {
 }
 
 export class Supplies {
-  static deadbull = Supplies.load();
+  static deadbull = START;
   /** The count at the last checkpoint (or the start of this scene). */
   private static saved = Supplies.deadbull;
   private static died = false;
@@ -66,20 +71,16 @@ export class Supplies {
     }
   }
 
-  private static load(): number {
+  /** A new game, or a level picked from the menu: the cans he starts a run with, and no more. */
+  static newRun(): void {
+    Supplies.deadbull = START;
+    Supplies.saved = START;
+    Supplies.died = false;
+    // The count the old builds kept between visits
     try {
-      const v = Number(localStorage.getItem(KEY));
-      return Number.isFinite(v) && localStorage.getItem(KEY) !== null ? Math.max(0, Math.floor(v)) : 2;
+      localStorage.removeItem(OLD_KEY);
     } catch {
-      return 2;
-    }
-  }
-
-  private static keep(): void {
-    try {
-      localStorage.setItem(KEY, String(Supplies.deadbull));
-    } catch {
-      /* not kept between visits: fine */
+      /* nothing kept: fine */
     }
   }
 
@@ -95,7 +96,6 @@ export class Supplies {
     Supplies.host = null;
     Supplies.el = null;
     Supplies.shown = -1;
-    Supplies.keep();
   }
 
   /** One drunk, if he's got one: true if he has (and it's gone), false and a shake of the counter if not. */
@@ -110,7 +110,6 @@ export class Supplies {
       return false;
     }
     Supplies.deadbull--;
-    Supplies.keep();
     return true;
   }
 
@@ -241,7 +240,6 @@ export class Supplies {
           c.obj.removeFromParent();
           Supplies.cans.splice(i, 1);
           Supplies.deadbull++;
-          Supplies.keep();
           Supplies.audio?.itemGet();
           if (Supplies.el) {
             Supplies.el.classList.remove('got');

@@ -87,6 +87,7 @@ Colognes.uiRoot = uiRoot;
 // A new game opens on the intro, which hands off to the call centre.
 bus.on(Events.StartGame, () => {
   audio.stopMenuMusic();
+  Supplies.newRun();
   engine.setScene(new IntroLevelScene(ctx, true), 'THE CALL FLOOR');
 });
 bus.on(Events.RestartIntro, () => {
@@ -267,6 +268,7 @@ bus.on<{ level: LevelId }>(Events.SelectLevel, ({ level }) => {
   const make = LEVEL_SCENES[level];
   if (!make) return;
   audio.stopMenuMusic();
+  Supplies.newRun();
   const { scene, title } = make();
   engine.setScene(scene, title);
 });

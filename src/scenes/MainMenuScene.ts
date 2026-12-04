@@ -14,7 +14,8 @@ import { MenuUI } from '../ui/MenuUI';
 import { RaviVisual, HAND, type HandShape, type RaviRig, type SeatPose } from '../entities/RaviVisual';
 import { Enemy } from '../entities/Enemy';
 import { HitmanVisual } from '../entities/HitmanVisual';
-import { pistolProp } from '../entities/RaviRagdoll';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GRIP_R } from '../entities/WeaponViewmodel';
 
 const V3 = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const smooth = (a: number, b: number, x: number): number => {
@@ -64,7 +65,14 @@ const SEAT: Pick<SeatPose, 'hips' | 'lean' | 'legs'> & { twist: number[]; roll: 
 };
 
 /** The right hand round the pistol's grip, the trigger finger laid along the frame. */
-const GUN_HAND: HandShape = { fingers: [[18, 10, 6], [72, 82, 42], [76, 84, 42], [80, 84, 42]], thumb: [0.45, 0.6, 0.45] };
+/**
+ * Where his shooting hand's grip is measured from, in the gun's own frame
+ * (muzzle −Z, slide +Y): the hand anchor WeaponViewmodel holds its Glock by.
+ */
+const GRIP_AT = V3(0, -0.055, 0.058);
+const GRIP_Q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.22, 0, 0));
+/** His wrist, in the gun's frame, when he holds it the way he does in the game. */
+const GRIP_WRIST = GRIP_R.wrist.clone().applyQuaternion(GRIP_Q).add(GRIP_AT);
 
 /**
  * One of the dead. He falls on his own, out of the way (the way he faced,
@@ -101,13 +109,14 @@ const TUNE = {
   look: V3(-0.3, 0.74, 0),
   fov: 34,
   // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, his hand turned palm-back round the grip (as a forearm rests on a thigh), so the slide is up on his thumb side, the gun side on to you, its barrel angled down at his left foot
-  armR: { wrist: V3(-0.05, 0.5, 0.36), along: V3(0.68, -0.73, 0.09), palm: V3(0.06, -0.07, -1), elbow: V3(-1, 0.1, -0.4) },
+  armR: { wrist: V3(-0.05, 0.5, 0.36), elbow: V3(-1, 0.1, -0.4) },
   // His left forearm laid along his thigh, the hand gone limp over the knee
   armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
   seat: SEAT,
   // (the pool under the right-hand man's head; the streaks running off it across the floor, towards the camera on the left)
   puddle: { x: 1.16, z: 0.48, w: 2.1, turn: -2.5 },
-  gun: { into: 0.07, palmIn: 0.03 },
+  // (which way the barrel points: down at his left foot)
+  gun: { aim: V3(0.68, -0.73, 0.09) },
   light: 16,
   focus: 4.4,
   aperture: 0.0032,
@@ -420,22 +429,31 @@ export class MainMenuScene implements GameScene {
         } else if (/G_Button/.test(name)) m.material = white;
         else if (/G_Trousers|G_Belt/.test(name)) m.material = whiteT;
         else if (/G_Tie/.test(name)) m.material = tie;
-        else if (/G_Strap|G_Markers/.test(name)) m.visible = false;
         else if (name === 'SkinGame') m.material = skinUnderShirt(m.material as THREE.Material);
         else m.material = (m.material as THREE.Material).clone();
         m.castShadow = true;
         m.receiveShadow = true;
       });
       this.scene.add(rig.root);
-      this.pistol = pistolProp();
-      // Gunmetal, light enough to show against the crate (not too metal: with nothing round it to reflect, metal renders black)
-      const steel = new THREE.MeshStandardMaterial({ color: 0x5c6066, roughness: 0.32, metalness: 0.35 });
-      const polymer = new THREE.MeshStandardMaterial({ color: 0x3a3c42, roughness: 0.5, metalness: 0.1 });
-      this.pistol.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-        m.castShadow = true;
-        m.material = (m.material as THREE.MeshStandardMaterial).metalness > 0.4 ? steel : polymer;
+      // His Glock, the same model he carries in the game, in the game's gun frame (muzzle −Z, slide +Y)
+      this.pistol = new THREE.Group();
+      const model = new THREE.Group();
+      model.rotation.y = Math.PI / 2;
+      this.pistol.add(model);
+      new GLTFLoader().load(`${import.meta.env.BASE_URL}models/glock.glb`, (gltf) => {
+        gltf.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = true;
+          m.receiveShadow = true;
+          // (with nothing round it to reflect, full metal renders black against the black crate)
+          const mat = m.material as THREE.MeshStandardMaterial;
+          if (mat.isMeshStandardMaterial && mat.metalness > 0.5) {
+            m.material = mat.clone();
+            (m.material as THREE.MeshStandardMaterial).metalness = 0.45;
+          }
+        });
+        model.add(gltf.scene);
       });
       this.scene.add(this.pistol);
       this.pose(0);
@@ -473,8 +491,14 @@ export class MainMenuScene implements GameScene {
     const R = TUNE.armR;
     const L = TUNE.armL;
     const wristR = R.wrist.clone().add(V3(sway * 0.5, sway * 0.3, 0));
-    const along = R.along.clone().normalize();
-    const palm = R.palm.clone().normalize();
+    // The gun first: barrel down at his left foot, slide up, its side to you
+    const gz = TUNE.gun.aim.clone().normalize().negate();
+    const sideX = V3(0, 0, 1).addScaledVector(gz, -gz.z).normalize();
+    const gq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(sideX, new THREE.Vector3().crossVectors(gz, sideX), gz));
+    // Then his hand on it, exactly as he holds it in the game
+    const hq = gq.clone().multiply(GRIP_Q);
+    const along = GRIP_R.along.clone().applyQuaternion(hq);
+    const palm = GRIP_R.palm.clone().applyQuaternion(hq);
     rig.seat({
       hips: SEAT.hips,
       lean,
@@ -482,22 +506,16 @@ export class MainMenuScene implements GameScene {
       roll,
       legs: SEAT.legs,
       arms: {
-        r: { wrist: wristR, along, palm, elbow: R.elbow.clone().normalize(), shape: GUN_HAND },
-        l: { wrist: L.wrist.clone().add(V3(0, breath * 0.004, 0)), along: L.along.clone().normalize(), palm: L.palm.clone().normalize(), elbow: L.elbow.clone().normalize(), shape: HAND.relaxed }
+        // (the forearms take most of each hand's turn, so the wrists and elbows don't wring)
+        r: { wrist: wristR, along, palm, elbow: R.elbow.clone().normalize(), shape: GRIP_R.shape, twist: 0.9 },
+        l: { wrist: L.wrist.clone().add(V3(0, breath * 0.004, 0)), along: L.along.clone().normalize(), palm: L.palm.clone().normalize(), elbow: L.elbow.clone().normalize(), shape: HAND.relaxed, twist: 0.9 }
       }
     });
-    // The pistol in his hand: the muzzle down the way his fingers go, the slide on his thumb's side
-    const thumb = new THREE.Vector3().crossVectors(along, palm).normalize();
-    const palmO = palm.clone().addScaledVector(along, -palm.dot(along)).normalize();
-    const zAxis = along.clone().negate();
-    const yAxis = thumb.clone().addScaledVector(zAxis, -thumb.dot(zAxis)).normalize();
-    const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis);
-    this.pistol.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
-    // Its grip in his palm (from where his wrist really got to)
+    // The pistol hung off his hand from where his wrist really got to
     rig.root.updateMatrixWorld(true);
     const wristAt = rig.bones.get('hand_r')!.getWorldPosition(new THREE.Vector3());
-    const gripAt = wristAt.addScaledVector(along, TUNE.gun.into).addScaledVector(palmO, TUNE.gun.palmIn);
-    this.pistol.position.copy(gripAt).sub(V3(0, -0.038, 0.045).applyQuaternion(this.pistol.quaternion));
+    this.pistol.quaternion.copy(gq);
+    this.pistol.position.copy(wristAt).sub(GRIP_WRIST.clone().applyQuaternion(gq));
   }
 
   // ------------------------------------------------------------ the dead
@@ -696,7 +714,7 @@ export class MainMenuScene implements GameScene {
     }
     // ---- the thread of smoke off the muzzle
     if (this.pistol) {
-      const muzzle = this.pistol.localToWorld(V3(0, 0.034, -0.115));
+      const muzzle = this.pistol.localToWorld(V3(0, 0.025, -0.155));
       for (const s of this.smoke) {
         const u = (tS * 0.16 + s.ph) % 1;
         const curl = Math.sin(tS * 1.3 + s.ph * 9 + u * 7) * 0.04 * u;

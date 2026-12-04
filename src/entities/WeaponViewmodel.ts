@@ -15,7 +15,7 @@ import { FirstPersonArms, grip, mixGrip, type Grip } from './RaviVisual';
  * the guard, the thumb along the left side. It used to sit a hand's depth
  * too low, the finger hooked under the guard and out the other side.
  */
-const GRIP_R = grip([0.0128, -0.0058, 0.0717], [0.172, 0.077, -0.982], [-0.912, -0.003, -0.411], [0.16, -0.22, 0.34], {
+export const GRIP_R = grip([0.0128, -0.0058, 0.0717], [0.172, 0.077, -0.982], [-0.912, -0.003, -0.411], [0.16, -0.22, 0.34], {
   fingers: [[-5, 39, 63], [72, 57, 35], [73, 57, 35], [70, 57, 35]],
   thumb: [0.2, -0.09, 0.1],
   spread: 3.4

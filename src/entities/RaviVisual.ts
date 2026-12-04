@@ -394,7 +394,7 @@ export interface SeatPose {
   /** Each ankle joint, and which way that knee points. */
   legs: Record<Side, { ankle: THREE.Vector3; knee: THREE.Vector3; turn?: number }>;
   /** Each arm that is doing something: wrist, back of the hand, palm, elbow pole, fingers. */
-  arms: Partial<Record<Side, { wrist: THREE.Vector3; along: THREE.Vector3; palm: THREE.Vector3; elbow: THREE.Vector3; shape: HandShape }>>;
+  arms: Partial<Record<Side, { wrist: THREE.Vector3; along: THREE.Vector3; palm: THREE.Vector3; elbow: THREE.Vector3; shape: HandShape; /** Share of the hand's turn the forearm takes (default 0.5). */ twist?: number }>>;
 }
 
 // ------------------------------------------------------------------ a copy
@@ -631,7 +631,7 @@ export class RaviRig {
       if (!a) continue;
       const S = this.at(`upperarm_${side}`);
       const toward = elbowToward(a.wrist, S, a.elbow);
-      this.reach(side, a.wrist, a.along, a.palm, toward, S, 0.5, false).hand(side, a.shape);
+      this.reach(side, a.wrist, a.along, a.palm, toward, S, a.twist ?? 0.5, false).hand(side, a.shape);
     }
     this.apply();
   }

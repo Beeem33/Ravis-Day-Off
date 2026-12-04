@@ -71,8 +71,12 @@ const SEAT: Pick<SeatPose, 'hips' | 'lean' | 'legs'> & { twist: number[]; roll: 
  */
 const GRIP_AT = V3(0, -0.055, 0.058);
 const GRIP_Q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.22, 0, 0));
-/** His wrist, in the gun's frame, when he holds it the way he does in the game. */
-const GRIP_WRIST = GRIP_R.wrist.clone().applyQuaternion(GRIP_Q).add(GRIP_AT);
+/** His wrist off the grip's anchor, in the gun's frame, when he holds it the way he does in the game (the hand's own size: not scaled with the gun). */
+const GRIP_HAND = GRIP_R.wrist.clone().applyQuaternion(GRIP_Q);
+/** The gun a touch smaller than the game's, and sat down into his fist (along its own −Y) rather than standing up out of it. */
+const GUN_SCALE = 0.88;
+const GUN_DOWN = 0.022;
+const GRIP_WRIST = GRIP_HAND.clone().add(GRIP_AT.clone().multiplyScalar(GUN_SCALE)).add(V3(0, GUN_DOWN, 0));
 
 /**
  * One of the dead. He falls on his own, out of the way (the way he faced,
@@ -437,6 +441,7 @@ export class MainMenuScene implements GameScene {
       this.scene.add(rig.root);
       // His Glock, the same model he carries in the game, in the game's gun frame (muzzle −Z, slide +Y)
       this.pistol = new THREE.Group();
+      this.pistol.scale.setScalar(GUN_SCALE);
       const model = new THREE.Group();
       model.rotation.y = Math.PI / 2;
       this.pistol.add(model);

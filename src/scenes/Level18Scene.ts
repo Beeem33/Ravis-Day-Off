@@ -79,18 +79,17 @@ const N_TOP = N_HOLD + 9;
 /** The crew's lift dodging the laser: low and high. */
 const CREW_LO = LASER_Y + 0.8;
 const CREW_HI = CREW_LO + 3.0;
-/** At the last: his lift crawling up, the crew's coming up past it this much faster. */
-const N_RISE = 0.8;
-const CREW_GAIN = 0.25;
+/** His lift, its brake gone, grinding down into the laser's line: where it ends up (the beam's through its deck there). */
+const N_SINK = LASER_Y + 1.6;
+/** Where the middle lift's sent down to, past him. */
+const C_DOWN = 55;
 /** The laser's rounds at the crew: the sight tracking them, locked, them jumping their lift, the shot, its sweep, the pause. */
 const LOCK_T = 0.85;
 const JUKE_T = 1.0;
 const CHARGE_T = 1.5;
 const FIRE_T = 0.9;
-const COOL_T = 1.0;
+const COOL_T = 1.4;
 const SWEEP = 0.18;
-/** The last of it, at his lift: how long the crew's got to get him across. */
-const FINAL_T = 6.0;
 /** A swing across the shaft on a rope, from the lip to letting go over his lift. */
 const SWING_SECS = 1.6;
 /** The top of the crew's lift's run. */
@@ -174,6 +173,8 @@ interface Rappeller {
   lamp: THREE.Sprite;
   y: number;
   on: boolean;
+  /** The lift he's coming down onto. */
+  lift: LiftState;
 }
 
 interface Guard {
@@ -474,7 +475,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       case 4:
         return { pos: V(L.N.x + 0.2, N_HOLD, L.N.z + 0.3), yaw: -Math.PI / 2 };
       case 5:
-        return { pos: V(L.NE.x - 0.6, N_HOLD + 2, L.NE.z + 0.2), yaw: Math.PI / 2 };
+        return { pos: V(L.C.x + 0.3, N_HOLD - 3, L.C.z - 0.3), yaw: Math.PI / 4 };
       default:
         return this.level.start;
     }
@@ -498,7 +499,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     put(S.NW, 55, 'hold');
     put(S.N, NW_TOP, 'hold');
     put(S.NE, 100, 'hold');
-    put(S.C, C_LOW, 'hold');
+    put(S.C, 100, 'hold');
     put(S.E, 72, 'hold');
     put(S.SE, 34, 'cycle', 24, 52, -1, 1.8);
   }
@@ -708,17 +709,18 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.laserBeat();
       return;
     }
-    // Past the laser: on the crew's lift going up, the north lift and the north-west gone
+    // Past the laser: on the middle lift where it came down past him, the crew's beside it; his own and the north-west one gone
     this.wreckNow(S.N, true);
     this.wreckNow(S.NW, true);
-    this.beats.add('laser').add('laserDone');
+    this.beats.add('laser').add('laserDone').add('sink').add('cNear');
     this.lz.phase = 'spent';
     this.laserFire = 2;
-    S.NE.L.y = N_HOLD + 2;
-    S.NE.mode = 'script';
-    S.NE.target = NE_TOP;
-    S.NE.speed = 3;
-    this.rode = S.NE;
+    S.C.L.y = N_HOLD - 3;
+    S.C.mode = 'hold';
+    this.offer(S.C, { up: ROOM_Y });
+    S.NE.L.y = S.C.L.y - 0.25;
+    S.NE.mode = 'hold';
+    this.rode = S.C;
   }
 
   // ================================================================ the story
@@ -885,44 +887,77 @@ export class Level18Scene extends CombatScene<Level18Data> {
       });
     }
     if (this.onLift === S.N && this.beats.has('swingDone') && S.N.mode === 'hold' && Math.abs(S.N.L.y - N_HOLD) < 0.01) this.reach(4);
-    // ---- 7. The laser (updateLaser): at the crew's lift beside his, three times, them dodging it; then at his, and he's to get across onto theirs
-    if (this.onLift === S.NE && this.beats.has('laserDone')) this.reach(5);
-    // ---- 8. Up on the crew's lift: two of them come down ropes from the crown onto it; the east lift brought up under it
-    if (this.beats.has('laserDone') && !this.beats.has('eCall')) {
-      this.beats.add('eCall');
-      S.E.mode = 'script';
-      S.E.target = E_PARK;
-      S.E.speed = 7;
-    }
-    if (!this.beats.has('rappel') && this.beats.has('laserDone') && this.onLift === S.NE && S.NE.L.y > N_HOLD + 5) {
-      this.beats.add('rappel');
-      this.rappelBeat();
-    }
-    // ---- 9. The crew's lift at the top of its run: the last of them come up on the south-east lift, and the crew's answer
-    if (this.beats.has('laserDone') && !this.beats.has('se') && S.NE.mode === 'hold' && Math.abs(S.NE.L.y - NE_TOP) < 0.01) {
-      this.beats.add('se');
-      this.seClimb();
-    }
-    // Them seen to: the east lift up alongside, his way on to the south; and once he's on it, the middle lift's brought up
-    if (this.beats.has('se') && !this.beats.has('eUp') && !this.bz && (S.SE.mode === 'wreck' || S.SE.mode === 'gone' || this.t > this.seT + 18)) {
-      this.beats.add('eUp');
-      S.E.mode = 'script';
-      S.E.target = NE_TOP;
-      S.E.speed = 4;
-    }
-    if (this.beats.has('eUp') && !this.beats.has('eHere') && S.E.mode === 'hold' && Math.abs(S.E.L.y - NE_TOP) < 0.01) {
-      this.beats.add('eHere');
-      this.offer(S.E, { up: E_TOP });
-    }
-    if (!this.beats.has('cCall') && this.beats.has('eHere') && this.onLift === S.E) {
-      this.beats.add('cCall');
-      S.C.mode = 'script';
-      S.C.target = C_WAIT;
-      S.C.speed = 8;
-    }
-    if (this.beats.has('cCall') && !this.beats.has('cOpen') && S.C.mode === 'hold' && Math.abs(S.C.L.y - C_WAIT) < 0.01 && Math.abs(S.E.L.y - E_TOP) < 0.05) {
-      this.beats.add('cOpen');
+    // ---- 7. The laser (updateLaser): at the crew's lift, them dodging it, over and over. After its first shot his own lift's
+    // brake goes and it grinds down into its line; the middle lift's sent down past him, to get across onto and send back up
+    if (this.beats.has('sink') && !this.beats.has('cUp') && S.C.mode === 'script') S.C.speed = S.C.L.y > S.N.L.y + 3 ? 5 : 1.0;
+    if (this.beats.has('sink') && !this.beats.has('cNear') && S.C.L.y < S.N.L.y + 2.5) {
+      this.beats.add('cNear');
       this.offer(S.C, { up: ROOM_Y });
+      this.crewShout('RAVI! THE MIDDLE LIFT! JUMP ON IT!');
+      this.setObjective('JUMP ONTO THE MIDDLE LIFT — SEND IT UP');
+    }
+    if (!this.beats.has('cUp') && !this.beats.has('viaCrew') && this.onLift === S.C && S.C.mode === 'player' && S.C.dir > 0) {
+      // Away up: and the crew's lift comes up after him, alongside
+      this.beats.add('cUp');
+      this.setObjective('');
+      this.reach(5);
+      S.NE.mode = 'script';
+      S.NE.escort = S.C;
+      this.later(1.2, () => this.crewShout('THAT\'S IT! WE\'RE RIGHT BEHIND YOU, MATE!'));
+    }
+    // ---- 8. Up the middle lift with the crew alongside: two of them down ropes from the crown onto it; the last of them
+    // coming up fast on the south-east lift, and the crew's answer to that
+    if (this.beats.has('cUp')) {
+      if (S.NE.escort && S.C.L.y - 0.25 >= NE_TOP) {
+        S.NE.escort = null;
+        S.NE.mode = 'hold';
+      }
+      if (!this.beats.has('se') && S.C.L.y > N_HOLD + 1) {
+        this.beats.add('se');
+        this.seClimb();
+      }
+      if (!this.beats.has('rappel') && S.C.L.y > N_HOLD + 5) {
+        this.beats.add('rappel');
+        this.rappelBeat(S.C);
+      }
+    }
+    // (or he got himself onto the crew's lift instead: up with them to the top of its run, and the long way round)
+    if (this.beats.has('viaCrew')) {
+      if (this.onLift === S.NE && this.beats.has('laserDone')) this.reach(5);
+      if (this.beats.has('laserDone') && !this.beats.has('eCall')) {
+        this.beats.add('eCall');
+        S.E.mode = 'script';
+        S.E.target = E_PARK;
+        S.E.speed = 7;
+      }
+      if (!this.beats.has('rappel') && this.beats.has('laserDone') && this.onLift === S.NE && S.NE.L.y > N_HOLD + 5) {
+        this.beats.add('rappel');
+        this.rappelBeat(S.NE);
+      }
+      if (this.beats.has('laserDone') && !this.beats.has('se') && S.NE.mode === 'hold' && Math.abs(S.NE.L.y - NE_TOP) < 0.01) {
+        this.beats.add('se');
+        this.seClimb();
+      }
+      if (this.beats.has('se') && !this.beats.has('eUp') && !this.bz && (S.SE.mode === 'wreck' || S.SE.mode === 'gone' || this.t > this.seT + 18)) {
+        this.beats.add('eUp');
+        S.E.mode = 'script';
+        S.E.target = NE_TOP;
+        S.E.speed = 4;
+      }
+      if (this.beats.has('eUp') && !this.beats.has('eHere') && S.E.mode === 'hold' && Math.abs(S.E.L.y - NE_TOP) < 0.01) {
+        this.beats.add('eHere');
+        this.offer(S.E, { up: E_TOP });
+      }
+      if (!this.beats.has('cCall') && this.beats.has('eHere') && this.onLift === S.E) {
+        this.beats.add('cCall');
+        S.C.mode = 'script';
+        S.C.target = C_WAIT;
+        S.C.speed = 8;
+      }
+      if (this.beats.has('cCall') && !this.beats.has('cOpen') && S.C.mode === 'hold' && Math.abs(S.C.L.y - C_WAIT) < 0.01 && Math.abs(S.E.L.y - E_TOP) < 0.05) {
+        this.beats.add('cOpen');
+        this.offer(S.C, { up: ROOM_Y });
+      }
     }
     // ---- 10. The top: the cab's his to look round; the hatch over the ladder's the way out
     if (this.step !== 'top' && this.step !== 'end' && this.onLift === S.C && S.C.L.y > ROOM_Y - 0.05 && p.alive) this.reachTop();
@@ -1218,6 +1253,32 @@ export class Level18Scene extends CombatScene<Level18Data> {
     }
   }
 
+  /**
+   * His lift's brake gone after the laser's first shot (it's cut the north-west
+   * lift's wires, and the jolt's had his): it grinds down, stop-start, into the
+   * beam's line. The middle lift's sent down past it.
+   */
+  private sinkN(): void {
+    if (this.beats.has('sink')) return;
+    this.beats.add('sink');
+    const S = this.lifts;
+    const N = S.N;
+    if (N.mode === 'wreck' || N.mode === 'gone') return;
+    N.mode = 'script';
+    N.target = N_SINK;
+    N.speed = 0.45;
+    N.fault = true;
+    N.jam = 'FAULT';
+    this.ctx.audio.electricCrackle(2);
+    this.shake = Math.max(this.shake, 0.5);
+    this.particles.electricSparks(V(N.L.x, N.L.y + RAIL_H + 0.3, N.L.z), 12);
+    S.C.mode = 'script';
+    S.C.target = C_DOWN;
+    S.C.speed = 5;
+    this.later(1.0, () => this.crewShout('RAVI! YOUR LIFT! IT\'S GOING DOWN INTO IT!'));
+    this.later(1.4, () => this.setObjective('YOUR LIFT IS SINKING INTO THE LASER'));
+  }
+
   /** On to the next part of its round. */
   private laserPhase(ph: LaserPhase): void {
     const z = this.lz;
@@ -1241,19 +1302,13 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.shake = Math.max(this.shake, 0.45);
       this.drawSight(false, null);
     }
+    if (ph === 'cool' && was === 'fire' && z.c === 0) this.sinkN();
     if (ph === 'final') {
-      // his lift on up the shaft, crawling; the crew's coming up from under it, a little faster
-      const N = S.N;
-      if (N.mode !== 'wreck' && N.mode !== 'gone') {
-        N.mode = 'script';
-        N.target = N_TOP;
-        N.speed = N_RISE;
+      // he's off it: the sight goes onto his old lift, and that's the last of it
+      if (S.N.mode === 'wreck' || S.N.mode === 'gone') {
+        this.laserPhase('spent');
+        return;
       }
-      S.NE.mode = 'script';
-      S.NE.target = NE_TOP;
-      S.NE.speed = 2.2;
-      z.open = false;
-      z.boardT = this.onLift === S.NE ? 0 : -1;
       this.ctx.audio.enemyShout(dist);
     }
     if (ph === 'ffire') {
@@ -1294,7 +1349,18 @@ export class Level18Scene extends CombatScene<Level18Data> {
     let sight = false;
     let cut: number | null = null;
     // (on their lift before it's time: straight to the last of it)
-    if (this.onLift === NE && (z.phase === 'warm' || z.phase === 'charge' || z.phase === 'cool')) this.laserPhase('final');
+    // (he's away on the middle lift, or got himself onto the crew's: one last shot, at the lift he's left)
+    if (z.phase === 'warm' || z.phase === 'charge' || z.phase === 'cool') {
+      if (this.beats.has('cUp')) this.laserPhase('final');
+      else if (this.onLift === NE && !this.beats.has('viaCrew')) {
+        this.beats.add('viaCrew');
+        NE.escort = null;
+        NE.mode = 'script';
+        NE.target = NE_TOP;
+        NE.speed = 3;
+        this.laserPhase('final');
+      }
+    }
     switch (z.phase) {
       case 'warm': {
         const [y, pt] = this.laserAngles(crew);
@@ -1318,11 +1384,11 @@ export class Level18Scene extends CombatScene<Level18Data> {
           // locked on: and they're gone out of it
           z.juked = true;
           NE.mode = 'script';
-          NE.target = z.c % 2 === 0 ? CREW_HI : CREW_LO;
+          NE.target = CREW_HI;
           NE.speed = 7;
           this.ctx.audio.electricCrackle(this.player.position.distanceTo(NE.L.model.group.position) * 0.6);
           if (z.c === 0) this.crewShout('WHOA! UP, OWEN! UP!');
-          else if (z.c === 1) this.crewShout('MISSED! DOWN! DOWN!');
+          else if (z.c === 2) this.crewShout('HA! MISSED AGAIN!');
         }
         charge = 0.25 + 0.75 * Math.min(1, z.t / CHARGE_T);
         sight = true;
@@ -1341,28 +1407,25 @@ export class Level18Scene extends CombatScene<Level18Data> {
       }
       case 'cool':
         charge = Math.max(0.25, 1 - z.t / 0.5);
+        // (and back down into its line, for the next go: they're the bait, keeping it off him)
+        if (z.t >= 0.2 && NE.mode === 'hold' && NE.L.y > CREW_LO + 0.05) {
+          NE.mode = 'script';
+          NE.target = CREW_LO;
+          NE.speed = 4;
+        }
         if (z.t >= COOL_T) {
           z.c++;
-          this.laserPhase(z.c < 3 ? 'charge' : 'final');
+          this.laserPhase('charge');
         }
         break;
       case 'final': {
-        // on his lift now, the sight on it; the crew's comes up level and past, a little faster than his
+        // the sight on the lift he's left, a moment, and it fires
         const [y, pt] = this.laserAngles(his);
-        this.aimLaser(y, pt, 3, dt);
-        const gap = N.L.y - NE.L.y;
-        if (NE.mode === 'script') NE.speed = gap > 0.5 ? 2.2 : N_RISE + CREW_GAIN;
-        if (!z.open && gap < 0.6) {
-          z.open = true;
-          this.crewShout('RAVI! JUMP ON! NOW!');
-          this.setObjective('JUMP ACROSS TO THE CREW\'S LIFT');
-        }
-        if (z.boardT < 0 && this.onLift === NE) z.boardT = z.t;
-        const at = z.boardT >= 0 ? Math.min(FINAL_T, z.boardT + 1.5) : FINAL_T;
-        charge = 0.25 + 0.75 * Math.min(1, z.t / at);
+        this.aimLaser(y, pt, 4, dt);
+        charge = 0.4 + 0.6 * Math.min(1, z.t / 1.3);
         sight = true;
         cut = N.L.x + LIFT_W / 2;
-        if (z.t >= at) this.laserPhase('ffire');
+        if (z.t >= 1.3) this.laserPhase('ffire');
         break;
       }
       case 'ffire': {
@@ -1789,7 +1852,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       return;
     }
     for (const b of e.ragdollParts().values()) {
-      b.linearDamping = 0.3;
+      b.linearDamping = 0.4;
       b.angularDamping = 0.6;
     }
     const a = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC });
@@ -1800,8 +1863,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.world.addConstraint(c);
     sw.hang = { c, a };
     sw.phase = 'hang';
-    // (still going the way the swing had him going)
-    const v = sw.w * sw.L;
+    // (still going the way the swing had him going, though dead weight doesn't carry it the way he was)
+    const v = sw.w * sw.L * 0.45;
     e.launch(V(0, Math.sin(sw.th) * v, -Math.cos(sw.th) * v));
   }
 
@@ -1845,7 +1908,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       r.lamp.visible = r.on && r.g.e.alive && r.g.kind === 'rappel';
       if (r.lamp.visible) r.lamp.position.copy(r.g.e.position).add(V(0, 1.75, 0));
       if (!r.on) continue;
-      const top = V(this.lifts.NE.L.x + r.local.x, CROWN_Y - 0.4, this.lifts.NE.L.z + r.local.z);
+      const top = V(r.lift.L.x + r.local.x, CROWN_Y - 0.4, r.lift.L.z + r.local.z);
       if (r.g.e.alive && r.g.kind === 'rappel') this.setRope(r.rope, top, r.g.e.position.clone().add(V(0, 2.0, 0)).setX(top.x).setZ(top.z));
     }
   }
@@ -1893,30 +1956,31 @@ export class Level18Scene extends CombatScene<Level18Data> {
 
   // ================================================================ the men on ropes
 
-  /** Two of them come down ropes from the crown, onto the north-east lift as he rides it up. */
-  private rappelBeat(): void {
-    const S = this.lifts;
-    for (const [lx, lz] of [[-0.3, 0.95], [0.95, -1.0]] as const) {
+  /** Two of them come down ropes from the crown, onto the lift he's riding up. */
+  private rappelBeat(s: LiftState): void {
+    const spots = s === this.lifts.NE ? [[-0.3, 0.95], [0.95, -1.0]] : [[0.85, 0.8], [-0.8, 0.85]];
+    for (const [lx, lz] of spots) {
       const y = CROWN_Y - 2.4;
-      const e = this.spawnEnemy(V(S.NE.L.x + lx, y, S.NE.L.z + lz), 0);
+      const e = this.spawnEnemy(V(s.L.x + lx, y, s.L.z + lz), 0);
       const g = this.addGuard(e, 'rappel', 1);
       g.fireT = 2.2 + Math.random();
       const rope = this.makeRope();
       const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.level.laser.glow.material.map, color: 0xfff0cc, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
       lamp.scale.setScalar(0.9);
       this.scene.add(lamp);
-      this.rappellers.push({ g, rope, local: V(lx, 0, lz), y, on: true, lamp });
+      this.rappellers.push({ g, rope, local: V(lx, 0, lz), y, on: true, lamp, lift: s });
     }
     this.later(0.5, () => this.ctx.audio.enemyShout(14));
   }
 
   private updateRappeller(r: Rappeller, dt: number): void {
     const e = r.g.e;
-    const NE = this.lifts.NE;
+    const NE = r.lift;
     const p = this.player;
     // down the rope, braking as the deck comes up at him
     const gap = r.y - NE.L.y;
-    r.y -= (gap > 4 ? 6 : 2.5) * dt;
+    // (and with the lift coming up at him, as fast as that too)
+    r.y -= ((gap > 4 ? 6 : 2.5) + Math.max(0, NE.vy)) * dt;
     const at = V(NE.L.x + r.local.x, Math.max(r.y, NE.L.y), NE.L.z + r.local.z);
     e.position.copy(at);
     e.faceToward(V(NE.L.x, at.y, NE.L.z), dt, 8);
@@ -2253,7 +2317,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       if (s.mode !== 'hold') return;
       s.mode = 'player';
       s.dir = dir;
-      s.speed = s === S.C ? 1.6 : LIFT_SPEED;
+      s.speed = s === S.C && s.L.y > C_WAIT - 1 ? 1.6 : LIFT_SPEED;
     });
   }
 

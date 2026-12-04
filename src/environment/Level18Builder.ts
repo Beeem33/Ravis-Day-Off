@@ -103,7 +103,7 @@ export interface Level18Data {
 
 /** Which sides of each lift's rail have a gap in them to get on and off by. */
 export const LIFT_OPENINGS: Record<LiftId, GateSide[]> = {
-  SW: ['e', 'n'], W: ['s', 'w'], NW: ['n', 'e'], N: ['w', 'e'], NE: ['w', 's'], E: ['n', 'w'], C: ['e', 'w'], S: ['w'], SE: ['w']
+  SW: ['e', 'n'], W: ['s', 'w'], NW: ['n', 'e'], N: ['w', 'e', 's'], NE: ['w', 's'], E: ['n', 'w'], C: ['e', 'w', 'n'], S: ['w'], SE: ['w']
 };
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);

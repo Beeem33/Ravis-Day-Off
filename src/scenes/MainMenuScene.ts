@@ -26,7 +26,7 @@ const smooth = (a: number, b: number, x: number): number => {
 /**
  * MainMenuScene — after. A black room, one light hanging high over the
  * middle of it, and him sat on a crate in the pool of it: the white suit,
- * the black turban, no face under it but the two eyes, the pistol hanging
+ * his own face, tired, the pistol hanging
  * loose in his right hand between his bare feet. Round him on the wet,
  * cracked floor, in the blood, the ones who came for him. The beam is thick
  * with dust and smoke; the floor gives it all back. The camera's low, among
@@ -38,12 +38,14 @@ const smooth = (a: number, b: number, x: number): number => {
 
 /** The light: how high, and how wide its pool on the floor. */
 const LIGHT_Y = 3.6;
-/** It hangs a little in front of him, so his front's lit and his face is under the turban's shadow. */
+/** It hangs a little in front of him, so his front's lit and his face catches it from above. */
 const LIGHT_Z = 1.0;
 const POOL_Z = 0.1;
 const POOL_R = 1.6;
 /** Phones and tablets: a lighter mirror under him. */
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+/** How fast the menu idles: breathing, drift, dust and smoke all run on t × this. */
+const PACE = 0.65;
 /** The crate he's sat on. */
 const CRATE = { w: 0.58, h: 0.44, d: 0.44 };
 
@@ -52,7 +54,7 @@ const SEAT: Pick<SeatPose, 'hips' | 'lean' | 'legs'> & { twist: number[]; roll: 
   // Slumped: sat back on the crate, his pelvis rolled under him, his back rounded over, his head
   // come up again out of his shoulders to look at you; a little off square, his weight to one side
   hips: V3(0, 0.53, -0.06),
-  lean: [2, 18, 20, 14, -10, -18],
+  lean: [2, 18, 20, 14, -14, -26],
   twist: [0, 2, 3, 2, 0, 0],
   roll: [2, 1, 2, 3, -2, -5],
   legs: {
@@ -123,6 +125,7 @@ export class MainMenuScene implements GameScene {
   private mouse = { x: 0, y: 0 };
   /** Where his head's turned to: eased after the mouse, slowly. */
   private gaze = { x: 0, y: 0 };
+  private camMouse = { x: 0, y: 0 };
   private mouseHandler = (e: MouseEvent): void => {
     this.mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
     this.mouse.y = (e.clientY / window.innerHeight) * 2 - 1;
@@ -130,9 +133,6 @@ export class MainMenuScene implements GameScene {
 
   private rig: RaviRig | null = null;
   private pistol!: THREE.Group;
-  private eyes: THREE.Mesh[] = [];
-  private eyeMat!: THREE.MeshBasicMaterial;
-  private eyeGlow: THREE.Sprite[] = [];
   private spot!: THREE.SpotLight;
   private beamMats: THREE.ShaderMaterial[] = [];
   private motes!: THREE.Points;
@@ -156,8 +156,6 @@ export class MainMenuScene implements GameScene {
   private t = 0;
   private flickerAt = 9;
   private flickerT = -1;
-  private blinkAt = 3;
-  private blinkT = -1;
 
   constructor(private ctx: GameContext) {
     this.camera = new THREE.PerspectiveCamera(TUNE.fov, window.innerWidth / window.innerHeight, 0.05, 60);
@@ -190,6 +188,11 @@ export class MainMenuScene implements GameScene {
     const fill = new THREE.DirectionalLight(0xb9c6c0, 0.8);
     fill.position.set(0.3, 2.2, 4);
     s.add(fill);
+    // And a narrow, soft one on his face, so it's him under there and not a shadow
+    const face = new THREE.SpotLight(0xdfe6e2, 2.3, 3, 0.26, 1, 2);
+    face.position.set(0.25, 1.55, 1.4);
+    face.target.position.set(-0.02, 1.14, 0.25);
+    s.add(face, face.target);
 
     // The floor: a black mirror under a skin of cracked, stained concrete, wet in pools
     const mirror = new Reflector(new THREE.PlaneGeometry(40, 40), {
@@ -383,7 +386,7 @@ export class MainMenuScene implements GameScene {
     RaviVisual.whenReady(() => {
       const rig = RaviVisual.rig('body');
       this.rig = rig;
-      // Dressed for it: all in white, white tie (the shirt's cut away under it), bare feet; his hair under the turban
+      // Dressed for it: all in white, white tie (the shirt's cut away under it), bare feet; his own face and hair
       const white = new THREE.MeshStandardMaterial({ color: 0xe6e4dc, roughness: 0.78, metalness: 0 });
       const whiteT = new THREE.MeshStandardMaterial({ color: 0xdcd9d0, roughness: 0.82, metalness: 0 });
       const tie = new THREE.MeshStandardMaterial({ color: 0xd2cfc6, roughness: 0.5, metalness: 0 });
@@ -399,15 +402,13 @@ export class MainMenuScene implements GameScene {
         } else if (/G_Button/.test(name)) m.material = white;
         else if (/G_Trousers|G_Belt/.test(name)) m.material = whiteT;
         else if (/G_Tie/.test(name)) m.material = tie;
-        else if (/G_Shoes|G_Soles|G_Socks|G_Hair|G_Strap|G_Markers|^Eye$/.test(name)) m.visible = false;
+        else if (/G_Shoes|G_Soles|G_Socks|G_Strap|G_Markers/.test(name)) m.visible = false;
         else if (name === 'SkinGame') m.material = skinUnderShirt(m.material as THREE.Material);
         else m.material = (m.material as THREE.Material).clone();
-        // (not his skin: his head under the mask would throw its shadow down his shirt)
-        m.castShadow = name !== 'SkinGame';
+        m.castShadow = true;
         m.receiveShadow = true;
       });
       this.scene.add(rig.root);
-      this.dressHead(rig);
       this.bareFeet(rig);
       this.pistol = pistolProp();
       this.pistol.traverse((o) => {
@@ -426,45 +427,6 @@ export class MainMenuScene implements GameScene {
     obj.matrix.premultiply(rest.invert());
     obj.matrix.decompose(obj.position, obj.quaternion, obj.scale);
     rig.bones.get(name)!.add(obj);
-  }
-
-  /** The turban, the black where his face should be, and the two eyes in it. */
-  private dressHead(rig: RaviRig): void {
-    const head = new THREE.Group();
-    // The mask: black, matte, close over the whole of his head and down his neck
-    const black = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.92, metalness: 0 });
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 28), black);
-    skull.scale.set(0.097, 0.15, 0.126);
-    skull.position.set(0, 1.6, 0.004);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.07, 0.16, 20), black);
-    neck.position.set(0, 1.47, -0.012);
-    head.add(skull, neck);
-
-    // The turban: wound round, tall, its folds crossing in a V over his forehead; tipped back, lower behind
-    const turban = new THREE.Mesh(turbanGeometry(), new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.86, metalness: 0 }));
-    turban.position.set(0, 1.652, -0.018);
-    turban.rotation.x = -0.12;
-    head.add(turban);
-
-    // The eyes: two slits of white light, slanting in, on the black
-    this.eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 5, 4.8), toneMapped: false, fog: false });
-    const glowTex = glowTexture();
-    for (const sx of [1, -1]) {
-      const g = new THREE.CircleGeometry(1, 24);
-      const e = new THREE.Mesh(g, this.eyeMat);
-      e.scale.set(0.011, 0.0042, 1);
-      e.position.set(sx * 0.033, 1.621, 0.124);
-      e.rotation.set(-0.05, sx * 0.3, sx * -0.24);
-      head.add(e);
-      this.eyes.push(e);
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, opacity: 0 }));
-      glow.scale.set(0.055, 0.028, 1);
-      glow.position.set(sx * 0.034, 1.621, 0.135);
-      head.add(glow);
-      this.eyeGlow.push(glow);
-    }
-    // (none of it casts: the turban's shadow would black out his whole front)
-    for (const c of [...head.children]) this.onBone(rig, 'head', c);
   }
 
   /** His feet, bare: the ankles up into the trouser hems. */
@@ -666,6 +628,8 @@ export class MainMenuScene implements GameScene {
     const d = Math.min(dt, 0.1);
     this.t += d;
     const t = this.t;
+    /** The slow clock: breathing, drift, smoke, dust. */
+    const tS = t * PACE;
 
     // ---- the light: dark, then striking — a stutter or two — then on; now and then it catches again
     let lamp = 1;
@@ -687,44 +651,27 @@ export class MainMenuScene implements GameScene {
     const hum = 1 + Math.sin(t * 50) * 0.008;
     this.spot.intensity = TUNE.light * lamp * hum;
     for (const m of this.beamMats) {
-      m.uniforms.uT.value = t;
+      m.uniforms.uT.value = tS;
       m.uniforms.uI.value = lamp;
     }
     (this.motes.material as THREE.ShaderMaterial).uniforms.uPx.value = this.drawSize.y || window.innerHeight;
 
-    // ---- the eyes: coming up after the light, breathing, a slow blink now and then
-    const eyesOn = smooth(2.2, 3.4, t);
-    if (t > this.blinkAt && this.blinkT < 0) this.blinkT = 0;
-    let lid = 1;
-    if (this.blinkT >= 0) {
-      this.blinkT += d;
-      lid = Math.abs(Math.cos(Math.min(1, this.blinkT / 0.22) * Math.PI));
-      if (this.blinkT > 0.22) {
-        this.blinkT = -1;
-        this.blinkAt = t + 3.5 + Math.random() * 5;
-      }
-    }
-    const pulse = 0.85 + 0.15 * Math.sin(t * 1.3);
-    if (this.eyeMat) {
-      const e = eyesOn * pulse * 3.6;
-      this.eyeMat.color.setRGB(e, e, e * 0.96);
-      this.eyes.forEach((m) => (m.scale.y = 0.0042 * Math.max(0.08, lid) * (eyesOn > 0.01 ? 1 : 0)));
-      this.eyeGlow.forEach((g) => (g.material.opacity = eyesOn * pulse * 0.16 * lid));
-    }
-
     // ---- him: his head after the mouse, slowly
-    this.gaze.x += (this.mouse.x - this.gaze.x) * Math.min(1, d * 1.1);
-    this.gaze.y += (this.mouse.y - this.gaze.y) * Math.min(1, d * 1.1);
-    this.pose(t);
+    this.gaze.x += (this.mouse.x - this.gaze.x) * Math.min(1, d * 0.7);
+    this.gaze.y += (this.mouse.y - this.gaze.y) * Math.min(1, d * 0.7);
+    // (the camera eases after the mouse too, rather than jumping with it)
+    this.camMouse.x += (this.mouse.x - this.camMouse.x) * Math.min(1, d * 1.2);
+    this.camMouse.y += (this.mouse.y - this.camMouse.y) * Math.min(1, d * 1.2);
+    this.pose(tS);
 
     // ---- the smoke on the floor, pale in the light, all but gone outside it
     for (const h of this.haze) {
       const p = h.s.position.copy(h.base);
-      p.x += Math.sin(t * 0.07 + h.ph) * 0.4;
-      p.z += Math.cos(t * 0.05 + h.ph * 1.3) * 0.3;
-      p.y += Math.sin(t * 0.11 + h.ph) * 0.05;
+      p.x += Math.sin(tS * 0.07 + h.ph) * 0.4;
+      p.z += Math.cos(tS * 0.05 + h.ph * 1.3) * 0.3;
+      p.y += Math.sin(tS * 0.11 + h.ph) * 0.05;
       h.s.material.rotation += d * 0.03 * (h.ph % 2 > 1 ? 1 : -1);
-      h.s.scale.setScalar(h.size * (1 + Math.sin(t * 0.09 + h.ph) * 0.1));
+      h.s.scale.setScalar(h.size * (1 + Math.sin(tS * 0.09 + h.ph) * 0.1));
       const lit = smooth(POOL_R * 1.5, POOL_R * 0.3, Math.hypot(p.x, p.z - POOL_Z));
       h.s.material.opacity = 0.028 * lit * lamp * smooth(0.5, 2.5, t);
     }
@@ -732,9 +679,9 @@ export class MainMenuScene implements GameScene {
     if (this.pistol) {
       const muzzle = this.pistol.localToWorld(V3(0, 0.034, -0.115));
       for (const s of this.smoke) {
-        const u = (t * 0.16 + s.ph) % 1;
-        const curl = Math.sin(t * 1.3 + s.ph * 9 + u * 7) * 0.04 * u;
-        s.s.position.set(muzzle.x + curl + u * 0.05, muzzle.y + u * 0.75, muzzle.z + Math.cos(t + s.ph * 5 + u * 6) * 0.03 * u);
+        const u = (tS * 0.16 + s.ph) % 1;
+        const curl = Math.sin(tS * 1.3 + s.ph * 9 + u * 7) * 0.04 * u;
+        s.s.position.set(muzzle.x + curl + u * 0.05, muzzle.y + u * 0.75, muzzle.z + Math.cos(tS + s.ph * 5 + u * 6) * 0.03 * u);
         const sc = 0.05 + u * 0.3;
         s.s.scale.set(sc, sc * 1.6, 1);
         s.s.material.opacity = Math.sin(Math.PI * u) * 0.16 * lamp;
@@ -744,14 +691,14 @@ export class MainMenuScene implements GameScene {
 
     // ---- the camera: in slowly from further off as it opens, then drifting, a touch of the mouse
     const cam = this.camera;
-    const intro = 1 - smooth(0, 9, t);
+    const intro = 1 - smooth(0, 11, t);
     cam.position.set(
-      TUNE.cam.x + Math.sin(t * 0.07) * 0.07 + this.mouse.x * 0.1,
-      TUNE.cam.y + Math.sin(t * 0.09 + 1) * 0.018 - this.mouse.y * 0.04,
-      TUNE.cam.z + intro * 0.9 + Math.sin(t * 0.05) * 0.05
+      TUNE.cam.x + Math.sin(tS * 0.07) * 0.07 + this.camMouse.x * 0.1,
+      TUNE.cam.y + Math.sin(tS * 0.09 + 1) * 0.018 - this.camMouse.y * 0.04,
+      TUNE.cam.z + intro * 0.9 + Math.sin(tS * 0.05) * 0.05
     );
-    cam.lookAt(TUNE.look.x + this.mouse.x * 0.05, TUNE.look.y - this.mouse.y * 0.03, TUNE.look.z);
-    cam.rotateZ(Math.sin(t * 0.13) * 0.004);
+    cam.lookAt(TUNE.look.x + this.camMouse.x * 0.05, TUNE.look.y - this.camMouse.y * 0.03, TUNE.look.z);
+    cam.rotateZ(Math.sin(tS * 0.13) * 0.004);
     if (cam.fov !== TUNE.fov) {
       cam.fov = TUNE.fov;
       cam.updateProjectionMatrix();
@@ -1140,63 +1087,7 @@ function puffTexture(): THREE.Texture {
   return t;
 }
 
-/** A soft glow, for the eyes. */
-function glowTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d')!;
-  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(255,255,255,1)');
-  gr.addColorStop(0.25, 'rgba(255,255,255,0.35)');
-  gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
-}
-
 // --------------------------------------------------------------- geometry
-
-/**
- * The turban: a tall wound dome (its local origin the middle of its rim,
- * which sits on his brow), wider than his skull, rounded over the top, its
- * cloth laid in folds that cross in a V over the forehead.
- */
-function turbanGeometry(): THREE.BufferGeometry {
-  const prof: THREE.Vector2[] = [];
-  const H = 0.175;
-  for (let i = 0; i <= 32; i++) {
-    const u = i / 32;
-    const y = u * H;
-    // Out from the rim, fullest two-thirds up, then round over to the crown
-    const r = u < 0.42 ? 0.106 + 0.02 * Math.sin((u / 0.42) * Math.PI * 0.5) : 0.126 * Math.sqrt(Math.max(0, 1 - Math.pow((u - 0.42) / 0.58, 2)));
-    prof.push(new THREE.Vector2(Math.max(0.002, r), y));
-  }
-  const geo = new THREE.LatheGeometry(prof, 72);
-  const p = geo.getAttribute('position') as THREE.BufferAttribute;
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const phi = Math.atan2(v.x, v.z); // 0 at the front
-    const u = v.y / H;
-    // Deeper front to back than across, like his head
-    let x = v.x * 1.0;
-    let z = v.z * 1.2;
-    // The folds: ridges running up and round from the back, meeting in a V at the front
-    // (each wrap climbs from the back of his head and comes over the front at a slant, the two sides crossing in the middle)
-    const s = u * 5.2 - Math.abs(phi) * 1.7;
-    const fold = (0.5 + 0.5 * Math.cos(s * Math.PI * 2)) * 0.006 * (1 - Math.pow(u, 2.5));
-    const r = Math.hypot(x, z);
-    if (r > 1e-4) {
-      x *= (r + fold) / r;
-      z *= (r + fold) / r;
-    }
-    // A little peak to it at the front, over the brow
-    const peak = Math.exp(-Math.pow(phi / 0.35, 2)) * smooth(0.45, 0.85, u) * 0.012;
-    p.setXYZ(i, x, v.y + peak, z + (z > 0 ? peak * 0.6 : 0));
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
 
 /**
  * A bare foot in his model frame at rest (`side` +1 his left, −1 his right):
@@ -1205,33 +1096,66 @@ function turbanGeometry(): THREE.BufferGeometry {
  */
 function footGeometry(side: number): THREE.BufferGeometry {
   const x0 = side * 0.104;
+  // (`side` +1 his left: his big toe, the inside of the foot, is towards −X; −1 the other way)
+  const inward = -side;
   const parts: THREE.BufferGeometry[] = [];
-  const ball = (r: [number, number, number], at: [number, number, number]): void => {
-    const g = new THREE.SphereGeometry(1, 20, 14);
-    g.scale(...r);
-    g.translate(...at);
-    parts.push(g);
-  };
-  // The body of the foot, flat under, arched over
-  ball([0.043, 0.036, 0.1], [x0 - side * 0.004, 0.034, 0.055]);
-  // The heel
-  ball([0.034, 0.04, 0.04], [x0, 0.04, -0.035]);
-  // The ball of the foot, wide
-  ball([0.046, 0.026, 0.04], [x0 - side * 0.006, 0.027, 0.115]);
-  // The toes: big one on the inside, smaller out
-  const toes: [number, number, number][] = [
-    [-0.024, 0.165, 0.014],
-    [-0.004, 0.16, 0.011],
-    [0.012, 0.153, 0.0105],
-    [0.026, 0.144, 0.0098],
-    [0.038, 0.132, 0.009]
+
+  // The foot itself: one smooth body, heel to the root of the toes, sculpted out of a sphere laid along it
+  const body = new THREE.SphereGeometry(1, 48, 32);
+  body.rotateX(Math.PI / 2); // (its poles at the heel and the front)
+  const p = body.getAttribute('position') as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const u = (v.z + 1) / 2; // 0 at the heel, 1 at the root of the toes
+    // Narrow at the heel, widest across the ball, then in a little to the toes
+    const w = 0.03 + 0.017 * smooth(0.0, 0.78, u) - 0.006 * smooth(0.82, 1, u);
+    // Tall at the instep, sloping down to the toes; the heel rounded off behind
+    const top = 0.024 + 0.05 * (1 - smooth(0.3, 0.98, u)) * smooth(-0.15, 0.3, u);
+    let y: number;
+    if (v.y > 0) y = v.y * top;
+    else {
+      // The sole: flat on the floor, the arch lifting off it on the inside, midfoot
+      const inside = smooth(-0.2, 0.9, v.x * inward);
+      const arch = inside * Math.sin(Math.PI * smooth(0.2, 0.75, u)) * 0.011;
+      y = v.y * 0.011 * (1 - inside * 0.4) + arch * (-v.y);
+    }
+    // The inside edge runs straight; the outside one curves in towards the little toe
+    const x = v.x * w + inward * 0.006 * smooth(0.5, 1, u);
+    p.setXYZ(i, x0 + x, 0.012 + y, -0.08 + u * 0.215);
+  }
+  body.computeVertexNormals();
+  parts.push(body);
+
+  // The toes: the big one long and thick on the inside, the rest smaller, each a little rounded pad
+  const toes: [number, number, number, number][] = [
+    // [across from the inside, reach, radius, length]
+    [0.0, 0.168, 0.0135, 0.026],
+    [0.019, 0.163, 0.0098, 0.021],
+    [0.033, 0.157, 0.0092, 0.019],
+    [0.045, 0.149, 0.0086, 0.017],
+    [0.056, 0.138, 0.0082, 0.015]
   ];
-  for (const [dx, z, r] of toes) ball([r, r * 0.85, r * 1.4], [x0 + side * dx, r * 0.85, z]);
-  // The ankle, up into the hem
-  const ankle = new THREE.CylinderGeometry(0.036, 0.034, 0.17, 16);
-  ankle.translate(x0, 0.13, -0.022);
+  for (const [dx, z, r, len] of toes) {
+    const g = new THREE.SphereGeometry(1, 16, 12);
+    g.scale(r, r * 0.8, len * 0.6);
+    // (fanning out a touch, and curling down at the tips)
+    g.rotateY(-inward * dx * 2.2);
+    g.rotateX(0.12);
+    g.translate(x0 + inward * (0.026 - dx), r * 0.8 + 0.001, z);
+    parts.push(g);
+  }
+
+  // The ankle, up into the hem, with the bone standing out on each side
+  const ankle = new THREE.CylinderGeometry(0.031, 0.036, 0.18, 24, 1, true);
+  ankle.translate(x0, 0.14, -0.035);
   parts.push(ankle);
-  const merged = mergeGeometries(parts.map((g) => g.toNonIndexed()), false)!;
-  merged.computeVertexNormals();
-  return merged;
+  for (const s of [1, -1]) {
+    const bone = new THREE.SphereGeometry(1, 14, 10);
+    bone.scale(0.012, 0.014, 0.014);
+    bone.translate(x0 + s * 0.028, 0.072 + (s === inward ? 0.006 : 0), -0.04);
+    parts.push(bone);
+  }
+  // (each part keeps its own smooth normals: no faceting where they're merged)
+  return mergeGeometries(parts, false)!;
 }

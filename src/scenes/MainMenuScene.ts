@@ -48,25 +48,63 @@ const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)
 const CRATE = { w: 0.58, h: 0.44, d: 0.44 };
 
 /** Sat forward on the crate, knees wide, bare feet flat. */
-const SEAT: Pick<SeatPose, 'hips' | 'lean' | 'legs'> = {
-  hips: V3(0, 0.535, -0.03),
-  lean: [7, 3, 2, 0, -3, -8],
+const SEAT: Pick<SeatPose, 'hips' | 'lean' | 'legs'> & { twist: number[]; roll: number[] } = {
+  // Slumped: sat back on the crate, his pelvis rolled under him, his back rounded over, his head
+  // come up again out of his shoulders to look at you; a little off square, his weight to one side
+  hips: V3(0, 0.53, -0.06),
+  lean: [2, 18, 20, 14, -10, -18],
+  twist: [0, 2, 3, 2, 0, 0],
+  roll: [2, 1, 2, 3, -2, -5],
   legs: {
-    l: { ankle: V3(0.27, 0.088, 0.37), knee: V3(0.55, 0.25, 1), turn: -8 },
-    r: { ankle: V3(-0.25, 0.088, 0.39), knee: V3(-0.55, 0.25, 1), turn: 8 }
+    l: { ankle: V3(0.33, 0.088, 0.41), knee: V3(0.62, 0.25, 1), turn: -16 },
+    r: { ankle: V3(-0.23, 0.088, 0.31), knee: V3(-0.6, 0.25, 1), turn: 10 }
   }
 };
 
 /** The right hand round the pistol's grip, the trigger finger laid along the frame. */
 const GUN_HAND: HandShape = { fingers: [[18, 10, 6], [72, 82, 42], [76, 84, 42], [80, 84, 42]], thumb: [0.45, 0.6, 0.45] };
 
+/**
+ * One of the dead. He falls on his own, out of the way (the way he faced,
+ * the way he went down, where he was hit and how hard, flung and turned as
+ * he went), and then he's laid where he belongs: his chest at `x, z`, his
+ * head pointing `head` (radians round from +Z).
+ */
+interface Fallen {
+  x: number;
+  z: number;
+  head: number;
+  yaw: number;
+  dir: number;
+  part: string;
+  push: number;
+  seed: number;
+  /** Turn on him as he goes (rad/s about the vertical), and how hard his arms and legs are thrown about. */
+  spin: number;
+  flail: number;
+}
+/** Three of them, each gone down his own way: on his back, on his face, on his side. */
+const FALLEN: Fallen[] = [
+  // On his back at his feet, his head by the man's right foot, legs off into the dark
+  { x: 0.85, z: 0.5, head: -1.9, yaw: Math.PI, dir: 0, part: 'head', push: 0.25, seed: 11, spin: 0.6, flail: 2.2 },
+  // On his face, off to the left
+  { x: -0.7, z: 0.2, head: -1.0, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6 },
+  // Over on his side, curled, behind him on the right
+  { x: 0.95, z: -0.3, head: 2.0, yaw: Math.PI / 2, dir: 0, part: 'torso', push: 0.2, seed: 14, spin: 1.8, flail: 2.0 }
+];
+
 /** Dev builds: everything worth tuning live from the console. */
 const TUNE = {
   cam: V3(0.1, 0.98, 3.45),
   look: V3(-0.3, 0.64, 0),
   fov: 34,
-  armR: { wrist: V3(-0.11, 0.49, 0.41), along: V3(0.12, -0.85, 0.32), palm: V3(0.95, 0.05, -0.2), elbow: V3(-0.75, 0.15, -0.6) },
-  armL: { wrist: V3(0.25, 0.535, 0.37), along: V3(-0.1, -0.4, 0.95), palm: V3(0.05, -1, 0.1), elbow: V3(0.8, 0.35, -0.4) },
+  // His right forearm on his thigh, the hand and the gun hanging off it between his knees
+  armR: { wrist: V3(-0.11, 0.45, 0.45), along: V3(0.15, -0.92, 0.3), palm: V3(0.95, 0.1, -0.15), elbow: V3(-0.7, 0.1, -0.6) },
+  // His left forearm laid along his thigh, the hand gone limp over the knee
+  armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
+  seat: SEAT,
+  // (the pool under the front man's head; the streaks running off it across the floor, towards the camera on the left)
+  puddle: { x: 0.33, z: 0.5, w: 2.1, turn: -2.5 },
   gun: { into: 0.055, palmIn: 0.022 },
   light: 20,
   focus: 4.4,
@@ -103,6 +141,8 @@ export class MainMenuScene implements GameScene {
   /** Everything see-through and glowing: kept out of the depth pass the depth of field works from. */
   private fx = new THREE.Group();
   private floorMat!: THREE.MeshStandardMaterial;
+  /** The dead and their blood: everything buildBodies put in the scene. */
+  private bodyObjs: THREE.Object3D[] = [];
 
   private composer: EffectComposer | null = null;
   private bokeh!: BokehPass;
@@ -129,6 +169,7 @@ export class MainMenuScene implements GameScene {
     this.buildAir();
     this.buildFigure();
     // The dead: once the agents' model is in (it loads behind the menu)
+    if (import.meta.env.DEV) (window as unknown as { __menuBodies: unknown }).__menuBodies = (f?: Fallen[]) => this.buildBodies(f);
     HitmanVisual.load(`${import.meta.env.BASE_URL}models/hitman.glb`)
       .then(() => this.buildBodies())
       .catch(() => {});
@@ -146,8 +187,8 @@ export class MainMenuScene implements GameScene {
     rim.position.set(0.5, 3, -6);
     s.add(rim);
     // And a breath from the front, off the floor, so his chest's there under the light
-    const fill = new THREE.DirectionalLight(0xb9c6c0, 0.22);
-    fill.position.set(0.4, 0.8, 5);
+    const fill = new THREE.DirectionalLight(0xb9c6c0, 0.8);
+    fill.position.set(0.3, 2.2, 4);
     s.add(fill);
 
     // The floor: a black mirror under a skin of cracked, stained concrete, wet in pools
@@ -443,15 +484,17 @@ export class MainMenuScene implements GameScene {
     if (!rig) return;
     const breath = Math.sin(time * 0.85);
     const lean = [...SEAT.lean];
-    lean[2] += breath * 1.4;
-    lean[3] += breath * 0.8;
+    // (slow and deep: his shoulders go up and down with it)
+    lean[2] += breath * 1.8;
+    lean[3] += breath * 1.2;
+    lean[4] -= breath * 0.8;
     // His head comes round, slowly, to where you are pointing
     const gx = this.gaze.x;
     const gy = this.gaze.y;
     lean[4] += gy * 8;
     lean[5] += gy * 12 + Math.sin(time * 0.23) * 1.2;
-    const twist = [0, 0, gx * 2, gx * 4, gx * 11, gx * 16 + Math.sin(time * 0.17) * 1.5];
-    const roll = [0, 0, 0, 0, -gx * 2, -gx * 3 + Math.sin(time * 0.29) * 1.2];
+    const twist = SEAT.twist.map((v, i) => v + [0, 0, gx * 2, gx * 4, gx * 11, gx * 16 + Math.sin(time * 0.17) * 1.5][i]);
+    const roll = SEAT.roll.map((v, i) => v + [0, 0, 0, 0, -gx * 2, -gx * 3 + Math.sin(time * 0.29) * 1.2][i]);
     const sway = Math.sin(time * 0.6) * 0.012;
     const R = TUNE.armR;
     const L = TUNE.armL;
@@ -490,55 +533,72 @@ export class MainMenuScene implements GameScene {
    * little physics world of the floor and the crate, and run on until they
    * lie still — then left as they lie, a pool of blood under each.
    */
-  private buildBodies(): void {
+  private buildBodies(fallen: Fallen[] = FALLEN): void {
+    for (const o of this.bodyObjs) this.scene.remove(o);
+    this.bodyObjs = [];
     const before = new Set(this.scene.children);
-    const world =new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
+    const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
     world.solver = Object.assign(new CANNON.GSSolver(), { iterations: 12 });
     const ground = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
     ground.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     world.addBody(ground);
     world.addBody(new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(CRATE.w / 2, CRATE.h / 2, CRATE.d / 2)), position: new CANNON.Vec3(0, CRATE.h / 2, -0.05) }));
-    // Where each stood, which way he was facing, which way he went
-    const fallen: [number, number, number, number, number][] = [
-      // x, z where he stood, facing, the way he went down (radians), seed: close round him, falling away
-      [-0.75, 0.45, 2.2, -1.1, 11],
-      [0.8, 0.5, -2.0, 1.3, 12],
-      [-0.6, -0.7, 0.4, -2.4, 13],
-      [0.6, -0.75, -0.6, 2.6, 14],
-      [0.75, 1.3, 3.0, 2.05, 15],
-      [-1.3, -0.1, 1.7, -1.6, 16],
-      [1.35, 1.0, -1.4, 1.9, 17],
-      // Out of the light, in the dark close in front of the camera
-      [-1.25, 2.45, 3.4, -2.6, 18],
-      [1.15, 2.6, 2.6, 2.3, 19]
-    ];
     const dead: Enemy[] = [];
-    fallen.forEach(([x, z, yaw, dir, seed], i) => {
-      // Agents in their black suits, and a few of the floor staff in their white shirts among them
-      // (there's no level up for any of them to drop anything into)
-      const staff = i === 1 || i === 4 || i === 6;
-      const e = new Enemy(V3(x, 0, z), yaw, seed, staff ? { name: 'STAFF', civilian: true } : { name: 'AGENT' });
+    fallen.forEach((f, i) => {
+      // (each goes down off on his own, well clear of the crate and each other)
+      const o = V3(20 + i * 6, 0, 20);
+      // (agents: there's no level up for any of them to drop anything into)
+      const e = new Enemy(o, f.yaw, f.seed, { name: 'AGENT' });
       this.scene.add(e.root);
       e.update(1 / 60);
-      const d = V3(Math.sin(dir), 0, Math.cos(dir));
-      e.die(V3(x, 1.25, z), d, world, i % 3 === 1 ? 'head' : 'torso', 0.18, { wound: true, keepWeapon: true });
+      const d = V3(Math.sin(f.dir), 0, Math.cos(f.dir));
+      e.die(o.clone().setY(1.25), d, world, f.part, f.push, { wound: true, keepWeapon: true });
+      // Not straight over like a plank: turned as he goes, his arms and legs flung their own ways
+      let r = f.seed * 9301 + 49297;
+      const rnd = (): number => ((r = (r * 9301 + 49297) % 233280) / 233280) * 2 - 1;
+      for (const [name, b] of e.ragdollParts()) {
+        if (name === 'torso' || name === 'pelvis') b.angularVelocity.y += f.spin;
+        const k = /arm|fore/.test(name) ? f.flail : /leg|shin/.test(name) ? f.flail * 0.7 : 0;
+        b.velocity.x += rnd() * k;
+        b.velocity.z += rnd() * k;
+        b.velocity.y += Math.abs(rnd()) * k * 0.3;
+      }
       dead.push(e);
     });
     for (let i = 0; i < 300; i++) world.step(1 / 60);
+    // Then laid where he belongs: turned about his chest so his head points the way it should, and moved there
+    dead.forEach((e, i) => {
+      const f = fallen[i];
+      const parts = e.ragdollParts();
+      const torso = parts.get('torso')!;
+      const head = parts.get('head')!;
+      const turn = f.head - Math.atan2(head.position.x - torso.position.x, head.position.z - torso.position.z);
+      const q = new CANNON.Quaternion();
+      q.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), turn);
+      const pivot = torso.position.clone();
+      for (const b of parts.values()) {
+        const rel = b.position.vsub(pivot);
+        const r = q.vmult(rel);
+        b.position.set(f.x + r.x, b.position.y, f.z + r.z);
+        b.quaternion.copy(q.mult(b.quaternion));
+        b.velocity.setZero();
+        b.angularVelocity.setZero();
+      }
+    });
     for (const e of dead) {
       e.update(1 / 60);
       // (they're still now: no more physics for them)
       for (const b of e.ragdollParts().values()) b.sleep();
     }
-    // Everything of theirs casts and takes the light's shadow; a pool under each
+    // A pool under each, where the head and the chest lie
     const pool = bloodTexture();
     dead.forEach((e, i) => {
       const torso = e.ragdollPart('torso');
       const head = e.ragdollPart('head');
       if (!torso) return;
       const at = V3(torso.position.x, 0.0025 + i * 0.0001, torso.position.z);
-      if (head) at.lerp(V3(head.position.x, at.y, head.position.z), 0.35);
-      const r = 0.45 + ((i * 37) % 10) * 0.04;
+      if (head) at.lerp(V3(head.position.x, at.y, head.position.z), 0.45);
+      const r = 0.38 + i * 0.07;
       const m = new THREE.Mesh(
         new THREE.PlaneGeometry(r * 2.2, r * 1.6),
         new THREE.MeshStandardMaterial({ color: 0x5a060c, roughness: 0.06, metalness: 0.1, alphaMap: pool, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })
@@ -549,6 +609,17 @@ export class MainMenuScene implements GameScene {
       m.renderOrder = 2;
       this.scene.add(m);
     });
+    // And the big one in front of him: a puddle, and the streaks where one of them was dragged and slid through it
+    const P = TUNE.puddle;
+    const puddle = new THREE.Mesh(
+      new THREE.PlaneGeometry(P.w, P.w * 0.75),
+      new THREE.MeshStandardMaterial({ map: puddleTexture(), roughness: 0.05, metalness: 0.1, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 })
+    );
+    puddle.rotation.set(-Math.PI / 2, 0, P.turn);
+    puddle.position.set(P.x, 0.003, P.z);
+    puddle.receiveShadow = true;
+    puddle.renderOrder = 3;
+    this.scene.add(puddle);
     for (const c of this.scene.children) {
       if (before.has(c)) continue;
       c.traverse((o) => {
@@ -557,6 +628,7 @@ export class MainMenuScene implements GameScene {
         if (!m.material || !(m.material as THREE.Material & { alphaMap?: unknown }).alphaMap) m.castShadow = true;
         m.receiveShadow = true;
       });
+      this.bodyObjs.push(c);
     }
   }
 
@@ -953,6 +1025,98 @@ function bloodTexture(): THREE.Texture {
     g.fill();
   }
   return new THREE.CanvasTexture(c);
+}
+
+/**
+ * The big puddle: a deep pool, darkest where it's thickest, and running out
+ * of one side of it the streaks where something heavy was dragged through
+ * it — broad smears with the thin parallel lines of fingers or cloth in
+ * them, thinning and breaking up as they go. Colour and alpha both.
+ */
+function puddleTexture(): THREE.Texture {
+  const W = 1024;
+  const H = 768;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const red = (a: number): string => `rgba(92,6,10,${a})`;
+  // The pool: lobes heaped round a centre left of middle
+  g.filter = 'blur(3px)';
+  g.fillStyle = red(1);
+  const cx = W * 0.34;
+  const cy = H * 0.52;
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * 120;
+    g.beginPath();
+    g.ellipse(cx + Math.cos(a) * r * 1.3, cy + Math.sin(a) * r, 40 + Math.random() * 80, 30 + Math.random() * 60, Math.random() * 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  // The streaks: out of the pool to the right, a little fanned, each a smear and the lines in it
+  for (let k = 0; k < 4; k++) {
+    const y0 = cy + (k - 1.5) * 46 + (Math.random() - 0.5) * 20;
+    const ang = (k - 1.5) * 0.09 + (Math.random() - 0.5) * 0.06;
+    const len = 330 + Math.random() * 260;
+    const wide = 34 + Math.random() * 30;
+    const curve = (Math.random() - 0.5) * 60;
+    const at = (u: number): [number, number] => [cx + 90 + Math.cos(ang) * len * u, y0 + Math.sin(ang) * len * u + Math.sin(u * Math.PI) * curve];
+    g.filter = 'blur(2px)';
+    // the smear: in short pieces, thinning and fading as it goes, with gaps near the end
+    for (let i = 0; i < 60; i++) {
+      const u0 = i / 60;
+      const u1 = (i + 1) / 60;
+      if (u0 > 0.6 && Math.random() < 0.25) continue;
+      const [x0, yA] = at(u0);
+      const [x1, yB] = at(u1);
+      g.strokeStyle = red(0.75 * (1 - u0 * 0.75));
+      g.lineWidth = wide * (1 - u0 * 0.6);
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(x0, yA);
+      g.lineTo(x1, yB);
+      g.stroke();
+    }
+    // the lines dragged through it: darker, thin, side by side
+    g.filter = 'none';
+    const lines = 3 + Math.floor(Math.random() * 3);
+    for (let l = 0; l < lines; l++) {
+      const off = (l / (lines - 1) - 0.5) * wide * 0.8;
+      const reach = 0.55 + Math.random() * 0.45;
+      g.strokeStyle = 'rgba(40,0,3,0.7)';
+      g.lineWidth = 2 + Math.random() * 3;
+      g.beginPath();
+      for (let i = 0; i <= 40; i++) {
+        const u = (i / 40) * reach;
+        const [x, y] = at(u);
+        const yy = y + off * (1 - u * 0.5);
+        if (i === 0) g.moveTo(x, yy);
+        else g.lineTo(x, yy);
+      }
+      g.stroke();
+    }
+  }
+  // Thickest in the middle: darker there
+  g.globalCompositeOperation = 'source-atop';
+  const gr = g.createRadialGradient(cx, cy, 10, cx, cy, 190);
+  gr.addColorStop(0, 'rgba(28,0,2,0.75)');
+  gr.addColorStop(1, 'rgba(28,0,2,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'source-over';
+  // Drops flung round it
+  g.fillStyle = red(0.9);
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 180 + Math.random() * 160;
+    g.beginPath();
+    g.arc(cx + Math.cos(a) * r * 1.2, cy + Math.sin(a) * r * 0.8, 1.5 + Math.random() * 5, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
 }
 
 /** A soft round puff, a few lumps in it, for smoke. */

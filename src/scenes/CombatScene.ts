@@ -15,6 +15,7 @@ import { HitmanVisual } from '../entities/HitmanVisual';
 import type { DropKickViewmodel } from '../entities/DropKickViewmodel';
 import { TakedownViewmodel } from '../entities/TakedownViewmodel';
 import { RaviRagdoll, type GunKind } from '../entities/RaviRagdoll';
+import { Supplies } from '../core/Supplies';
 
 /**
  * What a takedown's arms have to do for the scene to drive them: the knife
@@ -248,6 +249,10 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     const wound = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), Enemy.woundMaterial());
     wound.position.copy(far);
     this.scene.add(wound);
+    // A dropped Deadbull, ring and all: the first one a man leaves compiled nothing
+    const can = Supplies.sample();
+    can.position.copy(far);
+    this.scene.add(can);
 
     // compile() covers materials already in the graph; the throwaway draw
     // catches anything it misses and forces the texture uploads.
@@ -261,6 +266,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     if (probe) this.scene.remove(probe.model);
     this.scene.remove(wound);
     wound.geometry.dispose();
+    this.scene.remove(can);
   }
 
   // ------------------------------------------------------------- world setup
@@ -884,21 +890,12 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     // land on the real surfaces they'd hit. Every cast is randomised, so no
     // two kills paint the same pattern.
     const exitFrom = point.clone().addScaledVector(dir, 0.3);
-    const castSplat = (d: THREE.Vector3, size: number, stretch: number, maxDist: number): void => {
-      this.raycaster.set(exitFrom, d);
-      this.raycaster.far = maxDist;
-      const hit = this.raycaster
-        .intersectObjects(this.level.shootables, false)
-        .find((h) => !h.object.userData.enemy && !h.object.userData.glass);
-      // Blood decals are world-space too: one on a car (`noDecal`) would be
-      // left hanging in the air once he throws it. It hits the car and stops.
-      if (!hit || hit.object.userData.noDecal) return;
-      const n = (hit.face?.normal ?? new THREE.Vector3(0, 0, 1)).clone().transformDirection(hit.object.matrixWorld);
-      // Farther surfaces get a thinner, longer spray; near ones a fat splash
-      const falloff = Math.max(0.35, 1 - hit.distance / maxDist);
-      this.decals.place('blood', hit.point, n, size * falloff, d, stretch, hit.object);
-    };
-    castSplat(dir, (big ? 0.9 : 0.5) + Math.random() * 0.8, 2.2 + Math.random() * 1.2, 7);
+    // The main streak lands now; the fan round it is queued and lands over the
+    // next few frames, two a frame (updateDebris). Each cast is a ray through
+    // the whole level — the big merged meshes are tested triangle by
+    // triangle — and up to nine of them on the frame of a kill was the hitch
+    // the first shot of a fight had. Blood takes that long to fly anyway.
+    this.castSplat(exitFrom, dir, (big ? 0.9 : 0.5) + Math.random() * 0.8, 2.2 + Math.random() * 1.2, 7);
     const fan = (big ? 4 : 2) + Math.floor(Math.random() * 4);
     for (let i = 0; i < fan; i++) {
       const d = dir
@@ -907,7 +904,12 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
           new THREE.Vector3((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.45, (Math.random() - 0.5) * 0.5)
         )
         .normalize();
-      castSplat(d, 0.25 + Math.random() * 0.5, 1.3 + Math.random() * 1.2, 6);
+      this.splats.push({ from: exitFrom, d, size: 0.25 + Math.random() * 0.5, stretch: 1.3 + Math.random() * 1.2, maxDist: 6 });
+    }
+    // (a level that never calls updateDebris: the queue can't build up — the oldest go now)
+    while (this.splats.length > 24) {
+      const s = this.splats.shift()!;
+      this.castSplat(s.from, s.d, s.size, s.stretch, s.maxDist);
     }
     // Drip splash on the surface directly below the wound
     if (ground && !ground.object.userData.noDecal) {
@@ -1019,7 +1021,31 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     this.addDebris(mesh, body);
   }
 
+  /** Blood still in the air: spatter's casts, waiting their turn. */
+  private splats: { from: THREE.Vector3; d: THREE.Vector3; size: number; stretch: number; maxDist: number }[] = [];
+
+  /** One cast of blood from `from` along `d`: a decal where it lands (people, glass and cars excepted). */
+  private castSplat(from: THREE.Vector3, d: THREE.Vector3, size: number, stretch: number, maxDist: number): void {
+    this.raycaster.set(from, d);
+    this.raycaster.far = maxDist;
+    const hit = this.raycaster
+      .intersectObjects(this.level.shootables, false)
+      .find((h) => !h.object.userData.enemy && !h.object.userData.glass);
+    // Blood decals are world-space too: one on a car (`noDecal`) would be
+    // left hanging in the air once he throws it. It hits the car and stops.
+    if (!hit || hit.object.userData.noDecal) return;
+    const n = (hit.face?.normal ?? new THREE.Vector3(0, 0, 1)).clone().transformDirection(hit.object.matrixWorld);
+    // Farther surfaces get a thinner, longer spray; near ones a fat splash
+    const falloff = Math.max(0.35, 1 - hit.distance / maxDist);
+    this.decals.place('blood', hit.point, n, size * falloff, d, stretch, hit.object);
+  }
+
   protected updateDebris(dt: number): void {
+    // Two of the queued blood casts a frame
+    for (let k = 0; k < 2 && this.splats.length; k++) {
+      const s = this.splats.shift()!;
+      this.castSplat(s.from, s.d, s.size, s.stretch, s.maxDist);
+    }
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       d.life -= dt;

@@ -3141,7 +3141,10 @@ export class Enemy {
     if (this.hitman) this.poseHitman(dt);
 
     // Settle once the whole body has stopped moving (or after a hard cap)
-    if ((this.deadTimer > 2.5 && speed < 0.3) || this.deadTimer > 11) this.settle();
+    // (summed over a dozen limbs: 0.6 is a few centimetres a second each — still, to the eye. A
+    // jittering heap left awake for the full eleven seconds kept every joint in the solver, and
+    // a firefight's worth of them was most of a frame)
+    if ((this.deadTimer > 2.5 && speed < 0.6) || this.deadTimer > 8) this.settle();
   }
 
   /**

@@ -127,10 +127,13 @@ export class Supplies {
     if (Math.random() < DROP_CHANCE) Supplies.drop(at, at.y - 0.25);
   }
 
-  /** A can on the floor at `at` (tossed up out of his pocket, then lying there with its ring). */
-  static drop(at: THREE.Vector3, rayFrom = at.y + 0.4): void {
-    const scene = Supplies.host?.scene;
-    if (!scene) return;
+  /** A dropped can as it looks on the floor, for a level's shader warm-up. */
+  static sample(): THREE.Group {
+    return Supplies.build();
+  }
+
+  /** The can lying on its side, spinning, and its ring. */
+  private static build(): THREE.Group {
     const obj = new THREE.Group();
     // The same can as stands on every desk in the building (silver, the blue
     // band, the bull on its back), lying on its side, centred on the spin
@@ -145,6 +148,14 @@ export class Supplies {
     ring.position.y = 0.02;
     ring.renderOrder = 3;
     obj.add(ring);
+    return obj;
+  }
+
+  /** A can on the floor at `at` (tossed up out of his pocket, then lying there with its ring). */
+  static drop(at: THREE.Vector3, rayFrom = at.y + 0.4): void {
+    const scene = Supplies.host?.scene;
+    if (!scene) return;
+    const obj = Supplies.build();
     const pos = at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, 0, (Math.random() - 0.5) * 0.5));
     // Down to whatever's under it (he may have been sat on something, or up on a ledge)
     const floor = Supplies.groundBelow(scene, pos.clone().setY(rayFrom)) ?? at.y;
@@ -162,9 +173,21 @@ export class Supplies {
     // (sprites in the scene need a camera to be raycast against at all)
     const cam = (Supplies.host?.player as { camera?: THREE.Camera } | undefined)?.camera;
     if (cam) r.camera = cam;
+    // Only what could be a floor: not the people (every skinned body in the
+    // level was being ray-tested vertex by vertex, bones and all — tens of
+    // milliseconds a can, far more on a slow machine), nothing see-through,
+    // nothing hidden
+    const floors: THREE.Object3D[] = [];
+    scene.traverseVisible((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || (m as unknown as THREE.SkinnedMesh).isSkinnedMesh || m.userData.enemy) return;
+      const mat = m.material as THREE.Material | undefined;
+      if (mat && !Array.isArray(mat) && mat.transparent) return;
+      floors.push(m);
+    });
     let hits: THREE.Intersection[];
     try {
-      hits = r.intersectObjects(scene.children, true);
+      hits = r.intersectObjects(floors, false);
     } catch {
       return null;
     }

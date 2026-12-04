@@ -237,6 +237,41 @@ export class Level5Scene extends CombatScene<Level5Data> {
 
   // -------------------------------------------------------------- lifecycle
 
+  /**
+   * The crew who were down here when it flooded, face-down in the water: the
+   * building's staff, the same model as every other person in the game (it
+   * used to be a figure of boxes built for the job). Posed once and left —
+   * arms out ahead of them, hands and legs hanging — and nothing moves them
+   * after that but the swell, which rides the holder each one floats in.
+   * Not shootable: a hitbox here is a live man to the bullet code.
+   */
+  private drownCrew(): void {
+    const L = this.level;
+    for (const d of L.drowned) {
+      const e = new Enemy(new THREE.Vector3(), 0, d.seed, { name: 'STAFF', civilian: true });
+      e.restyleCrew({ cap: false, shirt: d.shirt });
+      // Face-down: his front (-Z) turned to the bottom of the pit, the back
+      // of the shirt and of the head just breaking the surface
+      e.root.rotation.x = -Math.PI / 2;
+      e.root.position.y = -0.03;
+      e.pose = {
+        handR: new THREE.Vector3(0.44, 1.6, -0.3),
+        handL: new THREE.Vector3(-0.52, 1.42, -0.34),
+        elbow: new THREE.Vector3(0.9, -0.1, -0.45),
+        head: new THREE.Euler(0.3, 0.25, 0.1),
+        curl: 0.3,
+        liftL: 0.3
+      };
+      for (let i = 0; i < 12; i++) e.update(1 / 60);
+      const holder = new THREE.Group();
+      holder.position.copy(d.pos);
+      holder.rotation.y = d.yaw;
+      holder.add(e.root);
+      this.scene.add(holder);
+      L.floaters.push(holder);
+    }
+  }
+
   enter(): void {
     const { bus, input, audio } = this.ctx;
     this.scene.background = new THREE.Color(0x030405);
@@ -244,6 +279,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
 
     this.level = new Level5Builder().build();
     this.scene.add(this.level.group);
+    this.drownCrew();
     // Cologne: on the yellow drum in the generator room's corner
     Colognes.place(this.scene, 'sweat', new THREE.Vector3(191.6, 0.88, 7.9), Math.PI / 2, () => (this.player && this.player.alive && !this.player.cinematic ? this.player.camera : null));
     this.world = this.createPhysicsWorld(this.level.colliders);

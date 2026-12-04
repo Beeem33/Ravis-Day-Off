@@ -4,7 +4,7 @@ import { Collider, noiseCanvas, ceilingTileCanvas, makeTex } from './OfficeLevel
 import { vent } from './OfficeProps';
 import {
   duct, cable, routedCable, barrel, controlConsole, CONSOLE_H, electricalBox, generator, cageLamp, ceilingFixture,
-  warningSign, debrisPlatform, rubble, mainBreaker, brokenPipeStep, floatingWorker, floatingHelmet,
+  warningSign, debrisPlatform, rubble, mainBreaker, brokenPipeStep, floatingHelmet,
   pipeRoute, pipeClamp, pipeHanger, ductWallCollar, ductCeilingCollar, ductRiser, BREAKER_TOP, type PipeKind
 } from './MechanicalProps';
 import { mergeStatic } from './mergeStatic';
@@ -61,6 +61,8 @@ export interface Level5Data {
   waterGlintMat: THREE.MeshBasicMaterial;
   /** What is floating in it — bobbed by the scene. */
   floaters: THREE.Object3D[];
+  /** Where the drowned crew float (the scene puts the people in: the same model as everyone else). */
+  drowned: { pos: THREE.Vector3; yaw: number; seed: number; shirt: number }[];
   /** The cold flicker over the water, driven by the arcs. */
   waterLight: THREE.PointLight;
   /** Where arcs can strike: round the foot of each slab and across open water. */
@@ -317,8 +319,9 @@ export class Level5Builder {
   private gate!: Level5Data['gate'];
   private sinkers: Level5Data['sinkers'] = [];
   private cable!: Level5Data['cable'];
-  /** Bodies and helmets riding the surface; the scene bobs them. */
+  /** Helmets riding the surface; the scene bobs them (and the bodies it adds). */
   private floaters: THREE.Object3D[] = [];
+  private drowned: Level5Data['drowned'] = [];
   private breakerLever!: THREE.Group;
   private breakerGrip!: THREE.Object3D;
   private breakerLamp!: THREE.MeshStandardMaterial;
@@ -362,6 +365,7 @@ export class Level5Builder {
       waterMat: this.waterMat,
       waterGlintMat: this.waterGlintMat,
       floaters: this.floaters,
+      drowned: this.drowned,
       waterLight: this.waterLight,
       arcSpots: this.arcSpots,
       sparkAt: this.sparkAt,
@@ -884,13 +888,8 @@ export class Level5Builder {
     // down in the water, and the helmets that came off them drifting
     // separately — kept off the route so they are something you look at
     // rather than something you land on.
-    for (const [fx, fz, yaw, seed] of [[178.2, 8.6, 0.7, 21], [168.4, 10.2, 2.4, 22]] as const) {
-      const body = floatingWorker(seed);
-      body.position.set(fx, waterY, fz);
-      body.rotation.y = yaw;
-      this.group.add(body);
-      this.floaters.push(body);
-      this.shootables.push(body);
+    for (const [fx, fz, yaw, seed, shirt] of [[178.2, 8.6, 0.7, 21, 0x4f5d6e], [168.4, 10.2, 2.4, 22, 0x6b6c58]] as const) {
+      this.drowned.push({ pos: new THREE.Vector3(fx, waterY, fz), yaw, seed, shirt });
     }
     for (const [hx, hz, seed] of [[176.9, 9.4, 23], [171.6, 8.1, 24], [165.2, 13.4, 25]] as const) {
       const hat = floatingHelmet(seed);

@@ -967,88 +967,10 @@ export function brokenPipeStep(len: number, r = 0.17, seed = 1): THREE.Group {
   return g;
 }
 
-/** Hi-vis orange, and the yellow of a site helmet. */
+/** The yellow of a site helmet. */
 const WORKER = {
-  vest: lam(0xd8571a),
-  band: lam(0xd9dde0),
-  shirt: lam(0x9aa3ad),
-  trouser: lam(0x2f3a4a),
-  skin: lam(0x8a5c3b),
-  helmet: lam(0xd9b023),
-  boot: lam(0x1b1d20)
+  helmet: lam(0xd9b023)
 };
-
-/**
- * One of the maintenance crew, face-down in the water.
- *
- * Built to be seen from above and from one side only: what breaks the
- * surface is the back of the vest, the shoulders and the backs of the legs,
- * with the head and the limbs hanging below where the water hides how
- * little of them there is. The group's origin is the waterline.
- */
-export function floatingWorker(seed = 1): THREE.Group {
-  const g = new THREE.Group();
-  let s = seed * 9301 + 49297;
-  const rnd = (): number => {
-    s = (s * 9301 + 49297) % 233280;
-    return s / 233280;
-  };
-
-  // Torso: the high point. It has to ride properly proud of the surface —
-  // sunk to the waterline it read as a plank floating there, not a man.
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.3, 0.62), WORKER.vest);
-  torso.position.set(0, 0.02, 0);
-  torso.rotation.x = -0.06;
-  g.add(torso);
-  // Reflective bands across the back of the vest
-  for (const bz of [-0.14, 0.12]) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.06, 0.085), WORKER.band);
-    band.position.set(0, 0.09, bz);
-    g.add(band);
-  }
-  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.1), WORKER.shirt);
-  collar.position.set(0, 0.0, -0.33);
-  g.add(collar);
-
-  // Head, face-down: the back of the skull is what breaks the surface
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.23, 0.25), WORKER.skin);
-  head.position.set(0, -0.05, -0.48);
-  head.rotation.x = -0.3;
-  g.add(head);
-  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.235, 0.08, 0.26), lam(0x1a1410));
-  hair.position.set(0, 0.055, -0.475);
-  hair.rotation.x = -0.3;
-  g.add(hair);
-
-  // Arms out to the sides, floating at the surface
-  for (const side of [-1, 1]) {
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.14), WORKER.shirt);
-    upper.position.set(side * 0.38, -0.01, -0.16);
-    upper.rotation.y = side * (0.15 + rnd() * 0.2);
-    g.add(upper);
-    const fore = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.12), WORKER.skin);
-    fore.position.set(side * 0.68, -0.04, -0.05 + rnd() * 0.16);
-    fore.rotation.y = side * (0.3 + rnd() * 0.35);
-    fore.rotation.z = side * 0.08;
-    g.add(fore);
-  }
-
-  // Legs trailing under the surface, one knee bent
-  for (const side of [-1, 1]) {
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.18, 0.42), WORKER.trouser);
-    thigh.position.set(side * 0.12, -0.04, 0.5);
-    g.add(thigh);
-    const bend = side * (rnd() * 0.3);
-    const calf = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.14, 0.4), WORKER.trouser);
-    calf.position.set(side * 0.12 + bend, -0.11, 0.88);
-    calf.rotation.y = bend;
-    g.add(calf);
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.24), WORKER.boot);
-    boot.position.set(side * 0.12 + bend * 1.8, -0.16, 1.16);
-    g.add(boot);
-  }
-  return g;
-}
 
 /**
  * A site helmet on its own, floating brim-down like an upturned bowl —

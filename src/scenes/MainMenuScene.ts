@@ -100,8 +100,8 @@ const TUNE = {
   cam: V3(0.1, 0.42, 3.6),
   look: V3(-0.3, 0.74, 0),
   fov: 34,
-  // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, the gun straight down from it, side on
-  armR: { wrist: V3(-0.05, 0.5, 0.36), along: V3(0.05, -0.97, 0.15), palm: V3(0.69, 0.1, 0.5), elbow: V3(-1, 0.1, -0.4) },
+  // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, the gun hanging from it side on, its barrel angled down at his left foot
+  armR: { wrist: V3(-0.05, 0.5, 0.36), along: V3(0.68, -0.73, 0.09), palm: V3(0.69, 0.1, 0.5), elbow: V3(-1, 0.1, -0.4) },
   // His left forearm laid along his thigh, the hand gone limp over the knee
   armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
   seat: SEAT,

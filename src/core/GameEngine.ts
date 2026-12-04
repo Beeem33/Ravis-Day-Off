@@ -211,10 +211,9 @@ export class GameEngine {
       (this.uiRoot ?? document.body).appendChild(el);
       return el;
     }
-    el.innerHTML =
-      '<div class="ll-title">' + (label || 'LOADING') + '</div>' +
-      '<div class="ll-bar"><i></i></div>' +
-      '<div class="ll-sub">PREPARING</div>';
+    // (one plain card for every level: no name, no number, no bar)
+    void label;
+    el.innerHTML = '<div class="ll-title">LOADING</div>';
     (this.uiRoot ?? document.body).appendChild(el);
     return el;
   }

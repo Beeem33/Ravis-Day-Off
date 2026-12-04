@@ -1178,10 +1178,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
     this.card?.remove();
     const el = document.createElement('div');
     el.className = 'level-load';
-    el.innerHTML =
-      '<div class="ll-title">LEVEL 5 — MECHANICAL ROOM</div>' +
-      '<div class="ll-bar"><i></i></div>' +
-      '<div class="ll-sub">PREPARING</div>';
+    el.innerHTML = '<div class="ll-title">LOADING</div>';
     this.ctx.uiRoot.appendChild(el);
     this.card = el;
   }

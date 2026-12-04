@@ -1049,15 +1049,14 @@ export class Level4Scene extends CombatScene<Level4Data> {
       this.setObjective('LOCKED — CLEAR THE FLOOR FIRST');
       return;
     }
+    // Straight to the loading card. (It used to fade to black first with the
+    // mouse let go: an Esc or a click in that second opened the pause menu,
+    // which stops the world, fade and all, and left him stuck in the doorway.)
     this.leaving = true;
     this.setObjective('');
     this.ctx.audio.doorOpen();
-    if (!this.fadeEl) {
-      this.fadeEl = document.createElement('div');
-      this.fadeEl.className = 'intro-fade';
-      this.ctx.uiRoot.appendChild(this.fadeEl);
-    }
-    this.ctx.input.exitPointerLock();
+    this.handedOff = true;
+    this.ctx.bus.emit(Events.Level4Complete);
   }
 
   render(renderer: THREE.WebGLRenderer): void {

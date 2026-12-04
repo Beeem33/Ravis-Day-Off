@@ -82,6 +82,8 @@ interface Placed {
   follow?: (pos: THREE.Vector3, quat: THREE.Quaternion) => boolean;
   local?: THREE.Vector3;
   localQ?: THREE.Quaternion;
+  /** Its pick-up already paid for, behind a loading card (prewarm). */
+  warm?: boolean;
 }
 
 export interface PlaceOptions {
@@ -646,14 +648,64 @@ class CologneHunt {
   }
 
   /** Drawn over the frame while he's looking at one (the engine calls this after the scene). */
+  /** The room's light on the glass: a PMREM bake, once. */
+  private ensureEnv(renderer: THREE.WebGLRenderer, v: NonNullable<CologneHunt['view']>): void {
+    if (v.scene.environment) return;
+    const pm = new THREE.PMREMGenerator(renderer);
+    v.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    pm.dispose();
+  }
+
+  /**
+   * Everything a pick-up costs, paid now — behind a level's loading card —
+   * instead of on the frame he takes it (it stalled for about a second): the
+   * overlay's own scene, his arm and the mist built, the room light baked,
+   * and every shader the bottle, the arm and the mist need under the
+   * overlay's lights compiled, by drawing a copy of each bottle out there
+   * in his hand once. The copies share the bottles' materials and go again.
+   */
+  prewarm(renderer: THREE.WebGLRenderer): void {
+    if (this.held) return;
+    const todo = this.placed.filter((p) => !p.warm);
+    if (!todo.length) return;
+    for (const p of todo) p.warm = true;
+    const v = this.ensureView();
+    this.ensureEnv(renderer, v);
+    const copies = todo.map((p, i) => {
+      const c = p.group.clone(true);
+      // (clone() copies userData through JSON: the cap's reference comes out a dead copy, and the copy needs none)
+      c.userData = {};
+      c.position.set(0.06 * i, -0.05, -0.4);
+      c.rotation.set(0, 0, 0);
+      v.holder.add(c);
+      return c;
+    });
+    if (v.arms) v.arms.set('r', copies[0], this.fitHand(copies[0]).grip);
+    for (const m of v.mist) {
+      m.s.visible = true;
+      m.s.position.set(0, 0, -0.5);
+    }
+    const c = renderer.domElement;
+    v.cam.aspect = c.width / Math.max(1, c.height);
+    v.cam.updateProjectionMatrix();
+    v.cam.updateMatrixWorld(true);
+    v.arms?.update();
+    renderer.compile(v.scene, v.cam);
+    const auto = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(v.scene, v.cam);
+    renderer.autoClear = auto;
+    for (const cp of copies) cp.removeFromParent();
+    v.arms?.set('r', null);
+    v.arms?.update();
+    for (const m of v.mist) m.s.visible = false;
+  }
+
   renderOverlay(renderer: THREE.WebGLRenderer): void {
     if (!this.held || !this.view) return;
     const v = this.view;
-    if (!v.scene.environment) {
-      const pm = new THREE.PMREMGenerator(renderer);
-      v.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-      pm.dispose();
-    }
+    this.ensureEnv(renderer, v);
     const c = renderer.domElement;
     v.cam.aspect = c.width / c.height;
     v.cam.updateProjectionMatrix();

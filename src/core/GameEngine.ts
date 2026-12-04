@@ -240,6 +240,8 @@ export class GameEngine {
         Colognes.update(dt * this.timeScale);
         Supplies.update(dt * this.timeScale, this.scene);
         this.scene.render(this.renderer);
+        // Under the card: the level's colognes' pick-ups paid for now, not on the frame he takes one
+        if (this.loadingCard) Colognes.prewarm(this.renderer);
         Colognes.renderOverlay(this.renderer);
       }
       // The card comes down a frame after the scene has drawn once, so the

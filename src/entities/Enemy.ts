@@ -178,6 +178,10 @@ export class Enemy {
   private drive: HitmanDrive | null = null;
   /** Holding the pistol from equipPistol() rather than the rifle. */
   private pistolOn = false;
+  /** The pistol itself (on the forearm), once equipPistol() has given him one. */
+  private pistolGun: THREE.Group | null = null;
+  /** The model's own right shoulder joint, for lining its arm up with the pistol. */
+  private modelShoulderR: THREE.Object3D | null = null;
   /**
    * Where the model's fists close on the weapon, in the weapon's own space.
    * The stand-in rifle is a bare box, so its right hand goes under the back
@@ -1293,10 +1297,43 @@ export class Enemy {
     gun.add(guard);
     gun.position.set(0, -0.31, 0);
     this.foreR.add(gun);
+    this.pistolGun = gun;
     this.pistolOn = true;
   }
 
   private pistolMuzzle: THREE.Object3D | null = null;
+  private static _psh = new THREE.Vector3();
+  private static _pdir = new THREE.Vector3();
+  private static _ploc = new THREE.Vector3();
+
+  /**
+   * The model's pistol arm, hung off the model's OWN shoulder: the rig's arm
+   * (shoulder to fist) is carried over to it whole, scaled to the model's
+   * reach, and the gun goes to where the model's hand then is.
+   *
+   * The hand used to go to the rig's hand point, but the model's shoulders
+   * sit 0.12 in from the rig's: reaching across to the rig's point its elbow
+   * jutted out and the forearm ran 30 to 44 degrees off the barrel — aiming,
+   * the wrist kinked back in and the gun pointed across him; swinging it, the
+   * hand folded down off the arm. Now within a few degrees held out, and
+   * under 17 at the deepest bend of a swing.
+   */
+  private alignPistolArm(at: THREE.Vector3, _hq: THREE.Quaternion): void {
+    const gun = this.pistolGun;
+    if (!gun) return;
+    gun.position.set(0, -0.31, 0);
+    if (!this.hitman) return;
+    if (!this.modelShoulderR) this.modelShoulderR = this.hitman.model.getObjectByName('UpperArm_R') ?? null;
+    if (!this.modelShoulderR) return;
+    const sh = this.modelShoulderR.getWorldPosition(Enemy._psh);
+    const rs = this.armR.getWorldPosition(Enemy._pdir);
+    // The goal is the grip in the fist, a hand's breadth past the wrist: the
+    // rig's straight 0.58 out becomes 0.65, the model's 0.565 of arm straight
+    // but not locked
+    at.sub(rs).multiplyScalar(1.12).add(sh);
+    const loc = this.foreR.worldToLocal(Enemy._ploc.copy(at));
+    gun.position.set(loc.x, loc.y - 0.02, loc.z - 0.02);
+  }
 
   /** The end of the pistol's barrel, once equipPistol() has given him one; the rifle's otherwise. */
   pistolMuzzleWorld(out = new THREE.Vector3()): THREE.Vector3 {
@@ -2429,6 +2466,7 @@ export class Enemy {
         R.thumb = thumbR.set(0, 0, -1).applyQuaternion(hq);
         R.palm = palmR.set(-1, 0, 0).applyQuaternion(hq);
         curlR = 1;
+        this.alignPistolArm(R.at, hq);
       } else if ((!this.civilian || this.armedStaff) && !this.boss && !this.general && !this.rifleDropped && !this.slung && this.rifle.visible) {
         // Right fist round the grip, thumb up it (it rakes back a little)
         this.rifle.updateWorldMatrix(true, false);

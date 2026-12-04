@@ -53,7 +53,8 @@ const SEAT: Pick<SeatPose, 'hips' | 'lean' | 'legs'> & { twist: number[]; roll: 
   // Slumped: sat back on the crate, his pelvis rolled under him, his back rounded over, his head
   // come up again out of his shoulders to look at you; a little off square, his weight to one side
   hips: V3(0, 0.53, -0.06),
-  lean: [2, 18, 20, 14, -14, -26],
+  // (neck straight, head only a little up: bending them back against the hunch stretches his jaw down into his collar)
+  lean: [2, 18, 18, 8, 0, -12],
   twist: [0, 2, 3, 2, 0, 0],
   roll: [2, 1, 2, 3, -2, -5],
   legs: {
@@ -96,18 +97,18 @@ const FALLEN: Fallen[] = [
 
 /** Dev builds: everything worth tuning live from the console. */
 const TUNE = {
-  cam: V3(0.15, 1.55, 3.9),
-  look: V3(-0.3, 0.5, 0),
+  cam: V3(0.1, 0.42, 3.6),
+  look: V3(-0.3, 0.74, 0),
   fov: 34,
-  // His right forearm out over his knee, the gun hanging off it, turned so its side shows
-  armR: { wrist: V3(-0.22, 0.44, 0.46), along: V3(0.15, -0.92, 0.3), palm: V3(0.73, 0.1, 0.46), elbow: V3(-1, -0.2, 0) },
+  // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, the gun straight down from it, side on
+  armR: { wrist: V3(-0.05, 0.5, 0.36), along: V3(0.05, -0.97, 0.15), palm: V3(0.69, 0.1, 0.5), elbow: V3(-1, 0.1, -0.4) },
   // His left forearm laid along his thigh, the hand gone limp over the knee
   armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
   seat: SEAT,
   // (the pool under the right-hand man's head; the streaks running off it across the floor, towards the camera on the left)
   puddle: { x: 1.16, z: 0.48, w: 2.1, turn: -2.5 },
   gun: { into: 0.06, palmIn: 0.042 },
-  light: 20,
+  light: 16,
   focus: 4.4,
   aperture: 0.0032,
   maxblur: 0.011,
@@ -134,6 +135,7 @@ export class MainMenuScene implements GameScene {
   private pistol!: THREE.Group;
   private spot!: THREE.SpotLight;
   private faceLight!: THREE.SpotLight;
+  private lapLight!: THREE.SpotLight;
   private mirror!: Reflector;
   private beamMats: THREE.ShaderMaterial[] = [];
   private motes!: THREE.Points;
@@ -181,12 +183,12 @@ export class MainMenuScene implements GameScene {
     s.background = new THREE.Color(0x010202);
     s.fog = new THREE.FogExp2(0x020303, 0.115);
     // Next to no light but the one: a breath of cold fill so the dark has shapes in it, a rim from behind
-    s.add(new THREE.HemisphereLight(0x28352f, 0x030404, 0.05));
+    s.add(new THREE.HemisphereLight(0x28352f, 0x030404, 0.03));
     const rim = new THREE.DirectionalLight(0x7d8f88, 0.18);
     rim.position.set(0.5, 3, -6);
     s.add(rim);
     // And a breath from the front, off the floor, so his chest's there under the light
-    const fill = new THREE.DirectionalLight(0xb9c6c0, 0.8);
+    const fill = new THREE.DirectionalLight(0xb9c6c0, 0.55);
     fill.position.set(0.3, 2.2, 4);
     s.add(fill);
     // And a narrow, soft one on his face, so it's him under there and not a shadow
@@ -195,6 +197,12 @@ export class MainMenuScene implements GameScene {
     face.target.position.set(-0.02, 1.14, 0.25);
     s.add(face, face.target);
     this.faceLight = face;
+    // And one low off the floor in front, on his lap, so the gun hanging there shows against the crate
+    const lap = new THREE.SpotLight(0xd8dcd6, 2.2, 3, 0.14, 1, 2);
+    lap.position.set(0.35, 0.25, 1.7);
+    lap.target.position.set(-0.06, 0.4, 0.42);
+    s.add(lap, lap.target);
+    this.lapLight = lap;
 
     // The floor: a black mirror under a skin of cracked, stained concrete, wet in pools
     const mirror = new Reflector(new THREE.PlaneGeometry(40, 40), {
@@ -264,7 +272,7 @@ export class MainMenuScene implements GameScene {
         depthWrite: false,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
-        uniforms: { uT: { value: 0 }, uI: { value: 0 }, uK: { value: k } },
+        uniforms: { uT: { value: 0 }, uI: { value: 0 }, uK: { value: k * 0.85 } },
         vertexShader: /* glsl */ `
           varying vec3 vW;
           varying vec3 vN;
@@ -420,8 +428,14 @@ export class MainMenuScene implements GameScene {
       });
       this.scene.add(rig.root);
       this.pistol = pistolProp();
+      // Gunmetal, light enough to show against the crate (not too metal: with nothing round it to reflect, metal renders black)
+      const steel = new THREE.MeshStandardMaterial({ color: 0x5c6066, roughness: 0.32, metalness: 0.35 });
+      const polymer = new THREE.MeshStandardMaterial({ color: 0x3a3c42, roughness: 0.5, metalness: 0.1 });
       this.pistol.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) o.castShadow = true;
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.castShadow = true;
+        m.material = (m.material as THREE.MeshStandardMaterial).metalness > 0.4 ? steel : polymer;
       });
       this.scene.add(this.pistol);
       this.pose(0);
@@ -451,8 +465,8 @@ export class MainMenuScene implements GameScene {
     // His head comes round, slowly, to where you are pointing
     const gx = this.gaze.x;
     const gy = this.gaze.y;
-    lean[4] += gy * 8;
-    lean[5] += gy * 12 + Math.sin(time * 0.23) * 1.2;
+    lean[4] += gy * 3;
+    lean[5] += gy * 6 + Math.sin(time * 0.23) * 1.2;
     const twist = SEAT.twist.map((v, i) => v + [0, 0, gx * 2, gx * 4, gx * 11, gx * 16 + Math.sin(time * 0.17) * 1.5][i]);
     const roll = SEAT.roll.map((v, i) => v + [0, 0, 0, 0, -gx * 2, -gx * 3 + Math.sin(time * 0.29) * 1.2][i]);
     const sway = Math.sin(time * 0.6) * 0.012;
@@ -654,6 +668,7 @@ export class MainMenuScene implements GameScene {
     const hum = 1 + Math.sin(t * 50) * 0.008;
     this.spot.intensity = TUNE.light * lamp * hum;
     this.faceLight.intensity = 2.3 * lamp * hum;
+    this.lapLight.intensity = 2.2 * lamp * hum;
     for (const m of this.beamMats) {
       m.uniforms.uT.value = tS;
       m.uniforms.uI.value = lamp;
@@ -688,7 +703,7 @@ export class MainMenuScene implements GameScene {
         s.s.position.set(muzzle.x + curl + u * 0.05, muzzle.y + u * 0.75, muzzle.z + Math.cos(tS + s.ph * 5 + u * 6) * 0.03 * u);
         const sc = 0.05 + u * 0.3;
         s.s.scale.set(sc, sc * 1.6, 1);
-        s.s.material.opacity = Math.sin(Math.PI * u) * 0.16 * lamp;
+        s.s.material.opacity = Math.sin(Math.PI * u) * 0.12 * lamp * smooth(0.22, 0.45, u);
         s.s.material.rotation = s.ph * 6 + u * 2;
       }
     }

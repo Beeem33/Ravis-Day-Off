@@ -51,7 +51,8 @@ class Hand {
     readonly side: 1 | -1,
     skin: THREE.Material,
     sleeve: THREE.Material,
-    rope: THREE.Material
+    rope: THREE.Material,
+    bands = true
   ) {
     camera.add(this.root);
     const palm = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.03, 0.095), skin);
@@ -85,13 +86,15 @@ class Hand {
     // the hand, loose enough to clear it all the way round (the forearm is
     // 0.029 across at the wrist, the band's inside 0.0325), and the end
     // hangs from its underside rather than starting inside the arm.
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.041, 0.0085, 6, 18), rope);
-    band.position.set(0, -0.004, 0.085);
-    this.root.add(band);
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.006, 0.08, 6), rope);
-    tail.position.set(side * 0.012, -0.086, 0.088);
-    tail.rotation.z = side * 0.3;
-    this.root.add(tail);
+    if (bands) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.041, 0.0085, 6, 18), rope);
+      band.position.set(0, -0.004, 0.085);
+      this.root.add(band);
+      const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.006, 0.08, 6), rope);
+      tail.position.set(side * 0.012, -0.086, 0.088);
+      tail.rotation.z = side * 0.3;
+      this.root.add(tail);
+    }
 
     // His arm, the same rolled-up shirt sleeves the gun viewmodels have: bare
     // forearm, the sleeve bunched below the elbow, sleeve up to the shoulder.
@@ -186,12 +189,14 @@ export class CaptiveHands {
   /** Ravi's own arms, laid onto the two posed hands each frame. */
   private arms: FirstPersonArms;
 
-  constructor(camera: THREE.Camera) {
+  /** `bands`: the rope still round his wrists (level six); off for his bare hands anywhere else. */
+  constructor(camera: THREE.Camera, opts: { bands?: boolean } = {}) {
+    const bands = opts.bands ?? true;
     const skin = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.8 });
     const sleeve = new THREE.MeshStandardMaterial({ color: SLEEVE, roughness: 0.9 });
     const rope = new THREE.MeshStandardMaterial({ color: ROPE, roughness: 0.95 });
-    this.right = new Hand(camera, 1, skin, sleeve, rope);
-    this.left = new Hand(camera, -1, skin, sleeve, rope);
+    this.right = new Hand(camera, 1, skin, sleeve, rope, bands);
+    this.left = new Hand(camera, -1, skin, sleeve, rope, bands);
     // His real arms, each hand where the scene posed it (fingers down −Z, back
     // of the hand +Y), the forearm along the arm this class solves; the rope
     // bands stay on his wrists

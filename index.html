@@ -313,6 +313,32 @@
       text-shadow: 0 0 10px rgba(0,0,0,0.95); opacity: 0; white-space: nowrap;
     }
     .intro-objective.show { animation: obj-in 5s ease-out forwards; }
+    /* The torch prompt, once it's dark enough to need it: till he first switches it on */
+    .torch-hint {
+      position: absolute; left: 50%; bottom: 17%; transform: translateX(-50%); white-space: nowrap;
+      color: #e8f4ec; font-size: 14px; letter-spacing: 3px; padding: 7px 16px;
+      background: rgba(0,0,0,0.5); border: 1px solid rgba(232,244,236,0.3); border-radius: 3px;
+      text-shadow: 0 0 8px rgba(0,0,0,0.95); pointer-events: none; transition: opacity 0.4s;
+      animation: torch-pulse 1.8s ease-in-out infinite;
+    }
+    .torch-hint b { color: #ffd85e; font-weight: bold; }
+    .torch-hint.on, .torch-hint.used { opacity: 0; animation: none; }
+    @keyframes torch-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+    /* Ravi thinking to himself: one line up top, in his voice, while he keeps control */
+    .ravi-thought {
+      position: absolute; left: 50%; top: 7%; transform: translateX(-50%); width: min(720px, 86vw);
+      text-align: center; opacity: 0; pointer-events: none; z-index: 7;
+      text-shadow: 0 0 10px rgba(0,0,0,0.95), 0 1px 3px rgba(0,0,0,0.95);
+    }
+    .ravi-thought b { display: block; color: #ffd85e; font-size: 11px; letter-spacing: 3px; font-weight: normal; margin-bottom: 6px; }
+    .ravi-thought span { color: #f2ecd8; font-size: 18px; line-height: 1.45; font-style: italic; letter-spacing: 0.4px; }
+    .ravi-thought.show { animation: thought-in 5s ease-out forwards; }
+    @keyframes thought-in {
+      0% { opacity: 0; transform: translateX(-50%) translateY(-6px); }
+      8% { opacity: 1; transform: translateX(-50%) translateY(0); }
+      85% { opacity: 1; }
+      100% { opacity: 0; }
+    }
     @keyframes obj-in {
       0% { opacity: 0; }
       8% { opacity: 1; }

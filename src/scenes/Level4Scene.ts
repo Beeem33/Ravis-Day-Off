@@ -18,6 +18,14 @@ import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
+import { RaviThought } from '../ui/RaviThought';
+import { CaptiveHands } from '../entities/CaptiveHands';
+
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smooth = (v: number): number => {
+  const k = clamp01(v);
+  return k * k * (3 - 2 * k);
+};
 
 /**
  * Torch strength when on. Physical units: at the old 2.1 the beam reaching a
@@ -60,7 +68,39 @@ export class Level4Scene extends CombatScene<Level4Data> {
 
   private wounded!: Enemy;
   private propGun!: THREE.Group;
-  private phase: 'walk' | 'talk' | 'leaving' | 'play' | 'dead' = 'walk';
+  private phase: 'walk' | 'talk' | 'handover' | 'leaving' | 'play' | 'dead' = 'walk';
+  /**
+   * The hand-over, seconds into it (−1 when it isn't running): Ravi walks up
+   * to Sanjay, puts his hands out, Sanjay lifts the shotgun up into them, and
+   * Ravi takes it and brings it up to his shoulder — where it becomes the
+   * shotgun in his hands.
+   */
+  private handT = -1;
+  private hands: CaptiveHands | null = null;
+  private thought!: RaviThought;
+  private ho = {
+    from: new THREE.Vector3(),
+    stand: new THREE.Vector3(),
+    meet: new THREE.Vector3(),
+    meetQ: new THREE.Quaternion(),
+    yaw0: 0,
+    yaw1: 0,
+    pitch0: 0,
+    gun0: new THREE.Vector3(),
+    gun0Q: new THREE.Quaternion(),
+    /** Sanjay's hands where they were before he reached (his body's frame), and where he let go. */
+    handR0: new THREE.Vector3(),
+    handL0: new THREE.Vector3(),
+    relR: new THREE.Vector3(),
+    relL: new THREE.Vector3(),
+    released: false,
+    /** The gun in Ravi's camera's frame, as he took it. */
+    inHand: false,
+    camP: new THREE.Vector3(),
+    camQ: new THREE.Quaternion(),
+    swapped: false,
+    steps: 0
+  };
   private blackout = false;
   /** Full brightness of every fixture, kept so the flicker can put them back. */
   private lightBase: number[] = [];
@@ -388,10 +428,11 @@ export class Level4Scene extends CombatScene<Level4Data> {
     el.innerHTML = `
       <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
-      <div class="torch-hint" style="display:none">[ F ] FLASHLIGHT</div>
+      <div class="torch-hint" style="display:none">PRESS <b>F</b> FOR FLASHLIGHT</div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
+    this.thought = new RaviThought(el);
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.objective = el.querySelector('.intro-objective')!;
     this.letterbox.classList.add('open');
@@ -466,9 +507,160 @@ export class Level4Scene extends CombatScene<Level4Data> {
         },
         { speaker: 'SANJAY', text: 'Here, take this shotgun. I am not very good with it. Good luck, Ravi.', pitch: 0.88 }
       ],
-      () => this.handOverShotgun()
+      () => this.startHandover()
     );
   }
+
+  /** The last line's done: Ravi goes to take it. */
+  private startHandover(): void {
+    const ho = this.ho;
+    const w = this.wounded;
+    this.phase = 'handover';
+    this.handT = 0;
+    ho.from.copy(this.player.position);
+    ho.yaw0 = this.player.yaw;
+    ho.pitch0 = this.player.pitch;
+    ho.gun0.copy(this.propGun.position);
+    ho.gun0Q.copy(this.propGun.quaternion);
+    ho.released = false;
+    ho.inHand = false;
+    ho.swapped = false;
+    ho.steps = 0;
+    // Which way he's sat facing, out from the wall
+    w.root.updateMatrixWorld(true);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(w.root.quaternion).setY(0).normalize();
+    const side = new THREE.Vector3(0, 1, 0).cross(fwd.clone().negate()); // Ravi's left, once he's facing him
+    // Ravi stops at arm's length over him; the two of them meet halfway, at the height of his hands
+    // (up off the floor to him: Sanjay at full stretch, Ravi's hands well inside his reach)
+    ho.stand.copy(w.position).addScaledVector(fwd, 0.98).addScaledVector(side, -0.06).setY(this.player.position.y);
+    ho.meet.copy(w.position).addScaledVector(fwd, 0.6).setY(w.position.y + 1.05);
+    ho.yaw1 = Math.atan2(fwd.x, fwd.z);
+    // Across Sanjay's hands, the muzzle off to Ravi's left: nobody points it at anybody
+    ho.meetQ.setFromUnitVectors(new THREE.Vector3(0, 0, -1), side);
+    w.root.worldToLocal(w.rightHandWorld(ho.handR0));
+    w.root.worldToLocal(w.leftHandWorld(ho.handL0));
+    if (!this.hands) this.hands = new CaptiveHands(this.player.camera, { bands: false });
+  }
+
+  /** Where he is and where he's looking, through the hand-over. Before player.update(). */
+  private updateHandoverBody(dt: number): void {
+    const ho = this.ho;
+    const p = this.player;
+    const t = (this.handT += dt);
+    // The walk up: a couple of metres at an unhurried pace, his steps heard
+    const kw = smooth(t / 1.7);
+    p.position.lerpVectors(ho.from, ho.stand, kw);
+    if (t < 1.7 && ho.steps < 4 && t > 0.3 + ho.steps * 0.42) {
+      ho.steps++;
+      this.ctx.audio.footstep(false, false);
+    }
+    let dy = ho.yaw1 - ho.yaw0;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    p.yaw = ho.yaw0 + dy * smooth(t / 1.25);
+    // Looking down at him to take it, then up again with it
+    const down = -0.68;
+    p.pitch = t < 2.3 ? THREE.MathUtils.lerp(ho.pitch0, down, smooth((t - 0.2) / 1.4)) : THREE.MathUtils.lerp(down, -0.1, smooth((t - 2.3) / 0.8));
+  }
+
+  /** The gun, Sanjay's arms and Ravi's hands. After the camera's placed. */
+  private updateHandoverHands(): void {
+    const ho = this.ho;
+    const t = this.handT;
+    const H = this.hands!;
+    const w = this.wounded;
+    const cam = this.player.camera;
+    const gun = this.propGun;
+    cam.updateMatrixWorld(true);
+    // ---- The gun: up off his lap into the middle, held there, then Ravi's
+    if (t < 2.15) {
+      const kl = smooth((t - 0.6) / 1.1);
+      gun.position.lerpVectors(ho.gun0, ho.meet, kl);
+      gun.position.y += Math.sin(kl * Math.PI) * 0.07 + (t > 1.7 ? Math.sin((t - 1.7) * 9) * 0.004 : 0);
+      gun.quaternion.slerpQuaternions(ho.gun0Q, ho.meetQ, kl);
+    } else {
+      if (!ho.inHand) {
+        // His now: into his frame, where it goes wherever he does
+        ho.inHand = true;
+        cam.attach(gun);
+        ho.camP.copy(gun.position);
+        ho.camQ.copy(gun.quaternion);
+        this.ctx.audio.scuff();
+      }
+      // Turned to point down the corridor and brought in and up, to where the gun sits in his hands
+      const kp = smooth((t - 2.3) / 0.55);
+      gun.position.lerpVectors(ho.camP, Level4Scene.HO_SHOULDER, kp);
+      gun.quaternion.slerpQuaternions(ho.camQ, Level4Scene.HO_SHOULDER_Q, kp);
+    }
+    gun.updateMatrixWorld(true);
+
+    // ---- Sanjay: his hands come off his lap onto it, lift it up to him, and let go
+    const end = (z: number): THREE.Vector3 => w.root.worldToLocal(gun.localToWorld(new THREE.Vector3(0, -0.035, z)));
+    if (t < 2.15) {
+      const kh = smooth((t - 0.3) / 0.4);
+      const r = end(-0.24);
+      const l = end(0.2);
+      ho.relR.copy(r);
+      ho.relL.copy(l);
+      w.pose = { handR: ho.handR0.clone().lerp(r, kh), handL: ho.handL0.clone().lerp(l, kh), curl: 0.55 * kh };
+    } else if (t < 2.75) {
+      const kb = smooth((t - 2.2) / 0.5);
+      w.pose = { handR: ho.relR.clone().lerp(ho.handR0, kb), handL: ho.relL.clone().lerp(ho.handL0, kb), curl: 0.55 * (1 - kb) };
+    } else if (w.pose) w.pose = null;
+
+    // ---- Ravi's hands: up from below, palms up under it, close on it, carry it in
+    const show = t > 1.05 && !ho.swapped;
+    H.right.visible = show;
+    H.left.visible = show;
+    if (!show) return;
+    const camInv = cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    const gunCam = new THREE.Matrix4().multiplyMatrices(camInv, gun.matrixWorld);
+    const rise = 1 - smooth((t - 1.05) / 0.65);
+    const curl = 0.12 + 0.6 * smooth((t - 1.95) / 0.2);
+    for (const [hand, at] of [[H.right, Level4Scene.HO_GRIP_R], [H.left, Level4Scene.HO_GRIP_L]] as const) {
+      const m = new THREE.Matrix4().multiplyMatrices(gunCam, at);
+      m.decompose(hand.root.position, hand.root.quaternion, Level4Scene.tmpB);
+      hand.root.position.y -= 0.42 * rise;
+      hand.root.position.z += 0.18 * rise;
+      hand.curl = curl;
+    }
+    const sh = (s: number, out: THREE.Vector3): THREE.Vector3 =>
+      cam.worldToLocal(out.set(s * 0.2, -0.3, 0.03).applyAxisAngle(Level4Scene.UP, this.player.yaw).add(cam.getWorldPosition(Level4Scene.tmpA)));
+    H.update(sh(1, new THREE.Vector3()), sh(-1, new THREE.Vector3()));
+  }
+
+  /** The hand-over's last beat: the gun he's carried in becomes the one in his hands, and the scene goes on. */
+  private stepHandover(): void {
+    const ho = this.ho;
+    const t = this.handT;
+    if (!ho.swapped && t >= 2.85) {
+      ho.swapped = true;
+      this.hands!.right.visible = false;
+      this.hands!.left.visible = false;
+      this.hands!.update(new THREE.Vector3(), new THREE.Vector3());
+      this.propGun.removeFromParent();
+      this.propGun.visible = false;
+      this.handOverShotgun();
+    }
+    if (t >= 3.15) {
+      this.handT = -1;
+      this.dialogue.play(
+        [{ speaker: 'SANJAY', text: 'I probably should be on my way now. Need to wash this ketchup stain off.', pitch: 0.88 }],
+        () => this.startLeaving()
+      );
+    }
+  }
+
+  /** Where the gun's carried to, in his camera's frame: about where the shotgun sits at the hip. */
+  private static HO_SHOULDER = new THREE.Vector3(0.17, -0.25, -0.47);
+  private static HO_SHOULDER_Q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.06, 0.05, 0));
+  /**
+   * His two hands in the gun's frame: palms up under it, the right under the
+   * grip and the left under the pump, fingers out across it (towards Sanjay
+   * as he takes it). Fingers run down the hand's −Z, its back is +Y.
+   */
+  private static HO_GRIP_R = new THREE.Matrix4().compose(new THREE.Vector3(0.01, -0.055, 0.12), new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, -1, 0), new THREE.Vector3(-1, 0, 0))), new THREE.Vector3(1, 1, 1));
+  private static HO_GRIP_L = new THREE.Matrix4().compose(new THREE.Vector3(0.01, -0.05, -0.2), new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, -1, 0), new THREE.Vector3(-1, 0, 0))), new THREE.Vector3(1, 1, 1));
+  private static UP = new THREE.Vector3(0, 1, 0);
 
   /**
    * He passes it up, and it comes straight into Ravi's hands: his first
@@ -476,19 +668,17 @@ export class Level4Scene extends CombatScene<Level4Data> {
    */
   private handOverShotgun(): void {
     this.propGun.visible = false; // it is in Ravi's hands now
-    this.arsenal.give('shotgun', true);
+    this.arsenal.give('shotgun');
+    this.arsenal.equip('shotgun', 0.22); // a touch low, settling into place
     this.arsenal.shells = TUBE_SIZE;
     this.ctx.audio.slideRack();
     this.hud.setAmmo(...this.arsenal.ammoReadout());
-    this.dialogue.play(
-      [{ speaker: 'SANJAY', text: 'I probably should be on my way now. Need to wash this ketchup stain off.', pitch: 0.88 }],
-      () => this.startLeaving()
-    );
   }
 
   /** Up as if nothing had happened, and off back the way Ravi came. */
   private startLeaving(): void {
     this.phase = 'leaving';
+    this.wounded.pose = null;
     this.wounded.setSlumped(false);
     this.wounded.setShaken();
     this.leaveWalk = 0;
@@ -505,6 +695,8 @@ export class Level4Scene extends CombatScene<Level4Data> {
       this.wounded.setWalk(0);
       return;
     }
+    // He's up: the cutscene's over, there and then
+    if (this.phase === 'leaving') this.handOver();
     // On his feet: lights out and control back. He walks the rest of the way
     // on his own while the player is free to go — waiting out ten metres of
     // someone else's stroll is not a cutscene, it is a queue.
@@ -591,21 +783,12 @@ export class Level4Scene extends CombatScene<Level4Data> {
     const OUT = 2.05;
     if (was < OUT && this.powerT >= OUT) this.cutPower();
 
-    const SPEAK = OUT + 1.5;
-    if (was < SPEAK && this.powerT >= SPEAK) {
-      this.dialogue.play(
-        [
-          {
-            speaker: 'RAVI',
-            text: 'The ones back here have probably got shotguns too. One shot and I am done. Cannot let that happen.',
-            pitch: 1.0
-          }
-        ],
-        () => {
-          this.monologueDone = true;
-          this.handOver();
-        }
-      );
+    // In the dark, to himself, while he gets on with it
+    const THINK = OUT + 0.9;
+    if (was < THINK && this.powerT >= THINK) {
+      this.thought.show('I need to be careful. These agents could have shotguns as well.', 5.5);
+      this.monologueDone = true;
+      this.handOver();
     }
   }
 
@@ -732,7 +915,8 @@ export class Level4Scene extends CombatScene<Level4Data> {
 
     // ---- Weapon slots, 1 and 2. Whatever was held drops out of frame while
     // both hands are on a can or he is on his back on the floor.
-    this.arsenal.preUpdate(dt, input, { canSwitch: playable && !this.dialogue.isActive, busy });
+    // (and through the hand-over, the pistol's put away to take the shotgun with both hands)
+    this.arsenal.preUpdate(dt, input, { canSwitch: playable && !this.dialogue.isActive, busy: busy || (this.handT >= 0 && !this.ho.swapped) });
 
     const aiming =
       playable &&
@@ -743,6 +927,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
       !this.arsenal.switching &&
       !busy;
     this.player.aiming = aiming;
+    if (this.handT >= 0) this.updateHandoverBody(dt);
     this.player.update(dt, this.level.colliders);
     // Layered on after player.update so the leap and the landing ride on top
     // of the ordinary eye position instead of being overwritten by it
@@ -774,6 +959,10 @@ export class Level4Scene extends CombatScene<Level4Data> {
     this.arsenal.hideSupportHand = this.emote.engaged;
 
     this.arsenal.updateViewmodels(dt, aiming);
+    if (this.handT >= 0) {
+      this.updateHandoverHands();
+      this.stepHandover();
+    }
     this.emote.update(dt, this.player);
     this.drink.update(dt, this.player);
     this.hud.setCinematic(this.takedownCinema > 0.5);
@@ -794,6 +983,8 @@ export class Level4Scene extends CombatScene<Level4Data> {
       this.ctx.audio.uiBeep(this.torchOn);
       const h = this.ui.querySelector<HTMLElement>('.torch-hint');
       if (h) h.classList.toggle('on', this.torchOn);
+      // Found it: the prompt's done its job
+      if (h && this.torchOn) h.classList.add('used');
     }
 
     // His body stays anchored against the wall and only his head follows

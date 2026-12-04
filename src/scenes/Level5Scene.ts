@@ -395,7 +395,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
     el.innerHTML = `
       <div class="intro-letterbox open"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
-      <div class="torch-hint">[ F ] FLASHLIGHT</div>
+      <div class="torch-hint">PRESS <b>F</b> FOR FLASHLIGHT</div>
       <div class="l5-prompt" style="position:absolute;left:50%;top:58%;transform:translateX(-50%);
         font:bold 13px monospace;letter-spacing:3px;color:#ffd27a;text-shadow:0 0 6px #000;
         display:none;pointer-events:none"></div>
@@ -1346,6 +1346,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
       this.torch.intensity = this.torchOn ? TORCH_ON : 0;
       this.ctx.audio.uiBeep(this.torchOn);
       this.ui.querySelector('.torch-hint')?.classList.toggle('on', this.torchOn);
+      if (this.torchOn) this.ui.querySelector('.torch-hint')?.classList.add('used');
     }
 
     this.dialogue.update(dt);

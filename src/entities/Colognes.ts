@@ -86,6 +86,15 @@ interface Placed {
   warm?: boolean;
 }
 
+/** The bottle studio: its own small renderer, lit like his hand-held look at one, for pictures and the menu's viewer. */
+export interface CologneStudio {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  cam: THREE.PerspectiveCamera;
+  /** What turns: the bottle goes in here, centred on the origin. */
+  stand: THREE.Group;
+}
+
 export interface PlaceOptions {
   /** Reach from the camera to the middle of the bottle (default 1.3 m). */
   radius?: number;
@@ -122,6 +131,8 @@ class CologneHunt {
   private hidden: THREE.Object3D[] = [];
   private placed: Placed[] = [];
   private labelCache = new Map<CologneId, HTMLCanvasElement>();
+  private studioRig: CologneStudio | null = null;
+  private portraits = new Map<CologneId, string>();
   private static glintTex: THREE.Texture | null = null;
 
   // ------------------------------------------------------------ progress
@@ -155,6 +166,91 @@ class CologneHunt {
       this.labelCache.set(id, c);
     }
     return c;
+  }
+
+  // ------------------------------------------------------------ the studio
+
+  /** One bottle, built on its own and centred on the origin; `radius` is its bounding sphere's. */
+  model(id: CologneId): { group: THREE.Group; radius: number } {
+    const bottle = buildBottle(id, this.label(id));
+    bottle.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(bottle);
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    bottle.position.sub(sphere.center);
+    const group = new THREE.Group();
+    group.add(bottle);
+    return { group, radius: sphere.radius };
+  }
+
+  /** The studio, made the first time anything asks for it. */
+  studio(): CologneStudio {
+    if (this.studioRig) return this.studioRig;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.setClearColor(0x000000, 0);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xfff4e0, 0x404050, 1.1));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    key.position.set(-1, 2, 2);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0xffd9a0, 1.4);
+    rim.position.set(2, 1, -1.5);
+    scene.add(rim);
+    const back = new THREE.DirectionalLight(0xbcd2ff, 0.8);
+    back.position.set(-1.5, 0.5, -2);
+    scene.add(back);
+    const pm = new THREE.PMREMGenerator(renderer);
+    scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+    pm.dispose();
+    const cam = new THREE.PerspectiveCamera(26, 0.8, 0.01, 10);
+    const stand = new THREE.Group();
+    scene.add(stand);
+    this.studioRig = { renderer, scene, cam, stand };
+    return this.studioRig;
+  }
+
+  /**
+   * Draw `obj` (centred, of bounding radius `radius`) in the studio at
+   * w×h: turned `yaw` and tipped `pitch`, the camera `zoom` times as far
+   * back as it takes to fit it.
+   */
+  shoot(obj: THREE.Object3D, radius: number, w: number, h: number, yaw: number, pitch: number, zoom = 1): HTMLCanvasElement {
+    const s = this.studio();
+    const size = s.renderer.getSize(new THREE.Vector2());
+    if (size.x !== w || size.y !== h) s.renderer.setSize(w, h, false);
+    if (obj.parent !== s.stand) {
+      s.stand.clear();
+      s.stand.add(obj);
+    }
+    s.stand.rotation.set(pitch, yaw, 0, 'XYZ');
+    s.cam.aspect = w / h;
+    const fit = Math.min(1, s.cam.aspect);
+    const dist = (radius / Math.sin(THREE.MathUtils.degToRad(s.cam.fov / 2)) / fit) * 1.04 * zoom;
+    s.cam.position.set(0, radius * 0.12, dist);
+    s.cam.lookAt(0, 0, 0);
+    s.cam.updateProjectionMatrix();
+    s.renderer.render(s.scene, s.cam);
+    return s.renderer.domElement;
+  }
+
+  /** A picture of the actual bottle (three-quarter view, see-through background), as a data URL. Made once each. */
+  portrait(id: CologneId): string {
+    let url = this.portraits.get(id);
+    if (url) return url;
+    try {
+      const { group, radius } = this.model(id);
+      const c = this.shoot(group, radius, 240, 300, -0.55, 0.12);
+      url = c.toDataURL('image/png');
+      this.studio().stand.clear();
+      disposeTree(group);
+    } catch {
+      url = this.label(id).toDataURL();
+    }
+    this.portraits.set(id, url);
+    return url;
   }
 
   // ------------------------------------------------------------- the hunt
@@ -669,6 +765,8 @@ class CologneHunt {
     const todo = this.placed.filter((p) => !p.warm);
     if (!todo.length) return;
     for (const p of todo) p.warm = true;
+    // Its achievement card's picture, so taking it doesn't stall on drawing one
+    for (const p of todo) this.portrait(p.id);
     const v = this.ensureView();
     this.ensureEnv(renderer, v);
     const copies = todo.map((p, i) => {
@@ -732,7 +830,8 @@ class CologneHunt {
     const info = COLOGNES.find((c) => c.id === id)!;
     const el = document.createElement('div');
     el.className = 'cologne-toast';
-    const img = this.label(id).toDataURL();
+    // The bottle itself, not its sticker (taken behind the loading card, in prewarm)
+    const img = this.portrait(id);
     el.innerHTML = `
       <img src="${img}" alt="">
       <div class="ct-text">
@@ -782,6 +881,23 @@ const M = {
   chrome: () => std({ color: 0xd8dde2, roughness: 0.14, metalness: 0.9, emissive: 0x151515 }),
   glass: (color: number, opacity: number) => std({ color, roughness: 0.06, metalness: 0.15, transparent: true, opacity, depthWrite: false })
 };
+
+/** Geometry, materials and their maps: a studio bottle is let go once its picture is taken. */
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.geometry?.dispose();
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+      for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
+      mat.dispose();
+    }
+  });
+}
+
+export function disposeCologne(root: THREE.Object3D): void {
+  disposeTree(root);
+}
 
 function labelMat(tex: THREE.Texture, transparent = false): THREE.MeshStandardMaterial {
   // A faint glow of its own so it still reads in the dark levels

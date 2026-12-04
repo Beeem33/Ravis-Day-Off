@@ -1,6 +1,7 @@
 import { EventBus, Events, LEVELS, LevelId } from '../core/EventBus';
 import type { AudioManager } from '../core/AudioManager';
-import { Colognes, COLOGNES } from '../entities/Colognes';
+import { Colognes, COLOGNES, type CologneId } from '../entities/Colognes';
+import { CologneViewer } from './CologneViewer';
 import { ACTIONS, Controls, FIXED, keyName } from '../core/Controls';
 
 type Panel = 'main' | 'audio' | 'controls' | 'colognes' | 'admin' | 'credits' | 'quit';
@@ -11,6 +12,7 @@ type Panel = 'main' | 'audio' | 'controls' | 'colognes' | 'admin' | 'credits' | 
  */
 export class MenuUI {
   private el: HTMLElement;
+  private viewer: CologneViewer | null = null;
 
   constructor(
     uiRoot: HTMLElement,
@@ -24,6 +26,7 @@ export class MenuUI {
   }
 
   destroy(): void {
+    this.viewer?.close();
     this.el.remove();
   }
 
@@ -110,11 +113,11 @@ export class MenuUI {
       this.el.innerHTML = `
         ${this.header()}
         <div class="menu-panel">
-          <div class="dim">ULTRA-NICHE COLOGNES: ${found.size} / ${COLOGNES.length} FOUND. One is hidden somewhere in each level. Walk right up to one to take it.</div>
+          <div class="dim">ULTRA-NICHE COLOGNES: ${found.size} / ${COLOGNES.length} FOUND. One is hidden somewhere in each level. Walk right up to one to take it.${found.size ? ' Click one you have found to look it over.' : ''}</div>
           <div class="cologne-grid">
             ${COLOGNES.map((c) =>
               found.has(c.id)
-                ? `<div class="cg-cell got"><img src="${Colognes.label(c.id).toDataURL()}" alt=""><div>${c.name}</div><span>${c.level}</span></div>`
+                ? `<div class="cg-cell got" data-cg="${c.id}" title="Inspect"><img src="${Colognes.portrait(c.id)}" alt=""><div>${c.name}</div><span>${c.level}</span></div>`
                 : `<div class="cg-cell"><div class="cg-q">?</div><div>???</div><span>${c.level}</span></div>`
             ).join('')}
           </div>
@@ -146,6 +149,17 @@ export class MenuUI {
         <button class="menu-item" data-act="back">BACK</button>
       `;
     }
+
+    // The display case: only the bottles that have been found are offered
+    this.el.querySelectorAll<HTMLElement>('.cg-cell.got').forEach((cell) => {
+      cell.addEventListener('mouseenter', () => this.audio.uiBeep());
+      cell.addEventListener('click', () => {
+        this.audio.unlock();
+        this.audio.uiBeep(true);
+        this.viewer?.close();
+        this.viewer = new CologneViewer(document.body, cell.dataset.cg as CologneId, () => (this.viewer = null));
+      });
+    });
 
     this.el.querySelectorAll<HTMLButtonElement>('.menu-item').forEach((btn) => {
       btn.addEventListener('mouseenter', () => this.audio.uiBeep());

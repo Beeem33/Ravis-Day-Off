@@ -291,6 +291,32 @@
     .cg-cell img { width: 100%; height: 72px; object-fit: contain; background: #000; display: block; margin-bottom: 3px; }
     .cg-cell .cg-q { height: 72px; display: flex; align-items: center; justify-content: center; font-size: 34px; color: #2a2d2c; }
     .cg-cell span { display: block; color: #6b716e; font-size: 9px; }
+    .cg-cell.got { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+    .cg-cell.got:hover { border-color: #d8aa48; background: rgba(216, 170, 72, 0.08); }
+    .cg-cell.got img { background: radial-gradient(circle at 50% 45%, #2a2418, #000 75%); }
+
+    .cologne-viewer {
+      position: fixed; inset: 0; z-index: 9700; display: flex; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.78); opacity: 0; transition: opacity 0.25s; font-family: 'Courier New', monospace;
+    }
+    .cologne-viewer.show { opacity: 1; }
+    .cologne-viewer .cv-case {
+      display: flex; gap: 26px; align-items: stretch; width: min(980px, 92vw); height: min(620px, 82vh); padding: 18px;
+      background: linear-gradient(135deg, rgba(28, 20, 8, 0.96), rgba(8, 8, 10, 0.96));
+      border: 1px solid #d8aa48; border-radius: 6px; box-shadow: 0 0 34px rgba(216, 170, 72, 0.3);
+    }
+    .cologne-viewer .cv-stage {
+      flex: 1.4; position: relative; border-radius: 4px; overflow: hidden;
+      background: radial-gradient(ellipse at 50% 42%, #3a3122 0%, #15120c 55%, #050505 100%);
+    }
+    .cologne-viewer .cv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+    .cologne-viewer .cv-canvas:active { cursor: grabbing; }
+    .cologne-viewer .cv-side { flex: 1; display: flex; flex-direction: column; gap: 14px; color: #f4e6c0; padding-top: 10px; }
+    .cologne-viewer .cv-kicker { font-size: 11px; letter-spacing: 2px; color: #d8aa48; }
+    .cologne-viewer .cv-name { font-size: 26px; letter-spacing: 2px; color: #fff3cf; line-height: 1.2; }
+    .cologne-viewer .cv-note { font-size: 14px; line-height: 1.55; color: #d9c9a0; font-style: italic; }
+    .cologne-viewer .cv-help { margin-top: auto; font-size: 11px; letter-spacing: 1px; line-height: 1.7; color: #8f8466; }
+    .cologne-viewer .cv-close { align-self: flex-start; }
 
     .cologne-prompt {
       position: fixed; left: 50%; top: 62%; transform: translateX(-50%); z-index: 9400; pointer-events: none;

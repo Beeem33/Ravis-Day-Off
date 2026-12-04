@@ -151,6 +151,8 @@ export class EnemyAI {
     for (let i = 0; i < waypoints.length; i++) {
       // Stay on our own floor
       if (Math.abs(waypoints[i].pos.y - this.enemy.position.y) > 1.5) continue;
+      // A node with every link cut (something parked across it) goes nowhere
+      if (waypoints[i].links.length === 0) continue;
       const d = waypoints[i].pos.distanceToSquared(this.enemy.position);
       if (d < bestD) {
         bestD = d;
@@ -342,16 +344,25 @@ export class EnemyAI {
   /** The waypoints this one patrols: its sector, or everywhere if unassigned. */
   private patrolPool(): number[] {
     const wps = this.deps.waypoints;
-    if (!this.home) return wps.map((_, i) => i);
+    if (!this.home) return this.allLinked();
     if (!this.zone) {
       const z: number[] = [];
       for (let i = 0; i < wps.length; i++) {
-        if (wps[i].pos.distanceTo(this.home) <= this.homeRadius) z.push(i);
+        if (wps[i].links.length > 0 && wps[i].pos.distanceTo(this.home) <= this.homeRadius) z.push(i);
       }
       // Too small a sector would have them pacing the same two metres
-      this.zone = z.length >= 6 ? z : wps.map((_, i) => i);
+      this.zone = z.length >= 6 ? z : this.allLinked();
     }
     return this.zone;
+  }
+
+  private allLinked(): number[] {
+    const out: number[] = [];
+    this.deps.waypoints.forEach((w, i) => {
+      if (w.links.length > 0) out.push(i);
+    });
+    // A graph of lone posts (no links anywhere) patrols as it always did
+    return out.length > 0 ? out : this.deps.waypoints.map((_, i) => i);
   }
 
   /** Breadth-first route across the waypoint graph to a random far-off node. */
@@ -478,7 +489,7 @@ export class EnemyAI {
       // left the room, holding on the way he went)
       this.lostSightTimer += dt;
       enemy.setAiming(true);
-      if (!this.chase || this.chase()) this.moveToward(player.position, INVESTIGATE_SPEED * 1.25, dt, 1.2);
+      if (!this.chase || this.chase()) this.chaseDown(dt);
       else {
         enemy.setWalk(0);
         enemy.faceToward(player.position, dt, 5);
@@ -498,6 +509,64 @@ export class EnemyAI {
         this.reactionTimer = REACTION_TIME * 0.6; // faster the second time
       }
     }
+  }
+
+  private chaseT = 0;
+  private chaseRouting = false;
+  private chaseDest = -1;
+
+  /**
+   * A hunter going after a player he can't see. Straight at him when the way
+   * is open; when it isn't, round by the waypoint graph. Steering alone can't
+   * get round anything long — a parked truck, a run of desks — and had him
+   * pacing the near side of it, out of the fight, for as long as Ravi waited.
+   */
+  private chaseDown(dt: number): void {
+    const target = this.deps.player.position;
+    const p = this.enemy.position;
+    this.chaseT -= dt;
+    if (this.chaseT <= 0) {
+      this.chaseT = 0.6;
+      const to = EnemyAI.tmpE.set(target.x - p.x, 0, target.z - p.z);
+      const dist = to.length();
+      if (dist < 1.6 || this.pathClear(to.divideScalar(dist), dist - 0.8)) {
+        this.chaseRouting = false;
+        this.chaseDest = -1;
+      } else {
+        // Re-plan only when he has moved on to a different part of the
+        // graph: re-planning from scratch every check turns them back to
+        // whichever node they have just passed.
+        const dest = this.nearestTo(target);
+        if (!this.chaseRouting || dest !== this.chaseDest) {
+          this.chaseRouting = this.routeTo(target);
+          this.chaseDest = this.chaseRouting ? dest : -1;
+        }
+      }
+    }
+    if (this.chaseRouting) {
+      if (this.followRoute(INVESTIGATE_SPEED * 1.25, dt)) {
+        this.chaseRouting = false;
+        this.chaseT = 0;
+      }
+    } else {
+      this.moveToward(target, INVESTIGATE_SPEED * 1.25, dt, 1.2);
+    }
+  }
+
+  /** The linked waypoint nearest a point on its floor. */
+  private nearestTo(at: THREE.Vector3): number {
+    const wps = this.deps.waypoints;
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < wps.length; i++) {
+      if (Math.abs(wps[i].pos.y - at.y) > 1.5 || wps[i].links.length === 0) continue;
+      const d = wps[i].pos.distanceToSquared(at);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
   }
 
   // ------------------------------------------------------------ cover fight
@@ -525,13 +594,23 @@ export class EnemyAI {
     return this.raycaster.intersectObjects(occluders, false).length === 0;
   }
 
-  /** Nearby spot that breaks line-of-sight — behind a wall, pillar or cubicle. */
+  /**
+   * Nearby spot that breaks line-of-sight — behind a wall, pillar or cubicle.
+   *
+   * It has to be somewhere he can actually get to and stand: a straight, clear
+   * run with room around the end of it. Any random point used to do, and one
+   * hard up against a desk can never be reached (he keeps his distance from
+   * furniture) — so he circled it for good, out of the fight, never firing.
+   */
   private findCover(): THREE.Vector3 | null {
     const p = this.enemy.position;
+    const dir = EnemyAI.tmpE;
     for (const d of [1.2, 2, 2.8]) {
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2 + Math.random() * 0.4;
-        const cand = new THREE.Vector3(p.x + Math.cos(a) * d, p.y, p.z + Math.sin(a) * d);
+        dir.set(Math.cos(a), 0, Math.sin(a));
+        if (!this.pathClear(dir, d)) continue;
+        const cand = new THREE.Vector3(p.x + dir.x * d, p.y, p.z + dir.z * d);
         if (!this.visibleFrom(cand)) return cand;
       }
     }
@@ -565,6 +644,9 @@ export class EnemyAI {
             this.coverPos = cover;
             this.peekPos = enemy.position.clone();
             this.coverPhase = 'toCover';
+            // A few metres is a second's dash; if it is taking longer than
+            // that, something is in the way and he gives it up
+            this.coverTimer = 1.2 + enemy.position.distanceTo(cover) / INVESTIGATE_SPEED;
           } else {
             this.coverTimer = 1.5 + Math.random(); // nothing to hide behind here
           }
@@ -575,16 +657,24 @@ export class EnemyAI {
         if (this.moveToward(this.coverPos!, INVESTIGATE_SPEED * 1.15, dt, 0.3)) {
           this.coverPhase = 'inCover';
           this.coverTimer = 0.8 + Math.random() * 1.4;
+        } else if (this.coverTimer <= 0) {
+          // Couldn't get there: back to shooting from wherever he's got to
+          this.coverPhase = 'expose';
+          this.coverTimer = 1.5 + Math.random();
+          this.fireTimer = Math.min(this.fireTimer, 0.3);
         }
         break;
       case 'inCover':
         // Tucked away, weapon up, waiting a beat before the peek
         enemy.faceToward(this.peekPos ?? this.lastKnownPlayerPos, dt, 7);
         enemy.setWalk(0);
-        if (this.coverTimer <= 0) this.coverPhase = 'toPeek';
+        if (this.coverTimer <= 0) {
+          this.coverPhase = 'toPeek';
+          this.coverTimer = 1.2 + enemy.position.distanceTo(this.peekPos!) / INVESTIGATE_SPEED;
+        }
         break;
       case 'toPeek':
-        if (this.moveToward(this.peekPos!, INVESTIGATE_SPEED * 1.25, dt, 0.3) || seen) {
+        if (this.moveToward(this.peekPos!, INVESTIGATE_SPEED * 1.25, dt, 0.3) || seen || this.coverTimer <= 0) {
           // Out again: a short, aggressive exposure
           this.coverPhase = 'expose';
           this.coverTimer = 1.1 + Math.random() * 0.9;
@@ -959,7 +1049,7 @@ export class EnemyAI {
       let best = -1;
       let bestD = Infinity;
       for (let i = 0; i < wps.length; i++) {
-        if (Math.abs(wps[i].pos.y - y) > 1.5) continue;
+        if (Math.abs(wps[i].pos.y - y) > 1.5 || wps[i].links.length === 0) continue;
         const d = wps[i].pos.distanceToSquared(p);
         if (d < bestD) {
           bestD = d;

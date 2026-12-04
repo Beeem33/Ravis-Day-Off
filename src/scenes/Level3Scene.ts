@@ -67,6 +67,8 @@ export class Level3Scene extends CombatScene<Level3Data> {
   private gunner: Enemy | null = null;
   private agents: Enemy[] = [];
   private agentAI: EnemyAI[] = [];
+  /** The last agent standing has been told to come and finish it. */
+  private lastHunting = false;
 
   private phase: 'walk' | 'talk' | 'crash' | 'play' | 'dead' = 'walk';
   private t = 0; // seconds since the crash sequence began
@@ -249,7 +251,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
   exit(): void {
     for (const u of this.unsubs) u();
     this.lights.dispose();
-    for (const ai of this.agentAI) ai.dispose();
+    for (const ai of this.agentAI) ai?.dispose();
     for (const ai of this.staffAI.values()) ai.dispose();
     document.removeEventListener('click', this.clickHandler);
     document.removeEventListener('keydown', this.keyHandler);
@@ -408,6 +410,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
           position: new CANNON.Vec3(centre.x, centre.y, centre.z)
         }));
       }
+      this.cutLinksThrough(L.truckColliders);
     });
 
     // The gunner opens up on the room
@@ -757,10 +760,58 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.staffAI.delete(victim);
   }
 
+  /**
+   * The waypoint graph was laid out for an empty floor. Once the truck is
+   * parked on it, any link that runs through it (and the breach point now
+   * inside it) is a route nobody can walk, and anyone routed along one ends
+   * up pacing the side of the truck.
+   */
+  private cutLinksThrough(blocks: { box: THREE.Box3 }[]): void {
+    const wps = this.level.waypoints;
+    const ray = new THREE.Ray();
+    const boxes = blocks.map((c) => c.box.clone().expandByScalar(0.35));
+    const from = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+    const hit = new THREE.Vector3();
+    const blocked = (a: number, b: number): boolean => {
+      from.copy(wps[a].pos).setY(wps[a].pos.y + 1);
+      dir.copy(wps[b].pos).setY(wps[b].pos.y + 1).sub(from);
+      const len = dir.length();
+      ray.set(from, dir.divideScalar(len));
+      return boxes.some((bx) => ray.intersectBox(bx, hit) !== null && hit.distanceTo(from) < len);
+    };
+    for (let a = 0; a < wps.length; a++) {
+      wps[a].links = wps[a].links.filter((b) => !blocked(a, b));
+    }
+  }
+
+  /**
+   * The last agent on his feet stops working the room and comes for Ravi.
+   * Left to the ordinary AI, losing sight of him sends a lone agent off to
+   * investigate and then back to patrol — wandering the floor with nobody
+   * left to shoot, never engaging, and the level waiting on him.
+   */
+  private lastAgentHunts(): void {
+    if (this.lastHunting || this.deploying.length > 0) return;
+    let last = -1;
+    for (let i = 0; i < this.agents.length; i++) {
+      if (!this.agents[i].alive) continue;
+      if (last >= 0) return; // more than one still up
+      last = i;
+    }
+    if (last < 0 || !this.agentAI[last]) return;
+    this.lastHunting = true;
+    const me = this.agents[last];
+    this.agentAI[last].hunt(this.player.position, [1.05, 1.65], () => Math.abs(this.player.position.y - me.position.y) < 1.2);
+  }
+
   /** Hand one agent over to its own AI once it is clear of the truck. */
   private startAgentAI(e: Enemy): void {
     const { bus, audio } = this.ctx;
-    this.agentAI.push(
+    // By slot, not pushed in arming order: everything that pairs an agent
+    // with its AI goes by index, and one shot before he armed skewed every
+    // pairing after it.
+    this.agentAI[this.agents.indexOf(e)] = (
       new EnemyAI(e, {
         player: this.player,
         waypoints: this.level.waypoints,
@@ -1023,6 +1074,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
         if (this.agentAI[i]?.state === 'attack') attacking = true;
       } else this.poolCorpse(this.agents[i]);
     }
+    this.lastAgentHunts();
     this.hud.setAlert(attacking && this.player.alive);
     this.hud.setHealth(this.player.health, this.player.regenProgress);
 

@@ -70,11 +70,18 @@ const EXIT_STRETCH = 1.5;
  * out and comes flat. When it starts and how long it goes on, on the
  * exit's own (stretched) clock, and how many times he goes over.
  */
-const FLIP_AT = 2.4;
-const FLIP = 2.2;
-const FLIPS = 5;
+const FLIP_AT = 0.05;
+const FLIP = 2.6;
+const FLIPS = 3;
+/** Where the choreography has got to by the time he comes out of the flips (it runs on underneath them, out of sight). */
+const FLIP_TO = 2.4;
+/** The exit's own clock → the choreography's: held at the start, carried through the flips, then on from FLIP_TO. */
+const choreo = (raw: number): number =>
+  raw < FLIP_AT ? raw : raw < FLIP_AT + FLIP ? THREE.MathUtils.lerp(FLIP_AT, FLIP_TO, (raw - FLIP_AT) / FLIP) : raw - FLIP_AT - FLIP + FLIP_TO;
+/** The other way: when (on the exit's clock) the choreography reaches tt, for tt past the flips. */
+const rawOf = (tt: number): number => tt - FLIP_TO + FLIP_AT + FLIP;
 /** The tumble out of the door, before the fall is his. */
-const EXIT = (5 + FLIP) * EXIT_STRETCH;
+const EXIT = rawOf(5) * EXIT_STRETCH;
 /** Where he leaves the door (raised with the exit drawn out, so the fall below it is the same). */
 const Y_DOOR = 4000 + 54 * (EXIT - 5);
 /** Terminal velocity, belly to earth, and how quickly he gets to it. */
@@ -1096,7 +1103,7 @@ export class Level19SkyScene implements GameScene {
     // (the choreography runs on its own clock, drawn out; the jet and his drop stay on the real one)
     // (the choreography's own clock holds still while he goes over and over, and carries on once he's flat)
     const raw = this.tt / EXIT_STRETCH;
-    const tt = raw < FLIP_AT ? raw : raw < FLIP_AT + FLIP ? FLIP_AT : raw - FLIP;
+    const tt = choreo(raw);
     const realT = this.tt;
     this.flipSpin(raw, dt);
     // Off the door with the jet's speed, the air taking it off him; down, faster and faster
@@ -1137,7 +1144,7 @@ export class Level19SkyScene implements GameScene {
     const said = (at: number): boolean => realT > at * EXIT_STRETCH && realT - dt <= at * EXIT_STRETCH;
     if (said(FLIP_AT + 0.05)) this.say('RAVI', 'WHOA— WHOA WHOA WHOA—', RAVI, 2.4);
     if (said(FLIP_AT + FLIP * 0.72)) this.say('RAVI', 'Arms out. ARMS OUT. Like the card in the seat pocket.', RAVI, 2.4);
-    if (said(3.6 + FLIP)) this.say('RAVI', 'There. That speck. That’s him.', RAVI, 2.2);
+    if (said(rawOf(3.6))) this.say('RAVI', 'There. That speck. That’s him.', RAVI, 2.2);
     if (realT >= EXIT) this.startFall(0);
   }
 
@@ -1153,12 +1160,12 @@ export class Level19SkyScene implements GameScene {
       this.flipQ = null;
       return;
     }
-    // (whipped up to two-odd turns a second in a moment, then slowing as he fights it)
+    // (whipped up to a turn-odd a second in a moment, then slowing as he fights it)
     const s = k * k * (3 - 2 * k);
     const over = FLIPS * Math.PI * 2 * (1 - Math.pow(1 - s, 2.2));
     const env = Math.sin(k * Math.PI);
-    const slew = (Math.sin(raw * 5.3) * 0.5 + Math.sin(raw * 8.1 + 1) * 0.25) * env;
-    const roll = (Math.sin(raw * 6.7 + 2) * 0.7 + Math.sin(raw * 11.3) * 0.25) * env;
+    const slew = (Math.sin(raw * 2.65) * 0.5 + Math.sin(raw * 4.05 + 1) * 0.25) * env;
+    const roll = (Math.sin(raw * 3.35 + 2) * 0.7 + Math.sin(raw * 5.65) * 0.25) * env;
     const q = (this.flipQ ??= new THREE.Quaternion());
     q.setFromAxisAngle(Level19SkyScene._yAx, slew)
       .multiply(Level19SkyScene._fq.setFromAxisAngle(Level19SkyScene._xAx, over))

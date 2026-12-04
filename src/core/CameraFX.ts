@@ -18,8 +18,9 @@ import * as THREE from 'three';
  */
 export type ShakeKind = 'pistol' | 'rifle' | 'shotgun' | 'quad' | 'uzi';
 
-const TRAUMA: Record<ShakeKind, number> = { pistol: 0.2, rifle: 0.12, shotgun: 0.5, quad: 0.58, uzi: 0.07 };
-const KICK: Record<ShakeKind, number> = { pistol: 0.01, rifle: 0.006, shotgun: 0.028, quad: 0.032, uzi: 0.0035 };
+// (the shotguns a step up from where they were: a 12 gauge should be felt — same quick settle, so it never wanders)
+const TRAUMA: Record<ShakeKind, number> = { pistol: 0.2, rifle: 0.12, shotgun: 0.62, quad: 0.68, uzi: 0.07 };
+const KICK: Record<ShakeKind, number> = { pistol: 0.01, rifle: 0.006, shotgun: 0.036, quad: 0.04, uzi: 0.0035 };
 /** The base the levels' own fields of view are written against. */
 const BASE_FOV = 74;
 /** How much wider, at a full sprint. */

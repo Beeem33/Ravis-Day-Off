@@ -1103,9 +1103,11 @@ export class AudioManager {
   }
 
   radioChirp(distance: number): void {
+    // A radio keyed: the click of the key and a short burst of squelch. No
+    // tone in it — the square-wave beep it used to have rang like a bell.
     const a = this.atten(distance, 25) * 0.6 + 0.05;
-    this.tone('square', 1800, 1400, 0.05, 0.04 * a);
-    this.noise(0.08, 'bandpass', 2100, 0.05 * a, true, 4);
+    this.noise(0.025, 'highpass', 2600, 0.05 * a, true, 0.8);
+    this.noise(0.14, 'bandpass', 1500, 0.06 * a, true, 2.2);
   }
 
   /** Magazine release: a light click and the mag sliding free. */

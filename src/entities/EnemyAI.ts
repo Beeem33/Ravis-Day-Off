@@ -173,10 +173,8 @@ export class EnemyAI {
       this.investigatePos = s.position.clone();
       this.investigatePos.y = this.enemy.position.y;
       this.investigateTimer = 5;
-      if (this.state !== 'suspicious') {
-        this.state = 'suspicious';
-        this.deps.audio.radioChirp(this.playerDistance());
-      }
+      // (silently: going to look used to ring a bell-like radio beep, which told the player more than the agent would)
+      if (this.state !== 'suspicious') this.state = 'suspicious';
     } else {
       // Heard trouble on the other floor — head for the stairs and go look
       // (Suspicious routes via the waypoint graph when the target is off-floor)

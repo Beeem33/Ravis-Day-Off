@@ -47,9 +47,21 @@ export interface Level6Data {
   bossChairShoved: { pos: THREE.Vector3; yaw: number };
   /** Round the back of the desk, where the vent can be seen. */
   behindDesk: THREE.Box3;
+  /**
+   * The steel door hung in the front doorway, when the options asked for
+   * one: the hinge it swings on (its y rotation: 0 shut, π/2 wide open, out
+   * of the room), what stops the player while it's shut, the inside middle
+   * of the doorway, and the doorway's own span along x.
+   */
+  exitDoor?: { pivot: THREE.Group; collider: Collider; inside: THREE.Vector3; x0: number; x1: number; outerZ: number };
 }
 
 const T = 0.24;
+/**
+ * What is through the office door when Ravi opens it: a pale haze, nothing
+ * of the floor beyond yet. Level seven comes up out of the same colour.
+ */
+export const BOSS_DOOR_HAZE = '#cdd1d4';
 /** His hands tied at the wrist, hanging slack over the ends of the chair's arms. */
 const TIED_HAND: HandShape = { fingers: [[40, 35, 18], [42, 38, 18], [45, 40, 20], [48, 42, 22]], thumb: [0.25, 0.2, 0.15] };
 /** Inside faces of the room: a single office, for somebody important. */
@@ -78,7 +90,7 @@ export interface Level6BuildOptions {
    * at this x with this width — for when the office is part of a bigger
    * floor and has to be walked out of. Level six keeps it shut.
    */
-  doorway?: { x: number; w: number };
+  doorway?: { x: number; w: number; leaf?: 'shut' | 'open' };
   /** Leave out the room's own ambient and sky fill: the floor it sits in has its own. */
   ambient?: boolean;
 }
@@ -91,6 +103,7 @@ export class Level6Builder {
   private shootables: THREE.Object3D[] = [];
   private occluders: THREE.Object3D[] = [];
   private dressing: THREE.Object3D[] = [];
+  private exitDoor?: Level6Data['exitDoor'];
 
   private wallMat!: THREE.MeshLambertMaterial;
   private floorMat!: THREE.MeshLambertMaterial;
@@ -148,7 +161,8 @@ export class Level6Builder {
       bossChair: bossChair.group,
       bossChairCollider: bossChair.collider,
       bossChairShoved: { pos: new THREE.Vector3(-0.72, 0, DESK_BACK - 0.5), yaw: Math.PI + 0.9 },
-      behindDesk: new THREE.Box3(new THREE.Vector3(-1.2, -0.1, R.z0), new THREE.Vector3(1.2, 2, DESK_BACK - 0.05))
+      behindDesk: new THREE.Box3(new THREE.Vector3(-1.2, -0.1, R.z0), new THREE.Vector3(1.2, 2, DESK_BACK - 0.05)),
+      exitDoor: this.exitDoor
     };
   }
 
@@ -244,6 +258,7 @@ export class Level6Builder {
       frame.add(this.box(0.06, DH, T + 0.04, this.steel, b + 0.03, DH / 2, 0));
       frame.add(this.box(dw.w + 0.12, 0.06, T + 0.04, this.steel, dw.x, DH + 0.03, 0));
       this.put(frame, 0, z1 + T / 2);
+      if (dw.leaf) this.exitDoor = this.buildExitDoor(a, b, DH, dw.leaf === 'open');
     } else {
       this.solid(W, h, T, 0, 0, z1 + T / 2, this.wallMat, { occlude: true });
     }
@@ -282,6 +297,55 @@ export class Level6Builder {
     frame.add(this.box(0.06, 0.03, 0.14, this.brass, -0.04, 1.02, -0.36));
     frame.add(this.box(0.06, 0.26, 0.2, new THREE.MeshLambertMaterial({ color: 0x15181b }), -0.01, 1.62, 0));
     this.put(frame, x1 - 0.03, dz);
+  }
+
+  /**
+   * A plain steel door for the front doorway, hung on the jamb at `b` and
+   * opening outwards, out of the room. Its own group so it can swing: never
+   * merged with the dressing.
+   */
+  private buildExitDoor(a: number, b: number, DH: number, open: boolean): NonNullable<Level6Data['exitDoor']> {
+    const outer = R.z1 + T;
+    const lw = b - a - 0.012;
+    const lh = DH - 0.025;
+    const pivot = new THREE.Group();
+    pivot.position.set(b - 0.006, 0, outer - 0.02);
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.55, metalness: 0.45 });
+    const leaf = this.box(lw, lh, 0.045, leafMat, -lw / 2, 0.012 + lh / 2, -0.0225);
+    leaf.userData.surface = 'metal';
+    pivot.add(leaf);
+    this.shootables.push(leaf);
+    // Pressed panels on both faces, a kick plate inside
+    const panel = new THREE.MeshStandardMaterial({ color: 0x41474e, roughness: 0.6, metalness: 0.4 });
+    for (const z of [-0.047, 0.002]) {
+      pivot.add(this.box(lw - 0.2, 0.78, 0.004, panel, -lw / 2, 1.55, z));
+      pivot.add(this.box(lw - 0.2, 0.62, 0.004, panel, -lw / 2, 0.55, z));
+    }
+    pivot.add(this.box(lw - 0.04, 0.22, 0.004, this.steel, -lw / 2, 0.13, -0.047));
+    // A lever handle each side, near the free edge
+    const lever = new THREE.MeshStandardMaterial({ color: 0xb9bcc0, roughness: 0.3, metalness: 0.85 });
+    for (const s of [-1, 1]) {
+      const z = s < 0 ? -0.06 : 0.016;
+      const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.012, 16), lever);
+      rose.rotation.x = Math.PI / 2;
+      rose.position.set(-lw + 0.085, 1.02, z + s * 0.004);
+      pivot.add(rose);
+      pivot.add(this.box(0.13, 0.022, 0.022, lever, -lw + 0.13, 1.02, z + s * 0.022));
+    }
+    // Three hinges on the jamb side
+    for (const y of [0.25, 1.06, 1.86]) {
+      const h = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 8), lever);
+      h.position.set(0.004, y, 0);
+      pivot.add(h);
+    }
+    pivot.rotation.y = open ? Math.PI / 2 * 0.97 : 0;
+    this.group.add(pivot);
+    // Shut, it fills the doorway; open, it stands out in the corridor along the hinge side
+    const collider: Collider = open
+      ? { box: new THREE.Box3(new THREE.Vector3(b - 0.08, 0, outer), new THREE.Vector3(b + 0.0, 2.15, outer + lw)) }
+      : { box: new THREE.Box3(new THREE.Vector3(a, 0, R.z1), new THREE.Vector3(b, 2.15, outer)) };
+    this.colliders.push(collider);
+    return { pivot, collider, inside: new THREE.Vector3((a + b) / 2, 0, R.z1), x0: a, x1: b, outerZ: outer };
   }
 
   // ------------------------------------------------------------------ desk

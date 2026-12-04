@@ -5,6 +5,7 @@ import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { Level7Builder, drawStatic, type Level7Data } from '../environment/Level7Builder';
 import { CombatScene } from './CombatScene';
+import { BOSS_DOOR_HAZE } from '../environment/Level6Builder';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
@@ -384,6 +385,8 @@ export class Level7Scene extends CombatScene<Level7Data> {
     this.ui = el;
     this.objective = el.querySelector('.intro-objective')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
+    // Up out of the haze he walked into through the office door
+    this.fadeEl.style.background = BOSS_DOOR_HAZE;
   }
 
   private setObjective(text: string): void {
@@ -732,6 +735,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
     this.setObjective('');
     this.ctx.audio.doorOpen();
     this.ctx.input.exitPointerLock();
+    this.fadeEl.style.background = '#000';
   }
 
   /** To black, and down the stairs after him: the car park is the next level. */

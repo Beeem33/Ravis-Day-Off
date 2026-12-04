@@ -12,6 +12,7 @@ import { Level3Scene } from './scenes/Level3Scene';
 import { Level4Scene } from './scenes/Level4Scene';
 import { Level5Scene } from './scenes/Level5Scene';
 import { Level6Scene } from './scenes/Level6Scene';
+import { BOSS_DOOR_HAZE } from './environment/Level6Builder';
 import { Level7Scene } from './scenes/Level7Scene';
 import { Level8Scene } from './scenes/Level8Scene';
 import { StairwellScene } from './scenes/StairwellScene';
@@ -112,7 +113,8 @@ bus.on(Events.Level5Complete, () => {
   engine.setScene(new Level6Scene(ctx), 'LEVEL 6 — THE BOSS');
 });
 bus.on(Events.Level6Complete, () => {
-  engine.setScene(new Level7Scene(ctx), 'LEVEL 7 — THE TOP FLOOR');
+  // Through the office door into the haze: the card is the same colour
+  engine.setScene(new Level7Scene(ctx), 'LEVEL 7 — THE TOP FLOOR', { cover: BOSS_DOOR_HAZE });
 });
 bus.on(Events.Level7Complete, () => {
   engine.setScene(new StairwellScene(ctx), 'LEVEL 8 — STAIRWELL B');

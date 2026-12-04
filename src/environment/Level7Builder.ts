@@ -203,8 +203,9 @@ export class Level7Builder {
       glassPanes: [],
       waypoints: this.makeWaypoints(),
       flickering: this.flickering,
-      // Beside his chair, facing the door out
-      playerSpawn: fromBossRoom(0.75, 1.55),
+      // Just out of his office, through the door he opened at the end of
+      // level six, still facing the way he walked out
+      playerSpawn: fromBossRoom(0.8, 3.94),
       playerSpawnYaw: Math.PI / 2,
       ...boss,
       // Just behind each barricade's legs (and the cabinet on its back): clear
@@ -539,7 +540,7 @@ export class Level7Builder {
     bossRoomBodies: Spot[];
     droppedRifle: Spot;
   } {
-    const room = new Level6Builder({ doorway: { x: 0.8, w: 1.1 }, ambient: false }).build();
+    const room = new Level6Builder({ doorway: { x: 0.8, w: 1.1, leaf: 'open' }, ambient: false }).build();
     const { cx, cz, yaw } = L7.boss;
     room.group.position.set(cx, 0, cz);
     room.group.rotation.y = yaw;

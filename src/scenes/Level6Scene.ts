@@ -3,7 +3,7 @@ import { Colognes } from '../entities/Colognes';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { Level6Builder, Level6Data } from '../environment/Level6Builder';
+import { Level6Builder, Level6Data, BOSS_DOOR_HAZE } from '../environment/Level6Builder';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
@@ -113,6 +113,15 @@ export class Level6Scene extends CombatScene<Level6Data> {
   private camPitch = 0;
   private lift = 0;
   private searchT = -1;
+  /** Seconds since E at the office door, or -1: the swing, the haze, and out. */
+  private exitT = -1;
+  private exitFrom = new THREE.Vector3();
+  private exitYaw = 0;
+  private exitPitch = 0;
+  private handedOff = false;
+  private beyond: THREE.Group | null = null;
+  private doorPrompt!: HTMLElement;
+  private hazeEl!: HTMLElement;
   private over = false;
   private duckAfterPhoto = false;
   /** Game seconds until the last agent's AI starts, or -1. */
@@ -162,7 +171,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.scene.background = new THREE.Color(0x050403);
     this.scene.fog = new THREE.Fog(0x050403, 9, 22);
 
-    this.level = new Level6Builder().build();
+    this.level = new Level6Builder({ doorway: { x: 0.8, w: 1.1, leaf: 'shut' } }).build();
     this.scene.add(this.level.group);
     // Cologne: on the bookcase's third shelf, in the gap at the end of the books
     Colognes.place(this.scene, 'davi', new THREE.Vector3(-2.31, 0.955, -0.935), Math.PI / 2, () => (this.player && this.player.alive && !this.player.cinematic ? this.player.camera : null));
@@ -308,6 +317,8 @@ export class Level6Scene extends CombatScene<Level6Data> {
       <div class="l6-lid-top" style="position:absolute;left:0;right:0;top:0;height:50%;background:#000;pointer-events:none"></div>
       <div class="l6-lid-bot" style="position:absolute;left:0;right:0;bottom:0;height:50%;background:#000;pointer-events:none"></div>
       <div class="hud-prompt flash l6-grab"><span class="key">F</span>GRAB THE AK</div>
+      <div class="hud-prompt l6-door"><span class="key">E</span>OPEN THE DOOR</div>
+      <div class="l6-haze" style="position:absolute;inset:0;background:${BOSS_DOOR_HAZE};opacity:0;pointer-events:none"></div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -315,6 +326,8 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.objective = el.querySelector('.intro-objective')!;
     this.lids = { top: el.querySelector('.l6-lid-top')!, bot: el.querySelector('.l6-lid-bot')! };
     this.grabPrompt = el.querySelector('.l6-grab')!;
+    this.doorPrompt = el.querySelector('.l6-door')!;
+    this.hazeEl = el.querySelector('.l6-haze')!;
   }
 
   private setObjective(text: string): void {
@@ -423,7 +436,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.runKick(this.dropKick, dt);
     this.dropKick.update(dt);
     // Both hands are busy — or holding a drink — so nothing else can happen
-    const busy = this.drink.engaged || this.dropKick.engaged || this.inTakedown;
+    const busy = this.drink.engaged || this.dropKick.engaged || this.inTakedown || this.exitT >= 0;
 
     // The guns. Through the cutscene they are the scene's: pistol and
     // shotgun stay down, 1/2/3 do nothing, and the AK comes up after the
@@ -1413,7 +1426,160 @@ export class Level6Scene extends CombatScene<Level6Data> {
     } else if (this.phase === 'done') {
       const was = this.searchT;
       this.searchT += dt;
-      if (was < 4 && this.searchT >= 4) this.ctx.bus.emit(Events.Level6Complete);
+      if (was < 3.5 && this.searchT >= 3.5 && this.exitT < 0) this.setObjective('GO AFTER HIM — OUT THROUGH THE DOOR');
+      this.updateExit(dt);
+    }
+  }
+
+  /**
+   * Out of the office. Up to the door, E, and it swings out onto a haze —
+   * nothing of the floor beyond, not yet. He steps through into it, and
+   * level seven comes up out of the same colour with him just outside this
+   * door, still facing the way he walked.
+   */
+  private updateExit(dt: number): void {
+    const D = this.level.exitDoor;
+    if (!D) return;
+    const p = this.player.position;
+    if (this.exitT < 0) {
+      // In reach: in front of the doorway, close, and more or less facing it
+      const inX = p.x > D.x0 - 0.35 && p.x < D.x1 + 0.35;
+      const near = inX && p.z > D.inside.z - 1.25 && this.player.alive;
+      const fwdZ = -Math.cos(this.player.yaw);
+      const can = near && fwdZ > 0.35 && this.searchT > 0.6 && !this.inTakedown && !this.drink.engaged && !this.dropKick.engaged;
+      this.doorPrompt.classList.toggle('show', can);
+      if (can && this.ctx.input.wasPressed('KeyE')) this.startExit();
+      return;
+    }
+    const was = this.exitT;
+    this.exitT += dt;
+    const t = this.exitT;
+    const pl = this.player;
+    // Square up to the door: in front of it, facing straight out
+    const to = new THREE.Vector3((D.x0 + D.x1) / 2, 0, D.inside.z - 0.62);
+    const a = smooth(Math.min(1, t / 0.6));
+    pl.position.lerpVectors(this.exitFrom, to, a);
+    let dyaw = Math.PI - this.exitYaw;
+    dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+    pl.yaw = this.exitYaw + dyaw * a;
+    pl.pitch = this.exitPitch * (1 - a);
+    // The latch, then the leaf swinging away out of the room
+    if (was < 0.35 && t >= 0.35) this.ctx.audio.doorOpen();
+    const swing = t < 0.45 ? 0 : 1 - Math.pow(1 - Math.min(1, (t - 0.45) / 1.35), 3);
+    D.pivot.rotation.y = swing * Math.PI / 2 * 0.97;
+    if (this.beyond) {
+      this.beyond.visible = t > 0.4;
+      this.driftBeyond(t, swing);
+    }
+    if (swing > 0.6) D.collider.box.makeEmpty();
+    // Through it, into the haze
+    if (t > 1.9) {
+      const w = smooth(Math.min(1, (t - 1.9) / 1.5));
+      pl.position.z = to.z + (D.outerZ + 0.55 - to.z) * w;
+      pl.position.y = Math.abs(Math.sin((t - 1.9) * 5.2)) * 0.025 * (1 - w);
+    }
+    this.hazeEl.style.opacity = String(Math.max(0, Math.min(1, (t - 2.35) / 1.0)));
+    if (t >= 3.5 && !this.handedOff) {
+      this.handedOff = true;
+      this.ctx.bus.emit(Events.Level6Complete);
+    }
+  }
+
+  private startExit(): void {
+    this.exitT = 0;
+    this.doorPrompt.classList.remove('show');
+    this.setObjective('');
+    this.exitFrom.copy(this.player.position);
+    this.exitYaw = this.player.yaw;
+    this.exitPitch = this.player.pitch;
+    this.player.cinematic = true;
+    this.player.aiming = false;
+    this.ctx.input.exitPointerLock();
+    this.buildBeyond();
+  }
+
+  /**
+   * The other side of the door: a pale, close haze, banks of it drifting
+   * across the opening, and the light of it laid on the office floor as the
+   * leaf swings. Nothing lit, nothing solid: none of it takes a light, so
+   * none of it costs a shader compile.
+   */
+  private buildBeyond(): void {
+    const D = this.level.exitDoor!;
+    const g = new THREE.Group();
+    const haze = new THREE.Color(BOSS_DOOR_HAZE);
+    const cx = (D.x0 + D.x1) / 2;
+    // A shell of the colour all round, so there is no black behind the clouds
+    const shell = new THREE.Mesh(
+      new THREE.BoxGeometry(6, 4, 5),
+      new THREE.MeshBasicMaterial({ color: haze.clone().multiplyScalar(0.74), side: THREE.BackSide, fog: false })
+    );
+    shell.position.set(cx, 1.6, D.outerZ + 2.55);
+    g.add(shell);
+    // Cloud banks: soft blobs on a canvas, a few layers deep, drifting
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 256;
+    const c2 = cv.getContext('2d')!;
+    let seed = 7;
+    const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 40; i++) {
+      const x = 40 + rnd() * 176;
+      const y = 50 + rnd() * 156;
+      const r = 18 + rnd() * 50;
+      const gr = c2.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `rgba(255,255,255,${0.3 + rnd() * 0.35})`);
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      c2.fillStyle = gr;
+      c2.fillRect(0, 0, 256, 256);
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const tints = [0xffffff, 0xaab0b6, 0xf4f5f6, 0x9aa1a8, 0xffffff, 0xc4c9cd, 0xe9ebec, 0x8d949b];
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.6 + i * 0.25, 2.4 + i * 0.2),
+        new THREE.MeshBasicMaterial({ map: tex, color: tints[i], transparent: true, opacity: 0.85, depthWrite: false, fog: false })
+      );
+      m.rotation.y = Math.PI; // facing back into the room
+      m.position.set(cx + (i % 2 ? 0.5 : -0.5), 0.9 + (i % 3) * 0.25, D.outerZ + 0.3 + i * 0.36);
+      m.rotation.z = i * 1.3;
+      m.userData.drift = [(i % 2 ? -1 : 1) * (0.1 + i * 0.015), i * 1.7, m.position.x, i * 1.3];
+      m.renderOrder = 10 - i;
+      g.add(m);
+    }
+    // The light of it, spilling in across the floor
+    const sc = document.createElement('canvas');
+    sc.width = 64;
+    sc.height = 128;
+    const s2 = sc.getContext('2d')!;
+    const sg = s2.createLinearGradient(0, 0, 0, 128);
+    sg.addColorStop(0, 'rgba(255,255,255,0.55)');
+    sg.addColorStop(1, 'rgba(255,255,255,0)');
+    s2.fillStyle = sg;
+    s2.fillRect(0, 0, 64, 128);
+    const spill = new THREE.Mesh(
+      new THREE.PlaneGeometry(D.x1 - D.x0 + 0.2, 1.9),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), color: haze, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+    );
+    spill.rotation.x = -Math.PI / 2;
+    spill.rotation.z = Math.PI;
+    spill.position.set(cx, 0.006, D.inside.z - 0.95 + 0.05);
+    spill.userData.spill = true;
+    g.add(spill);
+    g.visible = false;
+    this.scene.add(g);
+    this.beyond = g;
+  }
+
+  private driftBeyond(t: number, swing: number): void {
+    for (const o of this.beyond!.children) {
+      const d = o.userData.drift as number[] | undefined;
+      if (d) {
+        o.position.x = d[2] + Math.sin(t * 0.6 + d[1]) * 0.3 + d[0] * t;
+        o.rotation.z = d[3] + t * d[0] * 0.6;
+      } else if (o.userData.spill) {
+        ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.32 * swing;
+      }
     }
   }
 

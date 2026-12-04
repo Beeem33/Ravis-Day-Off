@@ -29,8 +29,8 @@ export class MenuUI {
 
   private header(): string {
     return `
-      <h1>RAVI'S DAY OFF</h1>
-      <div class="sub">CALL-CENTER SECURITY TERMINAL v2.3 — NIGHT SHIFT<span class="blink">▌</span></div>
+      <h1>RAVI'S<br>DAY OFF<em>.</em></h1>
+      <div class="sub">A BENDABLE PIPE STUDIO GAME</div>
       <div class="divider"></div>
     `;
   }

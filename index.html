@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Ravi's Day Off</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Oswald:wght@300;400&display=swap" rel="stylesheet" />
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
@@ -13,49 +16,67 @@
     #ui-root { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
     #ui-root .clickable { pointer-events: auto; }
 
-    /* ---------- Menu terminal ---------- */
+    /* ---------- Main menu: titles over the black, beside him ---------- */
     .menu-terminal {
-      position: absolute; left: 4vw; bottom: 6vh; width: min(420px, 86vw);
-      background: rgba(3, 12, 5, 0.82); border: 1px solid #1f5c2a;
-      box-shadow: 0 0 24px rgba(30, 220, 90, 0.18), inset 0 0 40px rgba(0,0,0,0.6);
-      color: #52e07a; padding: 18px 22px; pointer-events: auto;
-      text-shadow: 0 0 6px rgba(82, 224, 122, 0.55);
+      position: absolute; left: 6vw; top: 50%; transform: translateY(-50%); width: min(440px, 86vw);
+      color: #d9d8d2; padding: 8px 0; pointer-events: auto;
+      font-family: 'Oswald', 'Arial Narrow', 'Helvetica Neue', Arial, sans-serif; font-weight: 300;
       /* Never taller than the window: a long page (the level list) scrolls inside it */
-      max-height: calc(100vh - 6vh - 12px); max-height: calc(100dvh - 6vh - 12px);
+      max-height: calc(100vh - 10vh); max-height: calc(100dvh - 10vh);
       overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-      scrollbar-width: thin; scrollbar-color: #1f5c2a transparent;
+      scrollbar-width: thin; scrollbar-color: #3a3d3c transparent;
+      animation: menuIn 1.6s 1.2s both cubic-bezier(.2,.7,.2,1);
     }
+    .menu-terminal::-webkit-scrollbar { width: 3px; }
+    .menu-terminal::-webkit-scrollbar-thumb { background: #2a2d2c; border-radius: 2px; }
+    .menu-terminal::-webkit-scrollbar-track { background: transparent; }
+    @keyframes menuIn { from { opacity: 0; transform: translateY(calc(-50% + 14px)); } to { opacity: 1; transform: translateY(-50%); } }
     /* A phone held sideways is short: tighter to the edges, swipe to scroll */
     body.touch .menu-terminal {
-      left: calc(10px + env(safe-area-inset-left)); bottom: 8px; padding: 12px 16px;
+      left: calc(16px + env(safe-area-inset-left)); width: min(380px, 60vw);
       max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); touch-action: pan-y;
     }
-    body.touch .menu-item { padding: 9px 4px; }
-    .menu-terminal h1 { font-size: 20px; letter-spacing: 2px; margin-bottom: 2px; }
-    .menu-terminal .sub { font-size: 11px; color: #2e8f47; margin-bottom: 14px; }
-    .menu-terminal .divider { border-top: 1px dashed #1f5c2a; margin: 10px 0; }
+    body.touch .menu-item { padding: 9px 0 9px 22px; }
+    .menu-terminal h1 {
+      font-family: 'Bebas Neue', 'Oswald', Impact, 'Arial Narrow', sans-serif; font-weight: 400;
+      font-size: clamp(44px, 6.2vw, 92px); line-height: 0.88; letter-spacing: 0.035em; color: #efeee9;
+      text-shadow: 0 0 40px rgba(255,255,255,0.07), 0 2px 0 rgba(0,0,0,0.6);
+    }
+    .menu-terminal h1 em { font-style: normal; color: #b3121b; }
+    .menu-terminal .sub { font-size: 11px; letter-spacing: 0.48em; color: #6b716e; margin: 12px 0 4px; }
+    .menu-terminal .divider { height: 1px; background: linear-gradient(90deg, rgba(239,238,233,0.38), rgba(239,238,233,0) 85%); margin: 16px 0 12px; }
     .menu-item {
-      display: block; width: 100%; text-align: left; background: none; border: none;
-      color: #52e07a; font: inherit; font-size: 15px; padding: 7px 4px; cursor: pointer;
-      letter-spacing: 1px; text-shadow: inherit;
+      position: relative; display: block; width: 100%; text-align: left; background: none; border: none;
+      color: #8b908d; font: inherit; font-size: 15px; letter-spacing: 0.32em; padding: 8px 0 8px 22px; cursor: pointer;
+      transition: color .25s, padding-left .3s cubic-bezier(.2,.7,.2,1), text-shadow .25s;
     }
-    .menu-item:hover, .menu-item.focused { background: rgba(82, 224, 122, 0.14); color: #b8ffcf; }
-    .menu-item::before { content: '> '; opacity: 0; }
-    .menu-item:hover::before, .menu-item.focused::before { opacity: 1; }
-    .menu-panel { font-size: 12px; color: #7de99a; padding: 6px 4px; }
+    .menu-item::before {
+      content: ''; position: absolute; left: 0; top: 50%; width: 6px; height: 1px; background: #4a4e4c;
+      transition: width .3s cubic-bezier(.2,.7,.2,1), background .25s, box-shadow .25s;
+    }
+    .menu-item:hover, .menu-item.focused { color: #f4f3ee; padding-left: 34px; text-shadow: 0 0 18px rgba(255,255,255,0.25); }
+    .menu-item:hover::before, .menu-item.focused::before { width: 24px; height: 2px; margin-top: -1px; background: #b3121b; box-shadow: 0 0 10px rgba(179,18,27,0.9); }
+    .menu-panel { font-size: 13px; color: #a6aba8; letter-spacing: 0.06em; padding: 6px 0; line-height: 1.5; }
     .menu-panel table { width: 100%; border-collapse: collapse; }
-    .menu-panel td { padding: 3px 2px; font-size: 12px; }
-    .menu-panel td:first-child { color: #2e8f47; width: 46%; }
-    .menu-panel input[type=range] { width: 100%; accent-color: #52e07a; }
-    .menu-panel .dim { color: #2e8f47; margin-top: 5px; line-height: 1.5; }
+    .menu-panel td { padding: 4px 2px; font-size: 13px; }
+    .menu-panel td:first-child { color: #6b716e; width: 46%; letter-spacing: 0.14em; }
+    .menu-panel input[type=range] { width: 100%; accent-color: #b3121b; }
+    .menu-panel .dim { color: #6b716e; margin-top: 5px; line-height: 1.55; }
     /* Level-select rows: number, name, and a line on what you are dropping into */
-    .menu-item.level-pick { font-size: 14px; padding: 6px 4px; }
-    .level-pick .lvl-n { color: #2e8f47; margin-right: 6px; }
+    .menu-item.level-pick { font-size: 14px; padding: 7px 0 7px 22px; letter-spacing: 0.2em; }
+    .level-pick .lvl-n { color: #b3121b; margin-right: 8px; }
     .level-pick .lvl-blurb {
-      display: block; font-size: 10px; color: #2e8f47; letter-spacing: 0.5px;
-      margin: 1px 0 0 18px; text-transform: none;
+      display: block; font-size: 11px; color: #5d6360; letter-spacing: 0.04em;
+      margin: 2px 0 0 0; text-transform: none;
     }
-    .level-pick:hover .lvl-n, .level-pick:hover .lvl-blurb { color: #7de99a; }
+    .level-pick:hover .lvl-blurb { color: #9ba09d; }
+    /* Short windows (a phone on its side): all of it on screen without scrolling where it can be */
+    @media (max-height: 560px) {
+      .menu-terminal h1 { font-size: clamp(30px, 9.5vh, 64px); }
+      .menu-terminal .sub { margin-top: 6px; font-size: 10px; }
+      .menu-terminal .divider { margin: 8px 0 4px; }
+      .menu-item, body.touch .menu-item { font-size: 13px; padding: 5px 0 5px 22px; }
+    }
     .blink { animation: blink 1.1s steps(2) infinite; }
     @keyframes blink { 50% { opacity: 0; } }
 
@@ -265,11 +286,11 @@
     .cologne-toast .ct-name { font-size: 19px; letter-spacing: 1px; margin: 4px 0; color: #fff3cf; }
     .cologne-toast .ct-count { font-size: 11px; letter-spacing: 1px; color: #bfa874; }
     .cologne-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; margin-top: 8px; max-height: 52vh; overflow-y: auto; }
-    .cg-cell { border: 1px solid #1f5c30; padding: 5px 4px; text-align: center; font-size: 10px; color: #2e8f47; line-height: 1.3; }
-    .cg-cell.got { border-color: #52e07a; color: #b8ffcf; }
+    .cg-cell { border: 1px solid #2a2d2c; padding: 5px 4px; text-align: center; font-size: 10px; color: #6b716e; line-height: 1.3; }
+    .cg-cell.got { border-color: #8b908d; color: #efeee9; }
     .cg-cell img { width: 100%; height: 72px; object-fit: contain; background: #000; display: block; margin-bottom: 3px; }
-    .cg-cell .cg-q { height: 72px; display: flex; align-items: center; justify-content: center; font-size: 34px; color: #1f5c30; }
-    .cg-cell span { display: block; color: #2e8f47; font-size: 9px; }
+    .cg-cell .cg-q { height: 72px; display: flex; align-items: center; justify-content: center; font-size: 34px; color: #2a2d2c; }
+    .cg-cell span { display: block; color: #6b716e; font-size: 9px; }
 
     .cologne-prompt {
       position: fixed; left: 50%; top: 62%; transform: translateX(-50%); z-index: 9400; pointer-events: none;

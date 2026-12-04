@@ -29,7 +29,7 @@ export class MenuUI {
 
   private header(): string {
     return `
-      <h1>RAVI'S<br>DAY OFF<em>.</em></h1>
+      <h1>RAVI'S<br>DAY <em>OFF</em></h1>
       <div class="sub">AN INCOMPATIBLE STUDIO GAME</div>
       <div class="divider"></div>
     `;

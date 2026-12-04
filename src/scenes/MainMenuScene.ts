@@ -7,7 +7,6 @@ import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameScene } from '../core/GameEngine';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
@@ -27,7 +26,7 @@ const smooth = (a: number, b: number, x: number): number => {
  * MainMenuScene — after. A black room, one light hanging high over the
  * middle of it, and him sat on a crate in the pool of it: the white suit,
  * his own face, tired, the pistol hanging
- * loose in his right hand between his bare feet. Round him on the wet,
+ * loose in his right hand between his knees. Round him on the wet,
  * cracked floor, in the blood, the ones who came for him. The beam is thick
  * with dust and smoke; the floor gives it all back. The camera's low, among
  * the bodies, and his head comes round to follow wherever you point.
@@ -87,27 +86,27 @@ interface Fallen {
 }
 /** Three of them, each gone down his own way: on his back, on his face, on his side. */
 const FALLEN: Fallen[] = [
-  // On his back at his feet, his head by the man's right foot, legs off into the dark
-  { x: 0.85, z: 0.5, head: -1.9, yaw: Math.PI, dir: 0, part: 'head', push: 0.25, seed: 11, spin: 0.6, flail: 2.2 },
-  // On his face, off to the left
-  { x: -0.7, z: 0.2, head: -1.0, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6 },
-  // Over on his side, curled, behind him on the right
-  { x: 0.95, z: -0.3, head: 2.0, yaw: Math.PI / 2, dir: 0, part: 'torso', push: 0.2, seed: 14, spin: 1.8, flail: 2.0 }
+  // Flat on his back off to the right, arms flung, his head out towards the edge of the light in the blood
+  { x: 1.1, z: -0.05, head: 0.9, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0 },
+  // Down in front of him on the left, head towards you
+  { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6 },
+  // Further back on the right, crumpled over on his side
+  { x: 1.05, z: -1.3, head: 1.75, yaw: Math.PI / 2, dir: 0, part: 'torso', push: 0.15, seed: 14, spin: 1.8, flail: 1.2 }
 ];
 
 /** Dev builds: everything worth tuning live from the console. */
 const TUNE = {
-  cam: V3(0.1, 0.98, 3.45),
-  look: V3(-0.3, 0.64, 0),
+  cam: V3(0.15, 1.55, 3.9),
+  look: V3(-0.3, 0.5, 0),
   fov: 34,
-  // His right forearm on his thigh, the hand and the gun hanging off it between his knees
-  armR: { wrist: V3(-0.11, 0.45, 0.45), along: V3(0.15, -0.92, 0.3), palm: V3(0.95, 0.1, -0.15), elbow: V3(-0.7, 0.1, -0.6) },
+  // His right forearm out over his knee, the gun hanging off it, turned so its side shows
+  armR: { wrist: V3(-0.22, 0.44, 0.46), along: V3(0.15, -0.92, 0.3), palm: V3(0.73, 0.1, 0.46), elbow: V3(-1, -0.2, 0) },
   // His left forearm laid along his thigh, the hand gone limp over the knee
   armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
   seat: SEAT,
-  // (the pool under the front man's head; the streaks running off it across the floor, towards the camera on the left)
-  puddle: { x: 0.33, z: 0.5, w: 2.1, turn: -2.5 },
-  gun: { into: 0.055, palmIn: 0.022 },
+  // (the pool under the right-hand man's head; the streaks running off it across the floor, towards the camera on the left)
+  puddle: { x: 1.16, z: 0.48, w: 2.1, turn: -2.5 },
+  gun: { into: 0.06, palmIn: 0.042 },
   light: 20,
   focus: 4.4,
   aperture: 0.0032,
@@ -134,6 +133,8 @@ export class MainMenuScene implements GameScene {
   private rig: RaviRig | null = null;
   private pistol!: THREE.Group;
   private spot!: THREE.SpotLight;
+  private faceLight!: THREE.SpotLight;
+  private mirror!: Reflector;
   private beamMats: THREE.ShaderMaterial[] = [];
   private motes!: THREE.Points;
   private haze: { s: THREE.Sprite; base: THREE.Vector3; ph: number; size: number }[] = [];
@@ -193,6 +194,7 @@ export class MainMenuScene implements GameScene {
     face.position.set(0.25, 1.55, 1.4);
     face.target.position.set(-0.02, 1.14, 0.25);
     s.add(face, face.target);
+    this.faceLight = face;
 
     // The floor: a black mirror under a skin of cracked, stained concrete, wet in pools
     const mirror = new Reflector(new THREE.PlaneGeometry(40, 40), {
@@ -204,6 +206,7 @@ export class MainMenuScene implements GameScene {
     mirror.rotation.x = -Math.PI / 2;
     mirror.position.y = -0.001;
     s.add(mirror);
+    this.mirror = mirror;
     const { map, rough } = concreteTextures();
     this.floorMat = new THREE.MeshStandardMaterial({ map, roughnessMap: rough, roughness: 1, metalness: 0.05, transparent: true, depthWrite: true });
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), this.floorMat);
@@ -301,6 +304,13 @@ export class MainMenuScene implements GameScene {
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 5.8, 5.2), toneMapped: false }));
     bulb.position.set(0, LIGHT_Y - 0.05, LIGHT_Z);
     this.fx.add(bulb);
+    // (not in the wet floor, though: from down here its reflection's a hard white blot under his feet)
+    const mirrorBefore = this.mirror.onBeforeRender.bind(this.mirror);
+    this.mirror.onBeforeRender = (...a: Parameters<THREE.Object3D['onBeforeRender']>) => {
+      bulb.visible = false;
+      mirrorBefore(...a);
+      bulb.visible = true;
+    };
     const shade = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.22, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0x0c0c0c, side: THREE.DoubleSide, roughness: 0.6 }));
     shade.position.set(0, LIGHT_Y + 0.06, LIGHT_Z);
     this.scene.add(shade);
@@ -386,7 +396,7 @@ export class MainMenuScene implements GameScene {
     RaviVisual.whenReady(() => {
       const rig = RaviVisual.rig('body');
       this.rig = rig;
-      // Dressed for it: all in white, white tie (the shirt's cut away under it), bare feet; his own face and hair
+      // Dressed for it: all in white, white tie (the shirt's cut away under it), his shoes; his own face and hair
       const white = new THREE.MeshStandardMaterial({ color: 0xe6e4dc, roughness: 0.78, metalness: 0 });
       const whiteT = new THREE.MeshStandardMaterial({ color: 0xdcd9d0, roughness: 0.82, metalness: 0 });
       const tie = new THREE.MeshStandardMaterial({ color: 0xd2cfc6, roughness: 0.5, metalness: 0 });
@@ -402,14 +412,13 @@ export class MainMenuScene implements GameScene {
         } else if (/G_Button/.test(name)) m.material = white;
         else if (/G_Trousers|G_Belt/.test(name)) m.material = whiteT;
         else if (/G_Tie/.test(name)) m.material = tie;
-        else if (/G_Shoes|G_Soles|G_Socks|G_Strap|G_Markers/.test(name)) m.visible = false;
+        else if (/G_Strap|G_Markers/.test(name)) m.visible = false;
         else if (name === 'SkinGame') m.material = skinUnderShirt(m.material as THREE.Material);
         else m.material = (m.material as THREE.Material).clone();
         m.castShadow = true;
         m.receiveShadow = true;
       });
       this.scene.add(rig.root);
-      this.bareFeet(rig);
       this.pistol = pistolProp();
       this.pistol.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) o.castShadow = true;
@@ -427,17 +436,6 @@ export class MainMenuScene implements GameScene {
     obj.matrix.premultiply(rest.invert());
     obj.matrix.decompose(obj.position, obj.quaternion, obj.scale);
     rig.bones.get(name)!.add(obj);
-  }
-
-  /** His feet, bare: the ankles up into the trouser hems. */
-  private bareFeet(rig: RaviRig): void {
-    const skin = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0 });
-    skin.color.setRGB(0.46, 0.25, 0.15);
-    for (const sd of ['l', 'r'] as const) {
-      const foot = new THREE.Mesh(footGeometry(sd === 'l' ? 1 : -1), skin);
-      foot.castShadow = foot.receiveShadow = true;
-      this.onBone(rig, `foot_${sd}`, foot);
-    }
   }
 
   /** His pose this frame: breathing; the head round after the mouse; the gun hanging. */
@@ -506,6 +504,10 @@ export class MainMenuScene implements GameScene {
     world.addBody(ground);
     world.addBody(new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(CRATE.w / 2, CRATE.h / 2, CRATE.d / 2)), position: new CANNON.Vec3(0, CRATE.h / 2, -0.05) }));
     const dead: Enemy[] = [];
+    // (the same fall every load: their own randomness seeded while they go down)
+    const random = Math.random;
+    let rs = 1234567;
+    Math.random = () => ((rs = (rs * 16807) % 2147483647) - 1) / 2147483646;
     fallen.forEach((f, i) => {
       // (each goes down off on his own, well clear of the crate and each other)
       const o = V3(20 + i * 6, 0, 20);
@@ -528,6 +530,7 @@ export class MainMenuScene implements GameScene {
       dead.push(e);
     });
     for (let i = 0; i < 300; i++) world.step(1 / 60);
+    Math.random = random;
     // Then laid where he belongs: turned about his chest so his head points the way it should, and moved there
     dead.forEach((e, i) => {
       const f = fallen[i];
@@ -650,6 +653,7 @@ export class MainMenuScene implements GameScene {
     }
     const hum = 1 + Math.sin(t * 50) * 0.008;
     this.spot.intensity = TUNE.light * lamp * hum;
+    this.faceLight.intensity = 2.3 * lamp * hum;
     for (const m of this.beamMats) {
       m.uniforms.uT.value = tS;
       m.uniforms.uI.value = lamp;
@@ -1088,74 +1092,3 @@ function puffTexture(): THREE.Texture {
 }
 
 // --------------------------------------------------------------- geometry
-
-/**
- * A bare foot in his model frame at rest (`side` +1 his left, −1 his right):
- * sole on the floor, toes forward (+Z), the ankle standing up out of it into
- * the trouser hem.
- */
-function footGeometry(side: number): THREE.BufferGeometry {
-  const x0 = side * 0.104;
-  // (`side` +1 his left: his big toe, the inside of the foot, is towards −X; −1 the other way)
-  const inward = -side;
-  const parts: THREE.BufferGeometry[] = [];
-
-  // The foot itself: one smooth body, heel to the root of the toes, sculpted out of a sphere laid along it
-  const body = new THREE.SphereGeometry(1, 48, 32);
-  body.rotateX(Math.PI / 2); // (its poles at the heel and the front)
-  const p = body.getAttribute('position') as THREE.BufferAttribute;
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const u = (v.z + 1) / 2; // 0 at the heel, 1 at the root of the toes
-    // Narrow at the heel, widest across the ball, then in a little to the toes
-    const w = 0.03 + 0.017 * smooth(0.0, 0.78, u) - 0.006 * smooth(0.82, 1, u);
-    // Tall at the instep, sloping down to the toes; the heel rounded off behind
-    const top = 0.024 + 0.05 * (1 - smooth(0.3, 0.98, u)) * smooth(-0.15, 0.3, u);
-    let y: number;
-    if (v.y > 0) y = v.y * top;
-    else {
-      // The sole: flat on the floor, the arch lifting off it on the inside, midfoot
-      const inside = smooth(-0.2, 0.9, v.x * inward);
-      const arch = inside * Math.sin(Math.PI * smooth(0.2, 0.75, u)) * 0.011;
-      y = v.y * 0.011 * (1 - inside * 0.4) + arch * (-v.y);
-    }
-    // The inside edge runs straight; the outside one curves in towards the little toe
-    const x = v.x * w + inward * 0.006 * smooth(0.5, 1, u);
-    p.setXYZ(i, x0 + x, 0.012 + y, -0.08 + u * 0.215);
-  }
-  body.computeVertexNormals();
-  parts.push(body);
-
-  // The toes: the big one long and thick on the inside, the rest smaller, each a little rounded pad
-  const toes: [number, number, number, number][] = [
-    // [across from the inside, reach, radius, length]
-    [0.0, 0.168, 0.0135, 0.026],
-    [0.019, 0.163, 0.0098, 0.021],
-    [0.033, 0.157, 0.0092, 0.019],
-    [0.045, 0.149, 0.0086, 0.017],
-    [0.056, 0.138, 0.0082, 0.015]
-  ];
-  for (const [dx, z, r, len] of toes) {
-    const g = new THREE.SphereGeometry(1, 16, 12);
-    g.scale(r, r * 0.8, len * 0.6);
-    // (fanning out a touch, and curling down at the tips)
-    g.rotateY(-inward * dx * 2.2);
-    g.rotateX(0.12);
-    g.translate(x0 + inward * (0.026 - dx), r * 0.8 + 0.001, z);
-    parts.push(g);
-  }
-
-  // The ankle, up into the hem, with the bone standing out on each side
-  const ankle = new THREE.CylinderGeometry(0.031, 0.036, 0.18, 24, 1, true);
-  ankle.translate(x0, 0.14, -0.035);
-  parts.push(ankle);
-  for (const s of [1, -1]) {
-    const bone = new THREE.SphereGeometry(1, 14, 10);
-    bone.scale(0.012, 0.014, 0.014);
-    bone.translate(x0 + s * 0.028, 0.072 + (s === inward ? 0.006 : 0), -0.04);
-    parts.push(bone);
-  }
-  // (each part keeps its own smooth normals: no faceting where they're merged)
-  return mergeGeometries(parts, false)!;
-}

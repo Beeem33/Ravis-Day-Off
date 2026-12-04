@@ -409,11 +409,24 @@ export class Level4Builder {
       box: new THREE.Box3(new THREE.Vector3(X0 + 0.02, 0, -1.0), new THREE.Vector3(X0 + 0.22, 2.15, 1.0))
     };
     this.colliders.push(this.mazeDoorCollider);
-    this.solid(0.07, 0.26, 0.07, X0 + 0.22, 1.0, 0.62, this.darkMetalMat, {
-      surface: 'metal',
-      occlude: false,
-      collide: false
-    });
+    // A lever handle on each face, near the free edge — hung on the hinge with
+    // the leaf, so they swing with it (they used to be stood in the doorway,
+    // left behind in mid-air when it opened)
+    for (const sx of [1, -1]) {
+      const rose = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.06), this.darkMetalMat);
+      rose.position.set(sx * 0.06, 1.0, 1.66);
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.05, 8), this.darkMetalMat);
+      neck.rotation.z = Math.PI / 2;
+      neck.position.set(sx * 0.09, 1.04, 1.66);
+      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.13), this.darkMetalMat);
+      lever.position.set(sx * 0.115, 1.04, 1.61);
+      for (const m of [rose, neck, lever]) {
+        m.userData.surface = 'metal';
+        m.castShadow = true;
+        this.mazeDoorPivot.add(m);
+        this.shootables.push(m);
+      }
+    }
   }
 
   /**

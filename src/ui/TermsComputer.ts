@@ -23,6 +23,7 @@ const TITLE_H = 38;
 const FONT = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
 
 type AppId = 'terms' | 'chrome' | 'bin' | FileId;
+type Page = 'newtab' | 'results' | 'blocked' | 'news';
 interface Rect {
   x: number;
   y: number;
@@ -168,8 +169,10 @@ export class TermsComputer {
   private declines = 0;
 
   // ---- Chrome
-  private page: 'newtab' | 'results' | 'blocked' = 'newtab';
-  private history: ('newtab' | 'results' | 'blocked')[] = [];
+  private page: Page = 'newtab';
+  private history: Page[] = [];
+  /** The news story has come up (after the Terms are signed and closed). */
+  private newsUp = false;
   private query = '';
   private typed = '';
   private typing = false;
@@ -447,7 +450,7 @@ export class TermsComputer {
 
   // =============================================================== Chrome
 
-  private go(page: 'newtab' | 'results' | 'blocked'): void {
+  private go(page: Page): void {
     this.history.push(this.page);
     this.page = page;
   }
@@ -517,8 +520,17 @@ export class TermsComputer {
       if (this.note.t <= 0) this.note = null;
     }
     if (this.acceptT >= 0) {
+      // Signed: the thank-you fades, the agreement's window closes, and the
+      // browser comes up on the story he was half reading before all this —
+      // which is still on his screen when the knocking starts
       this.acceptT += dt;
-      if (this.acceptT > 2.6) this.done = true;
+      const terms = this.wins.find((w) => w.app === 'terms');
+      if (this.acceptT > 2.6 && terms) {
+        this.close(terms);
+        this.audio.mouseClick();
+      }
+      if (this.acceptT > 2.95 && !this.newsUp) this.showNews();
+      if (this.acceptT > 3.7) this.done = true;
     }
 
     this.draw();
@@ -1049,7 +1061,14 @@ export class TermsComputer {
       drawChrome(g, r.x + 28, r.y + 21, 8);
       g.font = `400 14px ${FONT}`;
       g.fillStyle = '#1f1f1f';
-      const t = this.page === 'newtab' ? 'New Tab' : this.page === 'results' ? `${this.query} - Googel Search` : 'Site blocked';
+      const t =
+        this.page === 'newtab'
+          ? 'New Tab'
+          : this.page === 'results'
+            ? `${this.query} - Googel Search`
+            : this.page === 'news'
+              ? 'Police force cracks down on scam call centers — The Daily Ledger'
+              : 'Site blocked';
       g.fillText(ellipsize(g, t, tw - 70), r.x + 44, r.y + 26);
       g.fillText('✕', r.x + tw - 14, r.y + 26);
       g.font = `300 22px ${FONT}`;
@@ -1418,7 +1437,9 @@ export class TermsComputer {
         ? ''
         : this.page === 'results'
           ? `googel.com/search?q=${this.query}`
-          : this.blockedUrl;
+          : this.page === 'news'
+            ? 'dailyledger.com/news/police-force-cracks-down-on-scam-call-centers'
+            : this.blockedUrl;
     g.fillStyle = shown ? '#202124' : '#5f6368';
     g.fillText(ellipsize(g, shown || 'Search Googel or type a URL', om.w - 50), om.x + 18, om.y + 21);
     if (this.typing && Math.floor(this.time * 2) % 2 === 0) {
@@ -1441,7 +1462,110 @@ export class TermsComputer {
     const p = { x: r.x, y: r.y + 47, w: r.w, h: r.h - 47 };
     if (this.page === 'newtab') this.drawNewTab(w, p);
     else if (this.page === 'results') this.drawResults(w, p);
+    else if (this.page === 'news') this.drawNews(w, p);
     else this.drawBlocked(w, p);
+  }
+
+  /** The browser, up front, on the police story. */
+  private showNews(): void {
+    this.newsUp = true;
+    this.open('chrome');
+    const w = this.wins.find((o) => o.app === 'chrome');
+    if (w) {
+      w.min = false;
+      Object.assign(w, { x: 70, y: 18, w: 1060, h: 710 });
+      this.focus(w);
+    }
+    this.history = [];
+    this.page = 'news';
+    this.typing = false;
+    this.audio.osDing();
+  }
+
+  /** The Daily Ledger: police force raids on scam call centres. */
+  private drawNews(_w: Win, p: Rect): void {
+    const g = this.g;
+    g.save();
+    g.beginPath();
+    g.rect(p.x, p.y, p.w, p.h);
+    g.clip();
+    g.fillStyle = '#f6f4ee';
+    g.fillRect(p.x, p.y, p.w, p.h);
+    // Masthead
+    g.fillStyle = '#8c1515';
+    g.fillRect(p.x, p.y, p.w, 58);
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 30px Georgia, serif';
+    g.fillText('THE DAILY LEDGER', p.x + 28, p.y + 40);
+    g.fillStyle = '#ffd34d';
+    rr(g, p.x + p.w - 150, p.y + 17, 120, 26, 4);
+    g.fill();
+    g.fillStyle = '#5a0c0c';
+    g.font = `800 14px ${FONT}`;
+    g.textAlign = 'center';
+    g.fillText('BREAKING', p.x + p.w - 90, p.y + 35);
+    g.textAlign = 'left';
+    g.fillStyle = '#6b6b6b';
+    g.font = `600 13px ${FONT}`;
+    g.fillText('NEWS   ·   LOCAL   ·   CRIME   ·   BUSINESS   ·   WEATHER', p.x + 28, p.y + 82);
+    g.fillStyle = '#d6d2c6';
+    g.fillRect(p.x + 28, p.y + 94, p.w - 56, 1);
+    // Headline
+    const x = p.x + 28;
+    let y = p.y + 140;
+    g.fillStyle = '#111111';
+    g.font = 'bold 40px Georgia, serif';
+    for (const line of wrapText(g, 'POLICE FORCE CRACKS DOWN ON SCAM CALL CENTERS', p.w - 56)) {
+      g.fillText(line, x, y);
+      y += 46;
+    }
+    g.fillStyle = '#444444';
+    g.font = 'italic 20px Georgia, serif';
+    g.fillText('Nationwide raids target phone fraud rings — and officers say more are coming today.', x, y + 2);
+    g.fillStyle = '#8a8a8a';
+    g.font = `400 13px ${FONT}`;
+    g.fillText('By a Staff Reporter   ·   Updated 2 minutes ago', x, y + 28);
+    y += 50;
+    // The photo: agents in a doorway
+    const ph = { x, y, w: 380, h: 250 };
+    g.fillStyle = '#2b3138';
+    g.fillRect(ph.x, ph.y, ph.w, ph.h);
+    g.fillStyle = '#3a424b';
+    g.fillRect(ph.x + 120, ph.y + 30, 150, ph.h - 30);
+    g.fillStyle = '#12171c';
+    for (let i = 0; i < 3; i++) {
+      const cx = ph.x + 150 + i * 46;
+      g.fillRect(cx - 15, ph.y + 96, 30, 130);
+      g.beginPath();
+      g.arc(cx, ph.y + 80, 15, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = '#e4e0d4';
+    g.font = `400 13px ${FONT}`;
+    g.fillText('Agents enter an office in Tempe this morning.', ph.x, ph.y + ph.h + 20);
+    // The story
+    const bx = ph.x + ph.w + 28;
+    const bw = p.x + p.w - 28 - bx;
+    let by = ph.y + 14;
+    g.fillStyle = '#222222';
+    g.font = '17px Georgia, serif';
+    const story = [
+      'Police force agents raided call centers in four states before dawn on Thursday, in what officials called the largest operation yet against phone scam rings.',
+      'Offices were entered without warning. A spokesperson would not say how many more sites are on the list, or how they were found.',
+      '"Nobody gets a phone call first," the spokesperson said. "They find out when we are at the door."'
+    ];
+    for (const para of story) {
+      for (const line of wrapText(g, para, bw)) {
+        if (by > p.y + p.h - 70) break;
+        g.fillText(line, bx, by);
+        by += 25;
+      }
+      by += 12;
+    }
+    g.fillStyle = '#8c1515';
+    g.font = 'bold 22px Georgia, serif';
+    g.fillText('"WE KNOW WHERE THEY ARE."', bx, Math.min(by + 18, p.y + p.h - 30));
+    g.restore();
   }
 
   private startTyping(): void {

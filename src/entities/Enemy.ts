@@ -114,6 +114,8 @@ export class Enemy {
   private fold = 0;
   private rifleDropped = false;
   private flashTime = 0;
+  /** A shot's kick: 1 the frame he fires, gone in about a tenth of a second. */
+  private kick = 0;
   /** The boss: heavier build, beard, cap, no weapon. */
   readonly boss: boolean = false;
   /**
@@ -2078,6 +2080,7 @@ export class Enemy {
 
   flashMuzzle(): void {
     this.flashTime = 0.05;
+    this.kick = 1;
     Enemy.flashPool?.flash(this.muzzleWorld());
   }
 
@@ -2831,6 +2834,12 @@ export class Enemy {
     // (Skip all of it once the rifle is on the floor as its own body.)
     if (!this.rifleDropped && !this.slung) {
       Enemy._rifleEuler.set(-0.15 * (1 - this.aimBlend) + this.aimPitch * this.aimBlend, 0, 0); // muzzle dips when carried; tips with the aim
+      // A shot kicks the muzzle up, and it comes straight back down (the
+      // hands are solved onto the rifle, so they ride it)
+      if (this.kick > 0) {
+        Enemy._rifleEuler.x += 0.11 * this.kick * this.kick;
+        this.kick = Math.max(0, this.kick - dt * 8);
+      }
       Enemy._rifleQuat.copy(this.armR.quaternion).multiply(this.foreR.quaternion).invert();
       this.rifle.quaternion.copy(Enemy._rifleQuat).multiply(Enemy._rifleAim.setFromEuler(Enemy._rifleEuler));
 

@@ -17,6 +17,7 @@ import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
 import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
+import { armWithAK } from '../entities/AkModel';
 import { FPSHUD } from '../ui/FPSHUD';
 import type { BreakableGlass } from '../environment/BreakableGlass';
 import { TermsComputer } from '../ui/TermsComputer';
@@ -268,6 +269,9 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     // withheld until the cutscene is done.
     const ag = this.level.agentSpawn;
     this.agent = new Enemy(ag.pos, ag.yaw, 1, { name: 'POLICE FORCE AGENT' });
+    // The real AK, the whole textured model: he is seen from a few metres
+    // away, side-on, for the length of the cutscene
+    armWithAK(this.agent, true);
     this.agent.setAiming(true); // comes through the door with it already shouldered
     this.scene.add(this.agent.root);
     for (const p of this.agent.parts) this.level.shootables.push(p);
@@ -495,6 +499,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.beat('burst', T_BURST, () => {
       this.doorSwing = 1;
       audio.doorBreach();
+      this.doorDust();
       // She is out of the chair and her hands go up the moment it goes in
       this.coworker.setSitting(false);
       this.coworker.setHandsUp(true);
@@ -588,6 +593,21 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.coworker.die(target, dir, this.world, rel > 1.44 ? 'head' : 'torso');
     audio.fleshHit();
     this.spatter(target, dir, true);
+  }
+
+  /**
+   * The door going in throws up the dust: a low roll of it across the floor
+   * through the doorway, and a sift of plaster off the frame above it.
+   */
+  private doorDust(): void {
+    const pivot = this.level.doorPivot.getWorldPosition(new THREE.Vector3());
+    // The middle of the opening, a step into the room (the leaf is 1.5 wide, hinged at the pivot)
+    const mouth = new THREE.Vector3(pivot.x + 0.75, 0, pivot.z + 0.35);
+    this.particles.dust(mouth, 0.9, 0.55);
+    for (let i = 0; i < 4; i++) {
+      const at = new THREE.Vector3(pivot.x + 0.2 + i * 0.37, 2.18, pivot.z + 0.05);
+      this.particles.bulletDust(at, new THREE.Vector3(0, -0.6, 1).normalize(), 0xd8d2c6);
+    }
   }
 
   /** Cutscene over: hand the same camera straight to the player. */

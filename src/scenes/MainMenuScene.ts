@@ -107,7 +107,7 @@ const TUNE = {
   seat: SEAT,
   // (the pool under the right-hand man's head; the streaks running off it across the floor, towards the camera on the left)
   puddle: { x: 1.16, z: 0.48, w: 2.1, turn: -2.5 },
-  gun: { into: 0.06, palmIn: 0.042 },
+  gun: { into: 0.06, palmIn: 0.042, flip: true },
   light: 16,
   focus: 4.4,
   aperture: 0.0032,
@@ -490,7 +490,8 @@ export class MainMenuScene implements GameScene {
     const thumb = new THREE.Vector3().crossVectors(along, palm).normalize();
     const palmO = palm.clone().addScaledVector(along, -palm.dot(along)).normalize();
     const zAxis = along.clone().negate();
-    const yAxis = thumb.clone().addScaledVector(zAxis, -thumb.dot(zAxis)).normalize();
+    // (slide up, away from his palm, so it hangs the right way up)
+    const yAxis = thumb.clone().addScaledVector(zAxis, -thumb.dot(zAxis)).normalize().multiplyScalar(TUNE.gun.flip ? -1 : 1);
     const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis);
     this.pistol.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
     // Its grip in his palm (from where his wrist really got to)

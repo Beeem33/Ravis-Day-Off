@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CologneLiquid, fillBottle } from './CologneLiquid';
 import type { AudioManager } from '../core/AudioManager';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { FirstPersonArms, RaviVisual, grip, mixShape, type Grip, type HandShape } from './RaviVisual';
@@ -171,15 +172,17 @@ class CologneHunt {
   // ------------------------------------------------------------ the studio
 
   /** One bottle, built on its own and centred on the origin; `radius` is its bounding sphere's. */
-  model(id: CologneId): { group: THREE.Group; radius: number } {
+  model(id: CologneId, opts: { liquid?: boolean } = {}): { group: THREE.Group; radius: number; liquid: CologneLiquid | null } {
     const bottle = buildBottle(id, this.label(id));
+    // (in the display case: see-through, with the scent inside)
+    const liquid = opts.liquid ? fillBottle(id, bottle) : null;
     bottle.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(bottle);
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     bottle.position.sub(sphere.center);
     const group = new THREE.Group();
     group.add(bottle);
-    return { group, radius: sphere.radius };
+    return { group, radius: sphere.radius, liquid };
   }
 
   /** The studio, made the first time anything asks for it. */
@@ -241,7 +244,7 @@ class CologneHunt {
     let url = this.portraits.get(id);
     if (url) return url;
     try {
-      const { group, radius } = this.model(id);
+      const { group, radius } = this.model(id, { liquid: true });
       const c = this.shoot(group, radius, 240, 300, -0.55, 0.12);
       url = c.toDataURL('image/png');
       this.studio().stand.clear();

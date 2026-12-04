@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Colognes, COLOGNES, disposeCologne, type CologneId } from '../entities/Colognes';
+import type { CologneLiquid } from '../entities/CologneLiquid';
 
 /**
  * CologneViewer — the menu's display case. One collected bottle, big, on
@@ -15,6 +16,7 @@ export class CologneViewer {
   private stage: HTMLElement;
   private bottle: THREE.Group;
   private radius: number;
+  private liquid: CologneLiquid | null;
   private yaw = -0.55;
   private pitch = 0.12;
   private zoom = 1;
@@ -49,9 +51,10 @@ export class CologneViewer {
     parent.appendChild(el);
     this.el = el;
     this.stage = el.querySelector('.cv-stage')!;
-    const { group, radius } = Colognes.model(id);
+    const { group, radius, liquid } = Colognes.model(id, { liquid: true });
     this.bottle = group;
     this.radius = radius;
+    this.liquid = liquid;
     const canvas = Colognes.studio().renderer.domElement;
     canvas.className = 'cv-canvas';
     this.stage.appendChild(canvas);
@@ -87,6 +90,8 @@ export class CologneViewer {
     const w = Math.max(64, Math.round(r.width * dpr));
     const h = Math.max(64, Math.round(r.height * dpr));
     Colognes.shoot(this.bottle, this.radius, w, h, this.yaw, this.pitch, this.zoom);
+    // The scent inside, after the turn it's just been given
+    this.liquid?.step(dt);
     this.raf = requestAnimationFrame(this.frame);
   };
 

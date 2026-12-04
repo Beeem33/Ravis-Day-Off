@@ -521,7 +521,7 @@ export class ShotgunViewmodel {
 
     this.root.position.set(
       px + this.swayX + bobX + sprintSwayX + rlPosX,
-      py + this.swayY + bobY + sprintSwayY + r * 0.02 + rlPosY,
+      py + this.swayY + bobY + sprintSwayY + r * 0.035 + rlPosY,
       pz + r * 0.11 + rlPosZ
     );
     // A pressure shot: shoved back at his shoulder and rolled, then settling
@@ -529,8 +529,9 @@ export class ShotgunViewmodel {
     const bk = this.blastKick * this.blastKick;
     this.root.position.z += bk * 0.07;
     this.root.position.y -= bk * 0.03;
+    // (the kick: shoved back into the shoulder, the muzzle thrown up)
     this.root.rotation.set(
-      -r * 0.42 + this.swayY * 3 + this.sprintRot.x * sp + rlX + pumpPitch + bk * 0.18,
+      r * 0.34 + this.swayY * 3 + this.sprintRot.x * sp + rlX + pumpPitch + bk * 0.18,
       this.swayX * 3 + this.sprintRot.y * sp + rlY,
       this.swayX * 1.5 + this.sprintRot.z * sp + sprintRoll + rlZ - bk * 0.22
     );

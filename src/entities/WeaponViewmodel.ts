@@ -480,11 +480,12 @@ export class WeaponViewmodel {
 
     this.root.position.set(
       px + this.swayX + bobX + sprintSwayX + rlPosX,
-      py + this.swayY + bobY + sprintSwayY + r * 0.015 + rlPosY,
+      py + this.swayY + bobY + sprintSwayY + r * 0.028 + rlPosY,
       pz + r * 0.06 + rlPosZ
     );
+    // (the kick: back into the hand and the muzzle flipping up)
     this.root.rotation.set(
-      -r * 0.28 + this.swayY * 3 + this.sprintRot.x * sp + rlX,
+      r * 0.26 + this.swayY * 3 + this.sprintRot.x * sp + rlX,
       this.swayX * 3 + this.sprintRot.y * sp + rlY,
       this.swayX * 1.5 + this.sprintRot.z * sp + sprintRoll + rlZ
     );

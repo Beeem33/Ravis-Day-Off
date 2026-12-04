@@ -699,11 +699,12 @@ export class RifleViewmodel {
 
     this.root.position.set(
       px + this.swayX + bobX + sprintSwayX + rlPosX,
-      py + this.swayY + bobY + sprintSwayY + r * 0.012 + rlPosY,
+      py + this.swayY + bobY + sprintSwayY + r * 0.022 + rlPosY,
       pz + r * 0.07 + rlPosZ
     );
+    // (the kick: back into the shoulder and the muzzle climbing)
     this.root.rotation.set(
-      -r * 0.22 + this.swayY * 3 + this.sprintRot.x * sp + rlX + brX * (1 - a),
+      r * 0.16 + this.swayY * 3 + this.sprintRot.x * sp + rlX + brX * (1 - a),
       this.swayX * 3 + this.sprintRot.y * sp + rlY + brY * (1 - a) + (Math.random() - 0.5) * r * 0.05 * oh,
       this.swayX * 1.5 + this.sprintRot.z * sp + sprintRoll + rlZ + brZ * (1 - a) + (Math.random() - 0.5) * r * (0.04 + 0.08 * oh)
     );

@@ -547,10 +547,16 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
           this.killEnemy(victim, wound, slump.normalize(), true, false, 'torso', 0.2);
           this.spatter(wound, slump.clone().negate().setY(0.4).normalize(), false);
         }
+        // He's dead: control back there and then — the arms drop out of frame
+        // on their own (tdArms keeps them updating) while Ravi's already moving
+        if (victim && !victim.alive) {
+          this.tdVictim = null;
+          this.player.cinematic = false;
+        }
       } else if (e === 'done') {
+        if (this.tdVictim) this.player.cinematic = false;
         this.tdVictim = null;
         this.tdArms = null;
-        this.player.cinematic = false;
       }
     };
   }

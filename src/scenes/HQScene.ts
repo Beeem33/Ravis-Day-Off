@@ -2709,7 +2709,7 @@ export class HQScene extends CombatScene<HQData> {
     this.hud.setPrompt(this.launcherOwned && !this.launcherUp && free ? '[ 4 ] ROCKET LAUNCHER' : null);
     this.nadeVm.update(dt);
     this.drink.update(dt, this.player);
-    this.hud.setCinematic(this.takedownCinema > 0.5);
+    this.hud.setCinematic(this.takedownCinema > 0.5, false);
     if (!cut) {
       const zoom = this.launcherUp ? 14 * this.launcher.aimBlend : this.arsenal.zoomFov;
       const targetFov = -10 * this.takedownCinema + 74 - zoom;

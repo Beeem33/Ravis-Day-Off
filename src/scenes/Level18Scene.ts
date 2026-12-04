@@ -2801,7 +2801,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
 
     // Camera
     const targetFov = 74 - 10 * this.takedownCinema - a.zoomFov;
-    this.hud.setCinematic(this.takedownCinema > 0.5);
+    this.hud.setCinematic(this.takedownCinema > 0.5, false);
     if (Math.abs(p.camera.fov - targetFov) > 0.01) {
       p.camera.fov = targetFov;
       p.camera.updateProjectionMatrix();

@@ -950,7 +950,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.arsenal.updateViewmodels(dt, aiming);
     this.emote.update(dt, this.player);
     this.drink.update(dt, this.player);
-    this.hud.setCinematic(this.takedownCinema > 0.5);
+    this.hud.setCinematic(this.takedownCinema > 0.5, false);
     const targetFov = -10 * this.takedownCinema + 74 - this.arsenal.zoomFov;
     if (Math.abs(this.player.camera.fov - targetFov) > 0.01) {
       this.player.camera.fov = targetFov;

@@ -4201,7 +4201,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
 
     // The camera: the sights' zoom, the takedown's lens, and the shake
     const targetFov = 74 - 10 * this.takedownCinema - a.zoomFov;
-    this.hud.setCinematic(this.takedownCinema > 0.5);
+    this.hud.setCinematic(this.takedownCinema > 0.5, false);
     if (Math.abs(p.camera.fov - targetFov) > 0.01) {
       p.camera.fov = targetFov;
       p.camera.updateProjectionMatrix();

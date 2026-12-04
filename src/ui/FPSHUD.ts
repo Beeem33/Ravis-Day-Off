@@ -179,9 +179,15 @@ export class FPSHUD {
    * little colder and harder. All CSS transitions, so the scene only has to
    * say on or off, every frame, and this does nothing until it changes.
    */
-  setCinematic(on: boolean): void {
+  setCinematic(on: boolean, bars = true): void {
     if (on === this.cinematic) return;
     this.cinematic = on;
+    // (the takedowns pass bars=false: the HUD steps aside but the frame stays open)
+    if (on && !bars) {
+      this.hud.style.transition = 'opacity .3s';
+      this.hud.style.opacity = '0';
+      return;
+    }
     if (!this.cineBars.length) {
       for (const edge of ['top', 'bottom']) {
         const bar = document.createElement('div');

@@ -609,7 +609,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
     this.emote.update(dt, this.player);
     this.drink.update(dt, this.player);
     const targetFov = 74 - this.arsenal.zoomFov - 10 * this.takedownCinema;
-    this.hud.setCinematic(this.takedownCinema > 0.5);
+    this.hud.setCinematic(this.takedownCinema > 0.5, false);
     if (Math.abs(this.player.camera.fov - targetFov) > 0.01) {
       this.player.camera.fov = targetFov;
       this.player.camera.updateProjectionMatrix();

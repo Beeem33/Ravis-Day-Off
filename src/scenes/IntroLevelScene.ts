@@ -240,6 +240,11 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
           this.killEnemy(victim, wound, slump.normalize(), true, false, 'torso', 0.2);
           this.spatter(wound, slump.clone().negate().setY(0.4).normalize(), false);
         }
+        // He's dead: Ravi's his own man again now, while the arms drop away
+        if (victim && !victim.alive) {
+          this.takedown = null;
+          this.player.cinematic = false;
+        }
       } else if (e === 'done') {
         this.takedown = null;
         this.player.cinematic = false;
@@ -817,7 +822,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     // A longer lens for the takedown, which the HUD letterboxes to match
     const targetFov = 74 - 22 * this.weapon.aimBlend - 10 * this.takedownVm.cinema;
     // Halfway, so the bars' own slide lands in step with the lens
-    this.hud.setCinematic(this.takedownVm.cinema > 0.5);
+    this.hud.setCinematic(this.takedownVm.cinema > 0.5, false);
     if (Math.abs(this.player.camera.fov - targetFov) > 0.01) {
       this.player.camera.fov = targetFov;
       this.player.camera.updateProjectionMatrix();

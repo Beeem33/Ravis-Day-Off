@@ -492,7 +492,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     // The push-in on the drive: from Ravi's chair it is a few centimetres
     // of plastic four metres off, so the lens goes long enough to fill the
     // frame with the hand that is holding it up
-    this.hud.setCinematic(this.takedownCinema > 0.5);
+    this.hud.setCinematic(this.takedownCinema > 0.5, false);
     const targetFov = -10 * this.takedownCinema + 74 - A.zoomFov - 60 * this.zoom;
     if (Math.abs(this.player.camera.fov - targetFov) > 0.01) {
       this.player.camera.fov = targetFov;

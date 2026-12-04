@@ -1099,6 +1099,94 @@ export class Level7Builder {
     this.puddle(25.6, -1.6, 1.0, 29);
     this.puddle(24.2, -0.6, 0.8, 31);
     this.put(trashCan(), R.x0 + 5.6, -0.5);
+    this.buildBurstPipe(R.x1 - T / 2);
+  }
+
+  /**
+   * The supply line that has let go. It comes out of the east wall at knee
+   * height, through a shut-off valve, and used to turn north at an elbow into
+   * the end of the basin cabinet. The elbow has split off the run: the open
+   * end of the wall pipe is where the spray comes from (Level7Result.spray),
+   * the stub out of the cabinet hangs dry, and the elbow lies on the tiles.
+   */
+  private buildBurstPipe(wallX: number): void {
+    const copper = new THREE.MeshStandardMaterial({ color: 0xb4703f, roughness: 0.32, metalness: 0.75 });
+    const tarnish = new THREE.MeshStandardMaterial({ color: 0x7a5236, roughness: 0.5, metalness: 0.55 });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xc9ced3, roughness: 0.18, metalness: 0.9 });
+    const handleMat = new THREE.MeshLambertMaterial({ color: 0x2a5fb0 });
+    const Y = 0.55;
+    const Z = -3.55;
+    const endX = 27.97;
+    const r = 0.021;
+    const g = new THREE.Group();
+    const along = (len: number, mat: THREE.Material, rad = r): THREE.Mesh => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len, 12), mat);
+      m.rotation.z = Math.PI / 2;
+      return m;
+    };
+    // Escutcheon on the tiles
+    const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.012, 18), chrome);
+    rose.rotation.z = Math.PI / 2;
+    rose.position.set(wallX - 0.006, Y, Z);
+    g.add(rose);
+    // Wall to valve, the valve, valve to the break
+    const valveX = wallX - 0.1;
+    const p1 = along(wallX - valveX - 0.03, copper);
+    p1.position.set((wallX + valveX + 0.03) / 2, Y, Z);
+    g.add(p1);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.05), chrome);
+    body.position.set(valveX, Y, Z);
+    g.add(body);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.05, 8), chrome);
+    stem.position.set(valveX, Y + 0.045, Z);
+    g.add(stem);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.014, 0.028), handleMat);
+    handle.position.set(valveX, Y + 0.072, Z);
+    handle.rotation.y = 0.3;
+    g.add(handle);
+    const p2 = along(valveX - 0.03 - endX, copper);
+    p2.position.set((valveX - 0.03 + endX) / 2, Y, Z);
+    g.add(p2);
+    // The compression nut the elbow pulled out of, and the torn lip of the pipe
+    const nut = along(0.03, tarnish, 0.03);
+    nut.position.set(endX + 0.05, Y, Z);
+    g.add(nut);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.4;
+      const shard = new THREE.Mesh(new THREE.BoxGeometry(0.012 + (i % 2) * 0.008, 0.006, 0.016), copper);
+      shard.position.set(endX - 0.008, Y + Math.sin(a) * r, Z + Math.cos(a) * r);
+      shard.rotation.set(a, 0, 0.35 * ((i % 2) * 2 - 1));
+      g.add(shard);
+    }
+    // The cabinet's half: a stub out of its end, cut off short where the elbow was
+    const cabZ = -2.0 - 1.2 + 0.02;
+    const stubLen = cabZ - (Z + 0.12);
+    const stub = new THREE.Mesh(new THREE.CylinderGeometry(r, r, stubLen, 12), copper);
+    stub.rotation.x = Math.PI / 2;
+    stub.position.set(endX, Y + 0.01, cabZ - stubLen / 2);
+    g.add(stub);
+    const stubNut = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.028, 12), tarnish);
+    stubNut.rotation.x = Math.PI / 2;
+    stubNut.position.set(endX, Y + 0.01, Z + 0.135);
+    g.add(stubNut);
+    // The elbow itself, on the floor where it landed
+    const elbow = new THREE.Group();
+    const bend = new THREE.Mesh(new THREE.TorusGeometry(0.05, r + 0.004, 8, 12, Math.PI / 2), tarnish);
+    elbow.add(bend);
+    const legA = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.07, 10), copper);
+    legA.position.set(0.05, -0.035, 0);
+    elbow.add(legA);
+    const legB = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.07, 10), copper);
+    legB.rotation.z = Math.PI / 2;
+    legB.position.set(-0.035, 0.05, 0);
+    elbow.add(legB);
+    elbow.rotation.set(Math.PI / 2, 0, 0.9);
+    elbow.position.set(27.45, 0.026, -3.05);
+    g.add(elbow);
+    g.traverse((m) => {
+      if ((m as THREE.Mesh).isMesh) m.userData.surface = 'metal';
+    });
+    this.put(g, 0, 0);
   }
 
   // ------------------------------------------------------------- security

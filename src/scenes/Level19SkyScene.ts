@@ -64,13 +64,22 @@ const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(
 
 /** The tumble out of the door was 5 s; it's drawn out this much longer now (and the door raised to match, so the fall below it is the same). */
 const EXIT_STRETCH = 1.5;
-/** Where he leaves the door. */
-const Y_DOOR = 4000 + 54 * 5 * (EXIT_STRETCH - 1);
+/**
+ * Out of control: once the jet's gone over him, the slipstream has him
+ * going over backwards, again and again, spinning — then he gets his arms
+ * out and comes flat. When it starts and how long it goes on, on the
+ * exit's own (stretched) clock, and how many times he goes over.
+ */
+const FLIP_AT = 2.4;
+const FLIP = 2.2;
+const FLIPS = 5;
+/** The tumble out of the door, before the fall is his. */
+const EXIT = (5 + FLIP) * EXIT_STRETCH;
+/** Where he leaves the door (raised with the exit drawn out, so the fall below it is the same). */
+const Y_DOOR = 4000 + 54 * (EXIT - 5);
 /** Terminal velocity, belly to earth, and how quickly he gets to it. */
 const FALL_V = 54;
 const FALL_TAU = 1.8;
-/** The tumble out of the door, before the fall is his. */
-const EXIT = 5 * EXIT_STRETCH;
 /** The fall itself, from control to the pull. */
 export const FALL_SECONDS = 63;
 /** An airliner, dead at him (fall seconds): in through its windscreen, down the aisle and out the back. The fall stops for it. */
@@ -922,6 +931,8 @@ export class Level19SkyScene implements GameScene {
     cam.rotation.x += Math.sin(t * 31) * a + Math.sin(t * 17.3 + 1) * a * 0.8 + Math.sin(t * 5.1) * a * 1.5;
     cam.rotation.y += Math.sin(t * 27.7 + 2) * a * 0.7 + Math.sin(t * 4.3) * a;
     cam.rotation.z = look.roll + Math.sin(t * 23.1) * a * 0.8 + Math.sin(t * 3.7 + 1) * a * 1.2;
+    // Going over and over, out of the door
+    if (this.flipQ && this.phase === 'exit') cam.quaternion.multiply(this.flipQ);
     const shake = this.shake * this.shake * 0.05;
     cam.rotation.x += (Math.random() - 0.5) * shake;
     cam.rotation.y += (Math.random() - 0.5) * shake;
@@ -1083,8 +1094,11 @@ export class Level19SkyScene implements GameScene {
 
   private updateExit(dt: number): void {
     // (the choreography runs on its own clock, drawn out; the jet and his drop stay on the real one)
-    const tt = this.tt / EXIT_STRETCH;
+    // (the choreography's own clock holds still while he goes over and over, and carries on once he's flat)
+    const raw = this.tt / EXIT_STRETCH;
+    const tt = raw < FLIP_AT ? raw : raw < FLIP_AT + FLIP ? FLIP_AT : raw - FLIP;
     const realT = this.tt;
+    this.flipSpin(raw, dt);
     // Off the door with the jet's speed, the air taking it off him; down, faster and faster
     this.hv.multiplyScalar(Math.exp(-dt / 1.15));
     this.pos.x += this.hv.x * dt;
@@ -1120,10 +1134,46 @@ export class Level19SkyScene implements GameScene {
     // The world's camera follows his eyes (the markers and the sky read it)
     this.syncCamera();
     this.wind?.set(0.45 + 0.5 * smooth(tt / 2.5));
-    if (this.pt > 0.9 * EXIT_STRETCH && this.pt - dt <= 0.9 * EXIT_STRETCH) this.say('RAVI', 'Arms out. Arms out. Like the card in the seat pocket.', RAVI, 2.6);
-    if (realT > 3.6 * EXIT_STRETCH && realT - dt <= 3.6 * EXIT_STRETCH) this.say('RAVI', 'There. That speck. That’s him.', RAVI, 2.2);
+    const said = (at: number): boolean => realT > at * EXIT_STRETCH && realT - dt <= at * EXIT_STRETCH;
+    if (said(FLIP_AT + 0.05)) this.say('RAVI', 'WHOA— WHOA WHOA WHOA—', RAVI, 2.4);
+    if (said(FLIP_AT + FLIP * 0.72)) this.say('RAVI', 'Arms out. ARMS OUT. Like the card in the seat pocket.', RAVI, 2.4);
+    if (said(3.6 + FLIP)) this.say('RAVI', 'There. That speck. That’s him.', RAVI, 2.2);
     if (realT >= EXIT) this.startFall(0);
   }
+
+  /**
+   * The backflips, on top of wherever the choreography has him looking:
+   * flung over backwards at full tilt (a few turns a second), slewing round
+   * and rolling as he goes, slower and slower as he fights the air, and
+   * flat again at a whole number of turns so the view's back where it was.
+   */
+  private flipSpin(raw: number, dt: number): void {
+    const k = (raw - FLIP_AT) / FLIP;
+    if (k <= 0 || k >= 1) {
+      this.flipQ = null;
+      return;
+    }
+    // (whipped up to two-odd turns a second in a moment, then slowing as he fights it)
+    const s = k * k * (3 - 2 * k);
+    const over = FLIPS * Math.PI * 2 * (1 - Math.pow(1 - s, 2.2));
+    const env = Math.sin(k * Math.PI);
+    const slew = (Math.sin(raw * 5.3) * 0.5 + Math.sin(raw * 8.1 + 1) * 0.25) * env;
+    const roll = (Math.sin(raw * 6.7 + 2) * 0.7 + Math.sin(raw * 11.3) * 0.25) * env;
+    const q = (this.flipQ ??= new THREE.Quaternion());
+    q.setFromAxisAngle(Level19SkyScene._yAx, slew)
+      .multiply(Level19SkyScene._fq.setFromAxisAngle(Level19SkyScene._xAx, over))
+      .multiply(Level19SkyScene._fq.setFromAxisAngle(Level19SkyScene._zAx, roll));
+    // The air hammering him the whole way round
+    this.shake = Math.max(this.shake, 0.6 * env);
+    void dt;
+  }
+
+  /** The backflips' turn on the view this frame (in the camera's own frame), or none. */
+  private flipQ: THREE.Quaternion | null = null;
+  private static _fq = new THREE.Quaternion();
+  private static _xAx = new THREE.Vector3(1, 0, 0);
+  private static _yAx = new THREE.Vector3(0, 1, 0);
+  private static _zAx = new THREE.Vector3(0, 0, 1);
 
   // ================================================================ 2. the fall
 

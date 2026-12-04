@@ -28,6 +28,7 @@ import { Level16Scene } from './scenes/Level16Scene';
 import { Level19Scene } from './scenes/Level19Scene';
 import { Level17Scene } from './scenes/Level17Scene';
 import { Level18Scene } from './scenes/Level18Scene';
+import { CLOUD_WHITE } from './fx/CloudWisps';
 import { Level19SkyScene } from './scenes/Level19SkyScene';
 import { FPSPlayer } from './entities/FPSPlayer';
 import { HitmanVisual } from './entities/HitmanVisual';
@@ -183,8 +184,8 @@ bus.on<{ checkpoint?: number }>(Events.RestartLevel19, (p) => {
   engine.setScene(new Level19Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 19 — THE FLYING LOUNGE');
 });
 bus.on(Events.Level19Jump, () => {
-  // Straight on from the plane's door: the plane fades to the sky's colour, the card holds it, the fall comes up out of it
-  engine.setScene(new Level19SkyScene(ctx), '', { cover: '#dce9f5' });
+  // Straight on from the plane's door: down into a cloud, the white held while the fall builds, the fall coming up out of the same cloud
+  engine.setScene(new Level19SkyScene(ctx, 0, true), '', { cover: CLOUD_WHITE });
 });
 bus.on<{ checkpoint?: number }>(Events.RestartLevel19b, (p) => {
   engine.setScene(new Level19SkyScene(ctx, p?.checkpoint ?? 0), 'LEVEL 19 PART 2 — FREEFALL');

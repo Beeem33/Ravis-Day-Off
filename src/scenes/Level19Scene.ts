@@ -17,6 +17,7 @@ import { EnemyAI } from '../entities/EnemyAI';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { dataDrive } from '../environment/OfficeProps';
+import { CloudWisps, CLOUD_WHITE } from '../fx/CloudWisps';
 import { smooth, clamp01, yawPitchTo, wrapAngle, alongPath, pathLength } from './cutscene';
 
 /**
@@ -304,6 +305,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
     for (const g of this.guards) g.ai.dispose();
     this.flashPool.dispose();
     this.ui.remove();
+    this.wisps?.dispose();
     this.hum?.stop();
     this.roar?.stop();
     this.klaxon?.stop();
@@ -1272,8 +1274,13 @@ export class Level19Scene extends CombatScene<Level19Data> {
     this.jumpFrom = { yaw: this.player.yaw, pitch: this.player.pitch };
     this.ctx.audio.kickWhoosh();
     this.mark.style.display = 'none';
+    // Out of the door into the top of a cloud: nothing on screen but him and it
+    this.hud.hide();
+    this.wisps = new CloudWisps();
+    this.scene.add(this.wisps.group);
   }
   private jumpFrom = { yaw: 0, pitch: 0 };
+  private wisps: CloudWisps | null = null;
 
   private updateJump(dt: number): void {
     const p = this.player;
@@ -1286,15 +1293,21 @@ export class Level19Scene extends CombatScene<Level19Data> {
     const k = smooth(t / 0.7);
     p.yaw = this.jumpFrom.yaw + wrapAngle(Math.PI / 2 - this.jumpFrom.yaw) * k;
     p.pitch = this.jumpFrom.pitch + (-0.7 - this.jumpFrom.pitch) * k;
-    // Into the sky's own colour; the engine holds it while the fall builds
-    this.fadeEl.style.background = '#dce9f5';
-    this.fadeEl.style.opacity = String(smooth((t - 0.35) / 0.4));
-    if (t > 0.8 && !this.jumped) {
+    // Down into the cloud: wisps of it coming up past him thicker and thicker, then nothing but white.
+    // The engine holds that white while the fall builds, and the fall comes up out of the same white.
+    if (this.wisps) {
+      this.wisps.density = smooth((t - 0.1) / 0.35);
+      this.wisps.update(dt, p.camera.getWorldPosition(Level19Scene._eye), Math.max(0, -this.jumpV.y) + 4);
+    }
+    this.fadeEl.style.background = CLOUD_WHITE;
+    this.fadeEl.style.opacity = String(smooth((t - 0.3) / 0.65) ** 1.4);
+    if (t > 1.05 && !this.jumped) {
       this.jumped = true;
       this.ctx.bus.emit(Events.Level19Jump);
     }
   }
   private jumped = false;
+  private static _eye = new THREE.Vector3();
 
   // ================================================================ input
 

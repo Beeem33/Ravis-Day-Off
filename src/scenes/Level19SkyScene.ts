@@ -22,6 +22,7 @@ import {
   type Aircraft, canopy, type Canopy, chutePack, letterPatch, HAZE, HAZE_DENSITY, SUN_DIR
 } from '../environment/Level19Sky';
 import { buildBeach, sandY, type Beach } from '../environment/Level19Beach';
+import { CloudWisps, CLOUD_WHITE } from '../fx/CloudWisps';
 import { smooth, track, yawPitchTo, wrapAngle } from './cutscene';
 import { PlaneEvent } from './Level19PlaneEvent';
 
@@ -387,7 +388,8 @@ export class Level19SkyScene implements GameScene {
   private static _c = new THREE.Vector3();
   private static _q = new THREE.Quaternion();
 
-  constructor(private ctx: GameContext, private checkpoint = 0) {}
+  /** `fromCloud`: straight on from the plane's door, which went white into cloud — the fall comes up out of that white. */
+  constructor(private ctx: GameContext, private checkpoint = 0, private fromCloud = false) {}
 
   // ================================================================ lifecycle
 
@@ -473,6 +475,7 @@ export class Level19SkyScene implements GameScene {
     this.hud.destroy();
     this.dialogue.destroy();
     this.ui.remove();
+    this.wisps?.dispose();
     this.wind?.stop();
     this.scream?.stop();
     for (const d of this.divers) d.yell?.stop();
@@ -1097,7 +1100,35 @@ export class Level19SkyScene implements GameScene {
     this.jetSound.setThrust(1);
     // Out the door: the song kicks in, and plays him all the way down to the pull
     this.ctx.audio.startTrackMusic(FREEFALL_SONG, 0, 0, 0.55, 0.15);
+    if (this.fromCloud) {
+      // Still in the cloud he went into at the door: the same white, wisps of it all round him
+      this.fadeEl.style.transition = 'none';
+      this.fadeEl.style.background = CLOUD_WHITE;
+      this.fadeEl.style.opacity = '1';
+      this.wisps = new CloudWisps();
+      this.wisps.density = 1;
+      this.scene.add(this.wisps.group);
+    }
   }
+
+  /** The cloud he comes down out of, straight off the plane (only when he came from the door). */
+  private wisps: CloudWisps | null = null;
+
+  /** Out of the bottom of the door's cloud: the white thins, the wisps come up past him fewer and fewer, then he's clear. */
+  private updateCloudOut(dt: number): void {
+    const w = this.wisps;
+    if (!w) return;
+    const t = this.tt;
+    this.fadeEl.style.opacity = String(1 - smooth((t - 0.3) / 1.6));
+    w.density = 1 - smooth((t - 0.6) / 1.8);
+    w.update(dt, this.camera.getWorldPosition(Level19SkyScene._eyeW), FALL_V * (1 - Math.exp(-t / FALL_TAU)));
+    if (t > 4.5) {
+      this.fadeEl.style.opacity = '0';
+      w.dispose();
+      this.wisps = null;
+    }
+  }
+  private static _eyeW = new THREE.Vector3();
 
   private updateExit(dt: number): void {
     // (the choreography runs on its own clock, drawn out; the jet and his drop stay on the real one)
@@ -2638,6 +2669,7 @@ export class Level19SkyScene implements GameScene {
     switch (this.phase) {
       case 'exit':
         this.updateExit(dt);
+        this.updateCloudOut(dt);
         if (this.phase === 'exit') {
           this.updateBossFall(dt);
           this.birds.update(dt);

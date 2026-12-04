@@ -88,16 +88,13 @@
     .crosshair span { position: absolute; background: #ffffff; box-shadow: 0 0 3px rgba(0,0,0,0.9); }
     /* Plain white dot — the arms are kept in the markup but hidden */
     .ch-t, .ch-b, .ch-l, .ch-r { display: none; }
-    /* ...till a hit shows them, a small crosshair round the dot (white for a hit, red for a kill) */
+    /* ...till a hit shows them, a small crosshair round the dot (a hit only; a kill shows nothing) */
     .ch-t, .ch-b { width: 2px; height: 6px; left: -1px; }
     .ch-l, .ch-r { width: 6px; height: 2px; top: -1px; }
     .ch-t { top: -11px; } .ch-b { top: 5px; } .ch-l { left: -11px; } .ch-r { left: 5px; }
-    .crosshair.tick .ch-t, .crosshair.tick .ch-b, .crosshair.tick .ch-l, .crosshair.tick .ch-r,
-    .crosshair.kill .ch-t, .crosshair.kill .ch-b, .crosshair.kill .ch-l, .crosshair.kill .ch-r { display: block; }
+    .crosshair.tick .ch-t, .crosshair.tick .ch-b, .crosshair.tick .ch-l, .crosshair.tick .ch-r { display: block; }
     body[data-gun="shotgun"] .crosshair .ch-t, body[data-gun="shotgun"] .crosshair .ch-b, body[data-gun="shotgun"] .crosshair .ch-l, body[data-gun="shotgun"] .crosshair .ch-r,
     body[data-gun="quad"] .crosshair .ch-t, body[data-gun="quad"] .crosshair .ch-b, body[data-gun="quad"] .crosshair .ch-l, body[data-gun="quad"] .crosshair .ch-r { display: none; }
-    .crosshair.kill span { background: #ff3131; box-shadow: 0 0 5px #ff3131; }
-    .crosshair.kill .ch-ring { background: transparent; border-color: #ff3131; box-shadow: 0 0 5px #ff3131; }
     .ch-dot { width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%; }
     /* A ring for the guns that want one: the AK a small one (no dot), the shotguns a wide thin one round a pinprick */
     .crosshair .ch-ring { display: none; background: transparent; border-radius: 50%; border: 1.6px solid #fff; box-shadow: 0 0 3px rgba(0,0,0,0.9), inset 0 0 2px rgba(0,0,0,0.7); }

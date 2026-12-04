@@ -204,14 +204,15 @@ export class FPSHUD {
   }
 
   /**
-   * A hit: the crosshair's four ticks show for a moment round the dot. A kill:
-   * the whole crosshair (ticks, dot, ring) goes red a little longer. A kill
-   * isn't downgraded by a stray pellet's hit straight after it.
+   * A hit: the crosshair's four ticks show for a moment round the dot. A kill
+   * shows nothing (no red flash of the whole crosshair), and isn't followed
+   * by a tick for a stray pellet straight after it.
    */
   private flashHit(lethal: boolean): void {
     const c = this.crosshair;
     if (!lethal && c.classList.contains('kill')) return;
     c.classList.remove('tick', 'kill');
+    // (the 'kill' class stays on, unstyled, only to swallow that stray pellet's tick)
     c.classList.add(lethal ? 'kill' : 'tick');
     if (this.hitTimer !== null) window.clearTimeout(this.hitTimer);
     this.hitTimer = window.setTimeout(() => {

@@ -97,14 +97,14 @@ interface Fallen {
   spin: number;
   flail: number;
 }
-/** Three of them, each gone down his own way: on his back, on his face, on his side. */
+/** Three of them, each gone down his own way: on his back, and two on their faces. */
 const FALLEN: Fallen[] = [
   // Flat on his back off to the right, arms flung, his head out towards the edge of the light in the blood
   { x: 1.1, z: -0.05, head: 0.9, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0 },
   // Down in front of him on the left, head towards you
   { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6 },
-  // Further back on the right, crumpled over on his side
-  { x: 1.05, z: -1.3, head: 1.75, yaw: Math.PI / 2, dir: 0, part: 'torso', push: 0.15, seed: 14, spin: 1.8, flail: 1.2 }
+  // Further back on the right, face down (flat to the floor: on his side, his chest stood up a foot over the dark one in front, and read as floating)
+  { x: 1.1, z: -1.25, head: 1.75, yaw: 0, dir: 0, part: 'torso', push: 0.2, seed: 14, spin: 1.2, flail: 1.6 }
 ];
 
 /** Dev builds: everything worth tuning live from the console. */

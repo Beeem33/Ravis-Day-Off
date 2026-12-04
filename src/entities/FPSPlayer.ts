@@ -507,6 +507,8 @@ export class FPSPlayer {
     if (Math.abs(delta) < 1e-8) return;
     const pos = this.position;
     const key = axis === 0 ? 'x' : 'z';
+    // (anything he's already stuck inside doesn't hold him: he can always walk back out of it)
+    const before = this.box(this.height, pos, 'horizontal', axis).expandByScalar(-0.01);
     pos[key] += delta;
     if (this.ground) {
       const rise = this.ground(pos.x, pos.z) - pos.y;
@@ -528,7 +530,7 @@ export class FPSPlayer {
     let hit = false;
     for (const c of colliders) {
       if (c.disabled) continue;
-      if (box.intersectsBox(c.box)) {
+      if (box.intersectsBox(c.box) && !before.intersectsBox(c.box)) {
         // Mid-vault, glass in the way gets crashed through rather than stopping us
         if (c.glass && this.vaultTimer > 0 && this.onVaultGlass) {
           this.onVaultGlass(c);
@@ -585,6 +587,7 @@ export class FPSPlayer {
 
   private moveVertical(delta: number, colliders: Collider[]): void {
     const pos = this.position;
+    const feetWere = pos.y;
     pos.y += delta;
     const box = this.box(this.height, pos, 'vertical');
     const wasGrounded = this.grounded;
@@ -592,6 +595,9 @@ export class FPSPlayer {
     for (const c of colliders) {
       if (c.disabled) continue;
       if (!box.intersectsBox(c.box)) continue;
+      // Stood inside something too tall to have stepped onto (shoved into a seat): that's no floor.
+      // Lifted onto it, his head would be in the ceiling, and he'd be put on top of that next.
+      if (delta <= 0 && c.box.max.y > feetWere + STEP_UP + 0.02) continue;
       if (delta <= 0) {
         // Landing
         pos.y = c.box.max.y;

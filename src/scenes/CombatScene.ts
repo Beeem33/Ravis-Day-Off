@@ -587,10 +587,35 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       const d = to.length();
       if (d > bestD || d < 0.05) continue;
       if (to.normalize().dot(fwd) < 0.5) continue;
+      // Not through a wall: a partition between them, and the pull would drag him into it
+      if (this.wallBetween(this.player.position, e.position)) continue;
       best = e;
       bestD = d;
     }
     return best;
+  }
+
+  private static _wr = new THREE.Ray();
+  private static _wp = new THREE.Vector3();
+  /** Is there level geometry between the two, at waist and chest height? */
+  protected wallBetween(a: THREE.Vector3, b: THREE.Vector3): boolean {
+    const ray = CombatScene._wr;
+    for (const h of [0.9, 1.4]) {
+      ray.origin.set(a.x, a.y + h, a.z);
+      ray.direction.set(b.x - a.x, 0, b.z - a.z);
+      const d = ray.direction.length();
+      if (d < 1e-4) continue;
+      ray.direction.divideScalar(d);
+      for (const c of this.level.colliders) {
+        if (c.disabled || c.glass) continue;
+        if (ray.origin.y < c.box.min.y || ray.origin.y > c.box.max.y) continue;
+        // (one he's already inside — the floor round a stair — isn't between them)
+        if (c.box.containsPoint(ray.origin)) continue;
+        const hit = ray.intersectBox(c.box, CombatScene._wp);
+        if (hit && hit.distanceTo(ray.origin) < d) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -627,8 +652,9 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         victim.faceToward(this.player.position, dt, 12);
         const away = this.player.position.clone().sub(victim.position).setY(0).normalize();
         const anchor = victim.position.clone().addScaledVector(away, arms.standOff);
-        anchor.y = this.player.position.y;
-        this.player.position.lerp(anchor, Math.min(1, dt * 6));
+        // (walked there, walls and all: dragged straight, he could end up inside one and be popped out on top of it)
+        const k6 = Math.min(1, dt * 6);
+        this.player.shove((anchor.x - this.player.position.x) * k6, (anchor.z - this.player.position.z) * k6, this.level.colliders);
         const dir = victim.position.clone().add(new THREE.Vector3(0, arms.aimHeight ?? 1.32, 0)).sub(this.player.eyePosition());
         let dYaw = Math.atan2(-dir.x, -dir.z) - this.player.yaw;
         while (dYaw > Math.PI) dYaw -= Math.PI * 2;

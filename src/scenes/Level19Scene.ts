@@ -817,6 +817,9 @@ export class Level19Scene extends CombatScene<Level19Data> {
     const L = this.level;
     // A second, then the lock, and the first officer's there with the door open
     if (this.t > 1.2 && this.doorSwing === 0) {
+      // Whatever's been sprayed on the door goes round with it (only what's on the leaf: the bulkhead round it stays put)
+      const leaf = new THREE.Box3().setFromObject(L.cockpitDoor.pivot);
+      this.decals.adopt(leaf.expandByVector(new THREE.Vector3(0.005, 0.005, 0.06)), L.cockpitDoor.pivot);
       this.ctx.audio.doorOpen();
       this.copilot.setSitting(false, true);
       this.copilot.position.set(0.1, 0, P_COCKPIT - 0.75);

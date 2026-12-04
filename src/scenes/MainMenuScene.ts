@@ -100,14 +100,14 @@ const TUNE = {
   cam: V3(0.1, 0.42, 3.6),
   look: V3(-0.3, 0.74, 0),
   fov: 34,
-  // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, the gun hanging from it side on, its barrel angled down at his left foot
-  armR: { wrist: V3(-0.05, 0.5, 0.36), along: V3(0.68, -0.73, 0.09), palm: V3(0.69, 0.1, 0.5), elbow: V3(-1, 0.1, -0.4) },
+  // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, his hand turned palm-back round the grip (as a forearm rests on a thigh), so the slide is up on his thumb side, the gun side on to you, its barrel angled down at his left foot
+  armR: { wrist: V3(-0.05, 0.5, 0.36), along: V3(0.68, -0.73, 0.09), palm: V3(0.06, -0.07, -1), elbow: V3(-1, 0.1, -0.4) },
   // His left forearm laid along his thigh, the hand gone limp over the knee
   armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
   seat: SEAT,
   // (the pool under the right-hand man's head; the streaks running off it across the floor, towards the camera on the left)
   puddle: { x: 1.16, z: 0.48, w: 2.1, turn: -2.5 },
-  gun: { into: 0.06, palmIn: 0.042, flip: true },
+  gun: { into: 0.07, palmIn: 0.03 },
   light: 16,
   focus: 4.4,
   aperture: 0.0032,
@@ -490,8 +490,7 @@ export class MainMenuScene implements GameScene {
     const thumb = new THREE.Vector3().crossVectors(along, palm).normalize();
     const palmO = palm.clone().addScaledVector(along, -palm.dot(along)).normalize();
     const zAxis = along.clone().negate();
-    // (slide up, away from his palm, so it hangs the right way up)
-    const yAxis = thumb.clone().addScaledVector(zAxis, -thumb.dot(zAxis)).normalize().multiplyScalar(TUNE.gun.flip ? -1 : 1);
+    const yAxis = thumb.clone().addScaledVector(zAxis, -thumb.dot(zAxis)).normalize();
     const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis);
     this.pistol.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
     // Its grip in his palm (from where his wrist really got to)

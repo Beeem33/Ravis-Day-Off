@@ -381,6 +381,8 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         const part = (obj.userData.part as string) ?? 'torso';
         if (this.absorbHit(enemyRef, point, dir, shooter, part)) return point;
         this.killEnemy(enemyRef, point, dir, shooter === null, part === 'head', part);
+        // Ravi's round dropped him: the crosshair flashes red (every level, whether or not it says so itself)
+        if (shooter === null && !enemyRef.alive && !enemyRef.civilian) bus.emit(Events.HitMarker, { lethal: true });
         return point;
       }
 

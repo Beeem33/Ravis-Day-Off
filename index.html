@@ -67,6 +67,16 @@
     .crosshair span { position: absolute; background: #ffffff; box-shadow: 0 0 3px rgba(0,0,0,0.9); }
     /* Plain white dot — the arms are kept in the markup but hidden */
     .ch-t, .ch-b, .ch-l, .ch-r { display: none; }
+    /* ...till a hit shows them, a small crosshair round the dot (white for a hit, red for a kill) */
+    .ch-t, .ch-b { width: 2px; height: 6px; left: -1px; }
+    .ch-l, .ch-r { width: 6px; height: 2px; top: -1px; }
+    .ch-t { top: -11px; } .ch-b { top: 5px; } .ch-l { left: -11px; } .ch-r { left: 5px; }
+    .crosshair.tick .ch-t, .crosshair.tick .ch-b, .crosshair.tick .ch-l, .crosshair.tick .ch-r,
+    .crosshair.kill .ch-t, .crosshair.kill .ch-b, .crosshair.kill .ch-l, .crosshair.kill .ch-r { display: block; }
+    body[data-gun="shotgun"] .crosshair .ch-t, body[data-gun="shotgun"] .crosshair .ch-b, body[data-gun="shotgun"] .crosshair .ch-l, body[data-gun="shotgun"] .crosshair .ch-r,
+    body[data-gun="quad"] .crosshair .ch-t, body[data-gun="quad"] .crosshair .ch-b, body[data-gun="quad"] .crosshair .ch-l, body[data-gun="quad"] .crosshair .ch-r { display: none; }
+    .crosshair.kill span { background: #ff3131; box-shadow: 0 0 5px #ff3131; }
+    .crosshair.kill .ch-ring { background: transparent; border-color: #ff3131; box-shadow: 0 0 5px #ff3131; }
     .ch-dot { width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%; }
     /* A ring for the guns that want one: the AK a small one (no dot), the shotguns a wide thin one round a pinprick */
     .crosshair .ch-ring { display: none; background: transparent; border-radius: 50%; border: 1.6px solid #fff; box-shadow: 0 0 3px rgba(0,0,0,0.9), inset 0 0 2px rgba(0,0,0,0.7); }
@@ -74,16 +84,9 @@
     body[data-gun="rifle"] .ch-dot { display: none; }
     body[data-gun="shotgun"] .ch-ring, body[data-gun="quad"] .ch-ring { display: block; width: 52px; height: 52px; left: -26.6px; top: -26.6px; border-width: 1.1px; opacity: 0.9; }
     body[data-gun="shotgun"] .ch-dot, body[data-gun="quad"] .ch-dot { width: 2px; height: 2px; left: -1px; top: -1px; }
-    .hitmarker {
-      position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0;
-    }
-    .hitmarker span { position: absolute; width: 11px; height: 2px; background: #ff3131; box-shadow: 0 0 4px #ff3131; }
-    .hm1 { transform: rotate(45deg) translate(8px, -8px); }
-    .hm2 { transform: rotate(-45deg) translate(-8px, -8px); }
-    .hm3 { transform: rotate(-45deg) translate(8px, 8px); }
-    .hm4 { transform: rotate(45deg) translate(-8px, 8px); }
-    .hitmarker.show { opacity: 1; transition: none; }
-    .hitmarker.fade { opacity: 0; transition: opacity 0.35s; }
+    /* The shotgun's ring blooms out on a shot and settles back */
+    body[data-gun="shotgun"] .crosshair.kick .ch-ring, body[data-gun="quad"] .crosshair.kick .ch-ring { animation: ring-kick 0.34s cubic-bezier(.2,.7,.3,1); }
+    @keyframes ring-kick { 0% { transform: scale(1.55); } 100% { transform: scale(1); } }
 
     .hud-topleft {
       position: absolute; left: 24px; top: 20px; color: #e8f4ec; font-size: 14px;

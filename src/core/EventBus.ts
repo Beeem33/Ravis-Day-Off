@@ -139,6 +139,8 @@ export const Events = {
   SelectLevel: 'select-level',
   /** {lethal: boolean} */
   HitMarker: 'hit-marker',
+  /** {gun: 'pistol'|'shotgun'|'rifle'} — Ravi pulled the trigger (the crosshair kicks). */
+  ShotFired: 'shot-fired',
   Resize: 'resize'
 } as const;
 

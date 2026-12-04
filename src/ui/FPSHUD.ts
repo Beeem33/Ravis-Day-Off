@@ -2,14 +2,14 @@ import { EventBus, Events } from '../core/EventBus';
 import { Controls, keyName } from '../core/Controls';
 
 /**
- * FPSHUD — crosshair, hit markers, intruder counter, damage
+ * FPSHUD — crosshair (it ticks on a hit, flashes red on a kill), intruder counter, damage
  * flash, a boss's health bar, interaction prompts, and the death /
  * shift-complete overlays. Pure DOM on top of the WebGL canvas.
  */
 export class FPSHUD {
   private root: HTMLElement;
   private hud!: HTMLElement;
-  private hitmarker!: HTMLElement;
+  private crosshair!: HTMLElement;
   private counter!: HTMLElement;
   private alertBanner!: HTMLElement;
   private deathOverlay!: HTMLElement;
@@ -23,7 +23,7 @@ export class FPSHUD {
   private shownHealth = -1;
   private shownRegen = -1;
   private unsubs: (() => void)[] = [];
-  private hitmarkerTimer: number | null = null;
+  private hitTimer: number | null = null;
   private startTime = 0;
 
   constructor(
@@ -48,10 +48,6 @@ export class FPSHUD {
         <span class="ch-l"></span><span class="ch-r"></span>
         <span class="ch-dot"></span>
         <span class="ch-ring"></span>
-      </div>
-      <div class="hitmarker">
-        <span class="hm1"></span><span class="hm2"></span>
-        <span class="hm3"></span><span class="hm4"></span>
       </div>
       <div class="hud-topleft">
         INTRUDERS REMAINING<br /><span class="big">${this.totalEnemies}</span>
@@ -83,7 +79,7 @@ export class FPSHUD {
     `;
     this.root.appendChild(el);
     this.hud = el;
-    this.hitmarker = el.querySelector('.hitmarker')!;
+    this.crosshair = el.querySelector('.crosshair')!;
     this.counter = el.querySelector('.hud-topleft .big')!;
     this.alertBanner = el.querySelector('.alert-banner')!;
     this.deathOverlay = el.querySelector('#death-overlay')!;
@@ -124,7 +120,8 @@ export class FPSHUD {
 
   private wire(): void {
     this.unsubs.push(
-      this.bus.on<{ lethal: boolean }>(Events.HitMarker, () => this.flashHitmarker()),
+      this.bus.on<{ lethal: boolean }>(Events.HitMarker, (h) => this.flashHit(!!h?.lethal)),
+      this.bus.on<{ gun: string }>(Events.ShotFired, () => this.kickCrosshair()),
       this.bus.on<{ name: string; remaining: number; headshot: boolean; by?: string }>(Events.EnemyKilled, (e) => {
         if (!this.counterOwned) this.counter.textContent = String(e.remaining);
       }),
@@ -200,14 +197,29 @@ export class FPSHUD {
     this.hud.style.opacity = on ? '0' : '1';
   }
 
-  private flashHitmarker(): void {
-    this.hitmarker.classList.remove('fade');
-    this.hitmarker.classList.add('show');
-    if (this.hitmarkerTimer !== null) window.clearTimeout(this.hitmarkerTimer);
-    this.hitmarkerTimer = window.setTimeout(() => {
-      this.hitmarker.classList.remove('show');
-      this.hitmarker.classList.add('fade');
-    }, 70);
+  /**
+   * A hit: the crosshair's four ticks show for a moment round the dot. A kill:
+   * the whole crosshair (ticks, dot, ring) goes red a little longer. A kill
+   * isn't downgraded by a stray pellet's hit straight after it.
+   */
+  private flashHit(lethal: boolean): void {
+    const c = this.crosshair;
+    if (!lethal && c.classList.contains('kill')) return;
+    c.classList.remove('tick', 'kill');
+    c.classList.add(lethal ? 'kill' : 'tick');
+    if (this.hitTimer !== null) window.clearTimeout(this.hitTimer);
+    this.hitTimer = window.setTimeout(() => {
+      c.classList.remove('tick', 'kill');
+      this.hitTimer = null;
+    }, lethal ? 300 : 110);
+  }
+
+  /** A shot: the ring (the shotgun's) blooms out and settles back. */
+  private kickCrosshair(): void {
+    const c = this.crosshair;
+    c.classList.remove('kick');
+    void c.offsetWidth; // restart the animation
+    c.classList.add('kick');
   }
 
   /** Took real damage — heavier flash than a near miss. */

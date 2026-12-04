@@ -513,6 +513,7 @@ export class Arsenal {
     const { audio, bus, player } = this.host;
     audio.playerGunshot();
     this.pistol.fire();
+    bus.emit(Events.ShotFired, { gun: 'pistol' });
     bus.emit(Events.Sound, { position: player.position.clone(), radius: 30, kind: 'gunshot' });
     // Spread grows with movement, shrinks when crouched; sights in = tight groups
     const speedFactor = player.currentSpeed / 6.6;
@@ -527,6 +528,7 @@ export class Arsenal {
     const { audio, bus, player, particles } = this.host;
     audio.shotgunBlast();
     this.shotgun.fire();
+    bus.emit(Events.ShotFired, { gun: 'shotgun' });
     bus.emit(Events.Sound, { position: player.position.clone(), radius: 34, kind: 'gunshot' });
     // A cone of pellets: wide from the hip, meaningfully tighter on the bead
     const speedFactor = player.currentSpeed / 6.6;
@@ -553,6 +555,7 @@ export class Arsenal {
     this.shotgun.blast();
     audio.shotgunBlast();
     audio.kickWhoosh();
+    bus.emit(Events.ShotFired, { gun: 'shotgun' });
     bus.emit(Events.Sound, { position: player.position.clone(), radius: 40, kind: 'gunshot' });
     const dir = new THREE.Vector3();
     player.camera.getWorldDirection(dir);
@@ -575,6 +578,7 @@ export class Arsenal {
     const { audio, bus, player } = this.host;
     audio.rifleShot();
     this.rifle.fire();
+    bus.emit(Events.ShotFired, { gun: 'rifle' });
     bus.emit(Events.Sound, { position: player.position.clone(), radius: 36, kind: 'gunshot' });
     // Hip fire walks all over the place; on the irons it groups, and every
     // shot kicks the muzzle up a touch so a long burst climbs

@@ -20,9 +20,10 @@ export class CologneViewer {
   private yaw = -0.55;
   private pitch = 0.12;
   private zoom = 1;
-  private spin = 0;
+  // (turning already as it opens: no wait before it starts)
+  private spin = 0.45;
   private dragging = false;
-  private idle = 0;
+  private idle = 2;
   private lastX = 0;
   private lastY = 0;
   private raf = 0;

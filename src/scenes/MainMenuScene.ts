@@ -55,7 +55,8 @@ const SEAT: Pick<SeatPose, 'hips' | 'lean' | 'legs'> & { twist: number[]; roll: 
   // come up again out of his shoulders to look at you; a little off square, his weight to one side
   hips: V3(0, 0.53, -0.06),
   // (neck straight, head only a little up: bending them back against the hunch stretches his jaw down into his collar)
-  lean: [2, 18, 18, 8, 0, -12],
+  // (bent further over his knees, so his elbow comes down onto his thigh; the head brought back up to look out)
+  lean: [2, 26, 28, 10, -8, -34],
   twist: [0, 2, 3, 2, 0, 0],
   roll: [2, 1, 2, 3, -2, -5],
   legs: {
@@ -112,10 +113,10 @@ const TUNE = {
   cam: V3(0.1, 0.42, 3.6),
   look: V3(-0.3, 0.74, 0),
   fov: 34,
-  // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, his hand turned palm-back round the grip (as a forearm rests on a thigh), so the slide is up on his thumb side, the gun side on to you, its barrel angled down at his left foot
-  armR: { wrist: V3(-0.05, 0.5, 0.36), elbow: V3(-1, 0.1, -0.4) },
-  // His left forearm laid along his thigh, the hand gone limp over the knee
-  armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
+  // His right elbow down on the top of his thigh, the forearm laid along it toward the knee, the hand and the gun hanging over the inside of it, the slide up on his thumb side, its barrel angled down at his left foot
+  armR: { wrist: V3(-0.205, 0.471, 0.378), elbow: V3(-0.035, -0.519, -0.854) },
+  // His left hand resting on his knee: the palm down on the kneecap, the fingers over the front of it, the elbow out
+  armL: { wrist: V3(0.276, 0.609, 0.281), along: V3(0.385, -0.643, 0.662), palm: V3(-0.323, -0.766, -0.556), elbow: V3(0.891, 0.089, -0.445) },
   seat: SEAT,
   // (the pool under the right-hand man's head; the streaks running off it across the floor, towards the camera on the left)
   puddle: { x: 1.16, z: 0.48, w: 2.1, turn: -2.5 },

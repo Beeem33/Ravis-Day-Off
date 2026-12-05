@@ -53,16 +53,33 @@ const smooth = (x: number): number => {
   return u * u * (3 - 2 * u);
 };
 
-type Phase = 'wake' | 'talk' | 'untie' | 'fight' | 'search' | 'done' | 'dead';
-
 /**
- * One step of the agent's walk over to untie him and what follows it. Each
- * runs for `dur` seconds (or until its walk is done, if it has one).
+ * A karambit: a short, hooked blade off a black grip with a finger ring at
+ * the end. Built along -z (the ring) to +z (the hook, curling up and back).
  */
-type Step =
-  | 'walkR' | 'kneelR' | 'workR' | 'riseR'
-  | 'walkL' | 'kneelL' | 'workL' | 'riseL'
-  | 'beat' | 'windup' | 'strike' | 'after';
+function karambit(): THREE.Group {
+  const g = new THREE.Group();
+  const grip = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.7 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xc9ced3, roughness: 0.25, metalness: 0.9 });
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.026, 0.085), grip);
+  g.add(handle);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.005, 6, 16), steel);
+  ring.rotation.y = Math.PI / 2;
+  ring.position.set(0, 0, -0.058);
+  g.add(ring);
+  const blade = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.006, 4, 16, Math.PI * 0.62), steel);
+  blade.scale.set(1, 1, 0.45);
+  blade.rotation.set(0, -Math.PI / 2, -Math.PI * 0.5);
+  blade.position.set(0, 0.045, 0.04);
+  g.add(blade);
+  g.scale.setScalar(1.15);
+  return g;
+}
+
+type Phase = 'wake' | 'talk' | 'cut' | 'untie' | 'fight' | 'search' | 'done' | 'dead';
+
+/** The punch and what follows it, a step at a time (once his hands are free). */
+type Step = 'beat' | 'windup' | 'strike' | 'after';
 
 /**
  * Level6Scene — the boss's office.
@@ -70,9 +87,14 @@ type Step =
  * Ravi comes round tied to a chair. The boss is sat behind his desk, chin on
  * his fists, an agent either side of him with an AK, and a portrait of
  * himself in exactly that pose on the wall behind him. He explains: he sold
- * them all out, and he would like Ravi as a partner. Ravi says he guesses so.
- * One agent comes round and unties him, right hand then left — and Ravi puts
- * the right one through his face. The agent goes down, his AK is Ravi's, the
+ * them all out, he has the killswitch drive, and he has hired the
+ * Exterminator Collective to hunt down Ravi and everyone he works with. He
+ * isn't letting Ravi go. Behind Ravi, unseen by the boss, Sanjay looks in
+ * through the dog flap low in the door and flicks him a karambit; Ravi
+ * glances round, then back. While the boss talks on and sends one of his
+ * agents round the desk to execute him, the player mashes F to saw through
+ * the rope — and as the man puts the rifle on him, Ravi is free, and puts
+ * his right hand through his face. The agent goes down, his AK is Ravi's, the
  * boss drops behind the desk, and the cutscene gives way to the fight with the
  * agent who is left. When that is done there is only the space behind the
  * desk to look in, and the boss is not in it: the vent is open.
@@ -102,7 +124,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
   private phase: Phase = 'wake';
   private t = 0;
   private beats = new Set<string>();
-  private step: Step = 'walkR';
+  private step: Step = 'beat';
   private stepT = 0;
   private walkLeg = 0;
   /** Seconds since the punch landed, or -1 before it. */
@@ -318,6 +340,8 @@ export class Level6Scene extends CombatScene<Level6Data> {
       <div class="l6-lid-bot" style="position:absolute;left:0;right:0;bottom:0;height:50%;background:#000;pointer-events:none"></div>
       <div class="hud-prompt flash l6-grab"><span class="key">F</span>GRAB THE AK</div>
       <div class="hud-prompt l6-door"><span class="key">E</span>OPEN THE DOOR</div>
+      <div class="hud-prompt flash l6-cut"><span class="key">F</span>MASH TO CUT THE ROPE
+        <i style="display:inline-block;width:120px;height:6px;margin-left:6px;background:rgba(0,0,0,0.6);border:1px solid #f0efe9"><b class="l6-cutbar" style="display:block;height:100%;width:0;background:#ffd85e"></b></i></div>
       <div class="l6-haze" style="position:absolute;inset:0;background:${BOSS_DOOR_HAZE};opacity:0;pointer-events:none"></div>
     `;
     this.ctx.uiRoot.appendChild(el);
@@ -328,6 +352,8 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.grabPrompt = el.querySelector('.l6-grab')!;
     this.doorPrompt = el.querySelector('.l6-door')!;
     this.hazeEl = el.querySelector('.l6-haze')!;
+    this.cutPrompt = el.querySelector('.l6-cut')!;
+    this.cutBar = el.querySelector('.l6-cutbar')!;
   }
 
   private setObjective(text: string): void {
@@ -385,7 +411,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
       if (this.timeScale >= 1) this.slowRamp = false;
     }
     const sdt = dt * this.timeScale;
-    const cutscene = this.phase === 'wake' || this.phase === 'talk' || this.phase === 'untie';
+    const cutscene = this.phase === 'wake' || this.phase === 'talk' || this.phase === 'cut' || this.phase === 'untie';
 
     if (!cutscene && !this.over && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
 
@@ -467,8 +493,9 @@ export class Level6Scene extends CombatScene<Level6Data> {
     if (cutscene) this.cutsceneCamera();
 
     if (this.phase === 'wake') this.updateWake();
+    if (this.phase === 'cut') this.updateCut(dt);
     if (this.phase === 'untie') this.updateUntie(dt);
-    const fillTo = this.phase === 'untie' ? 2.4 : this.phase === 'talk' ? 0.7 : 0;
+    const fillTo = this.phase === 'untie' || this.phase === 'cut' ? 2.4 : this.phase === 'talk' ? 0.7 : 0;
     this.fill.intensity += (fillTo + 2.2 * this.zoom - this.fill.intensity) * Math.min(1, dt * 2);
     // Reaching across the desk to him while the camera is in on the drive
     this.fill.distance = 3.4 + 2.6 * this.zoom;
@@ -558,6 +585,11 @@ export class Level6Scene extends CombatScene<Level6Data> {
         yaw += (ay - yaw) * this.zoom;
         pitch += (ap - pitch) * this.zoom;
       }
+    } else if (this.phase === 'cut') {
+      const [ty, tp, r] = this.cutLook();
+      yaw = ty;
+      pitch = tp;
+      rate = r;
     } else if (this.phase === 'untie') {
       const [ty, tp] = this.untieLook();
       yaw = ty;
@@ -585,6 +617,13 @@ export class Level6Scene extends CombatScene<Level6Data> {
   private cutsceneCamera(): void {
     const cam = this.player.camera;
     cam.position.y = SEATED_EYE + this.lift;
+    // Twisting round in the chair to look back at the door: out over the
+    // arm of it, or the chair's own back is all there is to see
+    if (this.phase === 'cut') {
+      const k = smooth((Math.abs(this.camYaw) - 1.1) / 1.0);
+      cam.position.x += 0.3 * k;
+      cam.position.z += 0.12 * k;
+    }
     if (this.phase === 'wake') {
       cam.rotation.z = track([[0, 0.22], [3.0, 0.18], [4.8, 0.03], [WAKE_TIME, 0]], this.t);
       // Still swimming a little
@@ -676,19 +715,17 @@ export class Level6Scene extends CombatScene<Level6Data> {
       },
       {
         lines: [
-          boss("There's just one problem. It's locked. And you're the one who built the lock."),
-          boss('I always thought you were the best employee, Ravi.'),
-          boss('So, how about we become partners, Ravi? Unlock it, and you walk away with a cut.'),
-          ravi('I guess bro.'),
-          boss('You guess?'),
-          ravi("Fine. Deal. But I can't type the key in with my hands tied to a chair.")
+          boss('But the police only want the data. The people who made it? They are a loose end.'),
+          boss('So I made a call. To the Exterminator Collective.'),
+          ravi('The what?'),
+          boss('Professionals. They hunt people down and make them disappear. No arrests. No paperwork. No witnesses.'),
+          boss('I have paid them to find every one of you. You, your little crew, anyone who ever sat at those phones.'),
+          ravi("They're my friends. They've got nothing to do with this."),
+          boss('They are already out there, Ravi. And they do not stop until the job is done.')
         ],
-        // He turns to the agent on his left for the order
-        then: () => {
-          this.bossTurn = 1;
-        }
-      },
-      { lines: [boss('Untie him.')], then: () => this.startUntie() }
+        // A sound behind him, low down at the door: the boss doesn't hear it
+        then: () => this.startCut()
+      }
     ];
     const run = (i: number): void => {
       const b = beats[i];
@@ -720,7 +757,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
       return;
     }
     if (!b.root.visible) return;
-    this.bossTurnNow += ((this.phase === 'untie' && this.step !== 'walkR' ? 0 : this.bossTurn) - this.bossTurnNow) * Math.min(1, dt * 4);
+    this.bossTurnNow += ((this.phase === 'untie' ? 0 : this.bossTurn) - this.bossTurnNow) * Math.min(1, dt * 4);
     const talking = this.dialogue.speaker === 'BOSS' && this.dialogue.typing;
     this.poseBoss(this.t, talking, this.bossTurnNow);
     b.speaking = talking;
@@ -730,27 +767,6 @@ export class Level6Scene extends CombatScene<Level6Data> {
   }
 
   // ---------------------------------------------------------------- untie
-
-  private startUntie(): void {
-    this.phase = 'untie';
-    this.step = 'walkR';
-    this.stepT = 0;
-    this.walkLeg = 0;
-    const a = this.agents[0];
-    a.setRestCarry(false, true);
-    a.slingWeapon(true);
-  }
-
-  /** The agent's walk over: round the end of the desk, to kneel at Ravi's right hand. */
-  private pathR(): THREE.Vector3[] {
-    const L = this.level;
-    return [
-      L.agentAt[0].clone(),
-      new THREE.Vector3(L.desk.halfW + 0.5, 0, L.desk.frontZ + 0.15),
-      new THREE.Vector3(0.85, 0, L.chairAt.z - 1.05),
-      this.kneelSpot(1)
-    ];
-  }
 
   /**
    * Beside the chair's arm on `side` (+1 his right), a little in front,
@@ -790,14 +806,12 @@ export class Level6Scene extends CombatScene<Level6Data> {
   }
 
   /**
-   * The untying, a step at a time: walk round to his right hand, kneel,
-   * work the knot, up; across the front of him to the left hand, the same
-   * again; up, and in close in front of him — where the punch comes from.
+   * Free, with the rifle on him: up out of the chair as the right hand draws
+   * back, and into the man's face.
    */
   private updateUntie(dt: number): void {
     const a = this.agents[0];
     const L = this.level;
-    const { audio } = this.ctx;
     this.stepT += dt;
     const s = this.stepT;
     // Its own vector, not a scratch one: setHeadLook keeps hold of what it
@@ -805,70 +819,6 @@ export class Level6Scene extends CombatScene<Level6Data> {
     const chairEye = this.chairEye.set(L.chairAt.x, SEATED_EYE, L.chairAt.z);
 
     switch (this.step) {
-      case 'walkR':
-        if (this.walk(this.pathR(), 1.35, dt)) this.next('kneelR');
-        a.setHeadLook(null);
-        break;
-      case 'kneelR':
-      case 'workR': {
-        a.faceToward(L.wristR, dt, 8);
-        a.setKneeling(true);
-        a.setHeadLook(L.wristR);
-        this.reachFor(L.wristR, this.step === 'workR' ? s : 0);
-        if (this.step === 'kneelR' && s > 0.45) {
-          this.next('workR');
-          audio.ropeWork(1.4);
-        } else if (this.step === 'workR' && s > 1.5) {
-          audio.ropeFree();
-          L.ropeR.visible = false;
-          L.tiedR.visible = false;
-          this.freeHand(1);
-          this.next('riseR');
-        }
-        break;
-      }
-      case 'riseR':
-        a.pose = null;
-        a.setKneeling(false);
-        if (s > 0.45) {
-          // Across the front of him to the other hand
-          const c = L.chairAt;
-          this.walkPts = [a.position.clone(), new THREE.Vector3(c.x, 0, c.z - 0.8), this.kneelSpot(-1)];
-          this.next('walkL');
-        }
-        break;
-      case 'walkL':
-        if (this.walk(this.walkPts, 1.1, dt)) this.next('kneelL');
-        a.setHeadLook(L.wristL);
-        break;
-      case 'kneelL':
-      case 'workL': {
-        a.faceToward(L.wristL, dt, 8);
-        a.setKneeling(true);
-        a.setHeadLook(L.wristL);
-        this.reachFor(L.wristL, this.step === 'workL' ? s : 0);
-        if (this.step === 'kneelL' && s > 0.45) {
-          this.next('workL');
-          audio.ropeWork(1.2);
-        } else if (this.step === 'workL' && s > 1.3) {
-          audio.ropeFree();
-          L.ropeL.visible = false;
-          L.tiedL.visible = false;
-          this.freeHand(-1);
-          this.next('riseL');
-        }
-        break;
-      }
-      case 'riseL':
-        // Up off his knees, turning to the man he has just untied. Standing
-        // matters: the ragdoll starts from a standing pose, and killing him
-        // on his knees jumped him half a metre up on the frame he died.
-        a.pose = null;
-        a.setKneeling(false);
-        a.faceToward(chairEye, dt, 4);
-        a.setHeadLook(chairEye);
-        if (s > 0.55) this.next('beat');
-        break;
       case 'beat':
         a.faceToward(chairEye, dt, 6);
         a.setHeadLook(this.player.camera.position);
@@ -909,22 +859,294 @@ export class Level6Scene extends CombatScene<Level6Data> {
   private walkPts: THREE.Vector3[] = [];
   private chairEye = new THREE.Vector3();
 
-  /** Both of the agent's hands on the knot at `wrist`, working it. */
-  private reachFor(wrist: THREE.Vector3, work: number): void {
-    const a = this.agents[0];
-    a.root.updateMatrixWorld(true);
-    const local = a.root.worldToLocal(wrist.clone());
-    const pick = Math.sin(work * 11) * 0.03;
-    const tug = Math.sin(work * 7.3 + 1) * 0.025;
-    a.pose = {
-      handR: local.clone().add(new THREE.Vector3(0.05 + pick, 0.01 + tug, 0.02)),
-      handL: local.clone().add(new THREE.Vector3(-0.05 - pick, -0.01 - tug, 0.03)),
-      elbow: new THREE.Vector3(0.6, -0.6, 0.4),
-      // Hunched over the knot: the shoulders and head come forward and down
-      // with the chest, or the head sits back over his hips on a stalk
-      shift: new THREE.Vector3(0, -0.03, -0.07),
-      lean: -0.3
+  // ------------------------------------------------------------ the cut
+
+  /** Seconds since the flap went, and where the cut has got to. */
+  private cutT = 0;
+  private cutStage: 'peek' | 'mash' | 'free' = 'peek';
+  /** The rope round his right wrist, 0 whole .. 1 through. */
+  private cut = 0;
+  /** The last stroke of the blade, dying away. */
+  private saw = 0;
+  /** Seconds into one of his looks back at the door, or -1. */
+  private glanceT = -1;
+  private glances = 0;
+  /** The agent sent to do it: on his way, there (and how long he has had the rifle on him). */
+  private execWalking = false;
+  private arrived = false;
+  private aimT = -1;
+  private freeT = -1;
+  private knife: THREE.Group | null = null;
+  private knifeFlown = false;
+  private peeker: Enemy | null = null;
+  private peekHolder: THREE.Group | null = null;
+  private cutPrompt!: HTMLElement;
+  private cutBar!: HTMLElement;
+  private static readonly PRESSES = 16;
+
+  /**
+   * Behind him, low in the door, the flap goes: Sanjay, flat on the floor of
+   * the corridor, looking in. The boss, talking, sees none of it — Ravi's
+   * chair and Ravi are between him and the door. Ravi looks round; Sanjay
+   * flicks a karambit through the gap and it lands by his right hand.
+   */
+  private startCut(): void {
+    this.phase = 'cut';
+    this.cutT = 0;
+    this.cutStage = 'peek';
+    this.ctx.audio.scuff();
+    this.buildPeeker();
+    this.knife = karambit();
+    this.knife.visible = false;
+    this.scene.add(this.knife);
+    this.needsCompile = true;
+  }
+
+  /** Sanjay, lying in the corridor with his face to the flap. */
+  private buildPeeker(): void {
+    const D = this.level.exitDoor!;
+    const e = new Enemy(new THREE.Vector3(), 0, 6, { name: 'SANJAY', civilian: true });
+    e.restyleCrew({});
+    const holder = new THREE.Group();
+    holder.add(e.root);
+    this.scene.add(holder);
+    this.peeker = e;
+    this.peekHolder = holder;
+    this.posePeeker(D.flapAt);
+  }
+
+  /** Prone, head up to the flap (all of him but his face is behind the door). */
+  private peekCfg = { rx: -Math.PI / 2, ry: 0, dz: 1.6, y: 0.05, hx: 1.7, hy: 0, hz: 0, hrx: 0.3, hry: 0.95, hrz: -0.1, hlx: -0.3, hly: 0.95, hlz: -0.1 };
+  private posePeeker(at: THREE.Vector3): void {
+    const e = this.peeker!;
+    const c = this.peekCfg;
+    e.root.position.set(0, 0, 0);
+    e.root.rotation.set(c.rx, 0, 0);
+    e.pose = {
+      head: new THREE.Euler(c.hx, c.hy, c.hz),
+      // Flat on the floor, arms down by him, only his head lifted
+      handR: new THREE.Vector3(c.hrx, c.hry, c.hrz),
+      handL: new THREE.Vector3(c.hlx, c.hly, c.hlz),
+      elbow: new THREE.Vector3(0.6, -0.2, -0.8)
     };
+    for (let i = 0; i < 4; i++) e.update(1 / 30);
+    e.root.rotation.set(c.rx, 0, 0);
+    const h = this.peekHolder!;
+    h.rotation.y = c.ry;
+    h.position.set(at.x, c.y, this.level.exitDoor!.outerZ + c.dz);
+  }
+
+  /** Where the knife ends up: in his fingers at the end of the chair arm, the blade hooked back at the rope. */
+  private knifeRest(out: THREE.Vector3): THREE.Vector3 {
+    const c = this.level.chairAt;
+    return out.set(c.x + 0.25, 0.715, c.z - 0.255);
+  }
+
+  private updateCut(dt: number): void {
+    const L = this.level;
+    const D = L.exitDoor!;
+    const { audio, input } = this.ctx;
+    this.cutT += dt;
+    const t = this.cutT;
+    const a = this.agents[0];
+    // Looking back over his shoulder the eye is where his own shoulder is:
+    // what is sat in the chair is left out of that view
+    L.raviSat.visible = Math.abs(this.camYaw) < 1.2;
+
+    // ---- The flap, Sanjay, and the throw
+    // (pushed up and out over his head: in, it would hide his face from the chair)
+    D.flap.rotation.x = track([[0, 0], [0.45, -1.35], [2.3, -1.35], [2.6, -0.3], [2.75, 0]], t);
+    if (this.peekHolder) this.peekHolder.visible = t < 2.5;
+    const k = this.knife!;
+    const rest = this.knifeRest(Level6Scene.tmpC);
+    if (t >= 1.35 && !this.knifeFlown) {
+      const u = clamp01((t - 1.35) / 0.55);
+      k.visible = true;
+      const from = Level6Scene.tmpA.copy(D.flapAt).add(Level6Scene.tmpB.set(0, 0.02, -0.05));
+      k.position.lerpVectors(from, rest, u);
+      k.position.y += Math.sin(u * Math.PI) * 0.45;
+      k.rotation.set(-u * Math.PI * 4, 0.3, 0);
+      if (u >= 1) {
+        this.knifeFlown = true;
+        audio.clink();
+      }
+    }
+    if (this.knifeFlown && this.cutStage !== 'free') {
+      // In his fingers: the blade worked back and forth at the rope
+      const s = Math.sin(this.cutT * 26) * this.saw;
+      k.position.copy(rest);
+      k.position.z += s * 0.012;
+      k.rotation.set(0.15 + s * 0.12, 0, 0);
+      this.saw = Math.max(0, this.saw - dt * 3.5);
+    }
+
+    // The lens goes in a little on Sanjay's face in the gap
+    this.zoomTarget = this.cutStage === 'peek' && t > 0.3 && t < 1.35 ? 0.42 : 0;
+    if (this.cutStage === 'peek') {
+      if (t >= 2.55) {
+        this.cutStage = 'mash';
+        this.cutPrompt.classList.add('show');
+        this.bossCarriesOn();
+      }
+      return;
+    }
+
+    // ---- The agent sent over to do it
+    const chairEye = this.chairEye.set(L.chairAt.x, SEATED_EYE, L.chairAt.z);
+    if (this.execWalking && !this.arrived) {
+      if (this.walk(this.walkPts, 0.95, dt)) {
+        this.arrived = true;
+        this.aimT = 0;
+        a.setAiming(true);
+        audio.enemyShout(2);
+        if (!this.dialogue.isActive) this.dialogue.play([{ speaker: 'BOSS', text: 'Goodbye, Ravi.', pitch: BOSS_PITCH }], () => {}, 2.2);
+      }
+      a.setHeadLook(this.walkLeg >= this.walkPts.length - 2 ? chairEye : null);
+    }
+    if (this.arrived) {
+      this.aimT += dt;
+      a.faceToward(chairEye, dt, 6);
+      a.setHeadLook(chairEye);
+      // The muzzle down at his head
+      const d = Level6Scene.tmpA.copy(chairEye).sub(a.eyePosition(Level6Scene.tmpB));
+      a.setAimPitch(Math.atan2(d.y, Math.hypot(d.x, d.z)));
+    }
+
+    // ---- F, as fast as he can
+    if (this.cutStage === 'mash') {
+      if (input.wasPressed('KeyF')) {
+        this.cut = Math.min(1, this.cut + 1 / Level6Scene.PRESSES);
+        this.saw = 1;
+        audio.ropeWork(0.14);
+        // The turns of the rope part one by one
+        const turns = L.ropeR.children.filter((o) => (o as THREE.Mesh).geometry?.type === 'TorusGeometry');
+        turns.forEach((o, i) => (o.visible = this.cut < (i + 1) / (turns.length + 0.5)));
+        // And a look back at the door, now and then
+        if ((this.cut >= 0.35 && this.glances === 0) || (this.cut >= 0.72 && this.glances === 1)) {
+          this.glances++;
+          this.glanceT = 0;
+        }
+      }
+      this.cutBar.style.width = `${Math.round(this.cut * 100)}%`;
+      if (this.cut >= 1) {
+        // Through: the right hand comes off the chair, and the knife goes
+        // straight to the left
+        this.cutStage = 'free';
+        this.freeT = 0;
+        this.cutPrompt.classList.remove('show');
+        audio.ropeFree();
+        L.ropeR.visible = false;
+        L.tiedR.visible = false;
+        k.visible = false;
+        this.freeHand(1);
+      }
+    }
+    if (this.glanceT >= 0) {
+      this.glanceT += dt;
+      if (this.glanceT > 0.85) this.glanceT = -1;
+    }
+
+    if (this.cutStage === 'free') {
+      const was = this.freeT;
+      this.freeT += dt;
+      if (was < 0.35 && this.freeT >= 0.35) {
+        audio.ropeFree();
+        L.ropeL.visible = false;
+        L.tiedL.visible = false;
+        this.freeHand(-1);
+      }
+      this.updateHandsInCut(dt);
+      // Free just before it happens: the moment the rifle is on him, and
+      // his hands are up, he goes
+      if (this.freeT > 0.85 && this.arrived && this.aimT > 0.35) {
+        L.raviSat.visible = false;
+        this.dialogue.close();
+        this.phase = 'untie';
+        this.next('windup');
+      }
+    }
+  }
+
+  /**
+   * The boss doesn't stop talking while it happens — the order given with
+   * his head turned to the agent on his left, and then more of it, to Ravi,
+   * while the man comes round the desk. Lines that move on by themselves:
+   * the player's hands are busy.
+   */
+  private bossCarriesOn(): void {
+    const boss = (text: string) => ({ speaker: 'BOSS', text, pitch: BOSS_PITCH });
+    this.dialogue.play([boss('Of course, you will not be around to see any of it.')], () => {
+      this.bossTurn = 1;
+      this.dialogue.play([boss('Take care of him.')], () => {
+        this.bossTurn = 0;
+        this.startExecutioner();
+        this.dialogue.play(
+          [
+            boss('Nothing personal, Ravi. Well. A little personal.'),
+            boss('You were the best I had. Shame about the loyalty.'),
+            boss('Not on the rug. That rug cost more than your house.')
+          ],
+          () => {},
+          1.5
+        );
+      }, 1.2);
+    }, 1.4);
+  }
+
+  /** Round the end of the desk to stand over him, rifle up off the rest. */
+  private startExecutioner(): void {
+    const L = this.level;
+    const a = this.agents[0];
+    a.setRestCarry(false);
+    const c = L.chairAt;
+    this.walkPts = [
+      a.position.clone(),
+      new THREE.Vector3(L.desk.halfW + 0.5, 0, L.desk.frontZ + 0.15),
+      new THREE.Vector3(0.55, 0, c.z - 1.25),
+      new THREE.Vector3(c.x + 0.08, 0, c.z - 0.86)
+    ];
+    this.walkLeg = 0;
+    this.execWalking = true;
+  }
+
+  /** Where he looks while it happens: the hand and the room, round at the door now and then, and at the man come to do it. */
+  private cutLook(): [number, number, number] {
+    const eye = this.player.eyePosition(Level6Scene.tmpA);
+    eye.y = SEATED_EYE + this.lift;
+    const look = (p: THREE.Vector3): [number, number] => {
+      const d = Level6Scene.tmpB.copy(p).sub(eye);
+      return [Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z))];
+    };
+    const D = this.level.exitDoor!;
+    const t = this.cutT;
+    if (this.cutStage === 'peek') {
+      if (t < 0.25) return [0, -0.02, 3];
+      if (t < 1.4) {
+        const [y, p] = look(D.flapAt);
+        return [y, p + 0.04, 4.5];
+      }
+      if (t < 2.35) {
+        const [y, p] = look(this.knife!.visible ? this.knife!.position : this.knifeRest(Level6Scene.tmpC));
+        return [y * 0.85 - 0.15, p, 4];
+      }
+    }
+    if (this.glanceT >= 0) {
+      const [y, p] = look(D.flapAt);
+      return [y, p + 0.1, 6];
+    }
+    // The knife at the bottom of the frame, the desk and the boss over it;
+    // the man coming for him, once he's close
+    let yaw = -0.3;
+    let pitch = -0.46;
+    if (this.execWalking) {
+      const [ay] = look(this.agents[0].eyePosition(Level6Scene.tmpC));
+      const near = clamp01(1.6 - this.agents[0].position.distanceTo(this.level.chairAt));
+      yaw += (THREE.MathUtils.clamp(ay, -0.8, 0.8) - yaw) * 0.6 * near;
+      pitch += 0.12 * near;
+      // Stood over him with the rifle on him: eyes up to the muzzle
+      if (this.arrived && this.cutStage === 'mash') pitch += (-0.12 - pitch) * smooth(this.aimT / 0.8);
+    }
+    return [yaw, pitch, 3];
   }
 
   /** Seconds since each hand came free, or -1 while it is still tied. */
@@ -1051,7 +1273,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
   private static shoulderR = new THREE.Vector3();
   private static shoulderL = new THREE.Vector3();
 
-  /** Where the camera looks during the untying: at him, and where his hands are. */
+  /** Where the camera looks for the punch: his face. */
   private untieLook(): [number, number] {
     const a = this.agents[0];
     const eye = this.player.eyePosition(Level6Scene.tmpA);
@@ -1060,28 +1282,8 @@ export class Level6Scene extends CombatScene<Level6Data> {
       const d = p.clone().sub(eye);
       return [Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z))];
     };
-    switch (this.step) {
-      case 'walkR': {
-        const [y, p] = look(a.eyePosition(new THREE.Vector3()));
-        return [THREE.MathUtils.clamp(y, -1.0, 1.0), p * 0.6];
-      }
-      case 'kneelR':
-      case 'workR':
-      case 'riseR':
-        return [-0.62, -0.45];
-      case 'walkL': {
-        const [y] = look(a.eyePosition(new THREE.Vector3()));
-        return [THREE.MathUtils.clamp(y, -0.7, 0.7), -0.3];
-      }
-      case 'kneelL':
-      case 'workL':
-        return [0.62, -0.45];
-      default: {
-        // Face to face with him for the punch
-        const [y, p] = look(a.headWorld(new THREE.Vector3()));
-        return [y, p - 0.05];
-      }
-    }
+    const [y, p] = look(a.headWorld(new THREE.Vector3()));
+    return [y, p - 0.05];
   }
 
   /**

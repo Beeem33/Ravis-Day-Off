@@ -53,7 +53,17 @@ export interface Level6Data {
    * of the room), what stops the player while it's shut, the inside middle
    * of the doorway, and the doorway's own span along x.
    */
-  exitDoor?: { pivot: THREE.Group; collider: Collider; inside: THREE.Vector3; x0: number; x1: number; outerZ: number };
+  exitDoor?: {
+    pivot: THREE.Group;
+    collider: Collider;
+    inside: THREE.Vector3;
+    x0: number;
+    x1: number;
+    outerZ: number;
+    /** The dog flap low in the leaf: hinged along its top (x rotation, + swings it into the room, − out), and the middle of its opening in room space. */
+    flap: THREE.Object3D;
+    flapAt: THREE.Vector3;
+  };
 }
 
 const T = 0.24;
@@ -311,17 +321,44 @@ export class Level6Builder {
     const pivot = new THREE.Group();
     pivot.position.set(b - 0.006, 0, outer - 0.02);
     const leafMat = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.55, metalness: 0.45 });
-    const leaf = this.box(lw, lh, 0.045, leafMat, -lw / 2, 0.012 + lh / 2, -0.0225);
-    leaf.userData.surface = 'metal';
-    pivot.add(leaf);
-    this.shootables.push(leaf);
-    // Pressed panels on both faces, a kick plate inside
+    // The leaf, built round a dog flap low in its middle (somebody's idea of
+    // a joke, years ago, that nobody ever took out)
+    const FW = 0.3;
+    const FY0 = 0.06;
+    const FY1 = 0.33;
+    const cxl = -lw / 2;
+    const leafParts: [number, number, number, number][] = [
+      // [x centre, width, y0, y1]
+      [cxl, lw, FY1, 0.012 + lh],
+      [cxl, lw, 0.012, FY0],
+      [(-lw + (cxl - FW / 2)) / 2, cxl - FW / 2 + lw, FY0, FY1],
+      [(cxl + FW / 2) / 2, -(cxl + FW / 2), FY0, FY1]
+    ];
+    for (const [x, w, y0, y1] of leafParts) {
+      const part = this.box(w, y1 - y0, 0.045, leafMat, x, (y0 + y1) / 2, -0.0225);
+      part.userData.surface = 'metal';
+      pivot.add(part);
+      this.shootables.push(part);
+    }
+    // Pressed panels on both faces
     const panel = new THREE.MeshStandardMaterial({ color: 0x41474e, roughness: 0.6, metalness: 0.4 });
     for (const z of [-0.047, 0.002]) {
-      pivot.add(this.box(lw - 0.2, 0.78, 0.004, panel, -lw / 2, 1.55, z));
-      pivot.add(this.box(lw - 0.2, 0.62, 0.004, panel, -lw / 2, 0.55, z));
+      pivot.add(this.box(lw - 0.2, 0.78, 0.004, panel, cxl, 1.55, z));
+      pivot.add(this.box(lw - 0.2, 0.48, 0.004, panel, cxl, 0.64, z));
     }
-    pivot.add(this.box(lw - 0.04, 0.22, 0.004, this.steel, -lw / 2, 0.13, -0.047));
+    // The flap: a black rubber-edged frame round the hole, and the flap itself
+    // hung from its top edge
+    const rubber = new THREE.MeshStandardMaterial({ color: 0x1a1b1d, roughness: 0.85 });
+    for (const z of [-0.05, 0.005]) {
+      pivot.add(this.box(FW + 0.05, 0.025, 0.008, rubber, cxl, FY1 + 0.0125, z));
+      pivot.add(this.box(FW + 0.05, 0.025, 0.008, rubber, cxl, FY0 - 0.0125, z));
+      for (const s of [-1, 1]) pivot.add(this.box(0.025, FY1 - FY0 + 0.05, 0.008, rubber, cxl + s * (FW / 2 + 0.0125), (FY0 + FY1) / 2, z));
+    }
+    const flap = new THREE.Group();
+    flap.position.set(cxl, FY1 - 0.004, -0.0225);
+    const flapMat = new THREE.MeshStandardMaterial({ color: 0x2c2f33, roughness: 0.5, metalness: 0.1, transparent: true, opacity: 0.92 });
+    flap.add(this.box(FW - 0.008, FY1 - FY0 - 0.01, 0.006, flapMat, 0, -(FY1 - FY0) / 2, 0));
+    pivot.add(flap);
     // A lever handle each side, near the free edge
     const lever = new THREE.MeshStandardMaterial({ color: 0xb9bcc0, roughness: 0.3, metalness: 0.85 });
     for (const s of [-1, 1]) {
@@ -345,7 +382,9 @@ export class Level6Builder {
       ? { box: new THREE.Box3(new THREE.Vector3(b - 0.08, 0, outer), new THREE.Vector3(b + 0.0, 2.15, outer + lw)) }
       : { box: new THREE.Box3(new THREE.Vector3(a, 0, R.z1), new THREE.Vector3(b, 2.15, outer)) };
     this.colliders.push(collider);
-    return { pivot, collider, inside: new THREE.Vector3((a + b) / 2, 0, R.z1), x0: a, x1: b, outerZ: outer };
+    // Where the flap's opening is, in the room, while the door is shut
+    const flapAt = new THREE.Vector3(b - 0.006 - lw / 2, (FY0 + FY1) / 2, outer - 0.0425);
+    return { pivot, collider, inside: new THREE.Vector3((a + b) / 2, 0, R.z1), x0: a, x1: b, outerZ: outer, flap, flapAt };
   }
 
   // ------------------------------------------------------------------ desk

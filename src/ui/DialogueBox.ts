@@ -27,6 +27,9 @@ export class DialogueBox {
   private blipAccum = 0;
   private done: (() => void) | null = null;
   private active = false;
+  /** Seconds a finished line stays up before it moves on by itself, or 0 to wait for a key. */
+  private auto = 0;
+  private held = 0;
 
   constructor(
     parent: HTMLElement,
@@ -66,7 +69,14 @@ export class DialogueBox {
     return !line || this.shown >= line.text.length;
   }
 
-  play(lines: DialogueLine[], onDone: () => void): void {
+  /**
+   * Put `lines` up one at a time. With `auto` each one, once typed out,
+   * moves on by itself after that many seconds — for talk that goes on
+   * while the player's hands are busy with something else.
+   */
+  play(lines: DialogueLine[], onDone: () => void, auto = 0): void {
+    this.auto = auto;
+    this.held = 0;
     this.lines = lines;
     this.index = 0;
     this.shown = 0;
@@ -89,6 +99,7 @@ export class DialogueBox {
     }
     this.index++;
     this.shown = 0;
+    this.held = 0;
     if (this.index >= this.lines.length) {
       this.close();
       return;
@@ -107,7 +118,11 @@ export class DialogueBox {
 
   update(dt: number): void {
     if (!this.active || this.lineComplete) {
-      this.promptEl.style.opacity = this.active && this.lineComplete ? '1' : '0';
+      this.promptEl.style.opacity = this.active && this.lineComplete && !this.auto ? '1' : '0';
+      if (this.active && this.auto > 0) {
+        this.held += dt;
+        if (this.held >= this.auto) this.advance();
+      }
       return;
     }
     const line = this.lines[this.index];

@@ -32,6 +32,7 @@ import { grenade as grenadeModel } from '../environment/VanProps';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { AlienReticle } from '../ui/AlienReticle';
+import { quadShotgunModel, type QuadShotgun } from '../entities/QuadShotgun';
 
 /**
  * Level 17 — THE B WING. Home through the receiver into a dead lab on the
@@ -232,6 +233,12 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private hissT = 0;
   /** The scientists the receiver kills as he comes through: when its arc takes each, how long it holds him, its bolts. */
   private shocks: { e: Enemy; from: THREE.Vector3; at: number; dur: number; startled: boolean; done: boolean; bolts: THREE.Line[]; zapT: number }[] = [];
+  /**
+   * The pressure shotgun, out of his hands as he comes through: it falls to
+   * the pad, and the receiver's arc that is killing the scientists finds it
+   * too — and it goes up. He never has it again.
+   */
+  private lostGun: { q: QuadShotgun; vel: THREE.Vector3; spin: THREE.Vector3; bounces: number; from: THREE.Vector3; bolts: THREE.Line[]; zapT: number; gone: boolean } | null = null;
   /** Shot screens' static (one canvas for all of them), and the crack over each. */
   private staticTex: THREE.CanvasTexture | null = null;
   private staticT = 0;
@@ -423,13 +430,12 @@ export class Level17Scene extends CombatScene<Level17Data> {
         addDebris: (m, b) => this.addDebris(m, b),
         dropMagazine: (p) => this.dropMagazine(p)
       },
-      loadoutFor('hq'),
+      // (no shotgun: the pressure shotgun didn't make it through the receiver)
+      loadoutFor('hq').filter((g) => g !== 'shotgun'),
       'rifle'
     );
     {
       const a = this.arsenal;
-      a.shotgun.useQuad();
-      a.shells = 6;
       a.grenades = 4;
       a.equip('rifle', 1);
     }
@@ -526,6 +532,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       } else e.die(c.pos.clone().add(V(0, 1.2, 0)), V(Math.cos(c.yaw), -0.3, Math.sin(c.yaw)).normalize(), this.world, i % 2 ? 'head' : 'torso');
       this.corpses.push(e);
     });
+    if (this.checkpoint === 0) this.buildLostGun(boltMat);
     if (this.checkpoint !== 0)
       for (let f = 0; f < 120; f++) {
         this.world.step(1 / 60);
@@ -862,7 +869,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const yawRight = -Math.PI / 2 + 0.08;
     const turn = THREE.MathUtils.smoothstep(T, 2.8, 4.0) - THREE.MathUtils.smoothstep(T, 10.0, 11.0);
     p.yaw = yawFront + (yawRight - yawFront) * turn;
-    p.pitch = -0.05 + turn * 0.03;
+    // Down at the pad as the pressure shotgun goes out of his hands, and what happens to it
+    const down = THREE.MathUtils.smoothstep(T, 0.2, 0.75) - THREE.MathUtils.smoothstep(T, 2.1, 2.75);
+    p.pitch = -0.05 + turn * 0.03 - 0.55 * down;
     if (this.beat('flick', 0.4)) this.ctx.audio.ventRattle(4);
     if (this.beat('shout', 3.0)) this.ctx.audio.enemyShout(8);
     if (T > 11.2) {
@@ -1507,6 +1516,134 @@ export class Level17Scene extends CombatScene<Level17Data> {
       }
       if (k < dt * 1.5) this.ctx.audio.electricCrackle(0);
     }
+  }
+
+  /** The pressure shotgun, just below the bottom of the frame where his hands were, about to fall. */
+  private buildLostGun(boltMat: THREE.LineBasicMaterial): void {
+    const s = this.level.spawn.pos;
+    const q = quadShotgunModel();
+    q.group.position.set(s.x + 0.14, s.y + 1.08, s.z - 0.38);
+    q.group.rotation.set(-0.35, 0.12, 0.25);
+    q.setPressure(3);
+    this.scene.add(q.group);
+    // The arc comes off the front-right post: the one nearest where it ends up
+    const a = -Math.PI / 4;
+    const from = V(s.x + Math.cos(a) * 1.35, 1.38, s.z + Math.sin(a) * 1.35);
+    const bolts = [0, 1].map(() => {
+      const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(14 * 3), 3));
+      const l = new THREE.Line(g, boltMat);
+      l.frustumCulled = false;
+      l.visible = false;
+      this.scene.add(l);
+      return l;
+    });
+    this.lostGun = { q, vel: V(0.12, 0.25, -1.45), spin: V(-2.2, 1.1, 3.4), bounces: 0, from, bolts, zapT: 0, gone: false };
+  }
+
+  /**
+   * Out of his hands as the receiver lets him go: down onto the pad with a
+   * clatter and a skid, and then the arc — the same one that's taking the
+   * scientists — jumps to it. Its gauge flares, it shakes, and it bursts:
+   * sparks, a flash, smoke, the barrels and the stock in pieces across the pad.
+   */
+  private updateLostGun(dt: number): void {
+    const G = this.lostGun;
+    if (!G || G.gone) return;
+    const T = this.stageT;
+    const g = G.q.group;
+    const padY = this.level.spawn.pos.y + 0.035;
+    if (T < 0.15) return;
+    // Falling, and coming to rest on its side
+    if (G.bounces < 2) {
+      G.vel.y -= 9.8 * dt;
+      g.position.addScaledVector(G.vel, dt);
+      g.rotation.x += G.spin.x * dt;
+      g.rotation.y += G.spin.y * dt;
+      g.rotation.z += G.spin.z * dt;
+      if (g.position.y <= padY && G.vel.y < 0) {
+        g.position.y = padY;
+        G.bounces++;
+        this.ctx.audio.canClatter(0.5);
+        this.ctx.audio.bodyThud(4);
+        G.vel.set(G.vel.x * 0.45, G.bounces === 1 ? 0.9 : 0, G.vel.z * 0.45);
+        G.spin.multiplyScalar(G.bounces === 1 ? 0.4 : 0);
+        if (G.bounces === 2) g.rotation.set(0, 0.35, Math.PI / 2);
+      }
+    }
+    // The arc
+    const ZAP = 0.95;
+    const BURST = 2.05;
+    if (T < ZAP) return;
+    const at = g.position.clone().add(V(0, 0.04, 0));
+    if (T >= BURST) {
+      this.burstLostGun(at);
+      return;
+    }
+    const k = (T - ZAP) / (BURST - ZAP);
+    for (const [bi, b] of G.bolts.entries()) {
+      b.visible = bi === 0 || Math.random() < 0.7;
+      const pos = b.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const n = pos.count;
+      for (let i = 0; i < n; i++) {
+        const f = i / (n - 1);
+        const p = G.from.clone().lerp(at, f);
+        const amp = Math.sin(f * Math.PI) * (0.14 + bi * 0.08);
+        p.x += (Math.random() - 0.5) * amp;
+        p.y += (Math.random() - 0.5) * amp;
+        p.z += (Math.random() - 0.5) * amp;
+        pos.setXYZ(i, p.x, p.y, p.z);
+      }
+      pos.needsUpdate = true;
+    }
+    // The gauge overloading: flaring brighter and brighter, the gun shaking on the pad
+    G.q.setPressure(3, 0.4 + 0.6 * k * (0.6 + 0.4 * Math.random()));
+    const j = 0.006 + 0.01 * k;
+    g.position.x += (Math.random() - 0.5) * j;
+    g.position.z += (Math.random() - 0.5) * j;
+    G.zapT -= dt;
+    if (G.zapT <= 0) {
+      G.zapT = 0.06 + Math.random() * 0.05;
+      this.particles.electricSparks(at, 6 + Math.round(10 * k));
+      this.particles.electricSparks(G.from, 3);
+      this.flashHall(at.clone().lerp(G.from, 0.4), 5 + Math.random() * 5, 3.5, 0x7ac4ff, true);
+      if (Math.random() < 0.6) this.ctx.audio.electricCrackle(1);
+    }
+  }
+
+  /** It goes up: the canister first, then the rest of it in pieces. */
+  private burstLostGun(at: THREE.Vector3): void {
+    const G = this.lostGun!;
+    G.gone = true;
+    G.q.group.visible = false;
+    for (const b of G.bolts) b.visible = false;
+    this.particles.electricSparks(at, 34);
+    this.particles.explosion(at, 0.8);
+    this.particles.smokeColumn(at, 0.5, 1);
+    this.flashHall(at, 16, 5, 0x9ad8ff, true);
+    this.ctx.audio.explosion(9);
+    this.smoulder.push({ at: at.clone(), t: 6 });
+    // The pieces: four barrels, the receiver, the stock, the pump, and shards of the gauge's jar
+    const steel = new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.45, metalness: 0.7 });
+    const poly = new THREE.MeshStandardMaterial({ color: 0x16181b, roughness: 0.8 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x35e0ff, emissive: 0x35e0ff, emissiveIntensity: 0.6, transparent: true, opacity: 0.7 });
+    const parts: [THREE.Material, number, number, number][] = [
+      [steel, 0.03, 0.03, 0.32], [steel, 0.03, 0.03, 0.3], [steel, 0.03, 0.03, 0.26], [steel, 0.03, 0.03, 0.22],
+      [steel, 0.07, 0.09, 0.16], [poly, 0.05, 0.1, 0.2], [poly, 0.06, 0.05, 0.12],
+      [glass, 0.03, 0.02, 0.025], [glass, 0.025, 0.02, 0.02], [glass, 0.02, 0.015, 0.03]
+    ];
+    for (const [mat, w, h, d] of parts) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.copy(at).add(V((Math.random() - 0.5) * 0.15, 0.03, (Math.random() - 0.5) * 0.15));
+      m.castShadow = true;
+      const body = new CANNON.Body({ mass: 0.4, shape: new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)) });
+      body.position.set(m.position.x, m.position.y, m.position.z);
+      body.quaternion.setFromEuler(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      const out = V(Math.random() - 0.5, 0, Math.random() - 0.5).normalize();
+      body.velocity.set(out.x * (1.5 + Math.random() * 2), 2 + Math.random() * 2.5, out.z * (1.5 + Math.random() * 2));
+      body.angularVelocity.set((Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20);
+      this.addDebris(m, body);
+    }
+    this.scene.remove(G.q.group);
   }
 
   // ------------------------------------------------------------- the alien arms
@@ -4239,6 +4376,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.goo.green.update(dt);
     this.updateBreakables(dt);
     this.updateShocks(dt);
+    this.updateLostGun(dt);
     if (this.broken.length) {
       this.staticT -= dt;
       if (this.staticT <= 0 && (this.seeing.has('sec') || this.seeing.has('lounge') || this.seeing.has('canteen'))) {

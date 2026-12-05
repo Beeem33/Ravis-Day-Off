@@ -525,12 +525,11 @@ export class Level18Scene extends CombatScene<Level18Data> {
         addDebris: (m, b) => this.addDebris(m, b),
         dropMagazine: (p) => this.dropMagazine(p)
       },
-      loadoutFor('hq'),
+      // (no shotgun: the pressure shotgun was destroyed coming through the receiver in Level 17)
+      loadoutFor('hq').filter((g) => g !== 'shotgun'),
       'rifle'
     );
     const a = this.arsenal;
-    a.shotgun.useQuad();
-    a.shells = 6;
     a.grenades = 4;
     a.hasUzis = true;
     a.hasBlaster = true;

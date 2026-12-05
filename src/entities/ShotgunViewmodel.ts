@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { withShotgun } from './GunModels';
 import type { FPSPlayer } from './FPSPlayer';
 import { FirstPersonArms, grip } from './RaviVisual';
 import { quadShotgunModel } from './QuadShotgun';
@@ -207,8 +207,8 @@ export class ShotgunViewmodel {
     camera.add(this.flashLight);
     this.flashCam = camera;
 
-    new GLTFLoader().load(`${import.meta.env.BASE_URL}models/shotgun.glb`, (gltf) => {
-      const scene = gltf.scene;
+    withShotgun((glb) => {
+      const scene = glb;
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {

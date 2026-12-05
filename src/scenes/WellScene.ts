@@ -1130,6 +1130,39 @@ export class WellScene implements GameScene {
   }
 
   render(renderer: THREE.WebGLRenderer): void {
+    if (!this.warmedUp) this.warmUp(renderer);
     renderer.render(this.scene, this.camera);
+  }
+
+  private warmedUp = false;
+
+  /**
+   * Every shader, and the GPU copy of every mesh, behind the loading card:
+   * whatever starts hidden (the boss and his car, till they come into the
+   * shaft) is shown for one throwaway frame with nothing culled. Without it
+   * they compiled on the frame they first came into view.
+   */
+  private warmUp(renderer: THREE.WebGLRenderer): void {
+    this.warmedUp = true;
+    const far = new THREE.Vector3(0, -60, 0);
+    const up = new THREE.Vector3(0, 1, 0);
+    this.particles.sparks(far, up, 4);
+    const hidden: THREE.Object3D[] = [];
+    const culled: THREE.Object3D[] = [];
+    this.scene.traverse((o) => {
+      if (o.frustumCulled) {
+        culled.push(o);
+        o.frustumCulled = false;
+      }
+      // (lights left as they are: their count is part of every shader)
+      if (!o.visible && !(o as THREE.Light).isLight) {
+        hidden.push(o);
+        o.visible = true;
+      }
+    });
+    renderer.compile(this.scene, this.camera);
+    renderer.render(this.scene, this.camera);
+    for (const o of hidden) o.visible = false;
+    for (const o of culled) o.frustumCulled = true;
   }
 }

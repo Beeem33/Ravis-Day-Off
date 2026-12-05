@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { withGlock } from './GunModels';
 import type { FPSPlayer } from './FPSPlayer';
 import { FirstPersonArms, grip, mixGrip, type Grip } from './RaviVisual';
 
@@ -373,8 +373,8 @@ export class WeaponViewmodel {
     camera.add(this.flashLight);
     this.flashCam = camera;
 
-    new GLTFLoader().load(`${import.meta.env.BASE_URL}models/glock.glb`, (gltf) => {
-      const scene = gltf.scene;
+    withGlock((glb) => {
+      const scene = glb;
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {

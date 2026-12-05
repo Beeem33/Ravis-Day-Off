@@ -14,7 +14,7 @@ import { MenuUI } from '../ui/MenuUI';
 import { RaviVisual, HAND, type HandShape, type RaviRig, type SeatPose } from '../entities/RaviVisual';
 import { Enemy } from '../entities/Enemy';
 import { HitmanVisual } from '../entities/HitmanVisual';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { withGlock } from '../entities/GunModels';
 import { GRIP_R } from '../entities/WeaponViewmodel';
 
 const V3 = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -445,8 +445,8 @@ export class MainMenuScene implements GameScene {
       const model = new THREE.Group();
       model.rotation.y = Math.PI / 2;
       this.pistol.add(model);
-      new GLTFLoader().load(`${import.meta.env.BASE_URL}models/glock.glb`, (gltf) => {
-        gltf.scene.traverse((o) => {
+      withGlock((glb) => {
+        glb.traverse((o) => {
           const m = o as THREE.Mesh;
           if (!m.isMesh) return;
           m.castShadow = true;
@@ -458,7 +458,7 @@ export class MainMenuScene implements GameScene {
             (m.material as THREE.MeshStandardMaterial).metalness = 0.45;
           }
         });
-        model.add(gltf.scene);
+        model.add(glb);
       });
       this.scene.add(this.pistol);
       this.pose(0);

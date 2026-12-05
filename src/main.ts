@@ -32,6 +32,7 @@ import { FPSPlayer } from './entities/FPSPlayer';
 import { HitmanVisual } from './entities/HitmanVisual';
 import { RaviVisual } from './entities/RaviVisual';
 import { loadAK } from './entities/AkModel';
+import { loadGunModels } from './entities/GunModels';
 import { DeathFx } from './fx/DeathFx';
 import { ACTIONS, Controls, FIXED, keyName } from './core/Controls';
 import { TOUCH } from './core/Touch';
@@ -518,7 +519,8 @@ engine.holdScenesUntil(
   Promise.all([
     HitmanVisual.load(`${import.meta.env.BASE_URL}models/hitman.glb`),
     RaviVisual.load(`${import.meta.env.BASE_URL}models/ravi.glb`),
-    loadAK()
+    loadAK(),
+    loadGunModels()
   ])
 );
 engine.start();

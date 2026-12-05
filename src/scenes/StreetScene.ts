@@ -27,7 +27,7 @@ import { Debris } from '../fx/Debris';
 import { HighwayCollapse, type HolePlan } from '../fx/HighwayCollapse';
 import { cutDeck } from '../fx/DeckCut';
 import { rocketLauncher } from '../entities/General';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { withGlock } from '../entities/GunModels';
 import { CarMirrors } from '../fx/CarMirrors';
 import { CivicInterior } from '../environment/CivicInterior';
 import { Controls } from '../core/Controls';
@@ -1113,15 +1113,15 @@ export class StreetScene implements GameScene {
     this.pistol.add(inner);
     this.pistol.visible = false;
     this.scene.add(this.pistol);
-    new GLTFLoader().load(`${import.meta.env.BASE_URL}models/glock.glb`, (gltf) => {
-      gltf.scene.traverse((o) => {
+    withGlock((glb) => {
+      glb.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {
           m.castShadow = false;
           m.frustumCulled = false;
         }
       });
-      inner.add(gltf.scene);
+      inner.add(glb);
     });
   }
 
@@ -4856,6 +4856,10 @@ export class StreetScene implements GameScene {
     });
     renderer.compile(this.scene, this.camera);
     renderer.render(this.scene, this.camera);
+    // The mirrors draw into a texture, and drawing into a texture takes its
+    // own build of every shader (no tone mapping, linear colour): done here
+    // too, or the first frame of the chase compiled thirty-odd of them at once
+    if (this.mirrors) this.mirrors.render(renderer, this.scene);
     for (const o of hidden) o.visible = false;
     for (const o of culled) o.frustumCulled = true;
   }

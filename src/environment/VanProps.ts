@@ -792,6 +792,9 @@ export function grenade(): THREE.Group {
   return g;
 }
 
+/** Where the Exterminator Collective works from: on Todd's badge, and the crew's objective. */
+export const EC_ADDRESS = ['1 KESTREL HEIGHTS', 'BLACKMOOR INDUSTRIAL PARK, EAST GATE'] as const;
+
 /**
  * Todd's ID: the Exterminator Collective's badge Sanjay found on one of
  * them, on a short lanyard strap. Portrait, its face toward +Z, origin in
@@ -819,8 +822,10 @@ export function exterminatorBadge(): THREE.Group {
 
 /**
  * The badge's face: the Collective's header with its logo, Todd's photo
- * (black suit, sunglasses, a very small smile), his details, a barcode, the
- * fine print — and a cute sticker stuck on slightly crooked.
+ * (black suit, sunglasses, a very small smile), his details, where he
+ * reports to — the Collective's headquarters, its address gone over with a
+ * highlighter (Sanjay's) — a barcode, the fine print, and a cute sticker
+ * stuck on slightly crooked.
  */
 function badgeTexture(): THREE.Texture {
   const c = document.createElement('canvas');
@@ -962,9 +967,16 @@ function badgeTexture(): THREE.Texture {
   g.fillText('CALL CENTER — FULL CLEANUP', 34, 536);
   g.fillStyle = '#6b6f73';
   g.font = 'bold 15px Arial, sans-serif';
-  g.fillText('CLIENT', 34, 568);
+  g.fillText('REPORT TO — HEADQUARTERS', 34, 566);
+  // The address, highlighted: this is what matters on it
+  g.fillStyle = 'rgba(255, 228, 40, 0.75)';
+  g.fillRect(28, 572, 330, 28);
+  g.fillRect(28, 602, 420, 24);
   g.fillStyle = '#16191c';
-  g.fillRect(34, 578, 210, 24);
+  g.font = 'bold 24px Arial, sans-serif';
+  g.fillText(EC_ADDRESS[0], 34, 594);
+  g.font = 'bold 19px Arial, sans-serif';
+  g.fillText(EC_ADDRESS[1], 34, 621);
   // Barcode
   let bx = 34;
   let seed = 7;
@@ -973,13 +985,13 @@ function badgeTexture(): THREE.Texture {
     const bw = 2 + (seed % 5);
     if (seed % 3) {
       g.fillStyle = '#16191c';
-      g.fillRect(bx, 622, bw, 46);
+      g.fillRect(bx, 636, bw, 36);
     }
     bx += bw + 2;
   }
   g.fillStyle = '#6b6f73';
   g.font = 'bold 12px Arial, sans-serif';
-  g.fillText('NOT A LAW ENFORCEMENT CREDENTIAL.', 34, 690);
+  g.fillText('NOT A LAW ENFORCEMENT CREDENTIAL.', 34, 694);
 
   // The sticker, stuck on crooked over the photo's corner: a pink heart with
   // a face, a white die-cut border, and its message round it

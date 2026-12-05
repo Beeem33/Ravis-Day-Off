@@ -9,7 +9,7 @@ import type { CarRig, CivicRig } from './Level8Contracts';
 import { civic, bossCar, WHEEL_RIM } from '../environment/VehicleProps';
 import { privateJet } from '../environment/StreetProps';
 import { buildAirside, type Airside } from '../environment/AirsideProps';
-import { crewVan, exterminatorBadge, grenade, type VanRig } from '../environment/VanProps';
+import { crewVan, exterminatorBadge, grenade, EC_ADDRESS, type VanRig } from '../environment/VanProps';
 import { rackAK } from '../entities/AkModel';
 import { FootPaths, SEATED_HANDS, WALK } from '../entities/FootPaths';
 import { RoadNet } from '../entities/RoadNet';
@@ -35,9 +35,11 @@ import { track, smooth, clamp01, alongPath, pathLength, wrapAngle } from './cuts
  * security team — all of it through his windscreen — and skids round to a
  * stop broadside across his front. He gets out and goes over to it as his
  * coworkers get up off its benches and climb down out of it. Sanjay has been
- * doing some research on the bodies: Todd's ID, the Exterminator
- * Collective. Not police at all — the boss hired them to get rid of
- * everyone who could ever talk. It's them or us. Into the van, and as the
+ * doing some research on the bodies: Todd's ID, from the Exterminator
+ * Collective — the hunters the boss told Ravi he had hired — with the
+ * address of their headquarters on it. That is where the boss will be, and
+ * where the hunt is run from: they go there, find him, take the Collective
+ * apart and end it. Into the van, and as the
  * sun goes down on the highway, the crew suit up out of the arsenal in the
  * back for the Collective's headquarters.
  *
@@ -270,6 +272,8 @@ export class RunwayScene implements GameScene {
   private fadeEl!: HTMLElement;
   private flashEl!: HTMLElement;
   private endCard!: HTMLElement;
+  /** The new objective, up while they board: the address, and what they are going there to do. */
+  private objCard!: HTMLElement;
   private noticeEl!: HTMLElement;
   private crackCanvas: HTMLCanvasElement | null = null;
   private warmedUp = false;
@@ -687,6 +691,14 @@ export class RunwayScene implements GameScene {
         <canvas width="104" height="104"></canvas>
         <div><div class="t">GRENADES ADDED TO INVENTORY</div><div class="s">PRESS<span class="k">T</span>TO THROW A GRENADE</div></div>
       </div>
+      <div class="rw-obj" style="position:absolute;left:50%;top:calc(12vh + 26px);transform:translate(-50%,-10px);padding:14px 24px 14px 18px;
+        background:rgba(8,12,11,0.85);border:1px solid rgba(159,211,196,0.55);border-left:4px solid #9fd3c4;font-family:'Courier New',monospace;
+        color:#e8f4ec;text-shadow:0 1px 3px rgba(0,0,0,0.9);opacity:0;pointer-events:none;transition:opacity 0.45s, transform 0.45s;line-height:1.75">
+        <div style="font-size:12px;letter-spacing:4px;color:#9fd3c4">NEW OBJECTIVE</div>
+        <div style="font-size:17px;letter-spacing:3px;font-weight:bold">TRAVEL TO ${EC_ADDRESS[0]}</div>
+        <div style="font-size:13px;letter-spacing:2px;color:#c9d6cf">${EC_ADDRESS[1]}</div>
+        <div style="font-size:13px;letter-spacing:2px;margin-top:6px">▸ FIND THE BOSS<br/>▸ DESTROY THE EXTERMINATOR COLLECTIVE<br/>▸ STOP THE HUNT</div>
+      </div>
       <div class="rw-end" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
         font-family:'Courier New',monospace;color:#e8f4ec;opacity:0;pointer-events:none;transition:opacity 1.2s">
         <div style="font-size:22px;letter-spacing:9px">TO BE CONTINUED</div>
@@ -698,6 +710,7 @@ export class RunwayScene implements GameScene {
     this.fadeEl = el.querySelector('.intro-fade')!;
     this.flashEl = el.querySelector('.rw-flash')!;
     this.endCard = el.querySelector('.rw-end')!;
+    this.objCard = el.querySelector('.rw-obj')!;
     this.crackCanvas = el.querySelector('.rw-cracks');
     this.sizeCracks();
     this.noticeEl = el.querySelector('.rw-notice')!;
@@ -943,7 +956,10 @@ export class RunwayScene implements GameScene {
     const t = this.beatT;
     const civic = this.civicRig;
     const v = this.van;
-    if (t < 0.02 && this.raviPath.length === 0) this.planExit();
+    // On the beat's first frame, however long that frame was (a check on
+    // t < 0.02 missed it on anything slower than 50 fps, and the walk was
+    // never planned)
+    if (this.raviPath.length === 0) this.planExit();
     civic.setDoor(smooth(t / 0.5));
     if (t > 0.05 && t - 0.02 <= 0.05) this.ctx.audio.carDoor(true, 1);
     if (this.driver) this.driver.root.visible = t < 0.55;
@@ -975,7 +991,7 @@ export class RunwayScene implements GameScene {
       this.dialogue.play(
         [
           { speaker: 'SANJAY', text: 'Ravi, so glad to see you again. How was the traffic?', pitch: SANJAY },
-          { speaker: 'SANJAY', text: 'Ravi, I found this on one of the invaders’ bodies.', pitch: SANJAY }
+          { speaker: 'SANJAY', text: 'Ravi, I found this on one of the invaders’ bodies. Look at the address.', pitch: SANJAY }
         ],
         () => this.setBeat('badge')
       );
@@ -1049,13 +1065,11 @@ export class RunwayScene implements GameScene {
       this.setBeat('talk2');
       this.dialogue.play(
         [
-          { speaker: 'SANJAY', text: 'I guess these guys aren’t police after all.', pitch: SANJAY },
-          { speaker: 'SANJAY', text: 'The boss hired them to get rid of us. ALL OF US.', pitch: SANJAY },
-          { speaker: 'SANJAY', text: 'He wanted anything or anybody that could say something against him gone, just so he could leave the call center.', pitch: SANJAY },
-          { speaker: 'SANJAY', text: 'After all those years of threatening us with his scare tactics...', pitch: SANJAY },
-          { speaker: 'SANJAY', text: 'Anyway, we are here to take him and the Exterminator Collective down.', pitch: SANJAY },
-          { speaker: 'DEV', text: 'So it’s them or us now.', pitch: DEV },
-          { speaker: 'RAVI', text: 'Then it’s them. All of us, together.', pitch: RAVI }
+          { speaker: 'SANJAY', text: 'One Kestrel Heights. That is where they work from. Their headquarters.', pitch: SANJAY },
+          { speaker: 'SANJAY', text: 'The boss is paying them. He will be there, waiting to hear the job is done.', pitch: SANJAY },
+          { speaker: 'DEV', text: 'And while that place is standing they will keep coming. For you, for us, for all of us.', pitch: DEV },
+          { speaker: 'RAVI', text: 'Then we go there. We find the boss, we tear the Collective down, and the hunt ends tonight.', pitch: RAVI },
+          { speaker: 'SANJAY', text: 'We brought everything we could carry.', pitch: SANJAY }
         ] satisfies DialogueLine[],
         () => this.setBeat('board')
       );
@@ -1072,6 +1086,11 @@ export class RunwayScene implements GameScene {
    */
   private updateBoard(): void {
     const t = this.beatT;
+    const on = t > 0.3 && t < 7.5;
+    if (this.objCard.style.opacity !== (on ? '1' : '0')) {
+      this.objCard.style.opacity = on ? '1' : '0';
+      this.objCard.style.transform = on ? 'translate(-50%,0)' : 'translate(-50%,-10px)';
+    }
     const v = this.van;
     const [sanjay, dev, s0, s1, s2, s3, s4] = this.crew;
     const order = [s4, s2, s3, s0, s1, sanjay, dev];
@@ -1126,6 +1145,7 @@ export class RunwayScene implements GameScene {
 
   /** Outside, by the car he's leaving: the van pulls round and away back down the approach road, and gone. */
   private updateLeave(): void {
+    this.objCard.style.opacity = '0';
     const t = this.beatT;
     if (t < 0.05 && !this.vanMoving) {
       this.startVan(this.smoothApt(VAN_AWAY), 0, (s) => Math.min(26, 3 + s * 0.55), 3.2, 14, false);

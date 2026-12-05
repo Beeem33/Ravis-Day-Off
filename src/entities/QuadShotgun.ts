@@ -78,7 +78,7 @@ export interface QuadShotgun {
   pump: THREE.Group;
   /** The middle of the four muzzles. */
   muzzle: THREE.Object3D;
-  /** The pressure gauge on its left side: 0..3 charges, the one filling shown part full. */
+  /** The pressure gauge on its left side: 0..3 cells (the one charge, in thirds), the one filling shown part full. */
   setPressure(p: number, flash?: number): void;
 }
 

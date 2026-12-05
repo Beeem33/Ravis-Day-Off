@@ -204,21 +204,21 @@ export class FPSHUD {
   }
 
   /**
-   * A hit: the crosshair's four ticks show for a moment round the dot. A kill
-   * shows nothing (no red flash of the whole crosshair), and isn't followed
-   * by a tick for a stray pellet straight after it.
+   * A hit: the crosshair's four ticks show (or the pistol's grid spreads) for
+   * a moment. A kill turns the whole reticle red — the AK's ring, the
+   * shotguns' ring and pinprick, the pistol's grid a lighter red — and isn't
+   * cut short by a tick for a stray pellet straight after it.
    */
   private flashHit(lethal: boolean): void {
     const c = this.crosshair;
     if (!lethal && c.classList.contains('kill')) return;
     c.classList.remove('tick', 'kill');
-    // (the 'kill' class stays on, unstyled, only to swallow that stray pellet's tick)
     c.classList.add(lethal ? 'kill' : 'tick');
     if (this.hitTimer !== null) window.clearTimeout(this.hitTimer);
     this.hitTimer = window.setTimeout(() => {
       c.classList.remove('tick', 'kill');
       this.hitTimer = null;
-    }, lethal ? 300 : 110);
+    }, lethal ? 380 : 110);
   }
 
   /** A shot: the ring (the shotgun's) blooms out and settles back. */
@@ -299,7 +299,7 @@ export class FPSHUD {
   private pressureEl: HTMLElement | null = null;
   private shownPressure = '';
 
-  /** The quad-barrel's charges, over the ammo: three cells, the one refilling part full. `null` takes it away. */
+  /** The quad-barrel's charge (0..1), over the ammo: one cell, part full while it refills. `null` takes it away. */
   setPressure(p: number | null): void {
     if (p === null) {
       if (this.pressureEl) this.pressureEl.style.display = 'none';
@@ -309,7 +309,7 @@ export class FPSHUD {
     if (!this.pressureEl) {
       const el = document.createElement('div');
       el.style.cssText = 'position:absolute;right:26px;bottom:104px;display:flex;align-items:center;gap:5px;font:11px "Courier New",monospace;letter-spacing:2px;color:#bfe9f5;text-shadow:0 1px 2px #000';
-      el.innerHTML = '<span style="opacity:.75;margin-right:4px">RMB PRESSURE</span>' + '<i style="display:block;width:26px;height:9px;border:1px solid rgba(160,230,250,.7);background:rgba(0,0,0,.45);position:relative;overflow:hidden"><b style="position:absolute;left:0;top:0;bottom:0;width:0;background:#35e0ff"></b></i>'.repeat(3);
+      el.innerHTML = '<span style="opacity:.75;margin-right:4px">RMB PRESSURE</span>' + '<i style="display:block;width:62px;height:9px;border:1px solid rgba(160,230,250,.7);background:rgba(0,0,0,.45);position:relative;overflow:hidden"><b style="position:absolute;left:0;top:0;bottom:0;width:0;background:#35e0ff"></b></i>';
       this.hud.appendChild(el);
       this.pressureEl = el;
     }

@@ -113,14 +113,14 @@ export class Arsenal {
   /**
    * The quad-barrel's pressure shot (right mouse, where a level turns it on):
    * no pellets, all gas — it throws him the opposite way to where he's
-   * aiming. Three charges, each five seconds to come back, one at a time.
+   * aiming. One charge at a time, three seconds to come back.
    */
   pressureOn = false;
-  pressure = 3;
+  pressure = 1;
   private pressureCd = 0;
   private pressureFlash = 0;
-  static readonly PRESSURE_MAX = 3;
-  static readonly PRESSURE_REGEN = 5;
+  static readonly PRESSURE_MAX = 1;
+  static readonly PRESSURE_REGEN = 3;
   static readonly PRESSURE_SPEED = 11.5;
   /** A pressure shot going off, for the scene (shake, dust). */
   onPressureShot: ((away: THREE.Vector3) => void) | null = null;
@@ -318,7 +318,8 @@ export class Arsenal {
       this.pressure = Math.min(Arsenal.PRESSURE_MAX, this.pressure + dt / Arsenal.PRESSURE_REGEN);
       this.pressureCd -= dt;
       this.pressureFlash = Math.max(0, this.pressureFlash - dt * 3);
-      this.shotgun.setPressure(this.pressure, this.pressureFlash);
+      // (the gun's jar has three cells: the one charge fills all three, a third at a time)
+      this.shotgun.setPressure((this.pressure * 3) / Arsenal.PRESSURE_MAX, this.pressureFlash);
     }
     const wheel = input.consumeWheel();
     if (o.canSwitch && !o.busy && !held.reloading) {

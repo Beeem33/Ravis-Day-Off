@@ -12,7 +12,6 @@ import { Level3Scene } from './scenes/Level3Scene';
 import { Level4Scene } from './scenes/Level4Scene';
 import { Level5Scene } from './scenes/Level5Scene';
 import { Level6Scene } from './scenes/Level6Scene';
-import { BOSS_DOOR_HAZE } from './environment/Level6Builder';
 import { Level7Scene } from './scenes/Level7Scene';
 import { Level8Scene } from './scenes/Level8Scene';
 import { StairwellScene } from './scenes/StairwellScene';
@@ -28,7 +27,6 @@ import { Level16Scene } from './scenes/Level16Scene';
 import { Level19Scene } from './scenes/Level19Scene';
 import { Level17Scene } from './scenes/Level17Scene';
 import { Level18Scene } from './scenes/Level18Scene';
-import { CLOUD_WHITE } from './fx/CloudWisps';
 import { Level19SkyScene } from './scenes/Level19SkyScene';
 import { FPSPlayer } from './entities/FPSPlayer';
 import { HitmanVisual } from './entities/HitmanVisual';
@@ -115,7 +113,7 @@ bus.on(Events.Level5Complete, () => {
 });
 bus.on(Events.Level6Complete, () => {
   // Through the office door into the haze: the card is the same colour
-  engine.setScene(new Level7Scene(ctx), 'LEVEL 7 — THE TOP FLOOR', { cover: BOSS_DOOR_HAZE });
+  engine.setScene(new Level7Scene(ctx), 'LEVEL 7 — THE TOP FLOOR');
 });
 bus.on(Events.Level7Complete, () => {
   engine.setScene(new StairwellScene(ctx), 'LEVEL 8 — STAIRWELL B');
@@ -184,8 +182,8 @@ bus.on<{ checkpoint?: number }>(Events.RestartLevel19, (p) => {
   engine.setScene(new Level19Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 19 — THE FLYING LOUNGE');
 });
 bus.on(Events.Level19Jump, () => {
-  // Straight on from the plane's door: down into a cloud, the white held while the fall builds, the fall coming up out of the same cloud
-  engine.setScene(new Level19SkyScene(ctx, 0, true), '', { cover: CLOUD_WHITE });
+  // Straight on from the plane's door: down into a cloud, then the fall coming up out of the same cloud
+  engine.setScene(new Level19SkyScene(ctx, 0, true), 'LEVEL 19 PART 2 — FREEFALL');
 });
 bus.on<{ checkpoint?: number }>(Events.RestartLevel19b, (p) => {
   engine.setScene(new Level19SkyScene(ctx, p?.checkpoint ?? 0), 'LEVEL 19 PART 2 — FREEFALL');
@@ -202,7 +200,7 @@ bus.on(Events.Level20Complete, () => {
 });
 bus.on(Events.Level16Complete, () => {
   // Home through the receiver: Level 17
-  engine.setScene(new Level17Scene(ctx), 'LEVEL 17 — THE B WING', { cover: '#e8fbff' });
+  engine.setScene(new Level17Scene(ctx), 'LEVEL 17 — THE B WING');
 });
 bus.on<{ checkpoint?: number }>(Events.RestartLevel17, (p) => {
   engine.setScene(new Level17Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 17 — THE B WING');

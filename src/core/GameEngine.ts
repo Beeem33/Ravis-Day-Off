@@ -137,12 +137,12 @@ export class GameEngine {
    * under it, and it only comes down once the new scene has actually drawn a
    * frame — which is when `CombatScene.warmUp` has finished.
    */
-  setScene(scene: GameScene, label = '', opts: { cover?: string } = {}): void {
+  setScene(scene: GameScene, label = ''): void {
     this.paused = false;
     this.onSceneChange?.();
     Colognes.clear(); // the old level's bottle goes with it
     Supplies.onSceneChange();
-    this.loadingCard = this.showLoading(label, opts.cover);
+    this.loadingCard = this.showLoading(label);
     // The swap is deferred by a frame on purpose. Building a level and then
     // compiling its shaders is one long synchronous block — around a second
     // for the call floor, three for the raid — and the browser cannot paint
@@ -194,24 +194,17 @@ export class GameEngine {
   }
 
   /**
-   * The card over a swap. With `cover`, it's no card at all: the screen held
-   * on that one flat colour, no words — for a scene that ends by fading to
-   * that colour and a next one that starts out of it, so the swap reads as
-   * one continuous shot (out of the plane's door into the sky).
+   * The card over a swap: the same one for every level, every restart and
+   * the menu — LOADING on black, no name, no number, no bar, no colours of
+   * its own for a level that ends in white or haze.
    */
-  private showLoading(label: string, cover?: string): HTMLElement {
+  private showLoading(label: string): HTMLElement {
     // Anything still up from a previous swap goes now — a restart mid-fade
     // used to stack cards on top of each other.
     this.loadingCard?.remove();
     for (const old of (this.uiRoot ?? document.body).querySelectorAll('.level-load')) old.remove();
     const el = document.createElement('div');
     el.className = 'level-load';
-    if (cover) {
-      el.style.background = cover;
-      (this.uiRoot ?? document.body).appendChild(el);
-      return el;
-    }
-    // (one plain card for every level: no name, no number, no bar)
     void label;
     el.innerHTML = '<div class="ll-title">LOADING</div>';
     (this.uiRoot ?? document.body).appendChild(el);

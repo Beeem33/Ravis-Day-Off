@@ -14,14 +14,11 @@ export interface Level6Data {
   waypoints: Waypoint[];
   /** Ravi's chair: where his feet are while he is tied into it, facing −z. */
   chairAt: THREE.Vector3;
-  /** His wrists on the chair's arms, and the rope round each. */
-  wristR: THREE.Vector3;
-  wristL: THREE.Vector3;
-  ropeR: THREE.Object3D;
-  ropeL: THREE.Object3D;
-  /** His own forearms, lying tied along the chair's arms until each is freed. */
-  tiedR: THREE.Object3D;
-  tiedL: THREE.Object3D;
+  /** His wrists, together behind the chair's back, and the one rope round both. */
+  wrists: THREE.Vector3;
+  rope: THREE.Object3D;
+  /** His own arms, round the back of the chair to the rope, until he is free. */
+  tied: THREE.Object3D;
   /** The rest of Ravi, sat in the chair — until he gets up out of it. */
   raviSat: THREE.Object3D;
   /** The boss, sat behind the desk facing Ravi. */
@@ -146,12 +143,9 @@ export class Level6Builder {
       occluders: this.occluders,
       waypoints: this.makeWaypoints(),
       chairAt: chair.at,
-      wristR: chair.wristR,
-      wristL: chair.wristL,
-      ropeR: chair.ropeR,
-      ropeL: chair.ropeL,
-      tiedR: chair.tiedR,
-      tiedL: chair.tiedL,
+      wrists: chair.wrists,
+      rope: chair.rope,
+      tied: chair.tied,
       raviSat: chair.body,
       bossAt: new THREE.Vector3(DESK.cx, 0, DESK_BACK - BOSS_BACK),
       agentAt: [new THREE.Vector3(1.28, 0, -2.12), new THREE.Vector3(-1.28, 0, -2.12)],
@@ -483,12 +477,9 @@ export class Level6Builder {
    */
   private buildRavisChair(): {
     at: THREE.Vector3;
-    wristR: THREE.Vector3;
-    wristL: THREE.Vector3;
-    ropeR: THREE.Object3D;
-    ropeL: THREE.Object3D;
-    tiedR: THREE.Object3D;
-    tiedL: THREE.Object3D;
+    wrists: THREE.Vector3;
+    rope: THREE.Object3D;
+    tied: THREE.Object3D;
     body: THREE.Object3D;
   } {
     const at = new THREE.Vector3(0, 0, 2.0);
@@ -521,57 +512,47 @@ export class Level6Builder {
     this.put(g, at.x, at.z);
     this.blk(at.x, at.z, 0.56, 0.52, 0.5);
 
-    // The wrist ropes are their own objects: they come off one at a time.
-    // Each turn goes round the chair arm and his wrist on top of it together,
-    // so it is oval — taller than wide — and clears both: chair arm y 0.643
-    // to 0.678, his forearm 0.681 to 0.739, the loop's inside 0.638 to 0.743.
-    const wrist = (s: number): THREE.Group => {
-      const w = new THREE.Group();
-      for (let i = 0; i < 4; i++) {
-        const t = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.009, 6, 18), this.rope);
-        t.position.set(0, 0, (i - 1.5) * 0.024);
-        t.scale.y = 1.28;
-        w.add(t);
-      }
-      const knot = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), this.rope);
-      knot.position.set(s * 0.053, -0.02, 0);
-      w.add(knot);
-      w.position.set(at.x + s * 0.25, 0.6905, at.z - 0.1);
-      this.group.add(w);
-      return w;
-    };
-    // His forearms along the chair's arms, wrists in the rope, hands hanging
-    // over the ends. The scene swaps each for his own free hand as it comes loose.
+    // His wrists, crossed together behind the chair's back, low down, and
+    // the one rope round both — tight, several turns, and knotted. Nobody in
+    // front of him can see his hands: the chair is between them.
+    const wrists = new THREE.Vector3(at.x, 0.6, at.z + 0.36);
+    const rope = new THREE.Group();
+    for (let i = 0; i < 4; i++) {
+      const t = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.009, 6, 18), this.rope);
+      // Round the wrists, which lie across his back: the turns stand along x
+      t.rotation.y = Math.PI / 2;
+      t.position.set((i - 1.5) * 0.022, 0, 0);
+      t.scale.y = 1.25;
+      rope.add(t);
+    }
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), this.rope);
+    knot.position.set(0, -0.058, 0.01);
+    rope.add(knot);
+    // ...and a short length from the knot to the back of the chair, so he can't stand
+    const tether = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.2, 6), this.rope);
+    tether.position.set(0, 0.05, -0.07);
+    tether.rotation.x = 0.95;
+    rope.add(tether);
+    rope.position.copy(wrists);
+    this.group.add(rope);
+
+    // His arms round the back of the chair to the rope. Blocks stand in till
+    // the modelled Ravi has loaded; the scene hides the lot as he comes free.
     const skin = new THREE.MeshStandardMaterial({ color: 0x8a5c3b, roughness: 0.8 });
     const sleeve = new THREE.MeshStandardMaterial({ color: 0x4d6f9c, roughness: 0.9 });
-    const tied = (s: number): THREE.Group => {
-      const a = new THREE.Group();
-      a.add(this.box(0.062, 0.058, 0.34, skin, 0, 0.71, 0.08));
-      a.add(this.box(0.084, 0.082, 0.12, sleeve, 0, 0.715, 0.2));
-      const hand = this.box(0.085, 0.03, 0.1, skin, 0, 0.705, -0.14);
-      hand.rotation.x = -0.35;
-      a.add(hand);
-      for (let i = 0; i < 4; i++) {
-        const f = this.box(0.017, 0.017, 0.05, skin, -0.031 + i * 0.0205, 0.672, -0.2);
-        f.rotation.x = -1.0;
-        a.add(f);
+    const tied = new THREE.Group();
+    for (const s of [-1, 1]) {
+      const shoulder = new THREE.Vector3(at.x + s * 0.18, 0.92, at.z + 0.04);
+      const elbow = new THREE.Vector3(at.x + s * 0.28, 0.7, at.z + 0.24);
+      const wrist = new THREE.Vector3(at.x + s * 0.03, 0.6, at.z + 0.36);
+      for (const [p, q, mat] of [[shoulder, elbow, sleeve], [elbow, wrist, skin]] as const) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, p.distanceTo(q) + 0.03), mat);
+        m.position.copy(p).lerp(q, 0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), q.clone().sub(p).normalize());
+        tied.add(m);
       }
-      // Upper arm, from the elbow at the back of the chair arm up to his
-      // shoulder — which is a little in front of it, his back being against
-      // the chair and his eye at 1.18 over the seat
-      const elbow = new THREE.Vector3(0, 0.715, 0.25);
-      const shoulder = new THREE.Vector3(-s * 0.05, 0.88, 0.11);
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.084, elbow.distanceTo(shoulder) + 0.04), sleeve);
-      upper.position.copy(elbow).lerp(shoulder, 0.5);
-      upper.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), shoulder.clone().sub(elbow).normalize());
-      a.add(upper);
-      a.position.set(at.x + s * 0.25, 0, at.z - 0.08);
-      this.group.add(a);
-      return a;
-    };
-
-    const tiedR = tied(1);
-    const tiedL = tied(-1);
+    }
+    this.group.add(tied);
 
     // The rest of him, sat in it: his back against the chair, thighs along
     // the seat, shins back to the front legs where his ankles are tied, and
@@ -604,11 +585,10 @@ export class Level6Builder {
     this.group.add(body);
 
     // The modelled Ravi takes the blocks' place once he has loaded: sat back
-    // in the chair, forearms along its arms with the wrists in the rope and
-    // the hands over the ends, ankles back by the front legs. His head is
-    // left off — the camera is where it would be. His trunk rides `body`
-    // (gone when he gets up), and each arm rides that side's tied group (gone
-    // when that hand comes free).
+    // in the chair, his arms round behind it with the wrists crossed in the
+    // rope, ankles back by the front legs. His head is left off — the camera
+    // is where it would be. His trunk rides `body` (gone when he gets up),
+    // and both arms ride `tied` (gone when the rope parts).
     RaviVisual.whenReady(() => {
       for (const m of [skin, sleeve, trousers, shoe]) m.visible = false;
       const rig = RaviVisual.rig('seated');
@@ -623,25 +603,22 @@ export class Level6Builder {
           r: { ankle: V(-0.15, 0.078, 0.19), knee: V(-0.1, 0.6, 1) },
           l: { ankle: V(0.15, 0.078, 0.19), knee: V(0.1, 0.6, 1) }
         },
+        // Round the back posts to his wrists, crossed behind the chair (model −z)
         arms: {
-          r: { wrist: V(-0.25, 0.707, 0.1), along: V(0, -0.35, 0.94), palm: V(0, -1, -0.3), elbow: V(-0.3, -0.2, -1), shape: TIED_HAND },
-          l: { wrist: V(0.25, 0.707, 0.1), along: V(0, -0.35, 0.94), palm: V(0, -1, -0.3), elbow: V(0.3, -0.2, -1), shape: TIED_HAND }
+          r: { wrist: V(-0.02, 0.61, -0.36), along: V(0.45, -0.85, -0.2), palm: V(0, 0.1, -1), elbow: V(-1, -0.2, -0.5), shape: TIED_HAND },
+          l: { wrist: V(0.02, 0.59, -0.37), along: V(-0.45, -0.85, -0.2), palm: V(0, 0.1, -1), elbow: V(1, -0.2, -0.5), shape: TIED_HAND }
         }
       });
       // The skinned arms draw from the bones wherever the meshes hang, so
       // each can live in its own tied group and share that group's fate
-      for (const m of rig.sideMeshes('r')) tiedR.attach(m);
-      for (const m of rig.sideMeshes('l')) tiedL.attach(m);
+      for (const m of [...rig.sideMeshes('r'), ...rig.sideMeshes('l')]) tied.attach(m);
     });
 
     return {
       at,
-      wristR: new THREE.Vector3(at.x + 0.25, 0.7, at.z - 0.1),
-      wristL: new THREE.Vector3(at.x - 0.25, 0.7, at.z - 0.1),
-      ropeR: wrist(1),
-      ropeL: wrist(-1),
-      tiedR,
-      tiedL,
+      wrists,
+      rope,
+      tied,
       body
     };
   }

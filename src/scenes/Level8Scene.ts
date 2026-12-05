@@ -21,7 +21,7 @@ import { Rockets } from '../entities/Rockets';
 import { RaviVisual, HAND, type RaviRig } from '../entities/RaviVisual';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
-import { dataDrive, swatTruck } from '../environment/OfficeProps';
+import { swatTruck } from '../environment/OfficeProps';
 import type { CarRig, CivicRig, GeneralEvent, GeneralWorld, Level8Data } from './Level8Contracts';
 import { track, clamp01, smooth, yawPitchTo, wrapAngle, alongPath, pathLength } from './cutscene';
 
@@ -87,10 +87,10 @@ type Phase = 'opening' | 'reveal' | 'fight' | 'won' | 'outro';
  * Level8Scene — the car park.
  *
  * Ravi comes out of Stairwell B at a run. The boss is well ahead of him,
- * the drive in his fist, making for the black saloon by the gate; he gets
- * there, and it is gone up the road. What steps into the gateway after it is
- * the man he was selling the drive to: the General, commander of the police
- * force, half again the height of anyone else on the lot. He beats his chest,
+ * making for the black saloon by the gate; he gets there, and it is gone up
+ * the road. What steps into the gateway after it is the police force's
+ * General, the boss's cover for the raid, half again the height of anyone
+ * else on the lot. He beats his chest,
  * he roars, and he starts throwing cars.
  *
  * The fight is a crossing. From the building the General is seventy metres
@@ -463,11 +463,10 @@ export class Level8Scene extends CombatScene<Level8Data> {
 
   // ------------------------------------------------------------- the cast
 
-  /** The boss: running for his car with the drive, never a target — he is the next level's business. */
+  /** The boss: running for his car, never a target — he is the next level's business. */
   private buildBoss(): void {
     const L = this.level;
     const b = new Enemy(L.boss.start, Math.PI / 2, 7, { name: 'THE BOSS', boss: true });
-    b.holdProp(dataDrive(), 0.045);
     this.scene.add(b.root);
     this.boss = b;
     // His run starts just ahead of the stairwell door — Ravi sees him go —

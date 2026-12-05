@@ -19,7 +19,6 @@ import { EnemyAI } from '../entities/EnemyAI';
 import { Brawl, CoverGunner, CoverShooter, GroundPound, StandGunner, coweringPose, type FightHooks } from '../entities/Skirmish';
 import { armWithAK, droppedAK } from '../entities/AkModel';
 import { FPSHUD } from '../ui/FPSHUD';
-import { dataDrive } from '../environment/OfficeProps';
 
 /**
  * What it takes to put one of them down. With an AK in his hands a single
@@ -536,7 +535,6 @@ export class Level7Scene extends CombatScene<Level7Data> {
     const L = this.level;
     const b = new Enemy(L.bossSeat.pos, L.bossSeat.yaw, 7, { name: 'THE BOSS', boss: true });
     b.setSitting(true, true);
-    b.holdProp(dataDrive(), 0.045);
     b.pose = {
       shift: new THREE.Vector3(0, -0.03, -0.13),
       handR: new THREE.Vector3(0.05, 0.965, -0.2),

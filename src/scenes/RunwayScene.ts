@@ -1066,7 +1066,7 @@ export class RunwayScene implements GameScene {
       this.dialogue.play(
         [
           { speaker: 'SANJAY', text: 'One Kestrel Heights. That is where they work from. Their headquarters.', pitch: SANJAY },
-          { speaker: 'SANJAY', text: 'The boss is paying them. He will be there, waiting to hear the job is done.', pitch: SANJAY },
+          { speaker: 'SANJAY', text: 'They are paying the boss to empty the call center. He will be there, waiting to hear the job is done.', pitch: SANJAY },
           { speaker: 'DEV', text: 'And while that place is standing they will keep coming. For you, for us, for all of us.', pitch: DEV },
           { speaker: 'RAVI', text: 'Then we go there. We find the boss, we tear the Collective down, and the hunt ends tonight.', pitch: RAVI },
           { speaker: 'SANJAY', text: 'We brought everything we could carry.', pitch: SANJAY }

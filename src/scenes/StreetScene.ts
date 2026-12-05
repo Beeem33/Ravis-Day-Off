@@ -9,7 +9,6 @@ import type { StreetData, RoadPos, RoadId, DriveInput, CopRig, JetRig, PoliceRig
 import type { CarRig } from './Level8Contracts';
 import { civic, bossCar, WHEEL_RIM } from '../environment/VehicleProps';
 import { policeCruiser, copRig, privateJet } from '../environment/StreetProps';
-import { dataDrive } from '../environment/OfficeProps';
 import { RoadNet } from '../entities/RoadNet';
 import { DriveCar, CIVIC_TUNE, COP_TUNE, resolveCollisions } from '../entities/DriveCar';
 import { Traffic } from '../entities/Traffic';
@@ -607,7 +606,6 @@ export class StreetScene implements GameScene {
     this.mirrors = new CarMirrors(this.civicRig, { x: hip.x, y: hip.y + 0.68, z: hip.z + 0.06 }, CivicInterior.MIRROR_AT);
     this.buildPistol();
     this.bossMan = new Enemy(new THREE.Vector3(0, -60, 0), 0, 7, { name: 'THE BOSS', boss: true });
-    this.bossMan.holdProp(dataDrive(), 0.045);
     this.bossMan.root.visible = false;
     this.scene.add(this.bossMan.root);
 

@@ -497,12 +497,12 @@ export class Level4Scene extends CombatScene<Level4Data> {
         },
         {
           speaker: 'SANJAY',
-          text: 'You really need to find him. He has a kill switch that can erase all of our information.',
+          text: 'Nobody has seen him since the raid started. Nobody gets into this building unless somebody lets them in.',
           pitch: 0.88
         },
         {
           speaker: 'SANJAY',
-          text: 'If the police force gets their hands on that, then even if we make it out, we will never be free. You need to find him.',
+          text: 'Find him, Ravi. Whatever is going on tonight, he knows.',
           pitch: 0.88
         },
         { speaker: 'SANJAY', text: 'Here, take this shotgun. I am not very good with it. Good luck, Ravi.', pitch: 0.88 }

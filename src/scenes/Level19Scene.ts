@@ -16,7 +16,6 @@ import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
-import { dataDrive } from '../environment/OfficeProps';
 import { CloudWisps, CLOUD_WHITE } from '../fx/CloudWisps';
 import { smooth, clamp01, yawPitchTo, wrapAngle, alongPath, pathLength } from './cutscene';
 
@@ -480,7 +479,6 @@ export class Level19Scene extends CombatScene<Level19Data> {
   private buildBoss(): void {
     const L = this.level;
     const b = new Enemy(L.bossHide.clone(), Math.PI, 7, { name: 'THE BOSS', boss: true });
-    b.holdProp(dataDrive(), 0.045);
     this.scene.add(b.root);
     b.root.visible = false;
     // His chute, on his back

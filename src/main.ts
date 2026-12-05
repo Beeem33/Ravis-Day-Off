@@ -219,9 +219,10 @@ bus.on(Events.Level18Complete, () => {
 bus.on(Events.RestartLevel7, () => {
   engine.setScene(new Level7Scene(ctx), 'LEVEL 7 — THE TOP FLOOR');
 });
-bus.on(Events.RestartLevel6, () => {
-  // A retry picks up at the fight — nobody wants the whole talk again
-  engine.setScene(new Level6Scene(ctx, true), 'LEVEL 6 — THE BOSS');
+bus.on<{ from?: 'cut' | 'fight' }>(Events.RestartLevel6, (p) => {
+  // A retry picks up at the fight, or at the boss's order if he was shot in
+  // the chair — nobody wants the whole talk again
+  engine.setScene(new Level6Scene(ctx, p?.from ?? 'fight'), 'LEVEL 6 — THE BOSS');
 });
 bus.on(Events.RestartLevel4, () => {
   // A retry picks up in the corridor with the shotgun already in hand —

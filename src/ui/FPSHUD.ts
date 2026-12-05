@@ -155,6 +155,17 @@ export class FPSHUD {
     this.startTime = performance.now();
   }
 
+  /**
+   * For a death in a cutscene, with the HUD never having come up: only the
+   * death overlay is let through (it arrives on PlayerDied as usual).
+   */
+  showDeathOnly(): void {
+    for (const c of Array.from(this.hud.children)) {
+      if (c !== this.deathOverlay) (c as HTMLElement).style.visibility = 'hidden';
+    }
+    this.hud.style.display = 'block';
+  }
+
   /** Out of the way for a cutscene: crosshair, vitals, ammo and all. */
   hide(): void {
     this.hud.style.display = 'none';

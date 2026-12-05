@@ -3,8 +3,8 @@ import { Enemy } from './Enemy';
 import type { ChargeLine, GeneralAction, GeneralEvent, GeneralWorld, IGeneral, ThrowKind } from '../scenes/Level8Contracts';
 
 /**
- * THE GENERAL — commander of the POLICE FORCE, about 3.2 m of him, and the
- * man who came to the car park to buy the drive. Level 8's boss.
+ * THE GENERAL — commander of the POLICE FORCE, about 3.2 m of him, waiting
+ * in the car park for the boss. Level 8's boss.
  *
  * He is an ordinary Enemy (the General's build, opts.general) scaled up, but
  * none of the Enemy's own behaviour is used: no EnemyAI (its radii and its

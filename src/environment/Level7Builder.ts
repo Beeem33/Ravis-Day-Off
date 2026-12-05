@@ -566,10 +566,8 @@ export class Level7Builder {
     for (const s of room.shootables) this.shootables.push(s);
     for (const o of room.occluders) this.occluders.push(o);
     // How he left it
-    room.ropeR.visible = false;
-    room.ropeL.visible = false;
-    room.tiedR.visible = false;
-    room.tiedL.visible = false;
+    room.rope.visible = false;
+    room.tied.visible = false;
     room.raviSat.visible = false;
     const shoved = room.bossChairShoved;
     room.bossChair.position.copy(shoved.pos);

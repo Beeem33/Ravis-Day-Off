@@ -4,6 +4,7 @@ import { CameraFX } from './CameraFX';
 import { EventBus, Events } from './EventBus';
 import { Colognes } from '../entities/Colognes';
 import { TOUCH } from './Touch';
+import { installLightLock } from '../fx/LightLock';
 
 /**
  * A GameScene owns its own THREE.Scene/camera and is driven by the engine.
@@ -79,6 +80,9 @@ export class GameEngine {
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     CameraFX.install(this.renderer);
+    // The number of lights each scene is drawn with never changes mid-level: a lamp shown or
+    // hidden would otherwise rebuild every lit shader on that frame (see LightLock)
+    installLightLock(this.renderer);
     const dpr = window.devicePixelRatio || 1;
     // A phone's GPU is a fraction of a PC's: it may drop below 1x, and starts at 1x
     this.scaleMin = Math.min(dpr, TOUCH ? 0.6 : 1);

@@ -2745,9 +2745,17 @@ export class Level19SkyScene implements GameScene {
         a.group.position.copy(this.pos).add(V(0, -60, -80));
         this.scene.add(a.group);
       }
+      // And a shot's effects (the tracer is its own mesh, only made when a shot is fired: its
+      // shader used to compile on the first agent's first shot, mid-fall)
+      const far = this.pos.clone().add(V(0, -60, 0));
+      this.particles.tracer(far, far.clone().add(V(0, 0, 3)));
+      this.particles.muzzleFlash(far, V(0, 1, 0));
+      this.particles.bloodSpray(far, V(0, 1, 0), true, far.y - 1);
+      this.particles.update(0);
       renderer.compile(this.scene, this.camera);
       renderer.compile(this.vmScene, this.player.camera);
       this.planeEv.warm(renderer);
+      this.particles.clear();
       for (const a of tmp) this.scene.remove(a.group);
       this.divers.forEach((d, i) => {
         d.e.root.visible = was[i].v;

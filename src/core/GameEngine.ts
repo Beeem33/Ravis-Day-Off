@@ -143,6 +143,12 @@ export class GameEngine {
     Colognes.clear(); // the old level's bottle goes with it
     Supplies.onSceneChange();
     this.loadingCard = this.showLoading(label);
+    // Not counting down until the new scene is built. (A level that ends
+    // itself calls this from inside its own update, in the middle of a loop
+    // pass; the old count, long since run out, used to take the card straight
+    // back down at the end of that same pass, so a level-to-level handoff never
+    // showed the card at all: just the old level frozen while the next built.)
+    this.framesUntilReady = Number.POSITIVE_INFINITY;
     // The swap is deferred by a frame on purpose. Building a level and then
     // compiling its shaders is one long synchronous block — around a second
     // for the call floor, three for the raid — and the browser cannot paint

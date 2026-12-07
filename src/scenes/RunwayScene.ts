@@ -271,7 +271,6 @@ export class RunwayScene implements GameScene {
   private ui!: HTMLElement;
   private fadeEl!: HTMLElement;
   private flashEl!: HTMLElement;
-  private endCard!: HTMLElement;
   /** The new objective, up while they board: the address, and what they are going there to do. */
   private objCard!: HTMLElement;
   private noticeEl!: HTMLElement;
@@ -699,17 +698,11 @@ export class RunwayScene implements GameScene {
         <div style="font-size:13px;letter-spacing:2px;color:#c9d6cf">${EC_ADDRESS[1]}</div>
         <div style="font-size:13px;letter-spacing:2px;margin-top:6px">▸ FIND THE BOSS<br/>▸ DESTROY THE EXTERMINATOR COLLECTIVE<br/>▸ STOP THE HUNT</div>
       </div>
-      <div class="rw-end" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
-        font-family:'Courier New',monospace;color:#e8f4ec;opacity:0;pointer-events:none;transition:opacity 1.2s">
-        <div style="font-size:22px;letter-spacing:9px">TO BE CONTINUED</div>
-        <div style="font-size:13px;letter-spacing:5px;color:#9fd3c4">NEXT — THE EXTERMINATOR COLLECTIVE</div>
-      </div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
     this.fadeEl = el.querySelector('.intro-fade')!;
     this.flashEl = el.querySelector('.rw-flash')!;
-    this.endCard = el.querySelector('.rw-end')!;
     this.objCard = el.querySelector('.rw-obj')!;
     this.crackCanvas = el.querySelector('.rw-cracks');
     this.sizeCracks();
@@ -1302,8 +1295,7 @@ export class RunwayScene implements GameScene {
 
   private updateEnd(): void {
     const t = this.beatT;
-    if (t > 0.8) this.endCard.style.opacity = '1';
-    if (t > 7 && !this.completed) {
+    if (t > 0.6 && !this.completed) {
       this.completed = true;
       this.ctx.bus.emit(Events.RunwayComplete);
     }

@@ -190,7 +190,6 @@ export class Level8Scene extends CombatScene<Level8Data> {
   private letterbox!: HTMLElement;
   private skipEl!: HTMLElement;
   private titleEl!: HTMLElement;
-  private endCard!: HTMLElement;
   private unsubs: (() => void)[] = [];
   private clickHandler = (): void => this.onClick();
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
@@ -420,8 +419,6 @@ export class Level8Scene extends CombatScene<Level8Data> {
         <div style="font-size:54px;letter-spacing:14px;color:#f1ece0;font-weight:bold;text-shadow:0 3px 18px rgba(0,0,0,0.7)">THE GENERAL</div>
       </div>
       <div class="intro-fade" style="opacity:1"></div>
-      <div class="l8-end" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-        color:#e8f4ec;font-size:22px;letter-spacing:9px;opacity:0;pointer-events:none;transition:opacity 1.2s">TO BE CONTINUED</div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -430,7 +427,6 @@ export class Level8Scene extends CombatScene<Level8Data> {
     this.objective = el.querySelector('.intro-objective')!;
     this.titleEl = el.querySelector('.l8-title')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
-    this.endCard = el.querySelector('.l8-end')!;
   }
 
   private setObjective(text: string): void {

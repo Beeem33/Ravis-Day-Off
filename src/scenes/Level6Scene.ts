@@ -1596,9 +1596,9 @@ export class Level6Scene extends CombatScene<Level6Data> {
 
   /**
    * Out of the office. Up to the door, E, and it swings out onto a haze —
-   * nothing of the floor beyond, not yet. He steps through into it, and
-   * level seven comes up out of the same colour with him just outside this
-   * door, still facing the way he walked.
+   * nothing of the floor beyond, not yet. He steps through into it, the haze
+   * goes to black, and level seven comes up from black with him just outside
+   * this door, still facing the way he walked.
    */
   private updateExit(dt: number): void {
     const D = this.level.exitDoor;
@@ -1642,7 +1642,9 @@ export class Level6Scene extends CombatScene<Level6Data> {
       pl.position.y = Math.abs(Math.sin((t - 1.9) * 5.2)) * 0.025 * (1 - w);
     }
     this.hazeEl.style.opacity = String(Math.max(0, Math.min(1, (t - 2.35) / 1.0)));
-    if (t >= 3.5 && !this.handedOff) {
+    // The haze down to black: the same card as every level next
+    if (t >= 3.35) this.hazeEl.style.background = `rgb(${[205, 209, 212].map((c) => Math.round(c * (1 - Math.min(1, (t - 3.35) / 0.6)))).join(',')})`;
+    if (t >= 4.1 && !this.handedOff) {
       this.handedOff = true;
       this.ctx.bus.emit(Events.Level6Complete);
     }

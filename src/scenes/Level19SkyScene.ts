@@ -357,7 +357,6 @@ export class Level19SkyScene implements GameScene {
   private fadeEl!: HTMLElement;
   private lidTop!: HTMLElement;
   private lidBot!: HTMLElement;
-  private endEl!: HTMLElement;
   private wind: { set(k: number): void; setRush(k: number): void; stop(): void } | null = null;
   private surf: { set(k: number): void; stop(): void } | null = null;
   private under: { set(k: number): void; stop(): void } | null = null;
@@ -699,7 +698,6 @@ export class Level19SkyScene implements GameScene {
       <div class="l19-lid" style="position:absolute;left:0;right:0;top:0;height:50.5%;background:#000;transform-origin:top;transform:scaleY(0);pointer-events:none"></div>
       <div class="l19-lid2" style="position:absolute;left:0;right:0;bottom:0;height:50.5%;background:#000;transform-origin:bottom;transform:scaleY(0);pointer-events:none"></div>
       <div class="intro-fade"></div>
-      <div class="l19-end" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff3cf;font-family:'Courier New',monospace;font-size:28px;letter-spacing:10px;opacity:0;transition:opacity 1.4s;pointer-events:none">TO BE CONTINUED</div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -714,7 +712,6 @@ export class Level19SkyScene implements GameScene {
     this.fadeEl = el.querySelector('.intro-fade')!;
     this.lidTop = el.querySelector('.l19-lid')!;
     this.lidBot = el.querySelector('.l19-lid2')!;
-    this.endEl = el.querySelector('.l19-end')!;
     this.bossMark = this.mark('mk-boss', 'THE BOSS');
   }
 
@@ -1101,9 +1098,9 @@ export class Level19SkyScene implements GameScene {
     // Out the door: the song kicks in, and plays him all the way down to the pull
     this.ctx.audio.startTrackMusic(FREEFALL_SONG, 0, 0, 0.55, 0.15);
     if (this.fromCloud) {
-      // Still in the cloud he went into at the door: the same white, wisps of it all round him
+      // Still in the cloud he went into at the door: up from black into it, wisps of it all round him
       this.fadeEl.style.transition = 'none';
-      this.fadeEl.style.background = CLOUD_WHITE;
+      this.fadeEl.style.background = '#000';
       this.fadeEl.style.opacity = '1';
       this.wisps = new CloudWisps();
       this.wisps.density = 1;
@@ -2570,8 +2567,7 @@ export class Level19SkyScene implements GameScene {
       this.sitT += dt;
       this.fadeEl.style.transition = 'none';
       this.fadeEl.style.opacity = String(smooth((this.sitT - 1.2) / 1.6));
-      if (this.sitT > 3) this.endEl.style.opacity = '1';
-      if (this.sitT > 7.5 && !this.handedOff) {
+      if (this.sitT > 3.3 && !this.handedOff) {
         this.handedOff = true;
         this.ctx.bus.emit(Events.Level19Complete);
       }

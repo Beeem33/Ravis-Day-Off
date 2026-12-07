@@ -275,7 +275,6 @@ export class Level15Scene extends CombatScene<Level15Data> {
   private whiteEl!: HTMLElement;
   private helmetEl!: HTMLElement;
   private letterbox!: HTMLElement;
-  private card!: HTMLElement;
   private unsubs: (() => void)[] = [];
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
 
@@ -400,11 +399,6 @@ export class Level15Scene extends CombatScene<Level15Data> {
       <div class="intro-objective"></div>
       <div class="l15-white" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none"></div>
       <div class="intro-fade" style="opacity:1"></div>
-      <div class="hq-card" style="position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;
-        opacity:0;transition:opacity 1.6s;pointer-events:none;color:#e8e6df;letter-spacing:8px">
-        <div style="font-size:13px;opacity:.6;letter-spacing:6px;margin-bottom:18px">LEVEL 15 — THE PORTAL ROOM</div>
-        <div style="font-size:42px;font-weight:bold">COMPLETE</div>
-      </div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -412,7 +406,6 @@ export class Level15Scene extends CombatScene<Level15Data> {
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.whiteEl = el.querySelector('.l15-white')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
-    this.card = el.querySelector('.hq-card')!;
   }
 
   private cinema(on: boolean): void {
@@ -739,8 +732,7 @@ export class Level15Scene extends CombatScene<Level15Data> {
     this.whiteEl.style.opacity = '0';
     this.helmetEl.style.opacity = '0';
     this.ctx.engine.renderer.toneMappingExposure = this.exposure0;
-    this.later(1.2, () => (this.card.style.opacity = '1'));
-    this.later(5.0, () => this.ctx.bus.emit(Events.Level15Complete));
+    this.later(1.0, () => this.ctx.bus.emit(Events.Level15Complete));
   }
 
   // ============================================================ the room, alive

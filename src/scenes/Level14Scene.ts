@@ -295,7 +295,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private banner!: HTMLElement;
   private fadeEl!: HTMLElement;
   private letterbox!: HTMLElement;
-  private card!: HTMLElement;
   private qteEl!: HTMLElement;
   private qteKey!: HTMLElement;
   private qteRing!: SVGCircleElement;
@@ -462,18 +461,12 @@ export class Level14Scene extends CombatScene<Level14Data> {
         <div class="key">E</div></div></div>
       <div class="l14-hint" style="position:absolute;left:0;right:0;bottom:7%;text-align:center;font:bold 13px monospace;letter-spacing:4px;color:#fff;opacity:0;transition:opacity .3s;text-shadow:0 0 6px #000;pointer-events:none">[ E ] PUT IT DOWN</div>
       <div class="intro-fade" style="opacity:1"></div>
-      <div class="hq-card" style="position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;
-        opacity:0;transition:opacity 1.2s;pointer-events:none;color:#e8e6df;letter-spacing:8px">
-        <div style="font-size:13px;opacity:.6;letter-spacing:6px;margin-bottom:18px">LEVEL 14 — THE LABORATORY</div>
-        <div style="font-size:42px;font-weight:bold">TO BE CONTINUED</div>
-      </div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.banner = el.querySelector('.intro-objective')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
-    this.card = el.querySelector('.hq-card')!;
     this.qteEl = el.querySelector('.l14-qte')!;
     this.qteKey = el.querySelector('.l14-qte .key')!;
     this.qteRing = el.querySelector('.l14-qte .ring')! as SVGCircleElement;

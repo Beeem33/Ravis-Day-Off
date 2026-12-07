@@ -479,7 +479,6 @@ export class StreetScene implements GameScene {
   private ui!: HTMLElement;
   private letterbox!: HTMLElement;
   private fadeEl!: HTMLElement;
-  private titleEl!: HTMLElement;
   private objective!: HTMLElement;
   private hud!: HTMLElement;
   private speedEl!: HTMLElement;
@@ -488,7 +487,6 @@ export class StreetScene implements GameScene {
   private copEl!: HTMLElement;
   private hintEl!: HTMLElement;
   private failEl!: HTMLElement;
-  private endCard!: HTMLElement;
   private warmedUp = false;
   private unsubs: (() => void)[] = [];
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
@@ -1240,22 +1238,14 @@ export class StreetScene implements GameScene {
         <div class="st-aimhint">CLICK TO AIM — MOUSE TO LOOK — HOLD CLICK TO FIRE</div>
         <div class="st-hint"><span class="k">W</span>GAS<span class="k">S</span>BRAKE<span class="k">A</span><span class="k" style="margin-left:0">D</span>STEER<span class="k">SPACE</span>HANDBRAKE<span class="k">MOUSE</span>LOOK<span class="k">RMB</span>LEAN OUT &amp; SHOOT (USE THE SIGHTS)<span class="k">T</span>THE FINGER</div>
       </div>
-      <div class="st-title" style="position:absolute;left:0;right:0;bottom:22vh;text-align:center;pointer-events:none;
-        opacity:0;transition:opacity 0.9s, transform 3.5s ease-out;transform:translateY(8px)">
-        <div style="font-size:15px;letter-spacing:6px;color:#c9b77a;margin-bottom:6px">LEVEL 10</div>
-        <div style="font-size:54px;letter-spacing:14px;color:#f1ece0;font-weight:bold;text-shadow:0 3px 18px rgba(0,0,0,0.7)">THE STREET</div>
-      </div>
       <div class="intro-fade" style="opacity:1;transition:opacity 0.8s"></div>
       <div class="st-fail"><div class="t"></div><div class="s">[ R ] TRY AGAIN &nbsp;&nbsp; [ ESC ] MENU</div></div>
-      <div class="st-end" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-        color:#e8f4ec;font-size:22px;letter-spacing:9px;opacity:0;pointer-events:none;transition:opacity 1.2s">TO BE CONTINUED</div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.objective = el.querySelector('.intro-objective')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
-    this.titleEl = el.querySelector('.st-title')!;
     this.hud = el.querySelector('.st-hud')!;
     this.speedEl = el.querySelector('.st-speed b')!;
     this.dmgEl = el.querySelector('.st-dmg i b')!;
@@ -1263,7 +1253,6 @@ export class StreetScene implements GameScene {
     this.copEl = el.querySelector('.st-cop')!;
     this.hintEl = el.querySelector('.st-hint')!;
     this.failEl = el.querySelector('.st-fail')!;
-    this.endCard = el.querySelector('.st-end')!;
     this.crossEl = el.querySelector('.st-cross')!;
     this.combatHint = el.querySelector('.st-aimhint')!;
     this.heliBar = el.querySelector('.st-heli')!;
@@ -1609,10 +1598,6 @@ export class StreetScene implements GameScene {
       this.traffic.clear(this.player.at.road, this.player.at.s - 20, this.player.at.s + 280);
     }
     this.shot = t < 2.6 ? 'roadside' : 'chase';
-    if (t > 2.8 && this.titleEl.style.opacity !== '1') {
-      this.titleEl.style.opacity = '1';
-      this.titleEl.style.transform = 'translateY(0)';
-    }
     if (t > 5.0) this.startDrive(false);
   }
 
@@ -1632,8 +1617,6 @@ export class StreetScene implements GameScene {
     this.ctx.engine.renderer.domElement.style.cursor = 'none';
     this.ctx.input.requestPointerLock();
     this.fadeEl.style.opacity = '0';
-    // The title has had its moment
-    setTimeout(() => (this.titleEl.style.opacity = '0'), 900);
     if (fromCheckpoint) {
       this.siren ??= this.ctx.audio.sirenLoop();
       this.setObjective('LOSE THE COP — STAY ON THE BOSS');
@@ -2336,8 +2319,7 @@ export class StreetScene implements GameScene {
         this.phase = 'done';
         this.fadeEl.style.opacity = '1';
       }
-      if (e > 4.5) this.endCard.style.opacity = '1';
-      if (e > 8) {
+      if (e > 4.6) {
         this.completed = true;
         this.ctx.bus.emit(Events.StreetComplete);
       }

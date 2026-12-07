@@ -432,7 +432,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private letterbox!: HTMLElement;
   private murk!: HTMLElement;
   private vignette!: HTMLElement;
-  private card!: HTMLElement;
   private hintEl!: HTMLElement;
   private unsubs: (() => void)[] = [];
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
@@ -759,11 +758,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
       <div class="l16-hint" style="position:absolute;left:50%;bottom:17%;transform:translateX(-50%);color:#e8f0ea;font:bold 15px 'Courier New',monospace;
         letter-spacing:2px;text-shadow:0 0 6px #000,0 0 2px #000;opacity:0;transition:opacity .4s;pointer-events:none;text-align:center"></div>
       <div class="intro-fade" style="opacity:1"></div>
-      <div class="hq-card" style="position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;
-        opacity:0;transition:opacity 1.6s;pointer-events:none;color:#e8e6df;letter-spacing:8px">
-        <div style="font-size:13px;opacity:.6;letter-spacing:6px;margin-bottom:18px">LEVEL 16 — THE FAR SIDE</div>
-        <div style="font-size:42px;font-weight:bold">TO BE CONTINUED</div>
-      </div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -773,7 +767,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.banner = el.querySelector('.intro-objective')!;
     this.hintEl = el.querySelector('.l16-hint')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
-    this.card = el.querySelector('.hq-card')!;
   }
 
   private setObjective(text: string): void {
@@ -4320,11 +4313,15 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.cinema(true);
     this.ctx.audio.portalHum();
     this.ctx.audio.revealSting();
+    // Into the portal's white, and that white down to black: the same card as every level next
     this.fadeEl.style.transition = 'opacity 0.5s';
     this.fadeEl.style.background = '#e8fbff';
     this.fadeEl.style.opacity = '1';
-    this.later(1.0, () => (this.card.style.opacity = '1'));
-    this.later(7.5, () => this.ctx.bus.emit(Events.Level16Complete));
+    for (let i = 1; i <= 8; i++) {
+      const k = 1 - i / 8;
+      this.later(0.6 + i * 0.08, () => (this.fadeEl.style.background = `rgb(${Math.round(232 * k)},${Math.round(251 * k)},${Math.round(255 * k)})`));
+    }
+    this.later(1.6, () => this.ctx.bus.emit(Events.Level16Complete));
   }
 
   // ============================================================ progress

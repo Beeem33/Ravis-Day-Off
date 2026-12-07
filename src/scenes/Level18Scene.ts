@@ -343,7 +343,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private letterbox!: HTMLElement;
   private objective!: HTMLElement;
   private fadeEl!: HTMLElement;
-  private card!: HTMLElement;
   private reticle!: HTMLElement;
   private ring!: HTMLElement;
   private crosshairEl: HTMLElement | null = null;
@@ -1632,8 +1631,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.fadeEl.style.transition = 'opacity 1.2s';
     this.fadeEl.style.background = '#000';
     this.fadeEl.style.opacity = '1';
-    this.later(1.2, () => (this.card.style.opacity = '1'));
-    window.setTimeout(() => this.ctx.bus.emit(Events.Level18Complete), 5200);
+    window.setTimeout(() => this.ctx.bus.emit(Events.Level18Complete), 1700);
   }
 
   /** The two in the site office, waiting for whoever comes down for the code. */
@@ -3555,11 +3553,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     fade.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:9;transition:opacity 1.2s';
     el.appendChild(fade);
     this.fadeEl = fade;
-    const card = document.createElement('div');
-    card.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#e8e8e0;font:700 34px/1.3 Arial,sans-serif;letter-spacing:.2em;opacity:0;transition:opacity 1.2s;pointer-events:none;z-index:10;text-shadow:0 0 12px #000';
-    card.innerHTML = '<div>LEVEL 18 PART 1 COMPLETE</div><div style="font-size:15px;letter-spacing:.3em;color:#bfa874;margin-top:12px">THE ROOF — TO BE CONTINUED</div>';
-    el.appendChild(card);
-    this.card = card;
     if (!document.getElementById('uzi-ret-css')) {
       const s = document.createElement('style');
       s.id = 'uzi-ret-css';

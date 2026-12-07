@@ -244,7 +244,6 @@ export class HQScene extends CombatScene<HQData> {
   private subs!: HTMLElement;
   private fadeEl!: HTMLElement;
   private letterbox!: HTMLElement;
-  private card!: HTMLElement;
   private skipEl!: HTMLElement;
   private marker!: HTMLElement;
   private markerText!: HTMLElement;
@@ -644,11 +643,6 @@ export class HQScene extends CombatScene<HQData> {
       <div class="intro-fade" style="opacity:1"></div>
       <div class="hq-whiteout" style="position:absolute;inset:0;pointer-events:none;opacity:0;
         background:radial-gradient(ellipse at center, rgba(255,246,220,1) 0%, rgba(255,170,80,0.85) 60%, rgba(255,120,40,0.6) 100%)"></div>
-      <div class="hq-card" style="position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;
-        opacity:0;transition:opacity 1.2s;pointer-events:none;color:#e8e6df;letter-spacing:8px">
-        <div style="font-size:13px;opacity:.6;letter-spacing:6px;margin-bottom:18px">LEVEL 12 — THE EXTERMINATOR COLLECTIVE</div>
-        <div style="font-size:42px;font-weight:bold">TO BE CONTINUED</div>
-      </div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -657,7 +651,6 @@ export class HQScene extends CombatScene<HQData> {
     this.subs = el.querySelector('.hq-subs')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
     this.letterbox = el.querySelector('.intro-letterbox')!;
-    this.card = el.querySelector('.hq-card')!;
     this.skipEl = el.querySelector('.intro-skip')!;
     this.marker = el.querySelector('.hq-marker')!;
     this.markerText = this.marker.querySelector('span')!;
@@ -1678,8 +1671,7 @@ export class HQScene extends CombatScene<HQData> {
     // From just inside the breach, looking back out past the side of the stairs at the lot
     this.setCam(V(hole.x + 1.1, 1.05, hole.z - 2.3), V(hole.x - 13, 1.9, hole.z + 12), 52);
     if (t > 3.6) this.fadeEl.style.opacity = String(clamp01((t - 3.6) / 1.0));
-    if (t > 4.8) this.card.style.opacity = '1';
-    if (t > 9.5 && !this.handedOff) {
+    if (t > 5.2 && !this.handedOff) {
       this.handedOff = true;
       this.ctx.bus.emit(Events.HQComplete);
     }

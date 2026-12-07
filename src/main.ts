@@ -214,8 +214,8 @@ bus.on<{ checkpoint?: number }>(Events.RestartLevel18, (p) => {
   engine.setScene(new Level18Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 18 — THE LIFT LOBBY');
 });
 bus.on(Events.Level18Complete, () => {
-  // To be continued: back to the menu
-  engine.setScene(new MainMenuScene(ctx));
+  // Out on the roof after him: Level 19, aboard his jet
+  engine.setScene(new Level19Scene(ctx), 'LEVEL 19 — THE FLYING LOUNGE');
 });
 bus.on(Events.RestartLevel7, () => {
   engine.setScene(new Level7Scene(ctx), 'LEVEL 7 — THE TOP FLOOR');

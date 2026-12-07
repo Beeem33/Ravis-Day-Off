@@ -1292,20 +1292,23 @@ export class Level19Scene extends CombatScene<Level19Data> {
     p.yaw = this.jumpFrom.yaw + wrapAngle(Math.PI / 2 - this.jumpFrom.yaw) * k;
     p.pitch = this.jumpFrom.pitch + (-0.7 - this.jumpFrom.pitch) * k;
     // Down into the cloud: wisps of it coming up past him thicker and thicker, then nothing but white.
-    // The engine holds that white while the fall builds, and the fall comes up out of the same white.
+    // The fall comes up out of the same cloud, from black.
     if (this.wisps) {
       this.wisps.density = smooth((t - 0.1) / 0.35);
       this.wisps.update(dt, p.camera.getWorldPosition(Level19Scene._eye), Math.max(0, -this.jumpV.y) + 4);
     }
-    this.fadeEl.style.background = CLOUD_WHITE;
+    // ... and the white down to black: the same card as every level next
+    this.fadeEl.style.background = '#' + Level19Scene._fadeCol.set(CLOUD_WHITE).lerp(Level19Scene._black, smooth((t - 1.0) / 0.45)).getHexString();
     this.fadeEl.style.opacity = String(smooth((t - 0.3) / 0.65) ** 1.4);
-    if (t > 1.05 && !this.jumped) {
+    if (t > 1.5 && !this.jumped) {
       this.jumped = true;
       this.ctx.bus.emit(Events.Level19Jump);
     }
   }
   private jumped = false;
   private static _eye = new THREE.Vector3();
+  private static _fadeCol = new THREE.Color();
+  private static _black = new THREE.Color(0x000000);
 
   // ================================================================ input
 

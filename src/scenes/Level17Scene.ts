@@ -348,7 +348,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private letterbox!: HTMLElement;
   private objective!: HTMLElement;
   private fadeEl!: HTMLElement;
-  private card!: HTMLElement;
   private unsubs: (() => void)[] = [];
   private clickHandler = (): void => this.onClick();
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
@@ -703,14 +702,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.objective = el.querySelector('.intro-objective')!;
     const fade = document.createElement('div');
-    fade.style.cssText = 'position:absolute;inset:0;background:#e8fbff;opacity:0;pointer-events:none;z-index:9;transition:opacity 1.2s';
+    fade.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:9;transition:opacity 1.2s';
     el.appendChild(fade);
     this.fadeEl = fade;
-    const card = document.createElement('div');
-    card.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#e8e8e0;font:700 34px/1.3 Arial,sans-serif;letter-spacing:.2em;opacity:0;transition:opacity 1.2s;pointer-events:none;z-index:10;text-shadow:0 0 12px #000';
-    card.innerHTML = '<div>LEVEL 17 COMPLETE</div><div style="font-size:15px;letter-spacing:.3em;color:#bfa874;margin-top:12px">THE BOSS IS GOING UP — TO BE CONTINUED</div>';
-    el.appendChild(card);
-    this.card = card;
     // The Uzis' sight: a full ring that opens with the spread, a tick each side that jumps with
     // that gun's shot, a pinprick in the middle
     if (!document.getElementById('uzi-ret-css')) {
@@ -839,7 +833,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const p = this.player;
     p.cinematic = true;
     this.fadeEl.style.transition = 'none';
-    this.fadeEl.style.background = '#e8fbff';
+    this.fadeEl.style.background = '#000';
     this.fadeEl.style.opacity = '1';
     void this.fadeEl.offsetWidth;
     this.fadeEl.style.transition = 'opacity 1.6s';
@@ -4178,8 +4172,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
           this.fadeEl.style.transition = 'opacity 1.4s';
           this.fadeEl.style.background = '#000';
           this.fadeEl.style.opacity = '1';
-          window.setTimeout(() => (this.card.style.opacity = '1'), 1200);
-          window.setTimeout(() => this.ctx.bus.emit(Events.Level17Complete), 6500);
+          window.setTimeout(() => this.ctx.bus.emit(Events.Level17Complete), 1800);
         }
       );
     }, 900);

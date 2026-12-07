@@ -63,7 +63,8 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
 
   const porcelain = new THREE.MeshStandardMaterial({ color: 0xf4f2f8, roughness: 0.12, metalness: 0.05 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xd8d8e6, roughness: 0.16, metalness: 0.9 });
-  const laminate = new THREE.MeshStandardMaterial({ color: 0x8a5cb8, roughness: 0.22, metalness: 0.15 });
+  // (satin, not gloss: glossy, the neon came off them in hot pink blots)
+  const laminate = new THREE.MeshStandardMaterial({ color: 0x8a5cb8, roughness: 0.6, metalness: 0.15 });
 
   // ---- the back wall: big pale tiles, a band of violet mosaic through them, dark grout
   const tiles = tileTexture();
@@ -183,10 +184,11 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
   add(holder);
   scene.add(paperTrail());
   // The basin and the mirror, in the corner on his left: lit either side, as all of them out there are
-  const basin = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.4), porcelain);
+  // (its own, duller glaze: the basin light right over it made a hot blot on the toilets' gloss)
+  const basin = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.4), new THREE.MeshStandardMaterial({ color: 0xf4f2f8, roughness: 0.55, metalness: 0.05 }));
   basin.position.set(-1.2, 0.82, BACK + 0.2);
   add(basin);
-  const bowlIn = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.02, 0.28), new THREE.MeshStandardMaterial({ color: 0xc8c4d0, roughness: 0.1 }));
+  const bowlIn = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.02, 0.28), new THREE.MeshStandardMaterial({ color: 0xc8c4d0, roughness: 0.45 }));
   bowlIn.position.set(-1.2, 0.89, BACK + 0.21);
   add(bowlIn);
   const tap = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.14, 10), chrome);
@@ -328,14 +330,9 @@ function wallBlood(scene: THREE.Scene): (t: number) => void {
   let r = 31;
   const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
   const starts: [number, number][] = [
-    [-0.08, 0.06],
-    [0.02, 0.02],
-    [0.1, -0.03],
-    [-0.16, -0.02],
-    [0.19, 0.08],
-    [0.05, 0.13],
-    [-0.03, -0.1],
-    [0.27, -0.06]
+    [-0.1, 0.04],
+    [0.04, 0.0],
+    [0.17, 0.05]
   ];
   starts.forEach(([dx, dy], i) => {
     const w = 0.005 + rnd() * 0.004;

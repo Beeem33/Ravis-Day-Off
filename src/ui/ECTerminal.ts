@@ -15,7 +15,7 @@ import type { ECPhoto } from '../scenes/ECPhotos';
 type Page = 'home' | 'branches' | 'xc' | 'controls';
 
 const CSS = `
-.ecnet{position:absolute;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);font-family:"Segoe UI",Arial,sans-serif;cursor:default}
+.ecnet{position:absolute;inset:0;z-index:40;pointer-events:auto;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);font-family:"Segoe UI",Arial,sans-serif;cursor:default}
 .ecnet *{box-sizing:border-box}
 .ecnet .mon{width:min(980px,94vw);height:min(660px,90vh);background:#16181b;border-radius:14px;padding:14px;box-shadow:0 20px 70px rgba(0,0,0,.8),inset 0 0 0 2px #2a2d31;display:flex;flex-direction:column}
 .ecnet .scr{flex:1;background:#f3f4f1;border-radius:4px;overflow:hidden;display:flex;flex-direction:column;position:relative}

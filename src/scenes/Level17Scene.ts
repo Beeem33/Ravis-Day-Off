@@ -339,6 +339,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
   // Doors
   private doorK = new Map<Door, number>();
   private doorOpening = new Set<Door>();
+  /** Sanjay's called it: the lounge's back door to the roof stairs opens for him, and walking through it ends the level. */
+  private exitOpen = false;
+  private exitDone = false;
   private promptOn: string | null = null;
   private climbT = -1;
   private climbFrom = new THREE.Vector3();
@@ -4169,13 +4172,33 @@ export class Level17Scene extends CombatScene<Level17Data> {
           { speaker: 'SANJAY (RADIO)', text: 'Get up there. We\'re right behind you.', pitch: 0.92 }
         ],
         () => {
-          this.fadeEl.style.transition = 'opacity 1.4s';
-          this.fadeEl.style.background = '#000';
-          this.fadeEl.style.opacity = '1';
-          window.setTimeout(() => this.ctx.bus.emit(Events.Level17Complete), 1800);
+          // The way up: the fire door behind the lounge, its lock thrown — he walks out through it
+          this.exitOpen = true;
+          this.setObjective('THROUGH THE BACK DOOR — UP TO THE ROOF');
         }
       );
     }, 900);
+  }
+
+  /** The back door to the roof stairs: opens as he comes to it (once Sanjay's called it); through it, the level's done. */
+  private updateExit(dt: number): void {
+    if (!this.exitOpen || this.exitDone) return;
+    const d = this.level.roofDoor;
+    const pp = this.player.position;
+    const near = Math.abs(pp.x - d.at.x) < 2.6 && pp.z > d.at.z - 3 && pp.z < d.at.z + 3.2;
+    const k = this.doorK.get(d) ?? 0;
+    const next = THREE.MathUtils.clamp(k + (near ? dt * 2.2 : -dt * 1.2), 0, 1);
+    if (next !== k) {
+      if (k === 0 && next > 0) this.ctx.audio.doorOpen();
+      this.setDoor(d, next);
+    }
+    if (!this.player.alive || !this.level.roofExit.containsPoint(pp)) return;
+    this.exitDone = true;
+    this.setObjective('');
+    this.fadeEl.style.transition = 'opacity 1.2s';
+    this.fadeEl.style.background = '#000';
+    this.fadeEl.style.opacity = '1';
+    window.setTimeout(() => this.ctx.bus.emit(Events.Level17Complete), 1500);
   }
 
   // ------------------------------------------------------------- deaths
@@ -4237,7 +4260,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       this.timers.splice(i, 1);
       fn();
     }
-    const playable = p.alive && !this.dead && this.stage !== 'arrive' && this.stage !== 'end';
+    const playable = p.alive && !this.dead && this.stage !== 'arrive' && (this.stage !== 'end' || (this.exitOpen && !this.exitDone));
     if (playable && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
     // The bars and the frozen camera only while a cutscene actually has him (they can't be left on)
     const cut = this.stage === 'arrive' || (this.stage === 'kick' && this.beats.has('kicked') && !this.beats.has('talked'));
@@ -4287,6 +4310,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.updateUse();
     this.updateDoors(dt);
     this.updateEnd();
+    this.updateExit(dt);
     this.updateFightMusic(dt);
 
     // Everyone in B-7 (those out of sight and not yet after him aren't animated)

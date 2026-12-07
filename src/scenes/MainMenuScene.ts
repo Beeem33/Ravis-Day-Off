@@ -102,8 +102,8 @@ interface Fallen {
 }
 /** Two of them, each gone down his own way: one on his back, one on his face. */
 const FALLEN: Fallen[] = [
-  // Flat on his back off to the right, arms flung, his head out towards the edge of the light in the blood
-  { x: 1.1, z: -0.05, head: 0.9, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0 },
+  // Flat on his back off to the right, beside the toilet (not under it), his feet towards the wall and his head towards you in the blood
+  { x: 1.05, z: 0.6, head: -0.15, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0 },
   // Down in front of him on the left, head towards you
   { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6, armsOut: true }
 ];
@@ -152,11 +152,11 @@ const TUNE = {
   // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, his hand turned palm-back round the grip (as a forearm rests on a thigh), so the slide is up on his thumb side, the gun side on to you, its barrel angled down at his left foot
   // (the whole arm down: the elbow sat on the top of his right thigh, his shoulder let drop to it)
   armR: { wrist: V3(-0.05, 0.478, 0.36), elbow: V3(-1, 0.1, -0.4), elbowAt: V3(-0.218, 0.604, 0.212) },
-  // His left forearm laid along his thigh, the hand gone limp over the knee
-  armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
+  // His left hand on his knee: the palm flat on top of it, the fingers over the front
+  armL: { wrist: V3(0.3, 0.572, 0.255), along: V3(0.05, -0.3, 0.95), palm: V3(0, -0.95, -0.3), elbow: V3(0.75, 0.2, -0.6) },
   seat: SEAT,
   // (the pool under the right-hand man's head; the streaks running off it across the floor, towards the camera on the left)
-  puddle: { x: 1.16, z: 0.48, w: 2.1, turn: -2.5 },
+  puddle: { x: 1.0, z: 1.0, w: 2.1, turn: -2.5 },
   // (which way the barrel points: down at his left foot)
   gun: { aim: V3(0.68, -0.73, 0.09) },
   light: 16,
@@ -225,7 +225,6 @@ export class MainMenuScene implements GameScene {
     this.buildAir();
     this.buildFigure();
     this.buildCasings();
-    this.buildDrip();
     // The dead: once the agents' model is in (it loads behind the menu)
     if (import.meta.env.DEV) (window as unknown as { __menuBodies: unknown }).__menuBodies = (f?: Fallen[]) => this.buildBodies(f);
     HitmanVisual.load(`${import.meta.env.BASE_URL}models/hitman.glb`)

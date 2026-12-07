@@ -6,6 +6,7 @@ import { FPSPlayer } from '../entities/FPSPlayer';
 import { Enemy } from '../entities/Enemy';
 import { PanicArms } from '../entities/PanicArms';
 import { FirstPersonArms, HAND, grip, mixShape } from '../entities/RaviVisual';
+import { DoorKickViewmodel } from '../entities/DoorKickViewmodel';
 import { ParticleManager } from '../fx/ParticleManager';
 import { airliner, exhaustTrail, type Aircraft } from '../environment/Level19Sky';
 import type { Collider } from '../environment/OfficeLevelBuilder';
@@ -80,6 +81,8 @@ const DIVE = -0.2;
 const DIVE_OUT = -0.6;
 const PAPERS = 190;
 const DOOR = 2.45;
+/** When the kick lands, after he squares up to the door. */
+const KICK_AT = 0.34;
 
 /** The cabin wall's inside radius at z (the airliner's own lathe, a little in). */
 function shellR(z: number): number {
@@ -204,6 +207,10 @@ export class PlaneEvent {
   private doorKeys: Key[] = [];
   /** Where he goes in: just over the middle of the windscreen (the airliner's frame). */
   private screenPt = new THREE.Vector3();
+  /** The windscreen's outward normal (forward and up), in the cabin's frame. */
+  private screenN = new THREE.Vector3(0, 0.5, -0.87);
+  /** A point on the outside of the windscreen's frame: he's held out past it. */
+  private skinAt = new THREE.Vector3();
   /** The two up front: the captain (he lands on him) and the co-pilot (the hole has him). */
   private captain!: Enemy;
   private copilot!: Enemy;
@@ -215,6 +222,10 @@ export class PlaneEvent {
   private ripT = 0;
   /** His feet, caught in the windscreen's frame. */
   private hooks: { c: CANNON.Constraint; anchor: CANNON.Body; to: THREE.Vector3 }[] = [];
+  /** The captain: dead under him from the moment he lands (−1 not yet), and over the yoke once the nose goes. */
+  private capDead = -1;
+  /** His leg, for the door. */
+  private kick!: DoorKickViewmodel;
   /** Where Ravi's eyes are on him. */
   private copLook = new THREE.Vector3();
   /** Out of it: where his eyes were last frame (it draws away from him gradually, not all at once). */
@@ -257,6 +268,8 @@ export class PlaneEvent {
     // Its windscreen: where he goes in, just off the glass
     const ck = this.plane.cockpit!;
     this.screenPt.copy(ck.screenAt).addScaledVector(ck.screenN, 0.06);
+    this.screenN.copy(ck.screenN).normalize();
+    this.skinAt.copy(this.screenPt).addScaledVector(this.screenN, 0.16);
     this.plane.group.rotation.order = 'YXZ';
     this.plane.group.visible = false;
     world.add(this.plane.group);
@@ -289,6 +302,7 @@ export class PlaneEvent {
     this.gripL = grip([0, 0, 0], [0, 0, -1], [0, -1, 0], [-0.25, -0.2, 1], HAND.open);
     this.doorArms = new FirstPersonArms(this.handsRoot, this.walker.camera).set('r', this.hands.r, this.gripR).set('l', this.hands.l, this.gripL);
     this.handsRoot.visible = false;
+    this.kick = new DoorKickViewmodel(this.walker.camera);
 
     // His hands up in front of his face as it comes
     this.armsScene.add(new THREE.HemisphereLight(0xc4dcf2, 0x2a4a66, 1.4));
@@ -810,7 +824,10 @@ export class PlaneEvent {
       this.shake = Math.max(this.shake, 1.4);
       const chest = this.captain.root.position.clone().add(V(0, 0.75, 0));
       for (let i = 0; i < 3; i++) this.particles.bloodSpray(chest, V((Math.random() - 0.5) * 0.6, 0.6, -0.4), true, FLOOR);
-      this.captain.setSlumped(true);
+      // Dead where he sat, under him: the dead face, the head gone; over the yoke when the nose goes
+      this.capDead = 0;
+      this.captain.setDeadFace();
+      this.captain.setHeadLook(null);
     });
     // The co-pilot: the hole has him
     this.beat('suck', SUCK, () => this.suckCopilot());
@@ -873,7 +890,7 @@ export class PlaneEvent {
       near = d;
     }
     const key = Controls.label('E');
-    this.prompt.textContent = `${key}  —  OPEN THE DOOR`;
+    this.prompt.textContent = `${key}  —  KICK THE DOOR`;
     this.prompt.style.opacity = near ? '1' : '0';
     if (near && this.ctx.input.wasPressed(Controls.key('interact'))) this.openDoor(near);
   }
@@ -889,13 +906,14 @@ export class PlaneEvent {
     w.cinematic = true;
     const eh = w.eyeHeight;
     const from = V(w.position.x, FLOOR + eh, w.position.z);
-    // Squared up to it; in on the lever; the door shoved out; into the doorway, down, and out
+    // Squared up to it, back a step; the kick — the door off its hinges and gone; into the doorway, down, and out
     const yaw = d.side < 0 ? Math.PI / 2 : -Math.PI / 2;
     const out = d.side;
     this.doorKeys = [
       { t: 0, p: from, yaw: w.yaw, pitch: w.pitch, roll: 0 },
-      { t: 0.32, p: V(out * 1.02, FLOOR + eh, DOOR_ZC), yaw, pitch: -0.32, roll: 0 },
-      { t: 0.8, p: V(out * 1.1, FLOOR + eh - 0.04, DOOR_ZC), yaw, pitch: -0.26, roll: 0 },
+      { t: 0.22, p: V(out * 0.55, FLOOR + eh, DOOR_ZC), yaw, pitch: -0.18, roll: 0 },
+      { t: KICK_AT + 0.12, p: V(out * 0.5, FLOOR + eh + 0.02, DOOR_ZC), yaw, pitch: -0.26, roll: 0 },
+      { t: KICK_AT + 0.3, p: V(out * 0.74, FLOOR + eh - 0.03, DOOR_ZC), yaw, pitch: -0.14, roll: 0 },
       { t: 1.05, p: V(out * 1.18, FLOOR + eh, DOOR_ZC), yaw, pitch: -0.08, roll: 0 },
       { t: 1.4, p: V(out * 1.52, FLOOR + eh, DOOR_ZC + 0.05), yaw: yaw + out * 0.08, pitch: -0.15, roll: 0 },
       { t: 1.65, p: V(out * 1.56, FLOOR + eh - 0.38, DOOR_ZC + 0.05), yaw: yaw + out * 0.1, pitch: -0.32, roll: 0 },
@@ -904,7 +922,8 @@ export class PlaneEvent {
       { t: DOOR, p: V(out * 4.6, FLOOR + eh - 1.3, DOOR_ZC + 5.0), yaw: yaw + out * 0.5, pitch: -0.95, roll: 0 }
     ];
     this.beats.clear();
-    this.handsRoot.visible = true;
+    // (his hands come up for the frame once the door's gone; until then it's his boot)
+    this.handsRoot.visible = false;
   }
 
   /** The hole has the co-pilot: limp in the blast of it, out of his seat. */
@@ -923,10 +942,19 @@ export class PlaneEvent {
     audio.kickWhoosh();
   }
 
-  /** Where his feet catch: the windscreen's frame at the front of the hole, his side of it. */
+  /**
+   * Where he's caught, on the outside of the frame round the hole: 0 and 1
+   * his feet at its bottom corners, 2 and 3 his hands at its top ones (just
+   * out from the glass, so he's on the plane's skin rather than in the hole).
+   */
   private rim(i: number): THREE.Vector3 {
-    const S = this.screenPt;
-    return V(i ? 0.42 : 0.16, S.y - 0.1, S.z - 0.36);
+    const n = this.screenN;
+    const right = V(1, 0, 0);
+    const up = new THREE.Vector3().crossVectors(right, n).normalize();
+    const p = this.screenPt.clone().addScaledVector(n, 0.12);
+    const corner: [number, number][] = [[-0.34, -0.46], [0.34, -0.46], [-0.62, 0.42], [0.62, 0.42]];
+    const [cx, cy] = corner[i];
+    return p.addScaledVector(right, cx).addScaledVector(up, cy);
   }
 
   /**
@@ -963,13 +991,33 @@ export class PlaneEvent {
         if (p.y > S.y - 0.1) f.y += 60;
         f.x += Math.sin(t * 17 + i * 2.3) * 30 * loose;
       } else if (this.cop === 'caught') {
-        // The air coming up over the nose: gusting, whipping him side to side
+        // Out on the nose: the slipstream has him flat on its white skin, spread out down it from his
+        // feet in the frame, pressed onto it — arms and head thrashing, scrabbling at it, the odd gust
+        // getting under him and lifting him half off it before it slams him back down
+        // Spread across the outside of the smashed windscreen, caught by his hands and feet on its
+        // frame: the air coming over the nose pins him flat to the plane's skin there, his body bowed in
+        // against it, everything that's loose thrashing; a gust gets under him now and then
+        const n = this.screenN;
+        const gust = Math.pow(Math.max(0, Math.sin(t * 3.4 + 0.7)), 6) * 40;
+        const press = 30 - gust;
+        // (flat against the outside of the frame: anything of him that gets in past it is shoved back
+        // out, hard — the air's pressing him onto the plane, not in through it)
+        const inside = (p.x - this.skinAt.x) * n.x + (p.y - this.skinAt.y) * n.y + (p.z - this.skinAt.z) * n.z;
+        const back = inside < 0 ? -inside * 900 + 40 : 0;
         f.set(
-          (Math.sin(t * 13.7 + i * 2.1) * 55 + Math.sin(t * 5.3 + i) * 30) * loose,
-          9.8 + 75 + Math.sin(t * 9 + i) * 30,
-          // (up off the nose and over the glass, where Ravi can see him — not flat on the roof)
-          -14 + Math.cos(t * 11.1 + i * 1.3) * 30 * loose
+          n.x * (back - press) + (Math.sin(t * 13.7 + i * 2.1) * 18 + Math.sin(t * 5.3 + i) * 8) * loose,
+          n.y * (back - press) + 9.8 * 0.6 + Math.sin(t * 9 + i) * 8 * loose,
+          n.z * (back - press) + Math.cos(t * 11.1 + i * 1.3) * 8 * loose
         );
+        if (inside < 0) {
+          // (and the speed it had going in, gone)
+          const vn = b.velocity.x * n.x + b.velocity.y * n.y + b.velocity.z * n.z;
+          if (vn < 0) {
+            b.velocity.x -= vn * n.x * 0.8;
+            b.velocity.y -= vn * n.y * 0.8;
+            b.velocity.z -= vn * n.z * 0.8;
+          }
+        }
       } else {
         // Torn out: away aft at the airliner's own speed
         // (up out of the frame first, then the slipstream has him)
@@ -981,12 +1029,14 @@ export class PlaneEvent {
     // Into the frame: his feet catch (when they get there — or when he's most of the way out)
     if (this.cop === 'suck' && (torso.position.y > S.y + 0.25 || t > 0.5)) {
       this.cop = 'caught';
-      ['shinL', 'shinR'].forEach((name, k) => {
-        const shin = parts.get(name)!;
-        const foot = shin.pointToWorldFrame(new CANNON.Vec3(0, -0.2, 0));
-        const anchor = new CANNON.Body({ mass: 0, position: foot });
+      // Out against the plane's skin round the hole: his feet catch on its bottom corners, his hands on
+      // its top ones, and the air has him spread across it
+      ([['shinL', 0.2, 0], ['shinR', 0.2, 1], ['foreL', 0.15, 2], ['foreR', 0.15, 3]] as const).forEach(([name, end, k]) => {
+        const limb = parts.get(name)!;
+        const tip = limb.pointToWorldFrame(new CANNON.Vec3(0, -end, 0));
+        const anchor = new CANNON.Body({ mass: 0, position: tip });
         this.phys.addBody(anchor);
-        const c = new CANNON.PointToPointConstraint(shin, new CANNON.Vec3(0, -0.2, 0), anchor, new CANNON.Vec3(0, 0, 0), 3e4);
+        const c = new CANNON.PointToPointConstraint(limb, new CANNON.Vec3(0, -end, 0), anchor, new CANNON.Vec3(0, 0, 0), 3e4);
         this.phys.addConstraint(c);
         this.hooks.push({ c, anchor, to: this.rim(k) });
       });
@@ -1001,7 +1051,23 @@ export class PlaneEvent {
       a.y += (h.to.y - a.y) * k;
       a.z += (h.to.z - a.z) * k;
     }
-    // Torn free: one foot, then the other — and gone
+    // His hands go first: torn off the frame, his top half flung up and back off the skin by the air,
+    // only his feet holding him for a moment...
+    if (this.cop === 'caught' && t > RIP - 0.3 && this.hooks.length === 4) {
+      for (const h of this.hooks.splice(2, 2)) {
+        this.phys.removeConstraint(h.c);
+        this.phys.removeBody(h.anchor);
+      }
+      for (const name of ['torso', 'head', 'armL', 'armR', 'foreL', 'foreR']) {
+        const b = parts.get(name);
+        if (!b) continue;
+        b.velocity.y += 5;
+        b.velocity.z += 3;
+      }
+      audio.punchImpact(false);
+      this.shake = Math.max(this.shake, 0.7);
+    }
+    // ...then his feet: torn out of the frame, and gone
     if (this.cop === 'caught' && t > RIP) {
       this.cop = 'ripped';
       this.ripT = 0;
@@ -1012,9 +1078,12 @@ export class PlaneEvent {
       }
       this.hooks = [];
       e.unleash(99, 120);
+      const n = this.screenN;
       for (const b of parts.values()) {
-        b.velocity.y += 11;
-        b.velocity.z += 4;
+        // (peeled up off the skin first — then back over the cockpit on the air)
+        b.velocity.x += n.x * 5;
+        b.velocity.y += n.y * 5 + 6;
+        b.velocity.z += n.z * 5 + 5;
         b.angularVelocity.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
       }
       audio.bodyThud(0);
@@ -1212,26 +1281,35 @@ export class PlaneEvent {
     w.update(dt, this.colliders);
     this.along(this.doorKeys, this.t);
     const { audio } = this.ctx;
-    // The lever hauled up, the door shoved out on its hinge — and the slipstream has it off
-    const pull = smooth(Math.min(1, Math.max(0, (this.t - 0.42) / 0.3)));
-    const handle = d.g.getObjectByName('handle');
-    if (handle) handle.rotation.x = -pull * 1.2;
-    this.beat('clunk', 0.6, () => {
-      audio.carDoor(true, 0.5);
-      this.shake = Math.max(this.shake, 0.4);
+    // His boot into it: the hinges and the lock give at once, and the slipstream takes it whole
+    const pull = 0;
+    this.beat('kick', KICK_AT - DoorKickViewmodel.IMPACT_T, () => {
+      this.kick.start();
+      audio.effortGrunt(0.9);
     });
-    this.beat('hiss', 0.78, () => {
-      audio.kickWhoosh();
-      this.windK = 0.85;
-    });
-    if (!d.gone) d.g.rotation.y = d.side * 1.35 * smooth(Math.min(1, Math.max(0, (this.t - 0.8) / 0.25)));
-    this.beat('torn', 1.05, () => {
+    this.kick.update(dt);
+    this.beat('torn', KICK_AT, () => {
       d.gone = true;
-      d.v.set(d.side * 7, 1.5, 26);
-      d.spin.set(2, 3 * d.side, 5);
+      // (out of the frame and away: out sideways, up a little, and aft at the airliner's speed)
+      d.v.set(d.side * 9, 2.2, 6);
+      d.spin.set(3.5, 5 * d.side, 7);
       audio.carCrash(0, true);
+      audio.punchImpact(true);
       audio.kickWhoosh();
-      this.shake = 1.4;
+      this.shake = 1.6;
+      this.windK = 1;
+      // Sparks off the hinges and the latch as it tears out
+      const p = PlaneEvent._a;
+      for (const dz of [-0.48, 0.48]) {
+        for (const dy of [-0.7, 0.7]) {
+          p.set(d.side * 1.8, FLOOR + 1.0 + dy, DOOR_ZC + dz);
+          this.particles.sparks(p.clone(), V(d.side, 0.3, 0.6), 14, FLOOR);
+        }
+      }
+    });
+    // (sat out in the doorway's air, it's dragged aft along the side faster and faster)
+    if (d.gone) d.v.z += 70 * dt;
+    this.beat('hiss', KICK_AT + 0.05, () => {
       this.windK = 1;
     });
     this.beat('line', 1.45, () => this.say('RAVI', 'Thanks for flying, I guess!', 1.0, 2));
@@ -1239,7 +1317,8 @@ export class PlaneEvent {
       audio.kickWhoosh();
       this.shake = Math.max(this.shake, 0.9);
     });
-    this.doorHands(d, pull);
+    this.handsRoot.visible = this.t > KICK_AT + 0.45;
+    if (this.handsRoot.visible) this.doorHands(d, pull);
     if (d.gone) {
       d.g.position.addScaledVector(d.v, dt);
       d.g.rotation.x += d.spin.x * dt;
@@ -1261,7 +1340,13 @@ export class PlaneEvent {
 
   private updatePeople(dt: number): void {
     const look = this.walker.camera.position;
+    this.poseCaptain(dt);
     for (const p of this.people) {
+      if (p.e === this.captain && this.capDead >= 0) {
+        // (the dead don't look round, or scream)
+        p.e.update(dt);
+        continue;
+      }
       p.e.setHeadLook(look);
       p.e.update(dt);
       p.next -= dt;
@@ -1271,6 +1356,26 @@ export class PlaneEvent {
         if (dist < 14) this.ctx.audio.enemyScream(Math.max(0.25, 1 - dist / 14));
       }
     }
+  }
+
+  /**
+   * The captain dead in his seat: crumpled where Ravi came down on him, his
+   * head over on his shoulder, his arms gone; and when the nose goes down,
+   * forward over the yoke with it. He stays there.
+   */
+  private poseCaptain(dt: number): void {
+    if (this.capDead < 0) return;
+    this.capDead += dt;
+    const over = this.diveT >= 0 ? smooth(Math.min(1, this.diveT / 0.6)) : 0;
+    const sway = Math.sin(this.T * 2.3) * 0.04 * this.shake;
+    this.captain.pose = {
+      lean: 0.45 + 0.5 * over,
+      head: new THREE.Euler(0.55 + 0.35 * over + sway, 0.2, 0.55 - 0.25 * over),
+      handL: V(-0.3, 0.5 + 0.12 * over, -0.28 - 0.18 * over),
+      handR: V(0.22, 0.46 + 0.14 * over, -0.36 - 0.16 * over),
+      elbow: V(0.7, -0.5, 0.25),
+      curl: 0.15
+    };
   }
 
   private updateMasks(): void {

@@ -1659,6 +1659,18 @@ export class Enemy {
   }
 
   /**
+   * Dead where he is, without the ragdoll: the dead face, the eyes half shut,
+   * the jaw gone slack. For a body a scene poses itself (a pilot left
+   * slumped in his seat).
+   */
+  setDeadFace(): void {
+    const deadFace = this.civilian ? Enemy.faceDeadCivilian : Enemy.faceDead;
+    const mats = this.head.material;
+    if (Array.isArray(mats) && deadFace) mats[5] = deadFace;
+    this.setMood(0.3, 0.12, 0, 0);
+  }
+
+  /**
    * Stick something on the shirt — a stain, in practice. Local to the chest,
    * so it rides every pose and the walk cycle without further thought.
    */

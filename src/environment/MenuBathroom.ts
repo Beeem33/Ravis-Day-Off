@@ -98,6 +98,17 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
   const depth = FRONT - BACK;
   const partH = PART_TOP - PART_LOW;
   const writing = graffitiTextures();
+  // (and on the stall doors: paint pen, so it shows on the purple)
+  const doorTags = graffitiTextures([
+    [['OUT OF', 'ORDER'], '#f4f0ff', 34, -0.08],
+    [['SMILE :)'], '#ffe14a', 40, 0.1],
+    [['TRUST', 'NO ONE'], '#ff4f9a', 34, 0.06],
+    [['HR IS', 'WATCHING'], '#7ff0ff', 30, -0.1],
+    [['R.I.P.', 'TEAM BUILDING'], '#f4f0ff', 26, 0.05],
+    [['KAREN', 'WAS HERE TOO'], '#ff4f9a', 28, -0.05],
+    [['ALL WORK', 'NO PLAY'], '#ffe14a', 30, 0.07],
+    [['NO EXIT'], '#7ff0ff', 40, -0.06]
+  ]);
   let wi = 0;
   const partitionsAt = [XL - 2 * NARROW, XL - NARROW, XL, XR, XR + NARROW, XR + 2 * NARROW];
   for (const x of partitionsAt) {
@@ -142,14 +153,14 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
 
   // ---- the narrow stalls: a toilet each, the door swung in against the partition on its left
   const doorMat = new THREE.MeshStandardMaterial({ color: 0x7a4ea8, roughness: 0.24, metalness: 0.15 });
-  for (const cx of [XL - NARROW * 1.5, XL - NARROW * 0.5, XR + NARROW * 0.5, XR + NARROW * 1.5]) {
+  [XL - NARROW * 1.5, XL - NARROW * 0.5, XR + NARROW * 0.5, XR + NARROW * 1.5].forEach((cx, n) => {
     const t = toilet(porcelain, chrome, cx > 0 ? 'up' : 'down');
     t.position.set(cx, 0, 0);
     add(t);
-    add(door(cx - NARROW / 2 + 0.03, NARROW - 0.08, Math.PI / 2 - 0.35, doorMat, chrome));
-  }
+    add(door(cx - NARROW / 2 + 0.03, NARROW - 0.08, Math.PI / 2 - 0.35, doorMat, chrome, false, [doorTags[n], doorTags[n + 4]]));
+  });
   // His door: the wide one, hung on the right-hand side (as you look in), wrenched round open, out into the room
-  add(door(XR - 0.03, 0.95, Math.PI / 2 + 0.3, doorMat, chrome, true));
+  add(door(XR - 0.03, 0.95, Math.PI / 2 + 0.3, doorMat, chrome, true, [doorTags[1], doorTags[3]]));
 
   // ---- his stall's own things
   add(toilet(porcelain, chrome, 'down'));
@@ -545,7 +556,7 @@ function splotTexture(): THREE.Texture {
 }
 
 /** A stall door: hinged at (x, FRONT), `w` wide, swung `turn` about its hinge (0: shut across the front, leaf running +X; `hangs`: −X). */
-function door(x: number, w: number, turn: number, mat: THREE.Material, chrome: THREE.Material, hangs = false): THREE.Group {
+function door(x: number, w: number, turn: number, mat: THREE.Material, chrome: THREE.Material, hangs = false, tags: THREE.Texture[] = []): THREE.Group {
   const g = new THREE.Group();
   const partH = PART_TOP - PART_LOW;
   const sign = hangs ? -1 : 1;
@@ -555,6 +566,18 @@ function door(x: number, w: number, turn: number, mat: THREE.Material, chrome: T
   const latch = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.05), chrome);
   latch.position.set(sign * (w - 0.08), PART_LOW + partH * 0.5, 0);
   g.add(latch);
+  // Scrawled on both faces of the leaf
+  tags.forEach((tex, i) => {
+    const ink = new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.45, polygonOffset: true, polygonOffsetFactor: -2 });
+    const tw = Math.min(0.58, w * 0.62);
+    for (const side of [1, -1]) {
+      const tag = new THREE.Mesh(new THREE.PlaneGeometry(tw, tw * 0.72), ink);
+      const k = i + (side < 0 ? 1 : 0);
+      tag.position.set(sign * w * (0.5 + (k % 2 ? 0.12 : -0.12)), PART_LOW + partH * (k % 2 ? 0.4 : 0.66), side * 0.0165);
+      if (side < 0) tag.rotation.y = Math.PI;
+      g.add(tag);
+    }
+  });
   g.rotation.set(hangs ? 0.04 : 0, turn, 0, 'YXZ');
   g.position.set(x, 0, FRONT);
   return g;
@@ -832,15 +855,14 @@ function neonSign(text: string): THREE.Texture {
 }
 
 /** What's written on the partitions: marker and lipstick. */
-function graffitiTextures(): THREE.Texture[] {
-  const lines: [string[], string, number, number][] = [
+function graffitiTextures(lines: [string[], string, number, number][] = [
     [['FOR A GOOD TIME', 'CALL 555-0199'], '#141414', 24, 0.08],
     [['KAREN WAS HERE'], '#d0185a', 30, -0.12],
     [['THE BOSS', 'IS A FRAUD'], '#1a1a1a', 28, 0.05],
     [['♥ J + M ♥'], '#e0207a', 36, -0.06],
     [['WHO ATE', 'MY YOGHURT'], '#121212', 26, 0.1],
     [['NO PARTY', 'LIKE A WORK PARTY'], '#2a1060', 22, -0.04]
-  ];
+  ]): THREE.Texture[] {
   return lines.map(([text, col, size, tilt]) => {
     const c = document.createElement('canvas');
     c.width = 256;

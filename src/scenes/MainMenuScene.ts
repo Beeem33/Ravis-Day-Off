@@ -16,7 +16,7 @@ import { Enemy } from '../entities/Enemy';
 import { HitmanVisual } from '../entities/HitmanVisual';
 import { withGlock } from '../entities/GunModels';
 import { GRIP_R } from '../entities/WeaponViewmodel';
-import { buildBathroom, floorTextures, type Bathroom } from '../environment/MenuBathroom';
+import { BACK, buildBathroom, floorTextures, type Bathroom } from '../environment/MenuBathroom';
 
 const V3 = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const smooth = (a: number, b: number, x: number): number => {
@@ -809,6 +809,19 @@ export class MainMenuScene implements GameScene {
       if (f.pose) layDead(e, f.pose);
       else if (f.armsOut) layArmsOut(e);
     });
+    // The laid ones let settle a moment under their own weight, so all of them that should be on the floor (or against the wall) is
+    if (fallen.some((f) => f.pose)) {
+      const wall = new CANNON.Body({ mass: 0, shape: new CANNON.Plane(), position: new CANNON.Vec3(0, 0, BACK) });
+      world.addBody(wall);
+      dead.forEach((e, i) => {
+        for (const b of e.ragdollParts().values()) {
+          if (fallen[i].pose) b.position.y += 0.02;
+          b.linearDamping = 0.5;
+          b.angularDamping = 0.6;
+        }
+      });
+      for (let i = 0; i < 40; i++) world.step(1 / 60);
+    }
     for (const e of dead) {
       e.update(1 / 60);
       // (they're still now: no more physics for them)

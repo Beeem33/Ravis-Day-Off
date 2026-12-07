@@ -315,12 +315,14 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
     </div>`;
   document.body.appendChild(el);
   // ---- Settings: kept in this browser between visits
-  const settings = { master: 80, music: 75, sfx: 90, look: 100, invert: false, fov: 74 };
+  const settings = { master: 80, music: 80, sfx: 90, look: 100, invert: false, fov: 74 };
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('ravi.settings') ?? '{}'));
   } catch {
     /* private window or blocked storage: the defaults */
   }
+  // The music always opens at 80%, whatever it was left at last time (it can still be changed for the visit)
+  settings.music = 80;
   const applySettings = (): void => {
     audio.setMasterVolume(settings.master / 100);
     audio.setMusicVolume(settings.music / 100);

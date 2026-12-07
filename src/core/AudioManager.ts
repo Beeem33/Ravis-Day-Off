@@ -156,7 +156,7 @@ export class AudioManager {
 
   masterVolume = 0.8;
   sfxVolume = 0.9;
-  musicVolume = 0.75;
+  musicVolume = 0.8;
 
   private musicTimer: number | null = null;
   private musicStep = 0;

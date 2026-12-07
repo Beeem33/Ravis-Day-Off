@@ -162,6 +162,16 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   private warmedUp = false;
 
   /**
+   * One of each thing the level makes only mid-play (a pack of creatures that
+   * spawns as he gets near, say), for the warm-up to draw once under the
+   * floor and throw away: otherwise the first of them compiles its shaders on
+   * the frame it appears.
+   */
+  protected warmExtras(): THREE.Object3D[] {
+    return [];
+  }
+
+  /**
    * Compile every shader the level will ever need, before the player can
    * see a hitch.
    *
@@ -188,6 +198,11 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     if (probe) {
       probe.model.position.set(0, -60, 0);
       this.scene.add(probe.model);
+    }
+    const extras = this.warmExtras();
+    for (const x of extras) {
+      x.position.set(0, -60, 0);
+      this.scene.add(x);
     }
 
     const hidden: THREE.Object3D[] = [];
@@ -264,6 +279,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     if (this.decals) this.decals.trimTo(nDecals);
     if (this.particles) this.particles.clear();
     if (probe) this.scene.remove(probe.model);
+    for (const x of extras) this.scene.remove(x);
     this.scene.remove(wound);
     wound.geometry.dispose();
     this.scene.remove(can);

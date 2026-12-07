@@ -675,6 +675,19 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
     if (this.part === 2) this.setupCave();
     else if (this.checkpoint >= 5) this.pastTheBoss();
+    // Every creature the packs still to come will bring, built now under the loading card
+    // (a pack of four built on the frame he trips it was a tenth of a second's hitch)
+    // and parked hidden in the scene, so the warm-up sends their meshes to the GPU too
+    const toCome = this.packs.reduce((n, pk) => n + (pk.spawned ? 0 : pk.at.length), 0) + (this.part === 1 && !this.introDone ? 5 : 0); // (+ the hill's five)
+    {
+      for (let i = 0; i < toCome; i++) {
+        const h = this.part === 2 ? new Crawler() : new Hound();
+        h.group.position.set(0, -200, 0);
+        h.group.visible = false;
+        this.scene.add(h.group);
+        this.packPool.push(h);
+      }
+    }
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -1249,11 +1262,21 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
+  /** The packs' creatures, built at load (see enter). */
+  private packPool: Hound[] = [];
+
+  /** One of the creatures built at load, or a new one if they've run out. */
+  private takeHound(): Hound {
+    const h = this.packPool.pop() ?? (this.part === 2 ? new Crawler() : new Hound());
+    h.group.visible = true;
+    return h;
+  }
+
   private spawnPack(pk: Pack): void {
     pk.spawned = true;
     if (!pk.at.length) return; // nothing to bring (and nothing to screech from)
     pk.at.forEach((s, i) => {
-      const h = this.part === 2 ? new Crawler() : new Hound();
+      const h = this.takeHound();
       h.group.position.set(s.x, W.groundY(s.x, s.z), s.z);
       if (h instanceof Crawler && i % 2 === 0) {
         h.mode = 'ceiling';
@@ -4486,7 +4509,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const away = toward.clone().negate();
     const side = V(-toward.z, 0, toward.x);
     // The big one on the crest, facing him
-    const alpha = new Hound();
+    const alpha = this.takeHound();
     alpha.group.scale.setScalar(1.8);
     alpha.hp = 9;
     const at = top.clone().addScaledVector(toward, 0.8);
@@ -4503,7 +4526,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const pack: { h: Hound; from: THREE.Vector3; to: THREE.Vector3; at: number }[] = [];
     const N = 4;
     for (let i = 0; i < N; i++) {
-      const h = new Hound();
+      const h = this.takeHound();
       const wave = i < 5 ? 0 : 1 + Math.floor((i - 5) / 5);
       if (i >= 5) {
         h.group.scale.setScalar(0.72 + Math.random() * 0.18);
@@ -4721,6 +4744,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   private restart(): void {
     this.ctx.bus.emit(this.part === 2 ? Events.RestartLevel16b : Events.RestartLevel16, { checkpoint: this.checkpoint });
+  }
+
+  /** The creatures that only turn up mid-level: their shaders paid for under the loading card. */
+  protected warmExtras(): THREE.Object3D[] {
+    return [new Hound().group, new Crawler().group, new Spiderling().group];
   }
 
   render(renderer: THREE.WebGLRenderer): void {

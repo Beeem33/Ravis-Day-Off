@@ -277,7 +277,7 @@ bus.on<{ level: LevelId }>(Events.SelectLevel, ({ level }) => {
 });
 
 // Dev builds only: a handle for poking at the game from the console
-if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { bus, engine, input, Events };
+if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { bus, engine, input, Events, audio };
 
 // ---- Pause: Esc in any level holds the game and puts up a menu over it
 {
@@ -513,6 +513,8 @@ if (TOUCH) {
 
 engine.uiRoot = uiRoot;
 engine.setScene(new MainMenuScene(ctx));
+// The menu's song from the moment the page is up (or the first click, where the browser insists on one)
+audio.prestartMenuMusic();
 // The agents' model and Ravi's own load behind the menu; a level asked for
 // before they have arrived waits for them under its loading card
 engine.holdScenesUntil(

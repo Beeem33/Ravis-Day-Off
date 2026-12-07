@@ -16,6 +16,7 @@ import { Enemy } from '../entities/Enemy';
 import { HitmanVisual } from '../entities/HitmanVisual';
 import { withGlock } from '../entities/GunModels';
 import { GRIP_R } from '../entities/WeaponViewmodel';
+import { buildBathroom, floorTextures, type Bathroom } from '../environment/MenuBathroom';
 
 const V3 = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const smooth = (a: number, b: number, x: number): number => {
@@ -105,8 +106,8 @@ const FALLEN: Fallen[] = [
   { x: 1.1, z: -0.05, head: 0.9, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0 },
   // Down in front of him on the left, head towards you
   { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6, armsOut: true },
-  // Further back on the right, face down (flat to the floor: on his side, his chest stood up a foot over the dark one in front, and read as floating)
-  { x: 1.1, z: -1.25, head: 1.75, yaw: 0, dir: 0, part: 'torso', push: 0.2, seed: 14, spin: 1.2, flail: 1.6 }
+  // Face down in the stall next door on the left, his legs out under the partition into Ravi's
+  { x: -2.4, z: 0.55, head: -1.4, yaw: 0, dir: 0, part: 'torso', push: 0.2, seed: 14, spin: 1.2, flail: 1.6 }
 ];
 
 /**
@@ -196,6 +197,8 @@ export class MainMenuScene implements GameScene {
   /** Everything see-through and glowing: kept out of the depth pass the depth of field works from. */
   private fx = new THREE.Group();
   private floorMat!: THREE.MeshStandardMaterial;
+  /** The toilets round him: their neon and its lights, struck up and humming with the lamp. */
+  private bathroom!: Bathroom;
   /** The dead and their blood: everything buildBodies put in the scene. */
   private bodyObjs: THREE.Object3D[] = [];
   /** Off the end of the gun: a drop now and then, falling, and the spot it's making on the floor. */
@@ -236,73 +239,64 @@ export class MainMenuScene implements GameScene {
 
   private buildRoom(): void {
     const s = this.scene;
-    s.background = new THREE.Color(0x010202);
-    s.fog = new THREE.FogExp2(0x020303, 0.115);
-    // Next to no light but the one: a breath of cold fill so the dark has shapes in it, a rim from behind
-    s.add(new THREE.HemisphereLight(0x28352f, 0x030404, 0.03));
-    const rim = new THREE.DirectionalLight(0x7d8f88, 0.18);
+    s.background = new THREE.Color(0x07030c);
+    s.fog = new THREE.FogExp2(0x0a0414, 0.05);
+    // The party's toilets: the stalls, the neon, the mess
+    this.bathroom = buildBathroom(s, this.fx);
+    // A breath of violet fill so the dark has shapes in it
+    s.add(new THREE.HemisphereLight(0x3a2458, 0x0a0410, 0.18));
+    const rim = new THREE.DirectionalLight(0xb070ff, 0.25);
     rim.position.set(0.5, 3, -6);
     s.add(rim);
-    // And a breath from the front, off the floor, so his chest's there under the light
-    const fill = new THREE.DirectionalLight(0xb9c6c0, 0.55);
+    // And a breath from the front, so his chest's there under the light
+    const fill = new THREE.DirectionalLight(0xd8b8e8, 0.5);
     fill.position.set(0.3, 2.2, 4);
     s.add(fill);
     // And a narrow, soft one on his face, so it's him under there and not a shadow
-    const face = new THREE.SpotLight(0xdfe6e2, 2.3, 3, 0.26, 1, 2);
+    const face = new THREE.SpotLight(0xf0dcf0, 2.3, 3, 0.26, 1, 2);
     face.position.set(0.25, 1.55, 1.4);
     face.target.position.set(-0.02, 1.14, 0.25);
     s.add(face, face.target);
     this.faceLight = face;
     // And one low off the floor in front, on his lap, so the gun hanging there shows against the crate
-    const lap = new THREE.SpotLight(0xd8dcd6, 2.2, 3, 0.14, 1, 2);
+    const lap = new THREE.SpotLight(0xe8d4ec, 2.2, 3, 0.14, 1, 2);
     lap.position.set(0.35, 0.25, 1.7);
     lap.target.position.set(-0.06, 0.4, 0.42);
     s.add(lap, lap.target);
     this.lapLight = lap;
 
-    // The floor: a black mirror under a skin of cracked, stained concrete, wet in pools
+    // The floor: a black mirror under a skin of black tile, wet in pools
     const mirror = new Reflector(new THREE.PlaneGeometry(40, 40), {
       textureWidth: COARSE ? 512 : 1024,
       textureHeight: COARSE ? 512 : 1024,
-      color: new THREE.Color(0x56605e),
+      color: new THREE.Color(0x5a4a66),
       clipBias: 0.003
     });
     mirror.rotation.x = -Math.PI / 2;
     mirror.position.y = -0.001;
     s.add(mirror);
     this.mirror = mirror;
-    const { map, rough } = concreteTextures();
-    this.floorMat = new THREE.MeshStandardMaterial({ map, roughnessMap: rough, roughness: 1, metalness: 0.05, transparent: true, depthWrite: true });
+    const { map, rough } = floorTextures();
+    this.floorMat = new THREE.MeshStandardMaterial({ map, roughnessMap: rough, roughness: 1, metalness: 0.1, transparent: true, depthWrite: true });
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), this.floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     s.add(floor);
-    // Out past the concrete's edge, the same dark wet floor on into the black
+    // Out past the tiles' edge, the same dark wet floor on into the black
     const far = new THREE.Mesh(
       new THREE.RingGeometry(6.9, 30, 48, 1),
-      new THREE.MeshStandardMaterial({ color: 0x0a0c0c, roughness: 0.35, transparent: true, opacity: 0.85 })
+      new THREE.MeshStandardMaterial({ color: 0x0c0810, roughness: 0.35, transparent: true, opacity: 0.85 })
     );
     far.rotation.x = -Math.PI / 2;
     far.position.y = 0.0005;
     s.add(far);
-
-    // The crate he's sat on: old, dark, its edges worn
-    const crateMat = new THREE.MeshStandardMaterial({ color: 0x151514, roughness: 0.72, metalness: 0.1 });
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(CRATE.w, CRATE.h, CRATE.d), crateMat);
-    crate.position.set(0, CRATE.h / 2, -0.05);
-    crate.castShadow = crate.receiveShadow = true;
-    s.add(crate);
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(CRATE.w + 0.02, 0.035, CRATE.d + 0.02), new THREE.MeshStandardMaterial({ color: 0x232322, roughness: 0.55, metalness: 0.3 }));
-    lip.position.set(0, CRATE.h - 0.02, -0.05);
-    lip.castShadow = true;
-    s.add(lip);
   }
 
   // ----------------------------------------------------------------- light
 
   private buildLight(): void {
     // (its pool on the floor runs out wider than the shaft you see in the air: the bodies round him lie in it)
-    const spot = new THREE.SpotLight(0xf1efe6, TUNE.light, 0, Math.atan((POOL_R * 1.55) / LIGHT_Y), 0.85, 2);
+    const spot = new THREE.SpotLight(0xffb8f0, TUNE.light, 0, Math.atan((POOL_R * 1.55) / LIGHT_Y), 0.85, 2);
     spot.position.set(0, LIGHT_Y, LIGHT_Z);
     spot.target.position.set(0, 0, POOL_Z);
     spot.castShadow = true;
@@ -355,7 +349,7 @@ export class MainMenuScene implements GameScene {
             float a = face * (0.25 + 0.75 * pow(vH, 1.2)) * smoothstep(0.02, 0.25, vH) * (0.35 + 1.0 * dust);
             a = clamp(a, 0.0, 2.0);
             if (a != a) a = 0.0;
-            gl_FragColor = vec4(vec3(0.86, 0.9, 0.86) * a * 0.115 * uI * uK, 1.0);
+            gl_FragColor = vec4(vec3(1.0, 0.55, 0.95) * a * 0.09 * uI * uK, 1.0);
           }`
       });
       const cone = new THREE.Mesh(geo, mat);
@@ -364,9 +358,10 @@ export class MainMenuScene implements GameScene {
       this.fx.add(cone);
       this.beamMats.push(mat);
     }
-    // The lamp itself, way up in the black: a hot point and a little shade over it
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 5.8, 5.2), toneMapped: false }));
-    bulb.position.set(0, LIGHT_Y - 0.05, LIGHT_Z);
+    // The lamp itself, up in the ceiling: a hot disc in a chrome can
+    const bulb = new THREE.Mesh(new THREE.CircleGeometry(0.09, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 4.6, 5.8), toneMapped: false }));
+    bulb.rotation.x = Math.PI / 2;
+    bulb.position.set(0, 3.88, LIGHT_Z);
     this.fx.add(bulb);
     // (not in the wet floor, though: from down here its reflection's a hard white blot under his feet)
     const mirrorBefore = this.mirror.onBeforeRender.bind(this.mirror);
@@ -375,8 +370,8 @@ export class MainMenuScene implements GameScene {
       mirrorBefore(...a);
       bulb.visible = true;
     };
-    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.22, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0x0c0c0c, side: THREE.DoubleSide, roughness: 0.6 }));
-    shade.position.set(0, LIGHT_Y + 0.06, LIGHT_Z);
+    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.05, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xb8b8c8, side: THREE.DoubleSide, roughness: 0.2, metalness: 0.9 }));
+    shade.position.set(0, 3.875, LIGHT_Z);
     this.scene.add(shade);
   }
 
@@ -426,7 +421,7 @@ export class MainMenuScene implements GameScene {
         void main() {
           float d = length(gl_PointCoord - 0.5) * 2.0;
           float a = (1.0 - smoothstep(0.2, 1.0, d)) * vA * uI;
-          gl_FragColor = vec4(vec3(1.0, 0.98, 0.92) * a * 0.8, 1.0);
+          gl_FragColor = vec4(vec3(1.0, 0.78, 0.98) * a * 0.8, 1.0);
         }`
     });
     this.motes = new THREE.Points(geo, mat);
@@ -439,7 +434,7 @@ export class MainMenuScene implements GameScene {
     for (let i = 0; i < 14; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = 0.3 + Math.random() * 2.4;
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0xc9d0cc, transparent: true, depthWrite: false, opacity: 0 }));
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0xc89ae8, transparent: true, depthWrite: false, opacity: 0 }));
       s.material.rotation = Math.random() * Math.PI * 2;
       const base = V3(Math.cos(a) * r, 0.06 + Math.random() * 0.3, Math.sin(a) * r * 0.8 - 0.1);
       const size = 0.9 + Math.random() * 1.4;
@@ -815,6 +810,11 @@ export class MainMenuScene implements GameScene {
     this.spot.intensity = TUNE.light * lamp * hum;
     this.faceLight.intensity = 2.3 * lamp * hum;
     this.lapLight.intensity = 2.2 * lamp * hum;
+    // The neon: struck up with it, humming; the sign catches now and then on its own
+    const neon = 0.06 + 0.94 * lamp;
+    const signOut = Math.sin(t * 0.7) > 0.985 && Math.sin(t * 31) > 0 ? 0.25 : 1;
+    this.bathroom.neon.forEach((n, i) => n.m.color.copy(n.base).multiplyScalar(neon * (1 + Math.sin(t * 60 + i) * 0.015) * (i === this.bathroom.neon.length - 1 ? signOut : 1)));
+    for (const b of this.bathroom.lights) b.l.intensity = b.base * neon * hum;
     for (const m of this.beamMats) {
       m.uniforms.uT.value = tS;
       m.uniforms.uI.value = lamp;
@@ -1117,7 +1117,7 @@ function bloodyShirt(m: THREE.MeshStandardMaterial): void {
   m.customProgramCacheKey = () => 'menu-shirt-blood';
 }
 
-/** The grade: cold and drained, the blacks a little green, a heavy vignette, film grain; up out of black as it opens. */
+/** The grade: the neon's colour kept, the shadows violet, a heavy vignette, film grain; up out of black as it opens. */
 const GRADE = {
   uniforms: { tDiffuse: { value: null }, uT: { value: 0 }, uFade: { value: 0 } },
   vertexShader: /* glsl */ `
@@ -1139,13 +1139,13 @@ const GRADE = {
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       // Drained of colour (the blood keeps a little), cold in the shadows
       float red = smoothstep(0.004, 0.05, col.r - max(col.g, col.b) * 1.2);
-      col = mix(vec3(l), col, mix(0.38, 1.25, red));
-      col *= mix(vec3(0.86, 1.0, 0.96), vec3(1.0, 0.99, 0.96), smoothstep(0.0, 0.6, l));
+      col = mix(vec3(l), col, mix(0.85, 1.2, red));
+      col *= mix(vec3(0.92, 0.82, 1.08), vec3(1.0, 0.97, 1.0), smoothstep(0.0, 0.6, l));
       // Crushed blacks
       col = max(col - 0.004, 0.0) * 1.03;
       // The vignette: heavy, the corners all but black
-      float v = smoothstep(0.9, 0.15, length(c * vec2(1.2, 1.0)));
-      col *= mix(0.05, 1.0, v);
+      float v = smoothstep(0.95, 0.2, length(c * vec2(1.2, 1.0)));
+      col *= mix(0.12, 1.0, v);
       // Grain
       float g = rand(vUv * vec2(1931.0, 1213.0) + fract(uT * 7.13)) - 0.5;
       col += g * 0.035 * (0.35 + l);

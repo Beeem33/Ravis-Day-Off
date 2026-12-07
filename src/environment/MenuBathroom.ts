@@ -1,0 +1,620 @@
+import * as THREE from 'three';
+
+/**
+ * MenuBathroom — the menu's room: a club's toilets at a party, under purple
+ * and magenta neon. Ravi's in the big stall at the end of the row (the wide
+ * one, with the rails), on the toilet where the crate was (the seat's at its
+ * height, so he sits the same), the dead on the floor round him. Its door's
+ * hanging open; the stalls either side are the ordinary narrow ones, doors in.
+ * Tiles up the back wall with a band of mosaic through them, glowing panels
+ * either side of the cistern, a mirror and basin in the corner lit the same,
+ * a neon sign over it all; the floor black tile, wet. The night's left all
+ * over: paper off the roll, cups, a bottle, confetti, the walls written on.
+ *
+ * World frame as the menu's: Y up, the floor at 0, him at the origin facing
+ * +Z (the camera); the back wall behind him at BACK.
+ */
+
+const V3 = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+
+/** The back wall, the stalls' fronts, his stall's sides, the narrow stalls' width. */
+export const BACK = -0.62;
+const FRONT = 1.15;
+const XL = -1.72;
+const XR = 1.66;
+const NARROW = 1.2;
+const PART_LOW = 0.28;
+const PART_TOP = 2.05;
+const CEIL = 3.9;
+
+const PINK = 0xff3fc8;
+const VIOLET = 0x9a4dff;
+
+/** What the scene animates: the neon (it strikes up with the lamp, hums), and the lights it switches with it. */
+export interface Bathroom {
+  neon: { m: THREE.MeshBasicMaterial; base: THREE.Color }[];
+  lights: { l: THREE.Light; base: number }[];
+}
+
+export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom {
+  const out: Bathroom = { neon: [], lights: [] };
+  const add = (m: THREE.Object3D, shadows = true): THREE.Object3D => {
+    m.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = shadows;
+      mesh.receiveShadow = true;
+    });
+    scene.add(m);
+    return m;
+  };
+  const glow = (hex: number, k: number): THREE.MeshBasicMaterial => {
+    const base = new THREE.Color(hex).multiplyScalar(k);
+    const m = new THREE.MeshBasicMaterial({ color: base.clone(), toneMapped: false });
+    out.neon.push({ m, base });
+    return m;
+  };
+  const light = (l: THREE.Light): void => {
+    scene.add(l);
+    out.lights.push({ l, base: l.intensity });
+  };
+
+  const porcelain = new THREE.MeshStandardMaterial({ color: 0xf4f2f8, roughness: 0.12, metalness: 0.05 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xd8d8e6, roughness: 0.16, metalness: 0.9 });
+  const laminate = new THREE.MeshStandardMaterial({ color: 0x8a5cb8, roughness: 0.22, metalness: 0.15 });
+
+  // ---- the back wall: big pale tiles, a band of violet mosaic through them, dark grout
+  const tiles = tileTexture();
+  tiles.repeat.set(14 / 1.2, CEIL / 1.2);
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(14, CEIL), new THREE.MeshStandardMaterial({ map: tiles, roughness: 0.22, metalness: 0.05 }));
+  wall.position.set(0, CEIL / 2, BACK);
+  add(wall);
+  const mosaic = mosaicTexture();
+  mosaic.repeat.set(14 / 1.2, 1);
+  const band = new THREE.Mesh(new THREE.PlaneGeometry(14, 0.3), new THREE.MeshStandardMaterial({ map: mosaic, roughness: 0.15, metalness: 0.2 }));
+  band.position.set(0, 1.28, BACK + 0.004);
+  add(band);
+  // The side walls and the ceiling, off in the dark
+  for (const s of [-1, 1]) {
+    const t = tiles.clone();
+    t.repeat.set(9 / 1.2, CEIL / 1.2);
+    t.needsUpdate = true;
+    const w = new THREE.Mesh(new THREE.PlaneGeometry(9, CEIL), new THREE.MeshStandardMaterial({ map: t, color: 0x8a80a0, roughness: 0.3 }));
+    w.position.set(s * 5.4, CEIL / 2, 3.9);
+    w.rotation.y = (-s * Math.PI) / 2;
+    add(w);
+  }
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(14, 9), new THREE.MeshStandardMaterial({ color: 0x0e0a16, roughness: 0.8 }));
+  ceil.rotation.x = Math.PI / 2;
+  ceil.position.set(0, CEIL, 3.9);
+  add(ceil, false);
+
+  // ---- the partitions: his stall's two sides, the narrow stalls' beyond them, each on a chrome foot at the front
+  const depth = FRONT - BACK;
+  const partH = PART_TOP - PART_LOW;
+  const writing = graffitiTextures();
+  let wi = 0;
+  const partitionsAt = [XL - 2 * NARROW, XL - NARROW, XL, XR, XR + NARROW, XR + 2 * NARROW];
+  for (const x of partitionsAt) {
+    const g = new THREE.Group();
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.03, partH, depth), laminate);
+    panel.position.set(0, PART_LOW + partH / 2, BACK + depth / 2);
+    g.add(panel);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.036, partH, 0.02), chrome);
+    edge.position.set(0, PART_LOW + partH / 2, FRONT);
+    g.add(edge);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, PART_LOW, 10), chrome);
+    foot.position.set(0, PART_LOW / 2, FRONT - 0.05);
+    g.add(foot);
+    for (const y of [PART_LOW + 0.35, PART_TOP - 0.35]) {
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.05), chrome);
+      bracket.position.set(0, y, BACK + 0.025);
+      g.add(bracket);
+    }
+    // Written on, the sides that face into his stall
+    if (x === XL || x === XR) {
+      const s = x === XL ? 1 : -1;
+      for (let k = 0; k < 3; k++) {
+        const m = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.55, 0.4),
+          new THREE.MeshStandardMaterial({ map: writing[wi++ % writing.length], transparent: true, roughness: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })
+        );
+        m.position.set(s * 0.017, 0.95 + ((k * 37) % 5) * 0.16, BACK + 0.35 + k * 0.48);
+        m.rotation.y = (s * Math.PI) / 2;
+        g.add(m);
+      }
+    }
+    g.position.x = x;
+    add(g);
+  }
+  // The rail along the tops of the fronts
+  const x0 = partitionsAt[0];
+  const x1 = partitionsAt[partitionsAt.length - 1];
+  const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, x1 - x0, 8), chrome);
+  rail.rotation.z = Math.PI / 2;
+  rail.position.set((x0 + x1) / 2, PART_TOP, FRONT);
+  add(rail, false);
+
+  // ---- the narrow stalls: a toilet each, the door swung in against the partition on its left
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x7a4ea8, roughness: 0.24, metalness: 0.15 });
+  for (const cx of [XL - NARROW * 1.5, XL - NARROW * 0.5, XR + NARROW * 0.5, XR + NARROW * 1.5]) {
+    const t = toilet(porcelain, chrome, cx > 0 ? 'up' : 'down');
+    t.position.set(cx, 0, 0);
+    add(t);
+    add(door(cx - NARROW / 2 + 0.03, NARROW - 0.08, Math.PI / 2 - 0.35, doorMat, chrome));
+  }
+  // His door: the wide one, hung on the right-hand side (as you look in), wrenched round open, out into the room
+  add(door(XR - 0.03, 0.95, Math.PI / 2 + 0.3, doorMat, chrome, true));
+
+  // ---- his stall's own things
+  add(toilet(porcelain, chrome, 'down'));
+  // The rails: along the back wall over the cistern, and down the side on his left
+  const bar = (len: number): THREE.Mesh => new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, len, 12), chrome);
+  const backRail = bar(1.1);
+  backRail.rotation.z = Math.PI / 2;
+  backRail.position.set(0, 0.98, BACK + 0.07);
+  add(backRail);
+  const sideRail = bar(0.9);
+  sideRail.rotation.x = Math.PI / 2;
+  sideRail.position.set(XL + 0.07, 0.78, -0.05);
+  add(sideRail);
+  for (const [x, y, z, ax] of [
+    [-0.55, 0.98, BACK + 0.035, 'z'],
+    [0.55, 0.98, BACK + 0.035, 'z'],
+    [XL + 0.035, 0.78, -0.5, 'x'],
+    [XL + 0.035, 0.78, 0.4, 'x']
+  ] as [number, number, number, 'x' | 'z'][]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.07, 8), chrome);
+    if (ax === 'z') post.rotation.x = Math.PI / 2;
+    else post.rotation.z = Math.PI / 2;
+    post.position.set(x, y, z);
+    add(post);
+  }
+  // The paper, on the wall to his right, run out across the floor
+  const holder = new THREE.Group();
+  holder.add(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.05), chrome));
+  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.1, 18), new THREE.MeshStandardMaterial({ color: 0xf2f0ee, roughness: 0.9 }));
+  roll.rotation.z = Math.PI / 2;
+  roll.position.set(0, -0.06, 0.05);
+  holder.add(roll);
+  holder.position.set(0.62, 0.66, BACK + 0.03);
+  add(holder);
+  scene.add(paperTrail());
+  // The basin and the mirror, in the corner on his left: lit either side, as all of them out there are
+  const basin = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.4), porcelain);
+  basin.position.set(-1.2, 0.82, BACK + 0.2);
+  add(basin);
+  const bowlIn = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.02, 0.28), new THREE.MeshStandardMaterial({ color: 0xc8c4d0, roughness: 0.1 }));
+  bowlIn.position.set(-1.2, 0.89, BACK + 0.21);
+  add(bowlIn);
+  const tap = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.14, 10), chrome);
+  tap.position.set(-1.2, 0.95, BACK + 0.05);
+  const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.1, 10), chrome);
+  spout.rotation.x = Math.PI / 2;
+  spout.position.set(-1.2, 1.01, BACK + 0.1);
+  add(tap);
+  add(spout);
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.8), new THREE.MeshBasicMaterial({ map: mirrorTexture() }));
+  glass.position.set(-1.2, 1.55, BACK + 0.01);
+  add(glass, false);
+  for (const s of [-1, 1]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.86, 0.02), glow(VIOLET, 2.6));
+    strip.position.set(-1.2 + s * 0.29, 1.55, BACK + 0.012);
+    fx.add(strip);
+  }
+  const basinLight = new THREE.PointLight(VIOLET, 1.4, 2.2, 1.5);
+  basinLight.position.set(-1.2, 1.55, BACK + 0.35);
+  light(basinLight);
+  // The glowing panels either side of the cistern, his light from behind
+  for (const s of [-1, 1]) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.8, 0.03), glow(PINK, 3.0));
+    panel.position.set(s * 0.66, 1.86, BACK + 0.016);
+    fx.add(panel);
+    const pl = new THREE.PointLight(PINK, 1.3, 2.4, 1.5);
+    pl.position.set(s * 0.66, 1.95, BACK + 0.3);
+    light(pl);
+  }
+  // The sign over it all
+  const signMat = new THREE.MeshBasicMaterial({ map: neonSign('good vibes only'), transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending });
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.29), signMat);
+  sign.position.set(0, 1.96, BACK + 0.03);
+  fx.add(sign);
+  out.neon.push({ m: signMat, base: new THREE.Color(1.6, 1.6, 1.6) });
+  const signLight = new THREE.PointLight(PINK, 1.6, 3.0, 1.5);
+  signLight.position.set(0, 1.98, BACK + 0.45);
+  light(signLight);
+  // Neon in the stalls next door, spilling over the partitions and under them
+  for (const [x, c] of [
+    [XL - NARROW * 0.5, VIOLET],
+    [XR + NARROW * 0.5, PINK]
+  ] as [number, number][]) {
+    const tube = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.6, 0.025), glow(c, 2.8));
+    tube.position.set(x, 1.85, BACK + 0.016);
+    fx.add(tube);
+    const pl = new THREE.PointLight(c, 2.4, 3.0, 1.4);
+    pl.position.set(x, 1.8, BACK + 0.35);
+    light(pl);
+  }
+  // And a low wash across the front of the room, the far side's mirrors and lights
+  const wash = new THREE.PointLight(0x6a3cff, 2.6, 8, 1.3);
+  wash.position.set(-2.4, 1.1, 2.8);
+  light(wash);
+  const wash2 = new THREE.PointLight(0xff4fb0, 1.6, 7, 1.3);
+  wash2.position.set(2.6, 0.7, 2.6);
+  light(wash2);
+  // And low over the floor, so the dead are there in the dark
+  const low = new THREE.PointLight(0xc070ff, 1.3, 2.6, 1.6);
+  low.position.set(-1.0, 0.55, 1.6);
+  light(low);
+  const low2 = new THREE.PointLight(0xff70d0, 1.0, 2.4, 1.6);
+  low2.position.set(1.3, 0.5, 1.3);
+  light(low2);
+
+  // ---- the night, left on the floor
+  const cupMat = new THREE.MeshStandardMaterial({ color: 0xc8182a, roughness: 0.4 });
+  const cupIn = new THREE.MeshStandardMaterial({ color: 0xf2eeea, roughness: 0.6, side: THREE.BackSide });
+  for (const [x, y, z, lying, yaw] of [
+    [-0.55, 0, 1.35, 1, 0.6],
+    [-1.5, 0, -0.35, 0, 0],
+    [1.45, 0, -0.4, 1, -1.9],
+    [-1.05, 0.89, BACK + 0.12, 0, 0]
+  ] as [number, number, number, number, number][]) {
+    const cup = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.033, 0.12, 16, 1, true), cupMat);
+    const inside = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.032, 0.119, 16, 1, true), cupIn);
+    const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.033, 16), cupMat);
+    bottom.rotation.x = Math.PI / 2;
+    bottom.position.y = -0.06;
+    cup.add(body, inside, bottom);
+    if (lying) {
+      cup.rotation.set(0, yaw, Math.PI / 2, 'YXZ');
+      cup.position.set(x, 0.042, z);
+    } else cup.position.set(x, y + 0.06, z);
+    add(cup);
+  }
+  // A bottle on its side
+  const bottleMat = new THREE.MeshStandardMaterial({ color: 0x1f5a2a, roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.88 });
+  const btl = new THREE.Group();
+  btl.add(new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 14), bottleMat));
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.032, 0.11, 12), bottleMat);
+  neck.position.y = 0.165;
+  btl.add(neck);
+  btl.rotation.set(0, 2.2, Math.PI / 2, 'YXZ');
+  btl.position.set(1.3, 0.036, 1.0);
+  add(btl);
+  // Confetti: everywhere, some of it shining
+  const N = 320;
+  const confetti = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.016, 0.01), new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.5, side: THREE.DoubleSide }), N);
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const cols = [0xff4fd8, 0xffd23f, 0x3ff0ff, 0xb048ff, 0xffffff, 0x47ff7a];
+  const c = new THREE.Color();
+  let r = 99;
+  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+  for (let i = 0; i < N; i++) {
+    e.set(-Math.PI / 2 + (rnd() - 0.5) * 0.3, rnd() * 6.3, 0, 'YXZ');
+    q.setFromEuler(e);
+    m4.compose(V3((rnd() - 0.5) * 6.5, 0.0035 + rnd() * 0.002, BACK + 0.1 + rnd() * 3.6), q, V3(1, 1, 1));
+    confetti.setMatrixAt(i, m4);
+    confetti.setColorAt(i, c.setHex(cols[i % cols.length]));
+  }
+  confetti.receiveShadow = true;
+  scene.add(confetti);
+  return out;
+}
+
+/** A stall door: hinged at (x, FRONT), `w` wide, swung `turn` about its hinge (0: shut across the front, leaf running +X; `hangs`: −X). */
+function door(x: number, w: number, turn: number, mat: THREE.Material, chrome: THREE.Material, hangs = false): THREE.Group {
+  const g = new THREE.Group();
+  const partH = PART_TOP - PART_LOW;
+  const sign = hangs ? -1 : 1;
+  const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, partH, 0.03), mat);
+  leaf.position.set((sign * w) / 2, PART_LOW + partH / 2, 0);
+  g.add(leaf);
+  const latch = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.05), chrome);
+  latch.position.set(sign * (w - 0.08), PART_LOW + partH * 0.5, 0);
+  g.add(latch);
+  g.rotation.set(hangs ? 0.04 : 0, turn, 0, 'YXZ');
+  g.position.set(x, 0, FRONT);
+  return g;
+}
+
+/** A toilet: white bowl, black seat (down, or up), the cistern behind against the wall, a chrome lever. */
+function toilet(porcelain: THREE.Material, chrome: THREE.Material, seat: 'down' | 'up'): THREE.Group {
+  const g = new THREE.Group();
+  const black = new THREE.MeshStandardMaterial({ color: 0x0e0d12, roughness: 0.25, metalness: 0.1 });
+  // The bowl: narrow at its foot, out to its rim, long front to back
+  const prof: THREE.Vector2[] = [];
+  for (let i = 0; i <= 14; i++) {
+    const u = i / 14;
+    prof.push(new THREE.Vector2(0.1 + 0.09 * Math.pow(u, 0.65), u * 0.4));
+  }
+  prof.push(new THREE.Vector2(0.15, 0.4));
+  const bowl = new THREE.Mesh(new THREE.LatheGeometry(prof, 32), porcelain);
+  bowl.scale.set(1, 1, 1.3);
+  bowl.position.set(0, 0, -0.08);
+  g.add(bowl);
+  // Dark water down in it
+  const water = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), new THREE.MeshStandardMaterial({ color: 0x0c1020, roughness: 0.02, metalness: 0.5 }));
+  water.rotation.x = -Math.PI / 2;
+  water.scale.set(1, 1.3, 1);
+  water.position.set(0, 0.3, -0.08);
+  g.add(water);
+  // The seat and the lid (up, against the cistern)
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.028, 10, 32), black);
+  ring.scale.set(1, 1.28, 0.55);
+  if (seat === 'down') {
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(0, 0.415, -0.08);
+  } else {
+    ring.rotation.x = -0.1;
+    ring.position.set(0, 0.62, -0.38);
+  }
+  g.add(ring);
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.022, 32), black);
+  lid.scale.set(1, 1, 1.25);
+  lid.rotation.x = Math.PI / 2 - 0.12;
+  lid.position.set(0, 0.66, -0.41);
+  g.add(lid);
+  // The cistern against the wall, its lid, the lever; the pipe down the back to the bowl
+  const tank = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 0.17), porcelain);
+  tank.position.set(0, 0.63, BACK + 0.095);
+  g.add(tank);
+  const tlid = new THREE.Mesh(new THREE.BoxGeometry(0.49, 0.035, 0.2), porcelain);
+  tlid.position.set(0, 0.835, BACK + 0.1);
+  g.add(tlid);
+  const lever = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.018, 0.02), chrome);
+  lever.position.set(-0.17, 0.76, BACK + 0.19);
+  g.add(lever);
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.3, 12), porcelain);
+  pipe.position.set(0, 0.3, BACK + 0.12);
+  g.add(pipe);
+  return g;
+}
+
+/** Paper off the roll: a long strip run down from the wall to his right and out across the floor, crumpled as it lies. */
+function paperTrail(): THREE.Mesh {
+  const pts: THREE.Vector3[] = [V3(0.62, 0.6, BACK + 0.09), V3(0.63, 0.3, BACK + 0.1), V3(0.64, 0.02, BACK + 0.14)];
+  for (let i = 1; i <= 40; i++) {
+    const u = i / 40;
+    pts.push(V3(0.64 + u * 0.55 + Math.sin(u * 6) * 0.12, 0.004, BACK + 0.14 + u * 2.1 + Math.sin(u * 9) * 0.08));
+  }
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const W = 0.05;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const up = i < 3;
+    const a = pts[Math.max(0, i - 1)];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    const dir = b.clone().sub(a).setY(0);
+    const side = up || dir.lengthSq() < 1e-6 ? V3(1, 0, 0) : V3(-dir.z, 0, dir.x).normalize();
+    const crumple = up ? 0 : (Math.sin(i * 2.7) + Math.sin(i * 5.3)) * 0.005;
+    pos.push(p.x + side.x * W, p.y + Math.max(0, crumple), p.z + side.z * W);
+    pos.push(p.x - side.x * W, p.y + Math.max(0, -crumple), p.z - side.z * W);
+    if (i > 0) {
+      const k = i * 2;
+      idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xf2f0ee, roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.receiveShadow = true;
+  return m;
+}
+
+/** The floor: black tiles, grout between, wet (see-through to the mirror under it) in patches. */
+export function floorTextures(): { map: THREE.Texture; rough: THREE.Texture } {
+  const N = 1024;
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d')!;
+  const r = document.createElement('canvas');
+  r.width = r.height = N;
+  const rg = r.getContext('2d')!;
+  const T = 8;
+  const s = N / T;
+  let k = 5;
+  const rnd = (): number => ((k = (k * 16807) % 2147483647) - 1) / 2147483646;
+  g.fillStyle = 'rgba(58,50,66,1)';
+  g.fillRect(0, 0, N, N);
+  rg.fillStyle = '#e0e0e0';
+  rg.fillRect(0, 0, N, N);
+  for (let i = 0; i < T; i++) {
+    for (let j = 0; j < T; j++) {
+      const v = 14 + Math.floor(rnd() * 10);
+      g.clearRect(i * s + 3, j * s + 3, s - 6, s - 6);
+      g.fillStyle = `rgba(${v},${v - 2},${v + 4},0.82)`;
+      g.fillRect(i * s + 3, j * s + 3, s - 6, s - 6);
+      const rv = 60 + Math.floor(rnd() * 40);
+      rg.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rg.fillRect(i * s + 3, j * s + 3, s - 6, s - 6);
+    }
+  }
+  // Wet: where it's pooled, see-through to the mirror and glossy
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * N;
+    const y = rnd() * N;
+    const rad = 40 + rnd() * 160;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, 'rgba(0,0,0,0.35)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = gr;
+    g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    g.globalCompositeOperation = 'source-over';
+    const gr2 = rg.createRadialGradient(x, y, 0, x, y, rad);
+    gr2.addColorStop(0, 'rgba(10,10,10,0.9)');
+    gr2.addColorStop(1, 'rgba(10,10,10,0)');
+    rg.fillStyle = gr2;
+    rg.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(14 / 4.8, 14 / 4.8);
+  map.anisotropy = 8;
+  const rough = new THREE.CanvasTexture(r);
+  rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
+  rough.repeat.copy(map.repeat);
+  return { map, rough };
+}
+
+/** Big pale tiles, a little uneven in tone, dark grout between. */
+function tileTexture(): THREE.Texture {
+  const N = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#2a2530';
+  g.fillRect(0, 0, N, N);
+  const T = 4;
+  const s = N / T;
+  let r = 7;
+  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+  for (let i = 0; i < T; i++) {
+    for (let j = 0; j < T; j++) {
+      const v = 150 + Math.floor(rnd() * 22);
+      g.fillStyle = `rgb(${v},${v - 4},${v + 6})`;
+      g.fillRect(i * s + 3, j * s + 3, s - 6, s - 6);
+      const gr = g.createLinearGradient(i * s, j * s, i * s + s, j * s + s);
+      gr.addColorStop(0, 'rgba(255,255,255,0.10)');
+      gr.addColorStop(1, 'rgba(0,0,0,0.10)');
+      g.fillStyle = gr;
+      g.fillRect(i * s + 3, j * s + 3, s - 6, s - 6);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Glass mosaic: little squares in violets, lilacs and greys, some catching the light. */
+function mosaicTexture(): THREE.Texture {
+  const W = 512;
+  const H = 128;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#1c1624';
+  g.fillRect(0, 0, W, H);
+  const cols = ['#7a5ad8', '#b89cf0', '#4b3a7c', '#d8d0ea', '#6b6880', '#a37cf2', '#2f2a44', '#c9b8ff', '#3a4fb0'];
+  let r = 3;
+  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+  const s = 16;
+  for (let x = 0; x < W; x += s) {
+    for (let y = 0; y < H; y += s) {
+      g.fillStyle = cols[Math.floor(rnd() * cols.length)];
+      g.fillRect(x + 1.5, y + 1.5, s - 3, s - 3);
+      if (rnd() < 0.2) {
+        g.fillStyle = 'rgba(255,255,255,0.35)';
+        g.fillRect(x + 2, y + 2, s - 9, 3);
+      }
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** The mirror: no room behind it worth the cost of a real one, just the dark of it and the neon's smear across the glass. */
+function mirrorTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 224;
+  const g = c.getContext('2d')!;
+  const gr = g.createLinearGradient(0, 0, 128, 224);
+  gr.addColorStop(0, '#3a2a52');
+  gr.addColorStop(0.45, '#1c1428');
+  gr.addColorStop(1, '#2a1838');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 224);
+  // The far wall's lights in it, soft, and a streak of shine down the glass
+  for (const [x, y, r, col] of [
+    [30, 60, 40, 'rgba(255,80,210,0.35)'],
+    [100, 150, 50, 'rgba(150,90,255,0.3)']
+  ] as [number, number, number, string][]) {
+    const rg = g.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, col);
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 128, 224);
+  }
+  g.fillStyle = 'rgba(255,255,255,0.06)';
+  g.beginPath();
+  g.moveTo(20, 0);
+  g.lineTo(60, 0);
+  g.lineTo(10, 224);
+  g.lineTo(-30, 224);
+  g.fill();
+  g.strokeStyle = 'rgba(200,190,220,0.6)';
+  g.lineWidth = 4;
+  g.strokeRect(2, 2, 124, 220);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** A neon sign's words: a hot core, the glow round it. */
+function neonSign(text: string): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = 'italic 700 118px "Segoe Script", "Brush Script MT", cursive';
+  for (const [blur, col, w] of [
+    [40, 'rgba(255,40,190,0.9)', 14],
+    [18, 'rgba(255,90,210,1)', 8],
+    [4, 'rgba(255,220,250,1)', 3]
+  ] as [number, string, number][]) {
+    g.shadowColor = col;
+    g.shadowBlur = blur;
+    g.strokeStyle = col;
+    g.lineWidth = w;
+    g.strokeText(text, 512, 128);
+  }
+  g.shadowBlur = 0;
+  g.fillStyle = 'rgba(255,235,252,1)';
+  g.fillText(text, 512, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** What's written on the partitions: marker and lipstick. */
+function graffitiTextures(): THREE.Texture[] {
+  const lines: [string[], string, number, number][] = [
+    [['FOR A GOOD TIME', 'CALL 555-0199'], '#141414', 24, 0.08],
+    [['KAREN WAS HERE'], '#d0185a', 30, -0.12],
+    [['THE BOSS', 'IS A FRAUD'], '#1a1a1a', 28, 0.05],
+    [['♥ J + M ♥'], '#e0207a', 36, -0.06],
+    [['WHO ATE', 'MY YOGHURT'], '#121212', 26, 0.1],
+    [['NO PARTY', 'LIKE A WORK PARTY'], '#2a1060', 22, -0.04]
+  ];
+  return lines.map(([text, col, size, tilt]) => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 184;
+    const g = c.getContext('2d')!;
+    g.translate(128, 92);
+    g.rotate(tilt);
+    g.fillStyle = col;
+    g.font = `bold ${size}px "Comic Sans MS", "Segoe Print", cursive`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    text.forEach((t, i) => g.fillText(t, 0, (i - (text.length - 1) / 2) * (size + 8)));
+    const tx = new THREE.CanvasTexture(c);
+    tx.colorSpace = THREE.SRGBColorSpace;
+    return tx;
+  });
+}

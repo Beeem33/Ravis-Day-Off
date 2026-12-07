@@ -1403,6 +1403,53 @@ export class AudioManager {
    */
   private menuTrack: HTMLAudioElement | null = null;
   private menuTrackSource: MediaElementAudioSourceNode | null = null;
+  /** The menu's song, and where in it the menu plays it from (and loops back to). */
+  private static readonly MENU_SONG = 'audio/menu-party.mp3';
+  private static readonly MENU_FROM = 37;
+
+  /** The menu song's element: from MENU_FROM, and round to it again at the end. */
+  private menuElement(): HTMLAudioElement {
+    if (this.menuTrack) return this.menuTrack;
+    const el = new Audio(`${AudioManager.MENU_SONG}#t=${AudioManager.MENU_FROM}`);
+    el.preload = 'auto';
+    el.addEventListener('ended', () => {
+      el.currentTime = AudioManager.MENU_FROM;
+      void el.play().catch(() => {});
+    });
+    el.onerror = () => {
+      // File missing or undecodable — fall back to the synth mix
+      this.menuTrack = null;
+      this.startSynthMenuMusic();
+    };
+    this.menuTrack = el;
+    return el;
+  }
+
+  /**
+   * The menu song the moment the page is up, before anything's been clicked:
+   * played straight off its element (the audio graph can't be made yet).
+   * Where the browser won't play sound before the player's touched the page,
+   * it starts on the first click or key instead. Once the graph is up
+   * (startMenuMusic) the song's routed through it, the volume sliders and
+   * ?mute with it.
+   */
+  prestartMenuMusic(): void {
+    const el = this.menuElement();
+    if (AudioManager.muted()) el.muted = true;
+    const go = (): void => {
+      if (!el.paused) return;
+      void el.play().catch(() => {});
+    };
+    void el.play().catch(() => {
+      const once = (): void => {
+        go();
+        window.removeEventListener('pointerdown', once, true);
+        window.removeEventListener('keydown', once, true);
+      };
+      window.addEventListener('pointerdown', once, true);
+      window.addEventListener('keydown', once, true);
+    });
+  }
 
   /** True while either the mp3 or the fallback synth mix is actually going. */
   get menuMusicPlaying(): boolean {
@@ -2063,23 +2110,17 @@ export class AudioManager {
   startMenuMusic(): void {
     if (!this.ctx) return;
     if (this.ctx.state === 'suspended') void this.ctx.resume();
-    if (this.menuTrack && !this.menuTrack.paused) return;
-    if (!this.menuTrack) {
-      const el = new Audio('audio/menu.mp3');
-      el.loop = true;
-      el.preload = 'auto';
-      el.onerror = () => {
-        // File missing or undecodable — fall back to the synth mix
-        this.menuTrack = null;
-        this.startSynthMenuMusic();
-      };
-      this.menuTrack = el;
+    const el = this.menuElement();
+    if (!this.menuTrackSource) {
       // Route through the Web Audio graph (createMediaElementSource may only
-      // be called once per element, so both are cached together)
+      // be called once per element, so both are cached together). If it was
+      // already going straight to the speakers, it carries on through here.
       this.menuTrackSource = this.ctx.createMediaElementSource(el);
       this.menuTrackSource.connect(this.musicBus);
+      el.muted = false;
     }
-    void this.menuTrack.play().catch(() => {
+    if (!el.paused) return;
+    void el.play().catch(() => {
       // Autoplay refused (no gesture yet) — the next unlock call retries
     });
   }
@@ -2196,7 +2237,7 @@ export class AudioManager {
   stopMenuMusic(): void {
     if (this.menuTrack) {
       this.menuTrack.pause();
-      this.menuTrack.currentTime = 0;
+      this.menuTrack.currentTime = AudioManager.MENU_FROM;
     }
     if (this.musicTimer !== null) {
       clearInterval(this.musicTimer);

@@ -19,7 +19,8 @@ import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { hideInventory } from '../ui/InventoryUI';
 import { GRIP_L, GRIP_R } from '../entities/ShotgunViewmodel';
-import { pressureShell, SHELL, SHELL_GRIP, SHELL_TEXT } from '../entities/PressureShell';
+import { SHELL_GRIP } from '../entities/PressureShell';
+import { shotgunNoteMesh, ShotgunNote } from '../ui/ShotgunNote';
 import { yawPitchTo, wrapAngle } from './cutscene';
 import type { Enemy } from '../entities/Enemy';
 import type { Collider } from '../environment/OfficeLevelBuilder';
@@ -336,13 +337,18 @@ export class Level13Scene extends CombatScene<Level13Data> {
   private gunHome = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
   private pickFrom = { p: new THREE.Vector3(), yaw: 0, pitch: 0 };
   private swapped = false;
-  /** The pressure shell in the crate's foam: picked out and read before the gun comes out. */
+  /** The gun's instructions, a folded sheet in the crate's foam: picked out and read before the gun comes out. */
   private shell!: THREE.Group;
   private shellHome = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
-  private shellCard: HTMLElement | null = null;
+  /** The sheet read full-screen, held open till Space; and whether it's been put away. */
+  private note: ShotgunNote | null = null;
+  private noteRead = false;
   /** When in the pickup he reaches for the shell, and how long it takes to read it and pocket it. */
   private static readonly SHELL_AT = 0.3;
   private static readonly SHELL_LEN = 4.7;
+  /** When in its part the sheet's up in front of his eyes (read, held there), and where it goes on once it's put away. */
+  private static readonly NOTE_UP = 1.3;
+  private static readonly NOTE_DOWN = 3.95;
   private cratePromptOn = false;
   /** What E would do at the lift's buttons, if he's at one. */
   private liftPrompt: string | null = null;
@@ -525,9 +531,9 @@ export class Level13Scene extends CombatScene<Level13Data> {
       gc.pump.add(this.gunA.l);
       this.gunHome.p.copy(gc.gun.position);
       this.gunHome.q.copy(gc.gun.quaternion);
-      // A shell beside it in the foam, lying with its printing up
-      this.shell = pressureShell();
-      this.shell.position.set(gc.stand.x - 0.26, gc.stand.y + 0.59 + SHELL.R, gc.stand.z + 0.8 - 0.25);
+      // The instructions beside it in the foam, a folded sheet lying face up
+      this.shell = shotgunNoteMesh();
+      this.shell.position.set(gc.stand.x - 0.26, gc.stand.y + 0.596, gc.stand.z + 0.8 - 0.25);
       this.shell.quaternion.setFromAxisAngle(V(0, 1, 0), Math.PI - 0.4).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -Math.PI / 2));
       this.shellHome.p.copy(this.shell.position);
       this.shellHome.q.copy(this.shell.quaternion);
@@ -590,8 +596,8 @@ export class Level13Scene extends CombatScene<Level13Data> {
 
   exit(): void {
     this.lampBudget.dispose();
-    this.shellCard?.remove();
-    this.shellCard = null;
+    this.note?.dispose();
+    this.note = null;
     this.ctx.audio.stopTrackMusic(0.8);
     for (const u of this.unsubs) u();
     document.removeEventListener('click', this.clickHandler);
@@ -1774,10 +1780,24 @@ export class Level13Scene extends CombatScene<Level13Data> {
     const cam = p.camera;
     const L = this.level;
     const gc = L.gunCrate;
-    // The shell comes first: from SHELL_AT, for SHELL_LEN, the gun's timeline (`t`) waits
-    const raw = this.phaseT;
+    // The sheet comes first: from SHELL_AT, for SHELL_LEN, the gun's timeline (`t`) waits
     const S0 = Level13Scene.SHELL_AT;
     const SL = Level13Scene.SHELL_LEN;
+    // Up in front of his eyes, it's read full-screen, held there till Space puts it away
+    if (!this.swapped && !this.noteRead && this.phaseT - S0 >= Level13Scene.NOTE_UP) {
+      if (!this.note) {
+        this.ctx.audio.pocket();
+        this.note = new ShotgunNote(this.ctx.uiRoot, () => {
+          this.noteRead = true;
+          this.phaseT = S0 + Level13Scene.NOTE_DOWN;
+          this.ctx.audio.pocket();
+        });
+      }
+      const { input } = this.ctx;
+      if (input.wasPressed('Space') || input.wasPressed('Enter')) this.note.close();
+      if (!this.noteRead) this.phaseT = S0 + Level13Scene.NOTE_UP;
+    }
+    const raw = this.phaseT;
     const u = raw - S0;
     const inShell = u >= 0 && u < SL && !this.swapped;
     const t = raw < S0 ? raw : raw < S0 + SL ? S0 : raw - SL;
@@ -1899,15 +1919,14 @@ export class Level13Scene extends CombatScene<Level13Data> {
       };
       const lift = smooth((u - 0.55) / 0.7);
       const away = smooth((u - 3.95) / 0.6);
-      const [rp, rq] = pose(V(0.0, -0.026, -0.162), new THREE.Euler(0.04 + Math.sin(u * 1.3) * 0.025, -0.08 + Math.sin(u * 0.9) * 0.05, 0.03));
+      const [rp, rq] = pose(V(0.075, -0.09, -0.3), new THREE.Euler(0.05 + Math.sin(u * 1.3) * 0.025, -0.06 + Math.sin(u * 0.9) * 0.04, 0.04));
       const [kp, kq] = pose(V(0.3, -0.62, 0.12), new THREE.Euler(0.7, 0.5, 0.9));
       sh.position.lerpVectors(this.shellHome.p, rp, lift).lerp(kp, away);
       sh.quaternion.slerpQuaternions(this.shellHome.q, rq, lift).slerp(kq, away);
       sh.updateMatrixWorld(true);
       this.pickArms.set('r', sh, SHELL_GRIP);
     }
-    if (crossed(0.55)) this.ctx.audio.clink();
-    this.showShellCard(u > 1.05 && u < 4.0);
+    if (crossed(0.55)) this.ctx.audio.pocket();
     if (crossed(4.5)) {
       sh.visible = false;
       this.ctx.audio.pocket();
@@ -1915,25 +1934,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
       this.blendAnchor(this.pickA.r, V(0.3, -0.62, 0.2), sh, 0);
       this.pickArms.set('r', this.pickA.r, GRIP_R);
     }
-  }
-
-  /** The shell's printing again, large, beside it while he reads it. */
-  private showShellCard(on: boolean): void {
-    if (!this.shellCard) {
-      if (!on) return;
-      const el = document.createElement('div');
-      el.style.cssText =
-        'position:absolute;right:6%;top:50%;transform:translateY(-50%);max-width:380px;padding:14px 18px 14px 16px;background:rgba(24,6,4,.8);border-left:4px solid #d8b25a;color:#f3e6c8;font:600 15px/1.55 "Arial Narrow",Arial,sans-serif;letter-spacing:.05em;opacity:0;transition:opacity .35s;pointer-events:none;z-index:7;box-shadow:0 6px 24px rgba(0,0,0,.5)';
-      el.innerHTML =
-        `<div style="font-size:11px;color:#d8b25a;letter-spacing:.18em;margin-bottom:4px">PRINTED ON THE SHELL</div><div style="font-size:20px;color:#ffd98a;margin-bottom:8px">${SHELL_TEXT[0]}</div>` +
-        [SHELL_TEXT[1], SHELL_TEXT[2] + ' ' + SHELL_TEXT[3], SHELL_TEXT[4], SHELL_TEXT[5]].map((l) => `<div style="margin:3px 0">${l}</div>`).join('');
-      this.ctx.uiRoot.appendChild(el);
-      this.shellCard = el;
-      void el.offsetWidth;
-      el.style.opacity = '1';
-      return;
-    }
-    this.shellCard.style.opacity = on ? '1' : '0';
   }
 
   // ------------------------------------------------------------ the waste room

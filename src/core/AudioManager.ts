@@ -2116,7 +2116,16 @@ export class AudioManager {
       // be called once per element, so both are cached together). If it was
       // already going straight to the speakers, it carries on through here.
       this.menuTrackSource = this.ctx.createMediaElementSource(el);
-      this.menuTrackSource.connect(this.musicBus);
+      // (the mix is muffled, and under master and music both it came out quiet: lifted, with a limiter so it never clips)
+      const lift = this.ctx.createGain();
+      lift.gain.value = 1.6;
+      const limit = this.ctx.createDynamicsCompressor();
+      limit.threshold.value = -4;
+      limit.knee.value = 4;
+      limit.ratio.value = 20;
+      limit.attack.value = 0.003;
+      limit.release.value = 0.25;
+      this.menuTrackSource.connect(lift).connect(limit).connect(this.musicBus);
       el.muted = false;
     }
     if (!el.paused) return;

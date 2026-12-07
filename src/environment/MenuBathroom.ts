@@ -310,8 +310,8 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
 /**
  * Blood up the back wall behind him, off to his left: a burst of spatter
  * where it hit, fine spray round it, and runs coming down from the heaviest
- * of it, slowly, each a bead at its tip, starting one after another and
- * slowing as they go. Returns the frame update.
+ * of it, a bead at each tip, already halfway down when the menu opens and
+ * creeping on from there, slower and slower. Returns the frame update.
  */
 function wallBlood(scene: THREE.Scene): (t: number) => void {
   const at = V3(0.98, 1.2, BACK + 0.007);
@@ -338,7 +338,7 @@ function wallBlood(scene: THREE.Scene): (t: number) => void {
     [0.27, -0.06]
   ];
   starts.forEach(([dx, dy], i) => {
-    const w = 0.016 + rnd() * 0.012;
+    const w = 0.005 + rnd() * 0.004;
     const geo = new THREE.PlaneGeometry(w, 1);
     geo.translate(0, -0.5, 0);
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ ...wet, color: 0xffffff, map: runTex, polygonOffsetFactor: -4 }));
@@ -348,19 +348,18 @@ function wallBlood(scene: THREE.Scene): (t: number) => void {
     m.renderOrder = 6;
     scene.add(m);
     const bead = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: 0x5a0410, roughness: 0.08, metalness: 0.1 }));
-    bead.scale.set(w * 0.75, w * 1.05, w * 0.4);
+    bead.scale.set(w * 0.85, w * 1.2, w * 0.45);
     bead.position.copy(m.position);
     scene.add(bead);
-    runs.push({ m, bead, top, len: 0.4 + rnd() * 0.6, delay: i * 3 + rnd() * 2, tau: 16 + rnd() * 14 });
+    runs.push({ m, bead, top, len: 0.85 + rnd() * 0.4, delay: 0, tau: 70 + rnd() * 60 });
   });
   return (t: number) => {
     for (const d of runs) {
       const k = Math.max(0, t - d.delay);
-      // (it goes quickest just off the spatter, then slows to a creep as it thins)
-      const l = Math.max(0.001, d.len * (1 - Math.exp(-k / d.tau)) + Math.sin(k * 0.3) * 0.0004);
+      // (halfway down already; from there a creep, slowing as it thins)
+      const l = d.len * (0.5 + 0.5 * (1 - Math.exp(-k / d.tau)));
       d.m.scale.y = l;
       d.bead.position.y = d.top - l;
-      d.bead.visible = k > 0;
     }
   };
 }
@@ -387,12 +386,12 @@ function spatterTexture(): THREE.Texture {
     g.restore();
   };
   // The heart of it: a few big lumps run together
-  for (let i = 0; i < 14; i++) blob(cx + (rnd() - 0.5) * 60, cy + (rnd() - 0.5) * 50, 14 + rnd() * 22, rnd() * 6, 1 + rnd() * 0.6, 0.95);
+  for (let i = 0; i < 14; i++) blob(cx + (rnd() - 0.5) * 50, cy + (rnd() - 0.5) * 40, 9 + rnd() * 13, rnd() * 6, 1 + rnd() * 0.6, 0.95);
   // Drops thrown out from it, smaller and longer the further they went
   for (let i = 0; i < 260; i++) {
     const ang = rnd() * Math.PI * 2;
     const dist = 30 + Math.pow(rnd(), 1.6) * 220;
-    const rad = Math.max(1.2, 13 * (1 - dist / 260) * (0.4 + rnd()));
+    const rad = Math.max(1, 8 * (1 - dist / 260) * (0.4 + rnd()));
     blob(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist * 0.85, rad, ang, 1 + (dist / 260) * 2.2, 0.85 + rnd() * 0.15);
   }
   // The fine mist

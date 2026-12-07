@@ -2116,16 +2116,29 @@ export class AudioManager {
       // be called once per element, so both are cached together). If it was
       // already going straight to the speakers, it carries on through here.
       this.menuTrackSource = this.ctx.createMediaElementSource(el);
-      // (the mix is muffled, and under master and music both it came out quiet: lifted, with a limiter so it never clips)
+      // (the mix is muffled, and under master and music both it came out quiet: driven hard into a compressor, so it's
+      // loud and full at the default levels and still never clips)
       const lift = this.ctx.createGain();
-      lift.gain.value = 1.6;
+      lift.gain.value = 3.2;
       const limit = this.ctx.createDynamicsCompressor();
-      limit.threshold.value = -4;
-      limit.knee.value = 4;
-      limit.ratio.value = 20;
+      limit.threshold.value = -12;
+      limit.knee.value = 8;
+      limit.ratio.value = 12;
       limit.attack.value = 0.003;
       limit.release.value = 0.25;
-      this.menuTrackSource.connect(lift).connect(limit).connect(this.musicBus);
+      // (the compressor doesn't make up what it takes off: put back after it, with a hard ceiling on the end)
+      const makeup = this.ctx.createGain();
+      makeup.gain.value = 4.5;
+      const ceiling = this.ctx.createDynamicsCompressor();
+      ceiling.threshold.value = -0.5;
+      ceiling.knee.value = 0;
+      ceiling.ratio.value = 20;
+      ceiling.attack.value = 0.001;
+      ceiling.release.value = 0.1;
+      // (and the master and music sliders' 80% each made up for, so at the defaults it comes out just under full scale)
+      const level = this.ctx.createGain();
+      level.gain.value = 1.4;
+      this.menuTrackSource.connect(lift).connect(limit).connect(makeup).connect(ceiling).connect(level).connect(this.musicBus);
       el.muted = false;
     }
     if (!el.paused) return;

@@ -99,13 +99,118 @@ interface Fallen {
   flail: number;
   /** His arms laid out on the floor beside him, where they'd otherwise end up hidden under him. */
   armsOut?: boolean;
+  /** Laid exactly so, limb by limb (in place of where the fall left him). */
+  pose?: DeadPose;
 }
-/** Two of them, each gone down his own way: one on his back, one on his face. */
+
+/**
+ * A dead man laid out by hand: where his pelvis is on the floor, and for each
+ * part of him which way it runs (`d`: from its joint out to its far end — for
+ * the trunk, neck to waist; for the head, crown to neck) and which way its
+ * front faces (`f`). The rest follows joint to joint, and the whole of him is
+ * set down so the lowest of him is on the floor.
+ */
+interface DeadPose {
+  at: [number, number];
+  parts: Record<'pelvis' | 'torso' | 'head' | 'armL' | 'foreL' | 'armR' | 'foreR' | 'legL' | 'shinL' | 'legR' | 'shinR', { d: THREE.Vector3; f: THREE.Vector3 }>;
+}
+/** The agents' ragdoll as it's built standing (Enemy.die): each part's centre and half-size, and the joints between them. */
+const RAG = {
+  c: {
+    torso: V3(0, 1.27, 0), pelvis: V3(0, 0.96, 0), head: V3(0, 1.585, 0),
+    armL: V3(-0.29, 1.255, 0), armR: V3(0.29, 1.255, 0), foreL: V3(-0.29, 0.965, 0), foreR: V3(0.29, 0.965, 0),
+    legL: V3(-0.115, 0.615, 0), legR: V3(0.115, 0.615, 0), shinL: V3(-0.115, 0.205, 0), shinR: V3(0.115, 0.205, 0)
+  } as Record<string, THREE.Vector3>,
+  h: {
+    torso: V3(0.23, 0.18, 0.13), pelvis: V3(0.22, 0.15, 0.12), head: V3(0.13, 0.13, 0.13),
+    armL: V3(0.06, 0.145, 0.07), armR: V3(0.06, 0.145, 0.07), foreL: V3(0.055, 0.145, 0.065), foreR: V3(0.055, 0.145, 0.065),
+    legL: V3(0.085, 0.205, 0.095), legR: V3(0.085, 0.205, 0.095), shinL: V3(0.08, 0.205, 0.09), shinR: V3(0.08, 0.205, 0.09)
+  } as Record<string, THREE.Vector3>,
+  // [parent, child, the joint]
+  joints: [
+    ['pelvis', 'torso', V3(0, 1.1, 0)], ['torso', 'head', V3(0, 1.47, 0)],
+    ['torso', 'armL', V3(-0.29, 1.4, 0)], ['armL', 'foreL', V3(-0.29, 1.11, 0)],
+    ['torso', 'armR', V3(0.29, 1.4, 0)], ['armR', 'foreR', V3(0.29, 1.11, 0)],
+    ['pelvis', 'legL', V3(-0.115, 0.82, 0)], ['legL', 'shinL', V3(-0.115, 0.41, 0)],
+    ['pelvis', 'legR', V3(0.115, 0.82, 0)], ['legR', 'shinR', V3(0.115, 0.41, 0)]
+  ] as [string, string, THREE.Vector3][]
+};
+function layDead(e: Enemy, pose: DeadPose): void {
+  const parts = e.ragdollParts();
+  const q = new Map<string, THREE.Quaternion>();
+  for (const [k, s] of Object.entries(pose.parts)) {
+    const y = s.d.clone().normalize().negate();
+    // (the agents face −Z as they stand)
+    const z = s.f.clone().addScaledVector(y, -s.f.dot(y)).normalize().negate();
+    const x = new THREE.Vector3().crossVectors(y, z);
+    q.set(k, new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)));
+  }
+  // Joint to joint out from the pelvis
+  const at = new Map<string, THREE.Vector3>([['pelvis', V3(0, 0, 0)]]);
+  for (const [a, b, j] of RAG.joints) {
+    const pivot = at.get(a)!.clone().add(j.clone().sub(RAG.c[a]).applyQuaternion(q.get(a)!));
+    at.set(b, pivot.add(RAG.c[b].clone().sub(j).applyQuaternion(q.get(b)!)));
+  }
+  // Down onto the floor: the lowest corner of him on it
+  let low = Infinity;
+  for (const [k, c] of at) {
+    const h = RAG.h[k];
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) low = Math.min(low, c.y + V3(sx * h.x, sy * h.y, sz * h.z).applyQuaternion(q.get(k)!).y);
+  }
+  for (const [k, c] of at) {
+    const b = parts.get(k);
+    if (!b) continue;
+    const qq = q.get(k)!;
+    b.position.set(c.x + pose.at[0], c.y - low, c.z + pose.at[1]);
+    b.quaternion.set(qq.x, qq.y, qq.z, qq.w);
+    b.velocity.setZero();
+    b.angularVelocity.setZero();
+  }
+}
+/** Two of them: one shot, on his back; one put face first through the basin, slid down the wall under it. */
 const FALLEN: Fallen[] = [
-  // Flat on his back off to the right, beside the toilet (not under it), his feet towards the wall and his head towards you in the blood
-  { x: 1.05, z: 0.6, head: -0.15, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0 },
-  // Down in front of him on the left, head towards you
-  { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6, armsOut: true }
+  // On his back off to the right, beside the toilet, his feet towards the wall and his head towards you in the blood:
+  // one leg out straight, the other knee up and fallen out, an arm flung out towards Ravi, the other over his belly, his head turned
+  {
+    x: 1.05, z: 0.6, head: -0.15, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0,
+    pose: {
+      at: [0.92, 0.36],
+      parts: {
+        pelvis: { d: V3(0.25, 0, -0.97), f: V3(0.14, 1, 0.05) },
+        torso: { d: V3(0.25, 0, -0.97), f: V3(0.23, 0.97, 0.09) },
+        head: { d: V3(0.25, 0.1, -0.97), f: V3(-0.74, 0.6, -0.18) },
+        legR: { d: V3(0.72, 0.35, -0.6), f: V3(0.36, 0.8, 0.46) },
+        shinR: { d: V3(0.39, -0.55, -0.74), f: V3(0.47, 0.8, 0.18) },
+        legL: { d: V3(0.25, 0.02, -0.97), f: V3(-0.42, 0.89, -0.16) },
+        shinL: { d: V3(0.31, -0.05, -0.95), f: V3(-0.42, 0.89, -0.16) },
+        armL: { d: V3(-0.92, -0.15, 0.29), f: V3(0, 1, 0) },
+        foreL: { d: V3(-0.54, -0.05, 0.84), f: V3(0, 1, 0) },
+        armR: { d: V3(0.5, -0.1, -0.87), f: V3(0, 1, 0) },
+        foreR: { d: V3(-0.62, 0.45, -0.62), f: V3(0, 1, 0) }
+      }
+    }
+  },
+  // Sat dead against the wall under the basin he was put through, slumped over to one side, his head gone over onto his shoulder:
+  // one knee up, the other leg out, a hand in his lap and the other down on the floor
+  {
+    x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'head', push: 0.25, seed: 13, spin: -1.2, flail: 2.6,
+    pose: {
+      at: [-0.85, -0.25],
+      parts: {
+        pelvis: { d: V3(0, -0.7, 0.7), f: V3(0, 0.7, 0.7) },
+        torso: { d: V3(-0.3, -0.75, 0.55), f: V3(0.15, 0.55, 0.8) },
+        head: { d: V3(-0.6, -0.6, -0.35), f: V3(0.2, -0.25, 0.95) },
+        legR: { d: V3(-0.25, 0.45, 0.86), f: V3(0, 1, 0) },
+        shinR: { d: V3(-0.05, -0.5, 0.86), f: V3(0, 0.86, 0.5) },
+        legL: { d: V3(0.28, 0, 0.96), f: V3(0.5, 0.85, 0) },
+        shinL: { d: V3(0.2, -0.05, 0.98), f: V3(0.5, 0.85, 0) },
+        armR: { d: V3(-0.3, -0.93, 0.1), f: V3(0, 0, 1) },
+        foreR: { d: V3(-0.25, -0.75, 0.6), f: V3(0, 1, 0) },
+        armL: { d: V3(0.15, -0.8, 0.55), f: V3(0, 0, 1) },
+        foreL: { d: V3(-0.5, -0.35, 0.78), f: V3(0, 1, 0) }
+      }
+    }
+  }
 ];
 
 /**
@@ -700,7 +805,9 @@ export class MainMenuScene implements GameScene {
     });
     // (one of them fell with both arms under him, out of sight: they're laid out on the floor either side of him)
     dead.forEach((e, i) => {
-      if (fallen[i].armsOut) layArmsOut(e);
+      const f = fallen[i];
+      if (f.pose) layDead(e, f.pose);
+      else if (f.armsOut) layArmsOut(e);
     });
     for (const e of dead) {
       e.update(1 / 60);

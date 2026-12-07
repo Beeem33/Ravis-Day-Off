@@ -65,6 +65,8 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
   const chrome = new THREE.MeshStandardMaterial({ color: 0xd8d8e6, roughness: 0.16, metalness: 0.9 });
   // (satin, not gloss: glossy, the neon came off them in hot pink blots)
   const laminate = new THREE.MeshStandardMaterial({ color: 0x8a5cb8, roughness: 0.6, metalness: 0.15 });
+  // (the partitions' fittings brushed, not polished: polished, the neon came off them in hot pink points)
+  const brushed = new THREE.MeshStandardMaterial({ color: 0xb8b8c8, roughness: 0.55, metalness: 0.6 });
 
   // ---- the back wall: big pale tiles, a band of violet mosaic through them, dark grout
   const tiles = tileTexture();
@@ -103,14 +105,14 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
     const panel = new THREE.Mesh(new THREE.BoxGeometry(0.03, partH, depth), laminate);
     panel.position.set(0, PART_LOW + partH / 2, BACK + depth / 2);
     g.add(panel);
-    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.036, partH, 0.02), chrome);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.036, partH, 0.02), brushed);
     edge.position.set(0, PART_LOW + partH / 2, FRONT);
     g.add(edge);
-    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, PART_LOW, 10), chrome);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, PART_LOW, 10), brushed);
     foot.position.set(0, PART_LOW / 2, FRONT - 0.05);
     g.add(foot);
     for (const y of [PART_LOW + 0.35, PART_TOP - 0.35]) {
-      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.05), chrome);
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.05), brushed);
       bracket.position.set(0, y, BACK + 0.025);
       g.add(bracket);
     }
@@ -184,13 +186,8 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
   add(holder);
   scene.add(paperTrail());
   // The basin and the mirror, in the corner on his left: lit either side, as all of them out there are
-  // (its own, duller glaze: the basin light right over it made a hot blot on the toilets' gloss)
-  const basin = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.4), new THREE.MeshStandardMaterial({ color: 0xf4f2f8, roughness: 0.55, metalness: 0.05 }));
-  basin.position.set(-1.2, 0.82, BACK + 0.2);
-  add(basin);
-  const bowlIn = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.02, 0.28), new THREE.MeshStandardMaterial({ color: 0xc8c4d0, roughness: 0.45 }));
-  bowlIn.position.set(-1.2, 0.89, BACK + 0.21);
-  add(bowlIn);
+  // The basin's smashed: a man's face put through the front corner of it. He's sat dead under it.
+  brokenBasin(scene, add);
   const tap = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.14, 10), chrome);
   tap.position.set(-1.2, 0.95, BACK + 0.05);
   const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.1, 10), chrome);
@@ -261,7 +258,7 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
     [-0.55, 0, 1.35, 1, 0.6],
     [-1.5, 0, -0.35, 0, 0],
     [1.45, 0, -0.4, 1, -1.9],
-    [-1.05, 0.89, BACK + 0.12, 0, 0]
+    [-1.34, 0.89, BACK + 0.1, 0, 0]
   ] as [number, number, number, number, number][]) {
     const cup = new THREE.Group();
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.033, 0.12, 16, 1, true), cupMat);
@@ -385,14 +382,14 @@ function spatterTexture(): THREE.Texture {
   // The heart of it: a few big lumps run together
   for (let i = 0; i < 14; i++) blob(cx + (rnd() - 0.5) * 50, cy + (rnd() - 0.5) * 40, 9 + rnd() * 13, rnd() * 6, 1 + rnd() * 0.6, 0.95);
   // Drops thrown out from it, smaller and longer the further they went
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 45; i++) {
     const ang = rnd() * Math.PI * 2;
     const dist = 30 + Math.pow(rnd(), 1.6) * 220;
     const rad = Math.max(1, 8 * (1 - dist / 260) * (0.4 + rnd()));
     blob(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist * 0.85, rad, ang, 1 + (dist / 260) * 2.2, 0.85 + rnd() * 0.15);
   }
   // The fine mist
-  for (let i = 0; i < 1400; i++) {
+  for (let i = 0; i < 220; i++) {
     const ang = rnd() * Math.PI * 2;
     const dist = Math.pow(rnd(), 0.8) * 240;
     blob(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist * 0.85, 0.6 + rnd() * 1.4, 0, 1, 0.35 + rnd() * 0.5);
@@ -422,6 +419,125 @@ function runTexture(): THREE.Texture {
     const w = 15 * (1 - u * 0.45) + Math.sin(y * 0.21) * 0.8;
     g.fillStyle = `rgba(160,18,30,${0.95 - u * 0.25})`;
     g.fillRect(16 - w, y, w * 2, 1);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * The basin with its front right corner smashed off where his face went into
+ * it: the back of it and the left still on the wall, a jagged stub hanging
+ * where the rest was, the bowl's edge bloodied, the bits of it across the
+ * floor, and the smear down the wall where he slid down it to the floor.
+ */
+function brokenBasin(scene: THREE.Scene, add: (m: THREE.Object3D, shadows?: boolean) => THREE.Object3D): void {
+  // (its own, duller glaze: the basin light right over it made a hot blot on the toilets' gloss)
+  const china = new THREE.MeshStandardMaterial({ color: 0xf4f2f8, roughness: 0.55, metalness: 0.05 });
+  const inside = new THREE.MeshStandardMaterial({ color: 0xc8c4d0, roughness: 0.45 });
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material = china): THREE.Mesh => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    b.position.set(x, y, z);
+    return b;
+  };
+  const g = new THREE.Group();
+  // What's left on the wall: the back strip, the left side, the bowl's floor in what's left of it
+  g.add(box(0.46, 0.14, 0.16, -1.2, 0.82, BACK + 0.08));
+  g.add(box(0.22, 0.14, 0.26, -1.32, 0.82, BACK + 0.29));
+  g.add(box(0.2, 0.02, 0.14, -1.31, 0.895, BACK + 0.25, inside));
+  // The broken edge: chunks of it still hanging on, cracked and sagging
+  const stub = box(0.14, 0.1, 0.1, -1.13, 0.8, BACK + 0.2);
+  stub.rotation.set(0.25, 0.2, -0.35);
+  g.add(stub);
+  const lip = box(0.08, 0.05, 0.14, -1.2, 0.86, BACK + 0.34);
+  lip.rotation.set(-0.3, 0.1, 0.4);
+  g.add(lip);
+  // The pipe underneath, open now
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.2, 10), new THREE.MeshStandardMaterial({ color: 0xc8c8d6, roughness: 0.2, metalness: 0.9 }));
+  pipe.position.set(-1.22, 0.66, BACK + 0.1);
+  g.add(pipe);
+  add(g);
+  // The pieces of it on the floor, big and small, under it and out round him
+  let r = 23;
+  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+  const shards = [
+    [-1.12, -0.32, 0.05], [-1.3, -0.18, 0.035], [-1.02, -0.05, 0.03], [-1.22, 0.05, 0.022], [-0.98, 0.2, 0.018],
+    [-1.4, 0.0, 0.015], [-1.15, 0.32, 0.014], [-0.6, 0.62, 0.016], [-1.05, -0.44, 0.03], [-1.32, -0.4, 0.02]
+  ];
+  for (const [x, z, size] of shards) {
+    const s = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 0), china);
+    s.scale.set(1 + rnd() * 0.8, 0.35 + rnd() * 0.25, 0.8 + rnd() * 0.6);
+    s.rotation.set(rnd() * 0.4, rnd() * 6.3, rnd() * 0.4);
+    s.position.set(x, size * 0.3, z);
+    add(s);
+  }
+  // Blood: on the broken edge, and the smear down the wall from it to where he sits
+  const wet = { roughness: 0.15, metalness: 0.1, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 };
+  const smear = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.55), new THREE.MeshStandardMaterial({ ...wet, map: smearTexture() }));
+  smear.position.set(-0.93, 0.56, BACK + 0.006);
+  smear.renderOrder = 5;
+  scene.add(smear);
+  const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshStandardMaterial({ ...wet, map: splotTexture() }));
+  edge.rotation.x = -Math.PI / 2;
+  edge.position.set(-1.2, 0.892, BACK + 0.22);
+  edge.renderOrder = 5;
+  scene.add(edge);
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.12), new THREE.MeshStandardMaterial({ ...wet, map: splotTexture() }));
+  front.position.set(-1.27, 0.82, BACK + 0.424);
+  front.renderOrder = 5;
+  scene.add(front);
+}
+
+/** The smear: where his face hit at the top, and the streaks down from it as he slid. */
+function smearTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  let r = 41;
+  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+  // The streaks: a few parallel drags, thick at the top, thinning and broken lower down
+  for (let k = 0; k < 6; k++) {
+    const x0 = 30 + k * 12 + rnd() * 8;
+    const w0 = 5 + rnd() * 7;
+    for (let y = 18; y < 256; y++) {
+      const u = y / 256;
+      if (rnd() < u * 0.25) continue;
+      const w = w0 * (1 - u * 0.7);
+      g.fillStyle = `rgba(150,14,26,${0.9 - u * 0.55})`;
+      g.fillRect(x0 + Math.sin(y * 0.03 + k) * 4 + u * 10, y, w, 1);
+    }
+  }
+  // Where it hit
+  const gr = g.createRadialGradient(56, 22, 0, 56, 22, 34);
+  gr.addColorStop(0, 'rgba(120,8,18,0.95)');
+  gr.addColorStop(1, 'rgba(150,14,26,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 70);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** A splotch of blood: a pool with drops round it. */
+function splotTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  let r = 5;
+  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+  g.fillStyle = 'rgba(140,10,22,0.95)';
+  for (let i = 0; i < 9; i++) {
+    g.beginPath();
+    g.arc(64 + (rnd() - 0.5) * 40, 64 + (rnd() - 0.5) * 30, 8 + rnd() * 14, 0, Math.PI * 2);
+    g.fill();
+  }
+  for (let i = 0; i < 18; i++) {
+    const a = rnd() * 6.3;
+    const d = 30 + rnd() * 30;
+    g.beginPath();
+    g.arc(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 1 + rnd() * 3, 0, Math.PI * 2);
+    g.fill();
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;

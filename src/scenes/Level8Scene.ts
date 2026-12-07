@@ -36,10 +36,11 @@ const AK_DAMAGE: Record<string, number> = { head: 55, torso: 22, arm: 14, leg: 1
 /**
  * The other two against him, as a share of an AK round: the pistol's single
  * heavier round hits a little harder but comes slower and ten to a mag; a
- * shotgun pellet is a fraction of one, eight to a shell, and only up close.
- * The AK stays the tool for this fight.
+ * shotgun pellet is most of one, eight to a shell — a shell in his chest up
+ * close is worth six AK rounds — but only up close. From range the AK stays
+ * the tool for this fight.
  */
-const GUN_DAMAGE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.4 };
+const GUN_DAMAGE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.75 };
 /**
  * Rounds lose their bite with range — full within 14 m, half at 27, a tenth
  * past 38 — which is the whole shape of the fight: he can only be hurt by
@@ -50,11 +51,11 @@ const rangeFactor = (d: number): number => Math.min(1, Math.max(0.1, (40 - d) / 
 /** Past this the rounds spark off his kit instead of drawing blood. */
 const SPARK_RANGE = 26;
 /**
- * Buckshot falls off far faster: full within 5 m, half at about 9, next to
- * nothing past 13 — where it sparks off him like the rest do from afar.
+ * Buckshot falls off far faster: full within 7 m, half at about 11, next to
+ * nothing past 15 — where it sparks off him like the rest do from afar.
  */
-const pelletFactor = (d: number): number => Math.min(1, Math.max(0.04, (13.5 - d) / 8.5));
-const PELLET_SPARK_RANGE = 13;
+const pelletFactor = (d: number): number => Math.min(1, Math.max(0.04, (15.5 - d) / 8.5));
+const PELLET_SPARK_RANGE = 15;
 
 /** A glancing blow from a car: this many hit points, and a shove this far. */
 const GLANCE_DAMAGE = 2;

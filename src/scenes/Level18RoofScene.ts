@@ -25,29 +25,39 @@ import { smooth, clamp01, wrapAngle, yawPitchTo } from './cutscene';
  * burst into the deck at Ravi's feet; the door shut, the stairs driven off,
  * and the jet rolling.
  *
- * Then it's a run: after her down the runway, between her engines (behind
- * one, the blast throws him back), for the little ladder still hanging out of
- * her hold's hatch. Close enough as she lifts and time all but stops: the
- * roar gone under, the edges of everything blurred, the grabber up on his arm
- * by itself — and a right click on the ladder. It takes hold; time comes back
- * all at once, and he goes up off the roof after her on the end of it,
- * dragged behind and under her through the morning, his other hand round the
- * stem of it, up into the cloud. Into Level 19, in her hold.
+ * Then she rolls. No run after her: the grabber comes up on his arm where he
+ * stands (he can move if he likes; he doesn't have to), and he watches her
+ * go down the runway, the nose coming up. The instant her main wheels leave
+ * the deck time all but stops: the roar gone under, the edges of everything
+ * blurred — and a right click on the little ladder hanging out of her hold's
+ * hatch. It takes hold; time comes back all at once, and she yanks him off
+ * the roof after her on the end of it, dragged behind and under her through
+ * the morning at her own pace, his other hand round the stem of it, up into
+ * the cloud. Into Level 19, in her hold.
  *
- * Miss the moment — too slow after her, or the click off the ladder till
- * she's gone — and she climbs away into the sun: try again from the run.
+ * Miss the moment — the click off the ladder till it's gone — and she climbs
+ * away into the sun: try again from the roll.
  */
 
-type Phase = 'door' | 'chase' | 'moment' | 'ride' | 'gone';
+type Phase = 'door' | 'roll' | 'moment' | 'ride' | 'gone';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
 /** When in the opening control comes to him (and she starts to roll). */
 const CUT_END = 10.4;
-/** How near the ladder he has to get for the moment. */
-const GRAB_REACH = 16;
-/** How long she rolls before she lifts anyway (and leaves him). */
-const ROLL_MAX = 11.5;
+/**
+ * Her takeoff: the engines spooling up for a moment, then the power on; at
+ * VR the nose comes up about the main wheels, and at LIFT_PITCH they leave
+ * the deck. Once she's flying she keeps on at her own steady pace — the same
+ * with him on the end of the tongue or not.
+ */
+const SPOOL = 1.2;
+const ROLL_ACC = 5.6;
+const AIR_ACC = 2.6;
+const VR = 28;
+const ROTATE_RATE = 0.15;
+const LIFT_PITCH = 0.17;
+const CLIMB_PITCH = 0.22;
 /** The moment's pace, and how long (real seconds) it lasts before she's gone. */
 const SLOW = 0.14;
 const MOMENT_LEN = 7.5;
@@ -80,8 +90,9 @@ export class Level18RoofScene extends CombatScene<RoofData> {
   private jetV = 0;
   private jetAlt = 0;
   private jetPitch = 0;
-  private pitchTo = 0;
   private rollT = -1;
+  /** Since the nose came up (−1 till VR), and since the wheels left the deck (−1 till then). */
+  private rotT = -1;
   private liftT = -1;
   private gearUp = 0;
   private doorShut = 0;
@@ -107,6 +118,9 @@ export class Level18RoofScene extends CombatScene<RoofData> {
 
   // The ride
   private rideT = 0;
+  /** How long the yank off the roof takes: longer the further off she had him. */
+  private yankLen = 1.25;
+  private yankArc = 3.5;
   private rideFrom = new THREE.Vector3();
   private rideClouds!: DawnClouds;
   private rideLook = new THREE.Vector3();
@@ -115,6 +129,7 @@ export class Level18RoofScene extends CombatScene<RoofData> {
   private engine: { setThrust(k: number): void; setDistance(m: number): void; stop(): void } | null = null;
   private wind: { set(k: number): void; setRush(k: number): void; stop(): void } | null = null;
   private beatT = 0;
+  private truckParked = false;
 
   // UI
   private ui!: HTMLElement;
@@ -168,7 +183,7 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.decals = new BloodDecalSystem(this.scene);
     Enemy.flashPool = this.flashPool;
     // The cloud he'll be dragged up through, low over the city on her way out
-    this.rideClouds = new DawnClouds(70, 30, 340, 700, 13, null, 0.75);
+    this.rideClouds = new DawnClouds(60, 30, 340, 700, 13, null, 0.75);
     this.scene.add(this.rideClouds.mesh);
 
     // The grabber on his left arm (only it: the acid one stays off), its tongue, and his right hand for the stem
@@ -316,7 +331,7 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.doorShut = 1;
     this.truckT = 6;
     this.T = CUT_END;
-    this.startChase();
+    this.startRoll();
   }
 
   private updateOpening(dt: number): void {
@@ -352,9 +367,9 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.climb(this.guards[1], t - 2.6, 4.2, true);
     // The engines winding up, the door shut behind them, the stairs driven off
     this.engine?.setThrust(0.25 + 0.2 * smooth((t - 4) / 5));
-    if (t > 9.0) this.doorShut = Math.min(1, this.doorShut + dt * 1.6);
-    if (t > 9.4 && this.truckT < 0) this.truckT = 0;
-    if (t >= CUT_END) this.startChase();
+    if (t > 9.5) this.doorShut = Math.min(1, this.doorShut + dt * 1.6);
+    if (t > 9.8 && this.truckT < 0) this.truckT = 0;
+    if (t >= CUT_END) this.startRoll();
   }
 
   /**
@@ -370,7 +385,8 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     const k = clamp01(t / len);
     const pos = V(THREE.MathUtils.lerp(foot.x, top.x, k), THREE.MathUtils.lerp(0, top.y, k), THREE.MathUtils.lerp(foot.z, top.z, k));
     const turnAt = len + 0.2;
-    const inAt = rear ? len + 3.2 : len + 0.3;
+    // (the rear one in once his burst's done, before the door's shut on him and the stairs pulled away)
+    const inAt = rear ? len + 2.5 : len + 0.3;
     if (t > inAt) {
       // In through the door: on across the sill and into the dark
       const kk = clamp01((t - inAt) / 0.7);
@@ -418,23 +434,35 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     if (this.shotsLeft === 0) this.shotsLeft = -1;
   }
 
-  // ================================================================ 2. the run
+  // ================================================================ 2. her takeoff roll
 
-  private startChase(): void {
-    this.phase = 'chase';
+  private startRoll(): void {
+    // (all of them aboard by now: none left standing where the stairs were)
+    this.boss.root.visible = false;
+    for (const g of this.guards) g.root.visible = false;
+    this.phase = 'roll';
     this.phaseT = 0;
     this.player.cinematic = false;
     this.cinema(false);
     this.hud.setAmmoShown(false);
     this.rollT = 0;
-    this.setObjective('CATCH THE JET — [SHIFT] SPRINT');
+    this.setObjective('GRABBER UP — WAIT FOR HER WHEELS TO LEAVE THE DECK');
+    this.reticle = this.reticle ?? new AlienReticle(this.ctx.uiRoot);
+    this.reticle.visible = true;
+    this.later(0.35, () => this.ctx.audio.squelchPop());
   }
 
-  private updateChase(dt: number): void {
+  private updateRoll(dt: number): void {
     const p = this.player;
     const { input } = this.ctx;
     if (!input.pointerLocked && input.mouseHeld) input.requestPointerLock();
     p.update(dt, this.level.colliders);
+    // The grabber up on his arm where he stands, ready for her (a click now does nothing: she's not off yet)
+    this.grabArm.stow = 1 - smooth((this.phaseT - 0.3) / 0.6);
+    this.reticle?.update(dt, { acid: 0, grab: 'idle', target: false });
+    input.consumeRightClick();
+    input.consumeClick();
+    this.parkTruck();
     // Behind an engine, the blast: thrown back down the runway, the world roaring
     const J = this.level.jet;
     let blast = 0;
@@ -449,12 +477,20 @@ export class Level18RoofScene extends CombatScene<RoofData> {
       this.shake = Math.max(this.shake, blast * 0.9);
     }
     this.wind?.set(0.15 + blast * 0.8);
-    // Near enough to the ladder as she goes: the moment
-    const ladder = J.ladder.bottom.getWorldPosition(new THREE.Vector3());
-    const d = ladder.distanceTo(p.eyePosition());
-    if (this.rollT > 2 && d < GRAB_REACH && this.liftT < 0) this.startMoment();
-    else if (this.rollT > ROLL_MAX && this.liftT < 0) this.lift();
-    else if (this.liftT > 2.5) this.lose('Too far behind her when she lifted. Sprint, and stay between the engines.');
+    // (the moment itself starts from her wheels leaving the deck: see updateJet)
+  }
+
+  /** The airstair truck, once it's parked out of her way, is something he can't walk through. */
+  private parkTruck(): void {
+    if (this.truckParked || this.truckT < 5.6) return;
+    this.truckParked = true;
+    const tr = this.level.stairTruck;
+    tr.updateMatrixWorld(true);
+    // (three boxes down its length: it's parked at an angle)
+    for (const z of [0.4, 4.4, 8.4]) {
+      const c = tr.localToWorld(V(0, 0, z));
+      this.level.colliders.push({ box: new THREE.Box3(V(c.x - 1.5, 0, c.z - 1.5), V(c.x + 1.5, 3.2, c.z + 1.5)) });
+    }
   }
 
   // ================================================================ 3. the moment
@@ -462,7 +498,6 @@ export class Level18RoofScene extends CombatScene<RoofData> {
   private startMoment(): void {
     this.phase = 'moment';
     this.phaseT = 0;
-    this.lift();
     this.setObjective('');
     this.ctx.audio.timeSlow();
     this.ctx.audio.heartbeat();
@@ -509,8 +544,8 @@ export class Level18RoofScene extends CombatScene<RoofData> {
       this.beatT = 0;
       this.ctx.audio.heartbeat();
     }
-    // The grabber up on his arm by itself
-    this.grabArm.stow = 1 - smooth((t - 0.15) / 0.5);
+    // The grabber up on his arm (already, from the roll: if not quite, all the way now)
+    this.grabArm.stow = Math.max(0, this.grabArm.stow - dt * 3);
     this.grabArm.update(dt, p);
     // The ring on the ladder, the time it has left round it
     const left = clamp01(1 - t / MOMENT_LEN);
@@ -589,7 +624,10 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.level.jet.root.updateMatrixWorld(true);
     this.rideFrom.copy(this.level.jet.root.worldToLocal(p.camera.position.clone()));
     this.rideLook.copy(this.level.jet.ladder.bottom.getWorldPosition(new THREE.Vector3()));
-    this.pitchTo = 0.42;
+    // (the further off he was, the longer the haul in, and the higher the arc of it — she doesn't go any faster for having him)
+    const far = this.rideLook.distanceTo(p.camera.position);
+    this.yankLen = THREE.MathUtils.clamp(0.85 + far / 75, 1.25, 2.9);
+    this.yankArc = 3.5 + Math.min(far, 160) * 0.06;
     this.holdRoot.visible = true;
     this.wind?.set(0.9);
     for (const s of this.letterbox.querySelectorAll('span')) (s as HTMLElement).style.height = '';
@@ -606,13 +644,14 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     J.root.updateMatrixWorld(true);
     // His place behind and under her, in her frame: yanked up off the deck to the end of the tongue, swinging there, reeled in
     const ladderL = J.root.worldToLocal(J.ladder.bottom.getWorldPosition(new THREE.Vector3()));
-    const len = THREE.MathUtils.lerp(7.5, 2.6, smooth((r - 1.8) / 3.6));
+    const Y = this.yankLen;
+    const len = THREE.MathUtils.lerp(7.5, 2.6, smooth((r - Y - 0.55) / 3.6));
     const trail = V(Math.sin(r * 1.7) * 0.9, -0.78, 0.62).normalize();
     const hang = ladderL.clone().addScaledVector(trail, len);
-    const yank = smooth(r / 1.25);
+    const yank = smooth(r / Y);
     const local = this.rideFrom.clone().lerp(hang, yank);
     // (an arc up through the yank, not a straight line)
-    local.y += Math.sin(yank * Math.PI) * 3.5;
+    local.y += Math.sin(yank * Math.PI) * this.yankArc;
     local.x += Math.sin(r * 2.3) * 0.25 * yank;
     const at = J.root.localToWorld(local);
     cam.position.copy(at);
@@ -652,9 +691,9 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.engine?.setDistance(8);
     this.wind?.set(0.9);
     this.wind?.setRush(clamp01(this.jetV / 70));
-    const white = smooth((r - 5.0) / 0.9);
+    const white = smooth((r - Y - 3.75) / 0.9);
     this.whiteEl.style.opacity = String(white);
-    if (r > 6.3 && this.phaseT < 99) {
+    if (r > Y + 5.05 && this.phaseT < 99) {
       this.phaseT = 99;
       this.ctx.bus.emit(Events.Level18Complete);
     }
@@ -697,26 +736,32 @@ export class Level18RoofScene extends CombatScene<RoofData> {
 
   // ================================================================ the jet
 
-  /** Off the ground: the nose up, climbing, the gear coming up after. */
-  private lift(): void {
-    if (this.liftT >= 0) return;
-    this.liftT = 0;
-    this.pitchTo = 0.16;
-  }
-
   private updateJet(wdt: number): void {
     const J = this.level.jet;
     if (this.rollT >= 0) {
       this.rollT += wdt;
-      // Heavy off the mark, a walking pace and then a run; then the power on in earnest
-      const a = this.liftT >= 0 ? (this.phase === 'ride' ? 9 : 6) : this.rollT < 6.5 ? 0.9 : 5;
+      // Heavy off the mark while the engines spool, then the power on; once she's flying, her own steady pace
+      // (the same whether he's on the end of the tongue or not)
+      const a = this.liftT >= 0 ? AIR_ACC : this.rollT < SPOOL ? 1.0 : ROLL_ACC;
       this.jetV += a * wdt;
       this.jetS += this.jetV * wdt;
+      if (this.rotT < 0 && this.jetV >= VR) this.rotT = 0;
+    }
+    // Rotation: the nose up about the main wheels, still rolling on them; at LIFT_PITCH they leave the deck
+    if (this.rotT >= 0) {
+      this.rotT += wdt;
+      const want = this.liftT >= 0 ? CLIMB_PITCH : LIFT_PITCH;
+      this.jetPitch += THREE.MathUtils.clamp(want - this.jetPitch, -ROTATE_RATE * wdt, ROTATE_RATE * wdt);
+      if (this.liftT < 0 && this.jetPitch >= LIFT_PITCH - 1e-4) {
+        this.liftT = 0;
+        // That instant: the moment
+        if (this.phase === 'roll') this.startMoment();
+      }
     }
     if (this.liftT >= 0) {
       this.liftT += wdt;
-      this.jetPitch += (this.pitchTo - this.jetPitch) * Math.min(1, wdt * 1.4);
-      const climb = this.jetV * Math.sin(this.jetPitch) * 0.95 + Math.min(this.liftT, 2) * 1.2;
+      // The climb building from nothing as she unsticks, to what her speed and attitude give her
+      const climb = Math.min(this.liftT * 5, this.jetV * Math.sin(this.jetPitch) * 0.95);
       this.jetAlt += climb * wdt;
       if (this.liftT > 1.6) this.gearUp = Math.min(1, this.gearUp + wdt / 3.2);
     }
@@ -729,7 +774,9 @@ export class Level18RoofScene extends CombatScene<RoofData> {
       this.truckT += wdt;
       const tr = this.level.stairTruck;
       const k = smooth(this.truckT / 5.5);
-      tr.position.set(this.level.stairTop.x + Math.sin(k * 1.2) * 14, 0, this.level.stairTop.z + 0.2 + k * 20);
+      // (backed off south-west, tail first, and parked out past her wingtip, which sweeps z ±28.6 as she rolls by,
+      // and well clear of his view down the runway)
+      tr.position.set(this.level.stairTop.x - Math.sin(k * 1.2) * 14, 0, this.level.stairTop.z + 0.2 + k * 28);
       tr.rotation.y = -k * 1.1;
     }
   }
@@ -760,7 +807,7 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.wt += wdt;
     this.updateJet(wdt);
     if (this.phase === 'door') this.updateOpening(dt);
-    else if (this.phase === 'chase') this.updateChase(dt);
+    else if (this.phase === 'roll') this.updateRoll(dt);
     else if (this.phase === 'moment') this.updateMoment(dt);
     else if (this.phase === 'ride') this.updateRide(dt);
     else if (this.phase === 'gone') this.updateGone(dt);
@@ -787,7 +834,9 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     for (const a of L.ambers) (a.material as THREE.SpriteMaterial).opacity = 0.35 + 0.65 * Math.max(0, Math.sin(this.wt * 7)) ** 2;
     (L.aviation.material as THREE.MeshBasicMaterial).color.setScalar(0).setRGB(Math.sin(this.wt * 3) > 0.4 ? 1 : 0.18, 0.08, 0.05);
     L.windsock.rotation.y = Math.sin(this.wt * 0.4) * 0.25 + 0.3;
-    L.windsock.children[1].rotation.z = -0.25 + Math.sin(this.wt * 3.1) * 0.06;
+    L.windsock.children[1].rotation.z = 0.08 + Math.sin(this.wt * 3.1) * 0.05;
+    // The radar, sweeping: a turn every four seconds
+    L.radar.rotation.y = -this.wt * ((Math.PI * 2) / 4);
     // The sun's shadow box follows him (or her, once he's away on the end of the tongue)
     const focus = this.phase === 'ride' ? J.root.position : this.player.position;
     L.sun.target.position.copy(focus);

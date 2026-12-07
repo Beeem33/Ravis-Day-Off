@@ -34,10 +34,12 @@ const VIOLET = 0x9a4dff;
 export interface Bathroom {
   neon: { m: THREE.MeshBasicMaterial; base: THREE.Color }[];
   lights: { l: THREE.Light; base: number }[];
+  /** The blood on the wall, still running down it (seconds since the menu opened). */
+  update(t: number): void;
 }
 
 export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom {
-  const out: Bathroom = { neon: [], lights: [] };
+  const out: Bathroom = { neon: [], lights: [], update: () => {} };
   const add = (m: THREE.Object3D, shadows = true): THREE.Object3D => {
     m.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -301,7 +303,133 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
   }
   confetti.receiveShadow = true;
   scene.add(confetti);
+  out.update = wallBlood(scene);
   return out;
+}
+
+/**
+ * Blood up the back wall behind him, off to his left: a burst of spatter
+ * where it hit, fine spray round it, and runs coming down from the heaviest
+ * of it, slowly, each a bead at its tip, starting one after another and
+ * slowing as they go. Returns the frame update.
+ */
+function wallBlood(scene: THREE.Scene): (t: number) => void {
+  const at = V3(0.98, 1.2, BACK + 0.007);
+  const SIZE = 0.95;
+  const wet = { color: 0x6a0610, roughness: 0.14, metalness: 0.1, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 };
+  const splat = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshStandardMaterial({ ...wet, color: 0xffffff, map: spatterTexture() }));
+  splat.position.copy(at);
+  splat.receiveShadow = true;
+  splat.renderOrder = 5;
+  scene.add(splat);
+  // The runs: from where the spatter's thickest, down
+  const runTex = runTexture();
+  const runs: { m: THREE.Mesh; bead: THREE.Mesh; top: number; len: number; delay: number; tau: number }[] = [];
+  let r = 31;
+  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+  const starts: [number, number][] = [
+    [-0.08, 0.06],
+    [0.02, 0.02],
+    [0.1, -0.03],
+    [-0.16, -0.02],
+    [0.19, 0.08],
+    [0.05, 0.13],
+    [-0.03, -0.1],
+    [0.27, -0.06]
+  ];
+  starts.forEach(([dx, dy], i) => {
+    const w = 0.016 + rnd() * 0.012;
+    const geo = new THREE.PlaneGeometry(w, 1);
+    geo.translate(0, -0.5, 0);
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ ...wet, color: 0xffffff, map: runTex, polygonOffsetFactor: -4 }));
+    const top = at.y + dy;
+    m.position.set(at.x + dx, top, at.z + 0.0005);
+    m.scale.y = 0.001;
+    m.renderOrder = 6;
+    scene.add(m);
+    const bead = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: 0x5a0410, roughness: 0.08, metalness: 0.1 }));
+    bead.scale.set(w * 0.75, w * 1.05, w * 0.4);
+    bead.position.copy(m.position);
+    scene.add(bead);
+    runs.push({ m, bead, top, len: 0.4 + rnd() * 0.6, delay: i * 3 + rnd() * 2, tau: 16 + rnd() * 14 });
+  });
+  return (t: number) => {
+    for (const d of runs) {
+      const k = Math.max(0, t - d.delay);
+      // (it goes quickest just off the spatter, then slows to a creep as it thins)
+      const l = Math.max(0.001, d.len * (1 - Math.exp(-k / d.tau)) + Math.sin(k * 0.3) * 0.0004);
+      d.m.scale.y = l;
+      d.bead.position.y = d.top - l;
+      d.bead.visible = k > 0;
+    }
+  };
+}
+
+/** The spatter: a burst out from where it hit, the drops strung out the way they flew, a mist of fine spray round it. */
+function spatterTexture(): THREE.Texture {
+  const N = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d')!;
+  let r = 17;
+  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+  const cx = N * 0.47;
+  const cy = N * 0.48;
+  const blob = (x: number, y: number, rad: number, ang: number, stretch: number, a: number): void => {
+    g.save();
+    g.translate(x, y);
+    g.rotate(ang);
+    g.scale(stretch, 1);
+    g.beginPath();
+    g.arc(0, 0, rad, 0, Math.PI * 2);
+    g.fillStyle = `rgba(255,255,255,${a})`;
+    g.fill();
+    g.restore();
+  };
+  // The heart of it: a few big lumps run together
+  for (let i = 0; i < 14; i++) blob(cx + (rnd() - 0.5) * 60, cy + (rnd() - 0.5) * 50, 14 + rnd() * 22, rnd() * 6, 1 + rnd() * 0.6, 0.95);
+  // Drops thrown out from it, smaller and longer the further they went
+  for (let i = 0; i < 260; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const dist = 30 + Math.pow(rnd(), 1.6) * 220;
+    const rad = Math.max(1.2, 13 * (1 - dist / 260) * (0.4 + rnd()));
+    blob(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist * 0.85, rad, ang, 1 + (dist / 260) * 2.2, 0.85 + rnd() * 0.15);
+  }
+  // The fine mist
+  for (let i = 0; i < 1400; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const dist = Math.pow(rnd(), 0.8) * 240;
+    blob(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist * 0.85, 0.6 + rnd() * 1.4, 0, 1, 0.35 + rnd() * 0.5);
+  }
+  // Colour it: the white is where there's blood, darker where it's thick
+  g.globalCompositeOperation = 'source-in';
+  const gr = g.createRadialGradient(cx, cy, 0, cx, cy, 260);
+  gr.addColorStop(0, '#8a0d18');
+  gr.addColorStop(0.4, '#b0141f');
+  gr.addColorStop(1, '#c41a26');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, N, N);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** A run of blood down the wall: full at its top, thinning down its length. */
+function runTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  for (let y = 0; y < 256; y++) {
+    const u = y / 256;
+    const w = 15 * (1 - u * 0.45) + Math.sin(y * 0.21) * 0.8;
+    g.fillStyle = `rgba(160,18,30,${0.95 - u * 0.25})`;
+    g.fillRect(16 - w, y, w * 2, 1);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 /** A stall door: hinged at (x, FRONT), `w` wide, swung `turn` about its hinge (0: shut across the front, leaf running +X; `hangs`: −X). */

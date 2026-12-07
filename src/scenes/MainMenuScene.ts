@@ -100,14 +100,12 @@ interface Fallen {
   /** His arms laid out on the floor beside him, where they'd otherwise end up hidden under him. */
   armsOut?: boolean;
 }
-/** Three of them, each gone down his own way: on his back, and two on their faces. */
+/** Two of them, each gone down his own way: one on his back, one on his face. */
 const FALLEN: Fallen[] = [
   // Flat on his back off to the right, arms flung, his head out towards the edge of the light in the blood
   { x: 1.1, z: -0.05, head: 0.9, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0 },
   // Down in front of him on the left, head towards you
-  { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6, armsOut: true },
-  // Face down in the stall next door on the left, his legs out under the partition into Ravi's
-  { x: -2.4, z: 0.55, head: -1.4, yaw: 0, dir: 0, part: 'torso', push: 0.2, seed: 14, spin: 1.2, flail: 1.6 }
+  { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6, armsOut: true }
 ];
 
 /**
@@ -148,7 +146,7 @@ function layArmsOut(e: Enemy): void {
 
 /** Dev builds: everything worth tuning live from the console. */
 const TUNE = {
-  cam: V3(0.1, 0.42, 3.6),
+  cam: V3(0.1, 0.3, 3.6),
   look: V3(-0.3, 0.74, 0),
   fov: 34,
   // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, his hand turned palm-back round the grip (as a forearm rests on a thigh), so the slide is up on his thumb side, the gun side on to you, its barrel angled down at his left foot
@@ -815,6 +813,7 @@ export class MainMenuScene implements GameScene {
     const signOut = Math.sin(t * 0.7) > 0.985 && Math.sin(t * 31) > 0 ? 0.25 : 1;
     this.bathroom.neon.forEach((n, i) => n.m.color.copy(n.base).multiplyScalar(neon * (1 + Math.sin(t * 60 + i) * 0.015) * (i === this.bathroom.neon.length - 1 ? signOut : 1)));
     for (const b of this.bathroom.lights) b.l.intensity = b.base * neon * hum;
+    this.bathroom.update(t);
     for (const m of this.beamMats) {
       m.uniforms.uT.value = tS;
       m.uniforms.uI.value = lamp;

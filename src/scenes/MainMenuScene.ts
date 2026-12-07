@@ -11,7 +11,7 @@ import type { GameScene } from '../core/GameEngine';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { MenuUI } from '../ui/MenuUI';
-import { RaviVisual, HAND, type HandShape, type RaviRig, type SeatPose } from '../entities/RaviVisual';
+import { RaviVisual, RaviRig, HAND, type HandShape, type SeatPose } from '../entities/RaviVisual';
 import { Enemy } from '../entities/Enemy';
 import { HitmanVisual } from '../entities/HitmanVisual';
 import { withGlock } from '../entities/GunModels';
@@ -96,16 +96,54 @@ interface Fallen {
   /** Turn on him as he goes (rad/s about the vertical), and how hard his arms and legs are thrown about. */
   spin: number;
   flail: number;
+  /** His arms laid out on the floor beside him, where they'd otherwise end up hidden under him. */
+  armsOut?: boolean;
 }
 /** Three of them, each gone down his own way: on his back, and two on their faces. */
 const FALLEN: Fallen[] = [
   // Flat on his back off to the right, arms flung, his head out towards the edge of the light in the blood
   { x: 1.1, z: -0.05, head: 0.9, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0 },
   // Down in front of him on the left, head towards you
-  { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6 },
+  { x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'torso', push: 0.25, seed: 13, spin: -1.2, flail: 2.6, armsOut: true },
   // Further back on the right, face down (flat to the floor: on his side, his chest stood up a foot over the dark one in front, and read as floating)
   { x: 1.1, z: -1.25, head: 1.75, yaw: 0, dir: 0, part: 'torso', push: 0.2, seed: 14, spin: 1.2, flail: 1.6 }
 ];
+
+/**
+ * A dead man's arms laid out on the floor beside him: each upper arm out from
+ * its shoulder (round toward his head a little), the forearm on from the elbow
+ * bent a touch further round, both flat on the floor. His trunk, head and legs
+ * stay exactly where they fell.
+ */
+function layArmsOut(e: Enemy): void {
+  const parts = e.ragdollParts();
+  const torso = parts.get('torso');
+  if (!torso) return;
+  const tq = new THREE.Quaternion(torso.quaternion.x, torso.quaternion.y, torso.quaternion.z, torso.quaternion.w);
+  const tp = V3(torso.position.x, torso.position.y, torso.position.z);
+  const flat = (v: THREE.Vector3): THREE.Vector3 => v.setY(0).normalize();
+  const toHead = flat(V3(0, 1, 0).applyQuaternion(tq));
+  for (const [arm, fore, sx, out, bend] of [['armL', 'foreL', -1, 0.78, 0.5], ['armR', 'foreR', 1, 0.9, 0.25]] as const) {
+    const a = parts.get(arm);
+    const f = parts.get(fore);
+    if (!a || !f) continue;
+    const side = flat(V3(sx, 0, 0).applyQuaternion(tq));
+    const shoulder = V3(sx * 0.29, 0.13, 0).applyQuaternion(tq).add(tp);
+    const d1 = side.clone().multiplyScalar(out).addScaledVector(toHead, Math.sqrt(1 - out * out)).normalize();
+    const d2 = side.clone().multiplyScalar(1 - bend).addScaledVector(toHead, bend).normalize();
+    const elbow = shoulder.clone().addScaledVector(d1, 0.29).setY(0.06);
+    const place = (b: typeof a, c: THREE.Vector3, d: THREE.Vector3, y: number): void => {
+      // (the limb box's long axis is its −Y, shoulder to elbow; laid palm-down on the floor)
+      const q = new THREE.Quaternion().setFromUnitVectors(V3(0, -1, 0), d);
+      b.position.set(c.x, y, c.z);
+      b.quaternion.set(q.x, q.y, q.z, q.w);
+      b.velocity.setZero();
+      b.angularVelocity.setZero();
+    };
+    place(a, shoulder.clone().addScaledVector(d1, 0.145), d1, 0.065);
+    place(f, elbow.clone().addScaledVector(d2, 0.145), d2, 0.058);
+  }
+}
 
 /** Dev builds: everything worth tuning live from the console. */
 const TUNE = {
@@ -113,7 +151,8 @@ const TUNE = {
   look: V3(-0.3, 0.74, 0),
   fov: 34,
   // His right elbow out on his thigh, the forearm in across it to the hand hanging between his knees, his hand turned palm-back round the grip (as a forearm rests on a thigh), so the slide is up on his thumb side, the gun side on to you, its barrel angled down at his left foot
-  armR: { wrist: V3(-0.05, 0.5, 0.36), elbow: V3(-1, 0.1, -0.4) },
+  // (the whole arm down: the elbow sat on the top of his right thigh, his shoulder let drop to it)
+  armR: { wrist: V3(-0.05, 0.478, 0.36), elbow: V3(-1, 0.1, -0.4), elbowAt: V3(-0.218, 0.604, 0.212) },
   // His left forearm laid along his thigh, the hand gone limp over the knee
   armL: { wrist: V3(0.27, 0.53, 0.47), along: V3(-0.05, -0.8, 0.6), palm: V3(-0.1, -0.6, -0.8), elbow: V3(0.75, 0.2, -0.6) },
   seat: SEAT,
@@ -159,6 +198,8 @@ export class MainMenuScene implements GameScene {
   private floorMat!: THREE.MeshStandardMaterial;
   /** The dead and their blood: everything buildBodies put in the scene. */
   private bodyObjs: THREE.Object3D[] = [];
+  /** Off the end of the gun: a drop now and then, falling, and the spot it's making on the floor. */
+  private drip: { m: THREE.Mesh; y: number; v: number; at: number; falling: boolean; spot: THREE.Mesh; size: number } | null = null;
 
   private composer: EffectComposer | null = null;
   private bokeh!: BokehPass;
@@ -182,6 +223,8 @@ export class MainMenuScene implements GameScene {
     this.buildLight();
     this.buildAir();
     this.buildFigure();
+    this.buildCasings();
+    this.buildDrip();
     // The dead: once the agents' model is in (it loads behind the menu)
     if (import.meta.env.DEV) (window as unknown as { __menuBodies: unknown }).__menuBodies = (f?: Fallen[]) => this.buildBodies(f);
     HitmanVisual.load(`${import.meta.env.BASE_URL}models/hitman.glb`)
@@ -419,6 +462,8 @@ export class MainMenuScene implements GameScene {
       this.rig = rig;
       // Dressed for it: all in white, white tie (the shirt's cut away under it), his shoes; his own face and hair
       const white = new THREE.MeshStandardMaterial({ color: 0xe6e4dc, roughness: 0.78, metalness: 0 });
+      // (theirs, on him: soaked in on his right, sprayed up across his chest)
+      bloodyShirt(white);
       const whiteT = new THREE.MeshStandardMaterial({ color: 0xdcd9d0, roughness: 0.82, metalness: 0 });
       const tie = new THREE.MeshStandardMaterial({ color: 0xd2cfc6, roughness: 0.5, metalness: 0 });
       rig.root.traverse((o) => {
@@ -512,15 +557,89 @@ export class MainMenuScene implements GameScene {
       legs: SEAT.legs,
       arms: {
         // (the forearms take most of each hand's turn, so the wrists and elbows don't wring)
-        r: { wrist: wristR, along, palm, elbow: R.elbow.clone().normalize(), shape: GRIP_R.shape, twist: 0.9 },
         l: { wrist: L.wrist.clone().add(V3(0, breath * 0.004, 0)), along: L.along.clone().normalize(), palm: L.palm.clone().normalize(), elbow: L.elbow.clone().normalize(), shape: HAND.relaxed, twist: 0.9 }
       }
     });
+    // The gun arm: the elbow down on his thigh. With his shoulder where it sits the upper arm can't reach it,
+    // so the shoulder's let drop to meet it (the collarbone moves, the rest of him stays as he is)
+    {
+      const S = rig.at('upperarm_r');
+      const toward = R.elbowAt.clone().add(V3(0, sway * 0.2, 0)).sub(wristR).normalize();
+      // Where the elbow lands, and the shoulder an upper arm's length back up from it toward where it was
+      const E = wristR.clone().addScaledVector(toward, RaviRig.len('lowerarm_r', 'hand_r'));
+      const S2 = E.clone().addScaledVector(S.clone().sub(E).normalize(), RaviRig.len('upperarm_r', 'lowerarm_r'));
+      // (the collarbone moved by just that much, from where it is now: not from where it is standing up)
+      rig.move('clavicle_r', S2.clone().sub(S));
+      rig.apply();
+      rig.reach('r', wristR, along, palm, toward, S2, 0.9, false).hand('r', GRIP_R.shape);
+      rig.apply();
+    }
     // The pistol hung off his hand from where his wrist really got to
     rig.root.updateMatrixWorld(true);
     const wristAt = rig.bones.get('hand_r')!.getWorldPosition(new THREE.Vector3());
     this.pistol.quaternion.copy(gq);
     this.pistol.position.copy(wristAt).sub(GRIP_WRIST.clone().applyQuaternion(gq));
+  }
+
+  // ---------------------------------------------------------- the debris
+
+  /**
+   * The brass: spent cases lying where they were thrown, out to his right and
+   * in among the dead, on their sides at all angles, catching the light.
+   */
+  private buildCasings(): void {
+    const brass = new THREE.MeshStandardMaterial({ color: 0xc9a050, roughness: 0.32, metalness: 0.6, emissive: 0x2a1c06, emissiveIntensity: 0.4 });
+    const mouth = new THREE.MeshStandardMaterial({ color: 0x3a2a10, roughness: 0.6, metalness: 0.4 });
+    const caseGeo = new THREE.CylinderGeometry(0.0048, 0.0048, 0.019, 12);
+    const rimGeo = new THREE.CylinderGeometry(0.005, 0.005, 0.0016, 12);
+    let r = 7741;
+    const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
+    let n = 0;
+    for (let tries = 0; n < 11 && tries < 80; tries++) {
+      // (thrown out to his right and forward, as an ejector throws them, and a few further out)
+      const x = -0.15 - rnd() * 1.35 + (rnd() < 0.3 ? 1.6 : 0);
+      const z = -0.5 + rnd() * 1.6;
+      // Not under the crate, not under his feet
+      if (Math.abs(x) < CRATE.w / 2 + 0.06 && z > -0.3 && z < 0.25) continue;
+      if (Math.hypot(x - 0.3, z - 0.41) < 0.14 || Math.hypot(x + 0.23, z - 0.31) < 0.14) continue;
+      const g = new THREE.Group();
+      const c = new THREE.Mesh(caseGeo, brass);
+      c.castShadow = true;
+      g.add(c);
+      const rim = new THREE.Mesh(rimGeo, brass);
+      rim.position.y = -0.0098;
+      g.add(rim);
+      const m = new THREE.Mesh(new THREE.CircleGeometry(0.0038, 10), mouth);
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = 0.0096;
+      g.add(m);
+      // On its side, turned any way, the odd one stood up on its base
+      if (rnd() < 0.12) g.position.set(x, 0.0095, z);
+      else {
+        g.rotation.set(0, rnd() * Math.PI * 2, Math.PI / 2, 'YXZ');
+        g.position.set(x, 0.0048, z);
+      }
+      this.scene.add(g);
+      n++;
+    }
+  }
+
+  /** The drop off the end of the gun, and the spot under it. */
+  private buildDrip(): void {
+    const red = new THREE.MeshStandardMaterial({ color: 0x4a0408, roughness: 0.08, metalness: 0.1 });
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 10, 8), red);
+    m.scale.set(1, 1.35, 1);
+    m.visible = false;
+    this.scene.add(m);
+    const spot = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 20),
+      new THREE.MeshStandardMaterial({ color: 0x3a0306, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 })
+    );
+    spot.rotation.x = -Math.PI / 2;
+    spot.renderOrder = 4;
+    spot.scale.setScalar(0.012);
+    this.scene.add(spot);
+    this.drip = { m, y: 0, v: 0, at: 2.5, falling: false, spot, size: 0.012 };
   }
 
   // ------------------------------------------------------------ the dead
@@ -586,6 +705,10 @@ export class MainMenuScene implements GameScene {
         b.velocity.setZero();
         b.angularVelocity.setZero();
       }
+    });
+    // (one of them fell with both arms under him, out of sight: they're laid out on the floor either side of him)
+    dead.forEach((e, i) => {
+      if (fallen[i].armsOut) layArmsOut(e);
     });
     for (const e of dead) {
       e.update(1 / 60);
@@ -731,6 +854,40 @@ export class MainMenuScene implements GameScene {
       }
     }
 
+    // ---- a drop off the end of the gun now and then: it swells, lets go, and the spot under it grows
+    const D = this.drip;
+    if (D && this.pistol) {
+      const tip = this.pistol.localToWorld(V3(0, -0.006, -0.17));
+      if (!D.falling) {
+        D.at -= d;
+        // Gathering on the end of the barrel
+        const g = smooth(1.2, 0, D.at);
+        D.m.visible = g > 0.05;
+        D.m.position.set(tip.x, tip.y - 0.003 - g * 0.004, tip.z);
+        D.m.scale.set(g, g * (1 + g * 0.6), g);
+        if (D.at <= 0) {
+          D.falling = true;
+          D.y = D.m.position.y;
+          D.v = 0;
+        }
+      } else {
+        D.v += 9.8 * d;
+        D.y -= D.v * d;
+        D.m.position.y = D.y;
+        D.m.scale.set(0.8, 1.6, 0.8);
+        if (D.y <= 0.004) {
+          // Down: the spot under the gun a little bigger each time, up to a point
+          D.size = Math.min(0.055, D.size + 0.004);
+          D.spot.position.set(tip.x, 0.0026, tip.z);
+          D.spot.scale.setScalar(D.size);
+          D.falling = false;
+          D.at = 2.4 + Math.random() * 2.6;
+          D.m.visible = false;
+        }
+      }
+      D.spot.position.set(tip.x, 0.0026, tip.z);
+    }
+
     // ---- the camera: in slowly from further off as it opens, then drifting, a touch of the mouse
     const cam = this.camera;
     const intro = 1 - smooth(0, 11, t);
@@ -821,9 +978,14 @@ function skinUnderShirt(base: THREE.Material): THREE.Material {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vRest;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\n  if (vRest.y < 1.43 && abs(vRest.x) < 0.22) discard;');
+      .replace('#include <common>', '#include <common>\n' + NOISE + BLOOD)
+      .replace(
+        '#include <color_fragment>',
+        '#include <color_fragment>\n  if (vRest.y < 1.43 && abs(vRest.x) < 0.22) discard;\n  vec2 bl = faceBlood(vRest);\n  diffuseColor.rgb = bloodColour(bl.x * 0.92, 0.0, diffuseColor.rgb, vRest.xy * 2.0) * mix(1.0, 0.72, smoothstep(0.2, 0.8, bl.x));'
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.28, smoothstep(0.3, 1.0, bl.x));');
   };
-  m.customProgramCacheKey = () => 'menu-skin-under-shirt';
+  m.customProgramCacheKey = () => 'menu-skin-under-shirt-bloodied';
   return m;
 }
 
@@ -850,6 +1012,110 @@ const NOISE = /* glsl */ `
     return s;
   }
 `;
+
+/**
+ * Blood on him, worked out from where a point is on his body at rest (the
+ * model's own frame, before it's posed: x his left, y up, z his front), so it
+ * stays on the cloth and the skin however he sits or breathes. Drops land
+ * round where they hit square on and drawn out into teardrops where they came
+ * in at an angle; a soak goes dark in the middle and pinks the weave round
+ * its edge; wet is glossy.
+ */
+const BLOOD = /* glsl */ `
+  float bh(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+  float drop(vec2 p, vec2 c, float r, vec2 dir, float stretch) {
+    vec2 d = p - c;
+    float a = dot(d, dir);
+    float b = dot(d, vec2(-dir.y, dir.x));
+    // (the tail drawn out behind the head of it, the way it flew)
+    float k = a < 0.0 ? stretch : 1.0;
+    return 1.0 - smoothstep(r * 0.55, r, length(vec2(a / k, b)));
+  }
+  vec2 shirtBlood(vec3 p) {
+    vec2 q = p.xy;
+    float front = smoothstep(0.015, 0.05, p.z);
+    float m = 0.0;
+    // A soak on his right, low on the chest
+    vec2 c = vec2(-0.105, 1.2);
+    vec2 d = (q - c) * vec2(1.0, 0.8);
+    float r = 0.06 + 0.035 * (fbm(q * 30.0 + 3.1) - 0.5) + 0.02 * (fbm(q * 9.0) - 0.5);
+    float L = length(d);
+    float soak = 1.0 - smoothstep(r - 0.018, r, L);
+    float halo = (1.0 - smoothstep(r, r + 0.022, L)) * (1.0 - soak);
+    m = max(m, soak);
+    // Spray up and across his chest from it, strung out the way it flew
+    vec2 dir = normalize(vec2(0.55, 0.83));
+    vec2 side = vec2(-dir.y, dir.x);
+    for (int i = 0; i < 26; i++) {
+      float fi = float(i);
+      float t = bh(fi + 1.3);
+      vec2 cc = c + dir * (0.03 + t * 0.24) + side * (bh(fi + 7.7) - 0.5) * (0.05 + t * 0.14);
+      float rr = mix(0.012, 0.0035, t) * (0.6 + 0.8 * bh(fi + 3.9));
+      m = max(m, drop(q, cc, rr, dir, 2.2 + t * 2.0));
+    }
+    // A fine mist of it round the spray
+    float mist = step(0.86, vnoise(q * 220.0)) * (1.0 - smoothstep(0.05, 0.2, length((q - c - dir * 0.08) * vec2(1.0, 0.7))));
+    m = max(m, mist * 0.9);
+    // Two runs down out of the soak, a bead at the foot of each
+    for (int j = 0; j < 2; j++) {
+      float fx = c.x - 0.025 + float(j) * 0.04 + 0.004 * sin(q.y * 60.0 + float(j));
+      float top = c.y - 0.03;
+      float len = 0.09 + 0.05 * float(j);
+      float run = (1.0 - smoothstep(0.0015, 0.0045, abs(q.x - fx))) * step(top - len, q.y) * step(q.y, top);
+      run = max(run, 1.0 - smoothstep(0.004, 0.007, length(q - vec2(fx, top - len))));
+      m = max(m, run);
+    }
+    return vec2(m * front, halo * front);
+  }
+  vec2 faceBlood(vec3 p) {
+    if (p.y < 1.55 || p.z < 0.02 || abs(p.x) > 0.1) return vec2(0.0);
+    vec2 q = p.xy;
+    float m = 0.0;
+    // Spatter across his right cheek and up into the brow
+    vec2 dir = normalize(vec2(0.45, 0.89));
+    vec2 side = vec2(-dir.y, dir.x);
+    vec2 c = vec2(-0.048, 1.572);
+    for (int i = 0; i < 18; i++) {
+      float fi = float(i);
+      float t = bh(fi + 21.1);
+      vec2 cc = c + dir * (t * 0.1) + side * (bh(fi + 5.3) - 0.5) * (0.02 + t * 0.05);
+      float rr = mix(0.0045, 0.0018, t) * (0.6 + 0.8 * bh(fi + 9.1));
+      m = max(m, drop(q, cc, rr, dir, 2.0 + t * 1.5));
+    }
+    // And a smear back across the cheekbone, where he's wiped at it
+    vec2 sd = q - vec2(-0.05, 1.594);
+    float band = 1.0 - smoothstep(0.003, 0.009, abs(sd.y + sd.x * 0.25));
+    float span = smoothstep(-0.045, -0.02, sd.x) * (1.0 - smoothstep(0.02, 0.035, sd.x));
+    m = max(m, band * span * (0.55 + 0.45 * vnoise(q * 400.0)) * 0.85);
+    // (not in his eyes: the sockets kept clean)
+    for (int e = 0; e < 2; e++) {
+      vec2 eye = vec2(e == 0 ? -0.033 : 0.033, 1.622);
+      m *= smoothstep(0.012, 0.02, length((q - eye) * vec2(0.8, 1.6)));
+    }
+    return vec2(m * smoothstep(0.02, 0.05, p.z), 0.0);
+  }
+  vec3 bloodColour(float m, float halo, vec3 base, vec2 q) {
+    vec3 fresh = vec3(0.32, 0.012, 0.018);
+    vec3 dry = vec3(0.17, 0.03, 0.025);
+    vec3 col = mix(dry, fresh, smoothstep(0.4, 1.0, m) * (0.7 + 0.3 * vnoise(q * 90.0)));
+    vec3 c = mix(base, col, smoothstep(0.0, 0.6, m));
+    return mix(c, base * vec3(0.86, 0.6, 0.6), halo * 0.55);
+  }
+`;
+
+/** His white shirt, with the blood worked into it (see BLOOD). */
+function bloodyShirt(m: THREE.MeshStandardMaterial): void {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRest;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRest;\n' + NOISE + BLOOD)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  vec2 bl = shirtBlood(vRest);\n  diffuseColor.rgb = bloodColour(bl.x, bl.y, diffuseColor.rgb, vRest.xy);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.3, smoothstep(0.3, 1.0, bl.x));');
+  };
+  m.customProgramCacheKey = () => 'menu-shirt-blood';
+}
 
 /** The grade: cold and drained, the blacks a little green, a heavy vignette, film grain; up out of black as it opens. */
 const GRADE = {

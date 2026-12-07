@@ -27,6 +27,7 @@ import { Level16Scene } from './scenes/Level16Scene';
 import { Level19Scene } from './scenes/Level19Scene';
 import { Level17Scene } from './scenes/Level17Scene';
 import { Level18Scene } from './scenes/Level18Scene';
+import { Level18RoofScene } from './scenes/Level18RoofScene';
 import { Level19SkyScene } from './scenes/Level19SkyScene';
 import { FPSPlayer } from './entities/FPSPlayer';
 import { HitmanVisual } from './entities/HitmanVisual';
@@ -213,8 +214,15 @@ bus.on(Events.Level17Complete, () => {
 bus.on<{ checkpoint?: number }>(Events.RestartLevel18, (p) => {
   engine.setScene(new Level18Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 18 — THE LIFT LOBBY');
 });
+bus.on(Events.Level18Roof, () => {
+  // Up out of the control cab and through the roof door: part two, the sunrise and his jet
+  engine.setScene(new Level18RoofScene(ctx), 'LEVEL 18 PART 2 — THE ROOF');
+});
+bus.on<{ checkpoint?: number }>(Events.RestartLevel18b, (p) => {
+  engine.setScene(new Level18RoofScene(ctx, p?.checkpoint ?? 0), 'LEVEL 18 PART 2 — THE ROOF');
+});
 bus.on(Events.Level18Complete, () => {
-  // Out on the roof after him: Level 19, aboard his jet
+  // Off the roof on the end of the grabber, up her ladder: Level 19, aboard his jet
   engine.setScene(new Level19Scene(ctx), 'LEVEL 19 — THE FLYING LOUNGE');
 });
 bus.on(Events.RestartLevel7, () => {
@@ -263,6 +271,7 @@ const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> =
   level16b: () => ({ scene: new Level16Scene(ctx, 0, 2), title: 'LEVEL 16 PART 2 — THE CAVE' }),
   level17: () => ({ scene: new Level17Scene(ctx), title: 'LEVEL 17 — THE B WING' }),
   level18: () => ({ scene: new Level18Scene(ctx), title: 'LEVEL 18 — THE LIFT LOBBY' }),
+  level18b: () => ({ scene: new Level18RoofScene(ctx), title: 'LEVEL 18 PART 2 — THE ROOF' }),
   level19: () => ({ scene: new Level19Scene(ctx), title: 'LEVEL 19 — THE FLYING LOUNGE' }),
   level19b: () => ({ scene: new Level19SkyScene(ctx), title: 'LEVEL 19 PART 2 — FREEFALL' }),
   level20: () => ({ scene: new Level20Scene(ctx), title: 'LEVEL 20 — THE BOSS' })

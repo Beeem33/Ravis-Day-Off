@@ -1276,6 +1276,27 @@ export class AudioManager {
     setTimeout(() => this.tone('triangle', 1980, 1980, 0.22, 0.025), 110);
   }
 
+  /** Time slowing right down (Level 18's roof): a long sweep falling away under a deep boom. */
+  timeSlow(): void {
+    this.tone('sine', 190, 34, 1.6, 0.55);
+    this.tone('triangle', 95, 30, 1.2, 0.18);
+    this.whoosh(1.3, 2600, 900, 120, 0.4, 1.1);
+    this.noise(1.1, 'lowpass', 140, 0.5, true, 1);
+  }
+
+  /** Time snapping back: a hard rush rising, a thump under it. */
+  timeSnap(): void {
+    this.whoosh(0.45, 160, 3200, 900, 0.55, 1.4);
+    this.tone('sine', 46, 120, 0.3, 0.5);
+    this.noise(0.2, 'lowpass', 400, 0.6, true, 1);
+  }
+
+  /** One slow heartbeat, heard in the head: lub-dub. */
+  heartbeat(): void {
+    this.tone('sine', 64, 38, 0.17, 0.75);
+    setTimeout(() => this.tone('sine', 58, 34, 0.15, 0.5), 190);
+  }
+
   /** A fist going past: shorter and higher than legs. */
   punchSwish(): void {
     this.whoosh(0.13, 700, 2400, 900, 0.32, 1.3);

@@ -541,70 +541,31 @@ function portraitCanvas(kind: 'baby' | 'golf' | 'board' | 'nap', caption: string
     g.fillStyle = gr;
     g.fillRect(0, 0, 256, 270);
     if (kind === 'baby') {
-      bossSuit(g, 128, 120, 30);
-      bossFace(g, 128, 120, 46);
-      // A rattle, gold, with a gavel's head
-      g.fillStyle = '#c9a24a';
-      g.fillRect(196, 150, 8, 70);
-      g.fillRect(182, 140, 36, 18);
+      // Head and shoulders, formal
+      bossSuit(g, 128, 130, 34);
+      bossFace(g, 128, 130, 40);
     } else if (kind === 'golf') {
-      bossSuit(g, 84, 118, 30);
-      bossFace(g, 84, 118, 30);
-      // A trophy bigger than he is
-      g.fillStyle = '#e0b648';
+      // On the course, a club over his shoulder
+      bossSuit(g, 120, 118, 30);
+      bossFace(g, 120, 118, 30);
+      g.strokeStyle = '#c9ccd2';
+      g.lineWidth = 5;
       g.beginPath();
-      g.moveTo(150, 40);
-      g.lineTo(232, 40);
-      g.quadraticCurveTo(230, 150, 191, 170);
-      g.quadraticCurveTo(152, 150, 150, 40);
-      g.fill();
-      g.fillRect(183, 168, 16, 50);
-      g.fillRect(160, 215, 62, 22);
-      g.strokeStyle = '#e0b648';
-      g.lineWidth = 8;
-      for (const s of [-1, 1]) {
-        g.beginPath();
-        g.arc(191 + s * 46, 80, 22, s > 0 ? -1.4 : Math.PI - 1.6, s > 0 ? 1.6 : Math.PI + 1.4);
-        g.stroke();
-      }
-      g.fillStyle = '#7a5a18';
-      g.font = 'bold 26px Georgia';
-      g.textAlign = 'center';
-      g.fillText('#1', 191, 110);
-    } else if (kind === 'board') {
-      // A meeting with the board: him, and him again, shaking his own hand
-      for (const x of [72, 184]) {
-        bossSuit(g, x, 110, 26);
-        bossFace(g, x, 110, 28);
-      }
-      g.strokeStyle = '#20232b';
-      g.lineWidth = 16;
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(96, 180);
-      g.lineTo(116, 204);
-      g.moveTo(160, 180);
-      g.lineTo(140, 204);
+      g.moveTo(150, 150);
+      g.lineTo(196, 52);
       g.stroke();
-      g.fillStyle = '#d9a57c';
-      g.beginPath();
-      g.ellipse(128, 205, 20, 12, 0, 0, Math.PI * 2);
-      g.fill();
+    } else if (kind === 'board') {
+      // At the head of the table
+      g.fillStyle = '#3a2416';
+      g.fillRect(0, 196, 256, 74);
+      bossSuit(g, 128, 118, 30);
+      bossFace(g, 128, 118, 32);
     } else {
-      // Hard at work: face down on the desk, out cold
+      // At his desk
       g.fillStyle = '#5a3a20';
       g.fillRect(0, 190, 256, 80);
-      bossSuit(g, 120, 140, 30);
-      g.save();
-      g.translate(128, 150);
-      g.rotate(1.2);
-      bossFace(g, 0, 0, 34);
-      g.restore();
-      g.fillStyle = '#3a3a3a';
-      g.font = 'bold 34px ' + HAND_FONT;
-      g.fillText('z', 176, 90);
-      g.font = 'bold 44px ' + HAND_FONT;
-      g.fillText('Z', 198, 60);
+      bossSuit(g, 128, 122, 30);
+      bossFace(g, 128, 122, 32);
     }
     g.fillStyle = '#e8d9a8';
     g.fillRect(0, 270, 256, 50);
@@ -649,30 +610,13 @@ function whiteboardCanvas(): HTMLCanvasElement {
     g.lineCap = 'round';
     g.fillStyle = '#1d3f9a';
     g.font = 'bold 34px ' + HAND_FONT;
-    g.fillText('OPERATION: FIND RAVI', 22, 48);
+    g.fillText('ISLA — ARRIVAL 06:40', 22, 48);
     g.fillStyle = '#222';
     g.font = '27px ' + HAND_FONT;
-    g.fillText('1. Find Ravi', 34, 98);
-    g.fillText('2. ???', 34, 140);
-    g.fillText('3. Bonuses', 34, 182);
-    g.strokeStyle = '#d02020';
-    g.lineWidth = 4;
-    g.beginPath();
-    g.moveTo(58, 174);
-    g.lineTo(168, 174);
-    g.stroke();
-    g.fillStyle = '#d02020';
-    g.fillText('(cancelled)', 178, 184);
-    g.fillStyle = '#1a7a2a';
-    g.fillText('Morale:', 34, 240);
-    // A graph of it: down
-    g.strokeStyle = '#1a7a2a';
-    g.beginPath();
-    g.moveTo(150, 222);
-    g.lineTo(190, 236);
-    g.lineTo(220, 232);
-    g.lineTo(270, 290);
-    g.stroke();
+    g.fillText('1. Wheels down, fuel', 34, 98);
+    g.fillText('2. Cars to the compound', 34, 140);
+    g.fillText('3. Transfers by noon', 34, 182);
+    g.fillText('4. Crew stays aboard', 34, 224);
     // A stick man with a knife, circled, and "HIM"
     g.strokeStyle = '#222';
     g.lineWidth = 3;
@@ -696,9 +640,6 @@ function whiteboardCanvas(): HTMLCanvasElement {
     g.fillStyle = '#d02020';
     g.font = 'bold 30px ' + HAND_FONT;
     g.fillText('HIM', 382, 286);
-    g.fillStyle = '#555';
-    g.font = '18px ' + HAND_FONT;
-    g.fillText('do NOT wipe — Boss', 300, 312);
   });
 }
 
@@ -718,9 +659,7 @@ function wantedCanvas(): HTMLCanvasElement {
     g.font = 'bold 30px Georgia';
     g.fillText('RAVI', 128, 262);
     g.font = 'bold 17px Georgia';
-    g.fillText('REWARD: $5', 128, 292);
-    g.font = 'italic 15px Georgia';
-    g.fillText('(negotiable)', 128, 316);
+    g.fillText('REWARD: $500,000', 128, 300);
   });
 }
 
@@ -757,9 +696,6 @@ function ambitionCanvas(): HTMLCanvasElement {
     g.textAlign = 'center';
     g.font = '34px Georgia';
     g.fillText('A M B I T I O N', 160, 318);
-    g.font = 'italic 15px Georgia';
-    g.fillText('Eat your colleagues', 160, 350);
-    g.fillText('before they eat you.', 160, 370);
   });
 }
 
@@ -1428,7 +1364,7 @@ export class Level19Builder {
     for (const px of [bx - 0.34, bx + 0.34]) this.box(0.46, 0.14, 0.32, px, 0.62, 17.0, M.linen, { trim: true });
     // A gold-framed portrait of the boss himself over the bed, of course
     this.box(1.0, 0.7, 0.04, bx, 1.35, 16.6, M.gold, { trim: true });
-    this.plane(0.9, 0.6, bx, 1.7, 16.63, new THREE.MeshStandardMaterial({ map: tex(signCanvas(['THE BOSS', 'EMPLOYEE OF', 'EVERY MONTH'], '#5a1420', '#f7e3b0', 256, 180), 1, 1) }), 0);
+    this.plane(0.9, 0.6, bx, 1.7, 16.63, new THREE.MeshStandardMaterial({ map: tex(signCanvas(['THE CHAIRMAN'], '#5a1420', '#f7e3b0', 256, 180), 1, 1) }), 0);
     // A bench at the bed's foot
     this.box(1.1, 0.42, 0.4, bx, 0, 19.2, M.darkLeather, { collide: true });
     // The wardrobe, forward of the bed: where he waits it out
@@ -1514,9 +1450,6 @@ export class Level19Builder {
       g.lineTo(400, 230);
       g.lineTo(490, 275);
       g.stroke();
-      g.fillStyle = '#e04040';
-      g.font = 'bold 22px Arial';
-      g.fillText('WITNESSES: TOO MANY', 230, 80);
     });
     this.plane(1.54, 0.87, 1.68, 1.525, P_CONF + 0.155, new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: tex(chart, 1, 1), emissiveIntensity: 0.9 }), 0);
     // The security post: a desk on the right by the aft bulkhead, a wall of monitors
@@ -1639,10 +1572,10 @@ export class Level19Builder {
       g.fillText('BUSINESS WEEKLY', 256, 70);
       g.fillStyle = '#fff';
       g.font = 'bold 30px Georgia';
-      g.fillText('"I WORK HARDER THAN', 256, 150);
-      g.fillText('ANY OF MY EMPLOYEES"', 256, 190);
+      g.fillText('MARKETS CLOSE HIGHER', 256, 150);
+      g.fillText('ON EXPANSION NEWS', 256, 190);
       g.font = '22px Georgia';
-      g.fillText('— THE BOSS, FROM HIS JET', 256, 250);
+      g.fillText('LIVE — 06:12', 256, 250);
     });
     this.plane(1.62, 0.91, -1.66, 1.55, P_LOUNGE + 0.17, new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: tex(tv, 1, 1), emissiveIntensity: 0.75 }), 0);
     // Cushions to fly about later
@@ -1697,7 +1630,7 @@ export class Level19Builder {
     lamp.position.set(dw - 0.14, 1.34, 0.056);
     pivot.add(lamp);
     // And a word for whoever knocks
-    const knockSign = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.2), new THREE.MeshStandardMaterial({ map: tex(fitSign(['PILOTS ONLY', 'KNOCK FOR COFFEE'], '#f2f2ee', '#14213d', 384, 220), 1, 1), roughness: 0.6 }));
+    const knockSign = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.2), new THREE.MeshStandardMaterial({ map: tex(fitSign(['FLIGHT CREW', 'ONLY'], '#f2f2ee', '#14213d', 384, 220), 1, 1), roughness: 0.6 }));
     knockSign.position.set(dw / 2, 1.62, 0.037);
     pivot.add(knockSign);
     this.group.add(pivot);
@@ -1913,13 +1846,13 @@ export class Level19Builder {
 
     // ---- The aft galley: the crew's notices by the jump seats, notes on the ovens, the cake
     picture(0.62, 0.62 * 1.333, -1.6, 1.68, P_GALLEY + FACE, 0,
-      noticeCanvas('IN AN EMERGENCY', ['1. SAVE THE BOSS', '2. SAVE HIS CIGARS', '3. SAVE HIS GOLF CLUBS', '4. THERE IS NO STEP 4'], { bg: '#f2f2ee', accent: '#b01818' }), M.black);
+      noticeCanvas('IN AN EMERGENCY', ['1. REMAIN SEATED', '2. OXYGEN FIRST', '3. EXITS FWD + AFT', '4. FOLLOW THE CREW'], { bg: '#f2f2ee', accent: '#b01818' }), M.black);
     picture(0.62, 0.62 * 1.333, 1.6, 1.68, P_GALLEY + FACE, 0,
-      noticeCanvas('STAFF NOTICE', ['SMILING IS MANDATORY', 'BREAKS ARE A MYTH', 'BREATHING IS A', 'PRIVILEGE, NOT A RIGHT', '— MANAGEMENT'], { bg: '#f2f2ee', accent: '#1c2741' }), M.black);
+      noticeCanvas('CREW NOTICE', ['SECURE THE GALLEY', 'FOR TAKEOFF', 'AND LANDING', 'REPORT ALL FAULTS', 'TO THE CAPTAIN'], { bg: '#f2f2ee', accent: '#1c2741' }), M.black);
     const back = Z_AFT - 0.4;
-    sign(0.15, 0.15, -0.45, 1.86, back - 0.13, Math.PI, stickyCanvas(['DO NOT', 'MICROWAVE', 'FISH', '— the Boss'])).rotation.z = 0.08;
-    sign(0.15, 0.15, 0.5, 1.84, back - 0.13, Math.PI, stickyCanvas(['WHO ATE', 'MY YOGHURT??', '— Karen'])).rotation.z = -0.1;
-    sign(0.15, 0.15, 1.32, 1.66, back - 0.13, Math.PI, stickyCanvas(['Pilots:', 'decaf ONLY.', 'Trust me.'])).rotation.z = 0.05;
+    sign(0.15, 0.15, -0.45, 1.86, back - 0.13, Math.PI, stickyCanvas(['ICE', 'restock', 'x2'])).rotation.z = 0.08;
+    sign(0.15, 0.15, 0.5, 1.84, back - 0.13, Math.PI, stickyCanvas(['4C', 'no nuts'])).rotation.z = -0.1;
+    sign(0.15, 0.15, 1.32, 1.66, back - 0.13, Math.PI, stickyCanvas(['Coffee', 'pot 2', '05:30'])).rotation.z = 0.05;
     // A cake on the counter, his name on it, and the card that came with it
     const icing = new THREE.MeshStandardMaterial({ color: 0xfdf6ee, roughness: 0.7 });
     const pink = new THREE.MeshStandardMaterial({ color: 0xe86aa0, roughness: 0.6 });
@@ -1929,7 +1862,7 @@ export class Level19Builder {
       const a = (i / 5) * Math.PI * 2;
       this.cyl(0.005, 0.005, 0.05, 0.45 + Math.cos(a) * 0.08, 1.09, back - 0.24 + Math.sin(a) * 0.08, M.linen, 6, { trim: true });
     }
-    const card = this.plane(0.16, 0.11, 0.75, 1.05, back - 0.25, matOf(noticeCanvas('HAPPY B\'DAY BOSS', ['from: everyone', '(attendance', 'was mandatory)'], { w: 256, h: 176, hand: true, accent: '#c0306a' })), Math.PI);
+    const card = this.plane(0.16, 0.11, 0.75, 1.05, back - 0.25, matOf(noticeCanvas('HAPPY BIRTHDAY', ['from', 'the crew'], { w: 256, h: 176, hand: true, accent: '#c0306a' })), Math.PI);
     card.rotation.x = -0.25;
     // An extinguisher in the corner by the bulkhead
     const red = new THREE.MeshStandardMaterial({ color: 0xb8141a, roughness: 0.4, metalness: 0.2 });
@@ -1938,12 +1871,12 @@ export class Level19Builder {
 
     // ---- The suite's corridor: him, in gilt, all the way down, and floor lights along the walls
     const corridor: [number, number, HTMLCanvasElement][] = [
-      [-1, 11.5, portraitCanvas('baby', 'AGE 2|ALREADY IN CHARGE')],
-      [-1, 14.5, portraitCanvas('golf', 'CLUB CHAMPION|(ONLY ENTRANT)')],
-      [-1, 17.6, portraitCanvas('nap', 'HARD AT WORK')],
-      [1, 11.5, noticeCanvas('THE RULES', ['1. THE BOSS IS', 'ALWAYS RIGHT', '2. SEE RULE 1', '3. SEE RULE 1'], { w: 256, h: 320 })],
-      [1, 14.5, portraitCanvas('board', 'MEETING WITH|THE BOARD')],
-      [1, 20.4, noticeCanvas('CERTIFICATE', ['WORLD\'S GREATEST', 'BOSS', '', 'awarded by:', 'THE BOSS'], { w: 256, h: 320, bg: '#fbf5e2' })]
+      [-1, 11.5, portraitCanvas('baby', 'THE CHAIRMAN')],
+      [-1, 14.5, portraitCanvas('golf', 'ISLA OPEN')],
+      [-1, 17.6, portraitCanvas('nap', 'HEAD OFFICE')],
+      [1, 11.5, noticeCanvas('AIRWORTHINESS', ['CERTIFICATE', '', 'REG. N-41XB', 'VALID TO 2031'], { w: 256, h: 320, bg: '#fbf5e2' })],
+      [1, 14.5, portraitCanvas('board', 'THE BOARD')],
+      [1, 20.4, noticeCanvas('REGISTRATION', ['N-41XB', '', 'OPERATOR:', 'RAVI-CALL', 'HOLDINGS'], { w: 256, h: 320, bg: '#fbf5e2' })]
     ];
     for (const [s, z, c] of corridor) picture(0.42, 0.525, s * (CX - T / 2), 1.42, z, -s * Math.PI / 2, c);
     for (const s of [-1, 1]) this.box(0.02, 0.006, Z_AFT - P_SUITE - 7.2, s * (CX - T / 2 - 0.02), 0.012, (P_SUITE + P_GALLEY) / 2, M.warmLed, { trim: true });
@@ -1980,15 +1913,14 @@ export class Level19Builder {
     this.box(0.42, 0.4, 0.16, -2.4, 0.42, 8.19, M.gold, {});
     this.box(0.06, 0.02, 0.03, -2.25, 0.84, 8.19, M.linen, { trim: true });
     this.block(-2.62, 0, P_SUITE + FACE, -2.18, 0.82, 8.84);
-    picture(0.5, 0.3, -1.55, 1.45, P_SUITE + FACE, 0, noticeCanvas('PLEASE NOTE', ['THIS LAVATORY COST', 'MORE THAN YOUR HOUSE', 'FLUSH WITH RESPECT'], { w: 384, h: 230, bg: '#141414', fg: '#e8cf80', accent: '#c9a24a' }), M.gold);
+    picture(0.5, 0.3, -1.55, 1.45, P_SUITE + FACE, 0, noticeCanvas('PLEASE NOTE', ['NO SMOKING', 'IN THE LAVATORY', 'RETURN TO SEAT'], { w: 384, h: 230, bg: '#141414', fg: '#e8cf80', accent: '#c9a24a' }), M.gold);
     // ---- The guest room, and what it's for
-    sign(0.56, 0.16, 1.9, 0.82, 21.45 - 0.06, Math.PI, fitSign(['GUEST ROOM', '(NO GUESTS)'], '#5a1420', '#f7e3b0', 384, 110));
+    sign(0.56, 0.16, 1.9, 0.82, 21.45 - 0.06, Math.PI, fitSign(['GUEST ROOM'], '#5a1420', '#f7e3b0', 384, 110));
     // ---- The study: the shredder, busy
     this.box(0.42, 0.56, 0.3, 2.45, 0, 14.95, M.black, { collide: true, surface: 'metal' });
     this.box(0.36, 0.06, 0.22, 2.45, 0.56, 14.95, M.steel, { trim: true });
     const r = rng(77);
     for (let i = 0; i < 9; i++) this.box(0.012, 0.08 + r() * 0.06, 0.004, 2.32 + i * 0.03, 0.6, 14.92 + (r() - 0.5) * 0.08, M.linen, { trim: true, rz: (r() - 0.5) * 0.5 });
-    sign(0.13, 0.13, 2.45, 0.4, 14.95 - 0.151, Math.PI, stickyCanvas(['EVIDENCE', 'GOES', 'HERE →']));
 
     // ---- The conference room: the plan on the whiteboard, his wanted man, a poster, everyone's place cards
     const wbz = P_SUITE - FACE;
@@ -2007,7 +1939,7 @@ export class Level19Builder {
     }
     // Over the doorways: what the rooms are
     sign(0.95, 0.22, 0, 2.22, P_SUITE - FACE, Math.PI, fitSign(['PRIVATE SUITE', 'DO NOT DISTURB']));
-    sign(0.95, 0.22, 0, 2.22, P_CONF + FACE, 0, fitSign(['NO BAD NEWS', 'PAST THIS POINT'], '#5a1420', '#f7e3b0'));
+    sign(0.95, 0.22, 0, 2.22, P_CONF + FACE, 0, fitSign(['THE BOARDROOM'], '#5a1420', '#f7e3b0'));
     sign(0.95, 0.22, 0, 2.22, P_CONF - FACE, Math.PI, fitSign(['THE BOARDROOM']));
 
     // ---- The lounge
@@ -2026,11 +1958,11 @@ export class Level19Builder {
       flight.rotation.y = a;
       this.trim.add(flight);
     }
-    sign(0.5, 0.34, 1.7, 1.7, dz, Math.PI, noticeCanvas('NO SMOKING', ['(except the Boss)'], { w: 300, h: 204, bg: '#f4f4f0', accent: '#c01818', hand: true }));
+    sign(0.5, 0.34, 1.7, 1.7, dz, Math.PI, noticeCanvas('NO SMOKING', ['ON THIS AIRCRAFT'], { w: 300, h: 204, bg: '#f4f4f0', accent: '#c01818' }));
     // A neon over the bar's back wall
     const neon = new THREE.Mesh(
       new THREE.PlaneGeometry(1.8, 0.24),
-      new THREE.MeshBasicMaterial({ map: tex(neonCanvas(['Happy Hour 24/7'], '#ff3fa8'), 1, 1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+      new THREE.MeshBasicMaterial({ map: tex(neonCanvas(['The Lounge'], '#ff3fa8'), 1, 1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
     );
     neon.position.set(2.425, 2.03, -9.6);
     neon.rotation.y = -Math.PI / 2;
@@ -2038,7 +1970,7 @@ export class Level19Builder {
     // A tip jar on the bar, and whose tips they are
     this.cyl(0.055, 0.05, 0.14, 1.35, 1.13, -7.55, M.glass, 14, { trim: true });
     for (let i = 0; i < 4; i++) this.box(0.05, 0.004, 0.03, 1.35 + (i - 1.5) * 0.012, 1.14 + i * 0.012, -7.55, new THREE.MeshStandardMaterial({ color: 0x7ab87a }), { trim: true, ry: i });
-    this.plane(0.09, 0.05, 1.295, 1.2, -7.55, matOf(fitSign(['TIPS', '(for the Boss)'], '#fdfbf4', '#1c2741', 192, 108)), -Math.PI / 2);
+    this.plane(0.09, 0.05, 1.295, 1.2, -7.55, matOf(fitSign(['TIPS'], '#fdfbf4', '#1c2741', 192, 108)), -Math.PI / 2);
     // A mirror ball, because it's his plane
     const discoMat = new THREE.MeshStandardMaterial({ color: 0xdfe4ea, metalness: 1, roughness: 0.15, flatShading: true });
     const disco = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 10), discoMat);
@@ -2063,12 +1995,12 @@ export class Level19Builder {
     }
     this.cyl(0.007, 0.007, 0.86, -HW + 0.1, 0, -11.25, M.steel, 6, { trim: true, rz: -0.16 });
     this.box(0.1, 0.03, 0.025, -HW + 0.06, 0.0, -11.25, M.black, { trim: true });
-    const stake = this.plane(0.26, 0.16, -1.24, 0.22, -14.95, matOf(fitSign(['PAR 1', 'HE NEVER MISSES'], '#1a4a1c', '#f2e6c8', 256, 160)), Math.PI / 2);
+    const stake = this.plane(0.26, 0.16, -1.24, 0.22, -14.95, matOf(fitSign(['HOLE 1', 'PAR 3'], '#1a4a1c', '#f2e6c8', 256, 160)), Math.PI / 2);
     stake.rotation.x = -0.2;
     this.cyl(0.005, 0.005, 0.18, -1.24, 0.013, -14.95, M.walnut, 6, { trim: true });
     // His mug, on his table by the cigar
     const mug = new THREE.Group();
-    const mugBody = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.038, 0.09, 16), new THREE.MeshStandardMaterial({ map: tex(mugCanvas('WORLD\'S BEST BOSS'), 1, 1), roughness: 0.3 }));
+    const mugBody = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.038, 0.09, 16), new THREE.MeshStandardMaterial({ map: tex(mugCanvas('N-41XB'), 1, 1), roughness: 0.3 }));
     mugBody.position.y = 0.045;
     mug.add(mugBody);
     const handle = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.007, 6, 12), M.linen);
@@ -2079,13 +2011,13 @@ export class Level19Builder {
     this.group.add(mug);
     this.loose.push(mug);
     // A brass plate on the bust's plinth, and the club he's founded
-    this.plane(0.36, 0.1, 2.3, 0.78, -21.35 + 0.255, matOf(fitSign(['THE BOSS, IN SOLID GOLD', '(he paid for it himself)'], '#3a2a10', '#f2d68a', 384, 108)), 0);
-    picture(0.6, 0.3, 1.2, 1.55, P_LOUNGE + FACE, 0, noticeCanvas('MILE HIGH CLUB', ['FOUNDING MEMBER:', 'THE BOSS', 'MEMBERS: 1'], { w: 384, h: 192, bg: '#1c1208', fg: '#f2d68a', accent: '#c9a24a' }), brass);
+    this.plane(0.36, 0.1, 2.3, 0.78, -21.35 + 0.255, matOf(fitSign(['THE CHAIRMAN'], '#3a2a10', '#f2d68a', 384, 108)), 0);
+    picture(0.6, 0.3, 1.2, 1.55, P_LOUNGE + FACE, 0, noticeCanvas('ROUTE', ['HQ — ISLA', '5,940 NM', 'FL410'], { w: 384, h: 192, bg: '#1c1208', fg: '#f2d68a', accent: '#c9a24a' }), brass);
 
     // ---- Forward: the crew's menu, and a word on the flight deck's door (that one's on the door itself, in cockpit())
-    picture(0.86, 0.4, -2.3, 1.86, -25.0, Math.PI / 2, noticeCanvas('IN-FLIGHT MENU', ['Caviar ......... the Boss', 'Lobster ........ the Boss', 'Champagne ..... the Boss', 'Tap water ........ staff'], { w: 512, h: 238, bg: '#14181e', fg: '#e8e2d0', accent: '#c9a24a' }), darkWood);
+    picture(0.86, 0.4, -2.3, 1.86, -25.0, Math.PI / 2, noticeCanvas('IN-FLIGHT MENU', ['Oscietra caviar, blinis', 'Lobster thermidor', 'Wagyu, pommes purée', 'Krug 2008'], { w: 512, h: 238, bg: '#14181e', fg: '#e8e2d0', accent: '#c9a24a' }), darkWood);
 
-    // ---- The cockpit: dice off the overhead, a nodding boss on the glareshield, the password, the manual
+    // ---- The cockpit: dice off the overhead, the crew's checklist
     const diceMat = new THREE.MeshStandardMaterial({ map: tex(diceCanvas(), 1, 1), roughness: 0.9 });
     for (const [dx, drop] of [[0.12, 0.22], [0.2, 0.27]] as const) {
       this.cyl(0.002, 0.002, drop, dx, CEIL - 0.2 - drop, Z_NOSE + 0.85, M.black, 4, { trim: true });
@@ -2094,29 +2026,8 @@ export class Level19Builder {
       die.rotation.set(0.3, dx * 4, 0.2);
       this.trim.add(die);
     }
-    const nod = new THREE.Group();
-    const nbody = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.07, 10), new THREE.MeshStandardMaterial({ color: 0x20232b }));
-    nbody.position.y = 0.035;
-    nod.add(nbody);
-    const nhead = new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 10), new THREE.MeshStandardMaterial({ color: 0xd9a57c }));
-    nhead.position.y = 0.105;
-    nhead.scale.set(1, 1.1, 1);
-    nod.add(nhead);
-    const beard = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 8, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.45), new THREE.MeshStandardMaterial({ color: 0x4a2e1c }));
-    beard.position.y = 0.105;
-    beard.rotation.x = 0.35;
-    nod.add(beard);
-    const ncap = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.45), M.navy);
-    ncap.position.y = 0.112;
-    nod.add(ncap);
-    nod.position.set(-0.85, 1.22, Z_NOSE + 0.45);
-    nod.rotation.y = 0.3;
-    this.trim.add(nod);
-    const note = this.plane(0.075, 0.075, 0.62, 0.95, Z_NOSE + 0.905, matOf(stickyCanvas(['PASSWORD:', 'boss123'])), 0);
-    note.rotation.x = -0.25;
-    note.rotation.z = -0.08;
     this.box(0.17, 0.03, 0.24, 0.0, 0.7, Z_NOSE + 1.95, new THREE.MeshStandardMaterial({ color: 0xf2c81a, roughness: 0.7 }), { trim: true, ry: 0.15 });
-    const book = this.plane(0.16, 0.23, 0.0, 0.732, Z_NOSE + 1.95, matOf(noticeCanvas('FLYING', ['FOR BEGINNERS', '', 'CH.1: WHICH END', 'IS THE FRONT?'], { w: 256, h: 368, bg: '#f2c81a', fg: '#1a1a1a', accent: '#1a1a1a' })), 0);
+    const book = this.plane(0.16, 0.23, 0.0, 0.732, Z_NOSE + 1.95, matOf(noticeCanvas('CHECKLIST', ['NORMAL', 'PROCEDURES', '', 'EMERGENCY', 'PROCEDURES'], { w: 256, h: 368, bg: '#f2c81a', fg: '#1a1a1a', accent: '#1a1a1a' })), 0);
     book.rotation.set(-Math.PI / 2, 0, 0.15);
   }
 

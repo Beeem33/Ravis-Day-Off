@@ -23,8 +23,10 @@ export class InputManager {
   weaponsBlocked = false;
   /** The same, for the length of a quick attack (H): the gun's out of sight and can't fire mid-swing. */
   meleeBlock = false;
+  /** The same, while a drinks machine's open, the drink wheel's up, he's drinking one, or he's Amped (no guns). */
+  vendBlock = false;
   private get blocked(): boolean {
-    return this.weaponsBlocked || this.meleeBlock;
+    return this.weaponsBlocked || this.meleeBlock || this.vendBlock;
   }
   private static readonly WEAPON_KEYS = new Set(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'KeyR', 'KeyF', 'KeyQ', 'KeyG', 'KeyV', 'KeyX']);
   get mouseHeld(): boolean {
@@ -252,6 +254,20 @@ export class InputManager {
   wasPressed(code: string): boolean {
     if (this.blocked && InputManager.WEAPON_KEYS.has(code)) return false;
     return this.keysPressed.has(code);
+  }
+
+  /** A press of `code` this frame, taken: no one else sees it this frame. */
+  consume(code: string): boolean {
+    const had = this.keysPressed.has(code);
+    this.keysPressed.delete(code);
+    return had;
+  }
+
+  /** A click, whatever is holding the weapons off (and gone for anyone else). */
+  takeClick(): boolean {
+    const c = this.clickQueued;
+    this.clickQueued = false;
+    return c && this.pointerLocked;
   }
 
   /** Returns and clears the accumulated mouse-look delta. */

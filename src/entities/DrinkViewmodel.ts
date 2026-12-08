@@ -68,7 +68,8 @@ export class DrinkViewmodel {
   private posMouth = new THREE.Vector3(0.095, -0.295, -0.335);
   private posToss = new THREE.Vector3(0.23, -0.11, -0.56);
 
-  constructor(camera: THREE.PerspectiveCamera) {
+  /** `wrap`: another drink's print on the can (the machines' drinks); a Deadbull's if not given. */
+  constructor(camera: THREE.PerspectiveCamera, wrap?: THREE.Texture) {
     camera.add(this.root);
     this.root.visible = false;
 
@@ -79,7 +80,7 @@ export class DrinkViewmodel {
     const alu = new THREE.MeshStandardMaterial({ color: 0xc9ced7, roughness: 0.28, metalness: 0.85 });
     // The same wrap the desk cans use, at four times the resolution — this
     // one is held at arm's length rather than seen across a room.
-    const label = new THREE.MeshStandardMaterial({ map: deadbullWrap(4), roughness: 0.45, metalness: 0.35 });
+    const label = new THREE.MeshStandardMaterial({ map: wrap ?? deadbullWrap(4), roughness: 0.45, metalness: 0.35 });
 
     // The desk cans are R 0.05 — deliberately chunky so they read from across
     // a room. Held at arm's length that is a bucket, so this one is pulled in

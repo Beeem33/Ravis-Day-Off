@@ -112,6 +112,8 @@ interface Fallen {
  */
 interface DeadPose {
   at: [number, number];
+  /** Parts laid further round than their joints let them go: left free of their limits while he settles, so they stay as laid. */
+  loose?: string[];
   parts: Record<'pelvis' | 'torso' | 'head' | 'armL' | 'foreL' | 'armR' | 'foreR' | 'legL' | 'shinL' | 'legR' | 'shinR', { d: THREE.Vector3; f: THREE.Vector3 }>;
 }
 /** The agents' ragdoll as it's built standing (Enemy.die): each part's centre and half-size, and the joints between them. */
@@ -174,7 +176,8 @@ const FALLEN: Fallen[] = [
   {
     x: 1.05, z: 0.6, head: -0.15, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0,
     pose: {
-      at: [0.92, 0.36],
+      at: [1.06, 0.36],
+      loose: ['armL', 'foreL'],
       parts: {
         pelvis: { d: V3(0.25, 0, -0.97), f: V3(0.14, 1, 0.05) },
         torso: { d: V3(0.25, 0, -0.97), f: V3(0.23, 0.97, 0.09) },
@@ -183,8 +186,8 @@ const FALLEN: Fallen[] = [
         shinR: { d: V3(0.39, -0.55, -0.74), f: V3(0.47, 0.8, 0.18) },
         legL: { d: V3(0.25, 0.02, -0.97), f: V3(-0.42, 0.89, -0.16) },
         shinL: { d: V3(0.31, -0.05, -0.95), f: V3(-0.42, 0.89, -0.16) },
-        armL: { d: V3(-0.92, -0.15, 0.29), f: V3(0, 1, 0) },
-        foreL: { d: V3(-0.54, -0.05, 0.84), f: V3(0, 1, 0) },
+        armL: { d: V3(-0.6, -0.1, 0.8), f: V3(0, 1, 0) },
+        foreL: { d: V3(-0.1, -0.05, 0.99), f: V3(0, 1, 0) },
         armR: { d: V3(0.5, -0.1, -0.87), f: V3(0, 1, 0) },
         foreR: { d: V3(-0.62, 0.45, -0.62), f: V3(0, 1, 0) }
       }
@@ -199,7 +202,7 @@ const FALLEN: Fallen[] = [
       parts: {
         pelvis: { d: V3(0, -0.7, 0.7), f: V3(0, 0.7, 0.7) },
         torso: { d: V3(-0.3, -0.75, 0.55), f: V3(0.15, 0.55, 0.8) },
-        head: { d: V3(-0.6, -0.6, -0.35), f: V3(0.2, -0.25, 0.95) },
+        head: { d: V3(0.6, -0.6, -0.35), f: V3(-0.2, -0.25, 0.95) },
         legR: { d: V3(-0.25, 0.45, 0.86), f: V3(0, 1, 0) },
         shinR: { d: V3(-0.05, -0.5, 0.86), f: V3(0, 0.86, 0.5) },
         legL: { d: V3(0.28, 0, 0.96), f: V3(0.5, 0.85, 0) },
@@ -820,6 +823,19 @@ export class MainMenuScene implements GameScene {
           b.angularDamping = 0.6;
         }
       });
+      const loose = new Set<CANNON.Body>();
+      dead.forEach((e, i) => {
+        for (const k of fallen[i].pose?.loose ?? []) {
+          const b = e.ragdollParts().get(k);
+          if (b) loose.add(b);
+        }
+      });
+      for (const c of world.constraints) {
+        if (c instanceof CANNON.ConeTwistConstraint && loose.has(c.bodyB)) {
+          c.angle = Math.PI;
+          c.twistAngle = Math.PI;
+        }
+      }
       for (let i = 0; i < 40; i++) world.step(1 / 60);
     }
     for (const e of dead) {

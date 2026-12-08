@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
  * MenuBathroom — the menu's room: a club's toilets at a party, under purple
@@ -198,7 +199,7 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
   scene.add(paperTrail());
   // The basin and the mirror, in the corner on his left: lit either side, as all of them out there are
   // The basin's smashed: a man's face put through the front corner of it. He's sat dead under it.
-  brokenBasin(scene, add);
+  brokenBasin(add);
   const tap = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.14, 10), chrome);
   tap.position.set(-1.2, 0.95, BACK + 0.05);
   const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.1, 10), chrome);
@@ -269,7 +270,7 @@ export function buildBathroom(scene: THREE.Scene, fx: THREE.Object3D): Bathroom 
     [-0.55, 0, 1.35, 1, 0.6],
     [-1.5, 0, -0.35, 0, 0],
     [1.45, 0, -0.4, 1, -1.9],
-    [-1.34, 0.89, BACK + 0.1, 0, 0]
+    [-1.4, 0.88, BACK + 0.075, 0, 0]
   ] as [number, number, number, number, number][]) {
     const cup = new THREE.Group();
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.033, 0.12, 16, 1, true), cupMat);
@@ -442,117 +443,157 @@ function runTexture(): THREE.Texture {
  * where the rest was, the bowl's edge bloodied, the bits of it across the
  * floor, and the smear down the wall where he slid down it to the floor.
  */
-function brokenBasin(scene: THREE.Scene, add: (m: THREE.Object3D, shadows?: boolean) => THREE.Object3D): void {
+function brokenBasin(add: (m: THREE.Object3D, shadows?: boolean) => THREE.Object3D): void {
   // (its own, duller glaze: the basin light right over it made a hot blot on the toilets' gloss)
   const china = new THREE.MeshStandardMaterial({ color: 0xf4f2f8, roughness: 0.55, metalness: 0.05 });
-  const inside = new THREE.MeshStandardMaterial({ color: 0xc8c4d0, roughness: 0.45 });
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material = china): THREE.Mesh => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-    b.position.set(x, y, z);
-    return b;
+  // Where his face went into it: the front corner on the right, nearest where he sits
+  const hit = new THREE.Vector3(-1.095, 0.86, BACK + 0.36);
+  const bloodyChina = bloodied(china.clone(), hit);
+  // It's laid out in plan: x across from its middle, y out from the wall; and dropped from its rim downwards
+  const P = (pts: number[][]): THREE.Shape => new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  const corner = (cx: number, cy: number, r: number, a0: number, a1: number, n = 6): number[][] =>
+    Array.from({ length: n + 1 }, (_, i) => {
+      const a = a0 + ((a1 - a0) * i) / n;
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+    });
+  // The bowl in it, an oval
+  const bowl = (a: number): number[] => [-0.02 + Math.cos(a) * 0.17, 0.21 + Math.sin(a) * 0.13];
+  const arc = (a0: number, a1: number, n: number): number[][] => Array.from({ length: n + 1 }, (_, i) => bowl(a0 + ((a1 - a0) * i) / n));
+  // The rim: round the back, down the right side to where it's broken, in jagged to the bowl, round the bowl, out jagged to the front, and back round the left
+  const rim = P([
+    [-0.26, 0], [0.26, 0], [0.26, 0.15], [0.215, 0.165], [0.2, 0.135], [0.16, 0.15],
+    ...arc(-0.62, -Math.PI * 2 + 0.95, 40),
+    [0.12, 0.345], [0.095, 0.37], [0.11, 0.395], [0.075, 0.42],
+    ...corner(-0.18, 0.34, 0.08, Math.PI / 2, Math.PI, 5),
+    [-0.26, 0.02]
+  ]);
+  // The underside, the bowl's floor: broken further in than the rim was, where it took the weight of him
+  const floor = P([
+    [-0.26, 0], [0.26, 0], [0.26, 0.14], [0.2, 0.16], [0.17, 0.2], [0.12, 0.215], [0.135, 0.26], [0.09, 0.29], [0.1, 0.335], [0.06, 0.36], [0.065, 0.42],
+    ...corner(-0.18, 0.34, 0.08, Math.PI / 2, Math.PI, 5),
+    [-0.26, 0.02]
+  ]);
+  const RIM = 0.11;
+  const DEEP = 0.15;
+  // Narrower and shallower towards the bottom, as basins are: against the wall it stays put
+  const slab = (shape: THREE.Shape, from: number, depth: number): THREE.BufferGeometry => {
+    const geo = new THREE.ExtrudeGeometry(shape, { depth, steps: 4, bevelEnabled: false, curveSegments: 6 });
+    const p = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const z = p.getZ(i) + from;
+      const k = 1 - 0.24 * Math.pow(z / DEEP, 1.6);
+      p.setXYZ(i, p.getX(i) * k, p.getY(i) * (1 - 0.3 * Math.pow(z / DEEP, 1.6)), z);
+    }
+    // (round where it's round, sharp at its edges and where it broke)
+    return toCreasedNormals(geo, 0.6);
   };
-  const g = new THREE.Group();
-  // What's left on the wall: the back strip, the left side, the bowl's floor in what's left of it
-  g.add(box(0.46, 0.14, 0.16, -1.2, 0.82, BACK + 0.08));
-  g.add(box(0.22, 0.14, 0.26, -1.32, 0.82, BACK + 0.29));
-  g.add(box(0.2, 0.02, 0.14, -1.31, 0.895, BACK + 0.25, inside));
-  // The broken edge: chunks of it still hanging on, cracked and sagging
-  const stub = box(0.14, 0.1, 0.1, -1.13, 0.8, BACK + 0.2);
-  stub.rotation.set(0.25, 0.2, -0.35);
-  g.add(stub);
-  const lip = box(0.08, 0.05, 0.14, -1.2, 0.86, BACK + 0.34);
-  lip.rotation.set(-0.3, 0.1, 0.4);
-  g.add(lip);
+  for (const [shape, from, depth] of [[rim, 0, RIM], [floor, RIM, DEEP - RIM]] as [THREE.Shape, number, number][]) {
+    const m = new THREE.Mesh(slab(shape, from, depth), bloodyChina);
+    // (plan y out from the wall, extruded downwards)
+    m.rotation.x = Math.PI / 2;
+    m.position.set(-1.2, 0.88, BACK);
+    add(m);
+  }
   // The pipe underneath, open now
   const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.2, 10), new THREE.MeshStandardMaterial({ color: 0xc8c8d6, roughness: 0.2, metalness: 0.9 }));
-  pipe.position.set(-1.22, 0.66, BACK + 0.1);
-  g.add(pipe);
-  add(g);
-  // The pieces of it on the floor, big and small, under it and out round him
+  pipe.position.set(-1.22, 0.62, BACK + 0.1);
+  add(pipe);
+  // What came off it, on the floor: the corner in a few big pieces, and chips of it out round him
   let r = 23;
   const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
-  const shards = [
-    [-1.12, -0.32, 0.05], [-1.3, -0.18, 0.035], [-1.02, -0.05, 0.03], [-1.22, 0.05, 0.022], [-0.98, 0.2, 0.018],
-    [-1.4, 0.0, 0.015], [-1.15, 0.32, 0.014], [-0.6, 0.62, 0.016], [-1.05, -0.44, 0.03], [-1.32, -0.4, 0.02]
-  ];
-  for (const [x, z, size] of shards) {
-    const s = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 0), china);
-    s.scale.set(1 + rnd() * 0.8, 0.35 + rnd() * 0.25, 0.8 + rnd() * 0.6);
-    s.rotation.set(rnd() * 0.4, rnd() * 6.3, rnd() * 0.4);
-    s.position.set(x, size * 0.3, z);
-    add(s);
-  }
-  // Blood: on the broken edge, and the smear down the wall from it to where he sits
-  const wet = { roughness: 0.15, metalness: 0.1, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 };
-  const smear = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.55), new THREE.MeshStandardMaterial({ ...wet, map: smearTexture() }));
-  smear.position.set(-0.93, 0.56, BACK + 0.006);
-  smear.renderOrder = 5;
-  scene.add(smear);
-  const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshStandardMaterial({ ...wet, map: splotTexture() }));
-  edge.rotation.x = -Math.PI / 2;
-  edge.position.set(-1.2, 0.892, BACK + 0.22);
-  edge.renderOrder = 5;
-  scene.add(edge);
-  const front = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.12), new THREE.MeshStandardMaterial({ ...wet, map: splotTexture() }));
-  front.position.set(-1.27, 0.82, BACK + 0.424);
-  front.renderOrder = 5;
-  scene.add(front);
-}
-
-/** The smear: where his face hit at the top, and the streaks down from it as he slid. */
-function smearTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
-  const g = c.getContext('2d')!;
-  let r = 41;
-  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
-  // The streaks: a few parallel drags, thick at the top, thinning and broken lower down
-  for (let k = 0; k < 6; k++) {
-    const x0 = 30 + k * 12 + rnd() * 8;
-    const w0 = 5 + rnd() * 7;
-    for (let y = 18; y < 256; y++) {
-      const u = y / 256;
-      if (rnd() < u * 0.25) continue;
-      const w = w0 * (1 - u * 0.7);
-      g.fillStyle = `rgba(150,14,26,${0.9 - u * 0.55})`;
-      g.fillRect(x0 + Math.sin(y * 0.03 + k) * 4 + u * 10, y, w, 1);
+  const piece = (size: number, thick: number, x: number, z: number, tilt: number): void => {
+    const n = 5 + Math.floor(rnd() * 3);
+    const pts = Array.from({ length: n }, (_, i) => {
+      const a = (i / n) * Math.PI * 2 + rnd() * 0.5;
+      const d = size * (0.55 + rnd() * 0.45);
+      return [Math.cos(a) * d, Math.sin(a) * d * (0.6 + rnd() * 0.4)];
+    });
+    const geo = new THREE.ExtrudeGeometry(P(pts), { depth: thick, bevelEnabled: false });
+    // (a bit of the basin's curve to the bigger ones)
+    if (size > 0.05) {
+      const p = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + (p.getX(i) / size) ** 2 * size * 0.25);
     }
-  }
-  // Where it hit
-  const gr = g.createRadialGradient(56, 22, 0, 56, 22, 34);
-  gr.addColorStop(0, 'rgba(120,8,18,0.95)');
-  gr.addColorStop(1, 'rgba(150,14,26,0)');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, 128, 70);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+    const s = new THREE.Mesh(toCreasedNormals(geo, 0.6), china);
+    // Lying flat, or near enough, on whichever face it landed
+    s.rotation.set(-Math.PI / 2 + tilt * (rnd() - 0.5), rnd() * 6.3, tilt * (rnd() - 0.5), 'YXZ');
+    s.position.set(x, 0, z);
+    s.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(s);
+    s.position.y = -box.min.y - 0.002;
+    add(s);
+  };
+  // The corner itself, broken in three
+  piece(0.085, 0.022, -1.3, -0.3, 0.1);
+  piece(0.065, 0.02, -1.25, -0.06, 0.12);
+  piece(0.07, 0.024, -1.46, 0.12, 0.08);
+  // Bits of it
+  for (const [x, z, size] of [
+    [-1.32, -0.42, 0.03], [-1.18, -0.24, 0.022], [-1.42, -0.02, 0.025], [-1.12, 0.12, 0.018], [-1.3, 0.3, 0.016],
+    [-1.52, -0.48, 0.02], [-0.42, 0.38, 0.014], [-0.38, -0.12, 0.018], [-1.05, 0.5, 0.013], [-1.48, 0.42, 0.012]
+  ]) piece(size, size * 0.5, x, z, 0.5);
 }
 
-/** A splotch of blood: a pool with drops round it. */
-function splotTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d')!;
-  let r = 5;
-  const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
-  g.fillStyle = 'rgba(140,10,22,0.95)';
-  for (let i = 0; i < 9; i++) {
-    g.beginPath();
-    g.arc(64 + (rnd() - 0.5) * 40, 64 + (rnd() - 0.5) * 30, 8 + rnd() * 14, 0, Math.PI * 2);
-    g.fill();
-  }
-  for (let i = 0; i < 18; i++) {
-    const a = rnd() * 6.3;
-    const d = 30 + rnd() * 30;
-    g.beginPath();
-    g.arc(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 1 + rnd() * 3, 0, Math.PI * 2);
-    g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+/**
+ * Blood on whatever this is laid on, by where it is: thick and run together
+ * where he hit (`hit`), the runs off it down every face, and the spray of drops
+ * round it. Wet: glossier than what it's on.
+ */
+function bloodied(mat: THREE.MeshStandardMaterial, hit: THREE.Vector3): THREE.MeshStandardMaterial {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uHit = { value: hit };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBloodP;\nvarying vec3 vBloodN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvBloodP = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvBloodN = normalize(mat3(modelMatrix) * objectNormal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uHit;
+varying vec3 vBloodP;
+varying vec3 vBloodN;
+float bH(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float bN(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(bH(i), bH(i + vec3(1, 0, 0)), f.x), mix(bH(i + vec3(0, 1, 0)), bH(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(bH(i + vec3(0, 0, 1)), bH(i + vec3(1, 0, 1)), f.x), mix(bH(i + vec3(0, 1, 1)), bH(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float bloodAt(vec3 p, vec3 nrm) {
+  vec3 q = p - uHit;
+  float n = bN(p * 34.0) * 0.6 + bN(p * 95.0) * 0.4;
+  float n2 = bN(p * 14.0 + 3.1);
+  float d = length(q * vec3(1.0, 1.25, 1.0));
+  // Where he hit: run together, ragged at its edge, and a thinner stain out round that
+  float pool = smoothstep(0.075, 0.045, d + (n - 0.5) * 0.1);
+  float stain = 0.45 * smoothstep(0.14, 0.07, d + (n2 - 0.5) * 0.14) * (0.6 + 0.4 * n);
+  // Runs off it, straight down the upright faces: each its own length, thinning as it goes, a bead where it stopped
+  float upright = smoothstep(0.55, 0.25, abs(nrm.y));
+  float u = (p.x + p.z) * 70.0;
+  float h = bH(vec3(floor(u), 7.0, 3.0));
+  float len = 0.02 + 0.12 * h * h;
+  float t = clamp(-q.y / len, 0.0, 1.2);
+  float w = (0.06 + 0.12 * h) * (1.0 - 0.55 * t) + 0.1 * smoothstep(0.85, 1.0, t) * step(t, 1.04);
+  float runs = upright * step(0.35, h) * step(abs(fract(u) - 0.5), w) * step(q.y, 0.0) * step(t, 1.04) * step(length(q.xz), 0.07 + 0.04 * h);
+  // The spray round it: fine drops, fewer the further out
+  vec3 c = floor(p * 70.0);
+  float s = bH(c + 0.5);
+  vec3 j = vec3(bH(c + 1.7), bH(c + 2.9), bH(c + 4.1)) - 0.5;
+  float drop = step(1.0 - 0.42 * smoothstep(0.24, 0.06, d), s) * step(length(fract(p * 70.0) - 0.5 - j * 0.4), 0.1 + 0.2 * bH(c + 6.3));
+  return clamp(max(max(pool, stain), max(runs, drop)), 0.0, 1.0);
+}`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+float bl = bloodAt(vBloodP, normalize(vBloodN));
+float bThick = smoothstep(0.05, 0.0, length((vBloodP - uHit) * vec3(1.0, 1.3, 1.0)));
+diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.15, 0.004, 0.012), vec3(0.06, 0.0, 0.004), bThick), bl);`
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.32, bl);');
+  };
+  mat.customProgramCacheKey = () => 'bloodied';
+  return mat;
 }
 
 /** A stall door: hinged at (x, FRONT), `w` wide, swung `turn` about its hinge (0: shut across the front, leaf running +X; `hangs`: −X). */

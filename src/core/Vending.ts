@@ -63,7 +63,7 @@ const NX = -Math.PI / 2;
  * the levels he isn't on foot in.
  */
 export const SPOTS: Record<string, Spot[]> = {
-  'THE CALL FLOOR': [S(-1.51, 0, -2.11, NX)],
+  'THE CALL FLOOR': [S(-5.5, 0, 2.44, NZ)],
   'LEVEL 2 — RAVI-CALL SYSTEMS': [S(-17.63, 0, -4.1, PX), S(11.74, 0, -11.41, NX), S(4.59, 0, 11.74, NZ)],
   'LEVEL 3 — THE OTHER FLOOR': [S(-31.12, 0, -1.63, PZ), S(12.43, 0, -11.12, NX), S(-6.62, 0, 7.43, NZ)],
   'LEVEL 4 — LIGHTS OUT': [S(-37.12, 0, 1.63, NZ), S(14.88, 0, -12.43, PZ), S(-15.62, 0, -12.43, PZ)],

@@ -93,6 +93,8 @@ export class WeaponViewmodel {
 
   /** 0..1 — how far into aim-down-sights we are (for FOV zoom + spread). */
   aimBlend = 0;
+  /** How far up into the sights "aiming" goes (a scripted snap shot stops short, to keep the target clear of the gun). */
+  aimLimit = 1;
   /**
    * 1 = stowed out of frame, 0 = fully in hand. The intro starts at 1 and
    * eases to 0 as Ravi lifts the gun out of his desk drawer.
@@ -445,7 +447,7 @@ export class WeaponViewmodel {
     // ---- Pose blends: ADS snaps in fast, sprint pose is a touch lazier
     const sprinting = player.sprinting && player.currentSpeed > 4.5;
     const [rlX, rlY, rlZ, rlPosX, rlPosY, rlPosZ] = this.updateReload(dt);
-    this.aimBlend += ((aiming && !sprinting && !this.reloading ? 1 : 0) - this.aimBlend) * Math.min(1, dt * 12);
+    this.aimBlend += ((aiming && !sprinting && !this.reloading ? this.aimLimit : 0) - this.aimBlend) * Math.min(1, dt * 12);
     this.sprintBlend += ((sprinting ? 1 : 0) - this.sprintBlend) * Math.min(1, dt * 8);
     const a = this.aimBlend;
     const sp = this.sprintBlend;

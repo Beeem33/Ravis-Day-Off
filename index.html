@@ -396,6 +396,40 @@
     .pro-tip .k.wide { min-width: 64px; }
     .pro-tip .hold { font-size: 11px; color: rgba(232,244,236,0.6); margin-right: 2px; }
     .pro-tip b { margin-left: 12px; font-weight: normal; }
+    /* ---------- Quick-time prompts: the slow-motion beats ---------- */
+    .qte { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.3s; z-index: 5; }
+    .qte.show { opacity: 1; }
+    .qte .qte-vig {
+      position: absolute; inset: 0;
+      background: radial-gradient(ellipse 72% 66% at 50% 50%, rgba(0,0,0,0) 42%, rgba(3,6,12,0.55) 78%, rgba(3,6,12,0.85) 100%);
+    }
+    .qte .qte-ring {
+      position: absolute; left: 50%; top: 50%; width: 70px; height: 70px; margin: -35px 0 0 -35px;
+      border: 2px solid rgba(255,216,94,0.95); border-radius: 50%; box-shadow: 0 0 16px rgba(255,216,94,0.35), inset 0 0 10px rgba(255,216,94,0.2);
+      animation: qte-ring 1.15s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+    }
+    .qte .qte-ring i { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #ffd85e; }
+    @keyframes qte-ring { 0% { transform: scale(1.9); opacity: 0; } 35% { opacity: 1; } 100% { transform: scale(0.9); opacity: 0.95; } }
+    .qte .qte-cta {
+      position: absolute; left: 50%; top: calc(50% + 74px); transform: translateX(-50%); display: flex; align-items: center; gap: 14px;
+      color: #f2f6f2; font-size: 17px; letter-spacing: 5px; white-space: nowrap; text-shadow: 0 0 10px rgba(0,0,0,0.95);
+    }
+    .qte .qte-cta b { font-weight: bold; }
+    .qte .qte-key {
+      display: inline-block; min-width: 40px; padding: 8px 11px 5px; border: 2px solid #ffd85e; border-bottom-width: 4px; border-radius: 5px;
+      color: #ffd85e; font-size: 19px; font-weight: bold; text-align: center; letter-spacing: 0; background: rgba(8,10,14,0.55);
+      animation: qte-pulse 0.7s ease-in-out infinite alternate;
+    }
+    .qte .qte-mouse {
+      display: block; position: relative; width: 28px; height: 42px; border: 2px solid #ffd85e; border-radius: 14px; background: rgba(8,10,14,0.55);
+      animation: qte-pulse 0.7s ease-in-out infinite alternate;
+    }
+    .qte .qte-mouse::before { content: ''; position: absolute; left: 0; top: 0; width: 50%; height: 44%; background: #ffd85e; border-radius: 12px 0 0 0; }
+    .qte .qte-mouse::after { content: ''; position: absolute; left: 50%; top: 0; width: 2px; height: 44%; margin-left: -1px; background: rgba(8,10,14,0.8); }
+    @keyframes qte-pulse { from { transform: scale(1); box-shadow: 0 0 0 rgba(255,216,94,0); } to { transform: scale(1.12); box-shadow: 0 0 18px rgba(255,216,94,0.55); } }
+    .qte.hit { opacity: 0; transition: opacity 0.4s 0.08s; }
+    .qte.hit .qte-ring { animation: none; transform: scale(0.5); opacity: 0; transition: transform 0.15s, opacity 0.15s; }
+    .qte.hit .qte-key, .qte.hit .qte-mouse { animation: none; transform: scale(1.35); transition: transform 0.12s; }
     .torch-hint {
       position: absolute; left: 50%; bottom: 17%; transform: translateX(-50%); white-space: nowrap;
       color: #e8f4ec; font-size: 14px; letter-spacing: 3px; padding: 7px 16px;

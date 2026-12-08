@@ -41,6 +41,7 @@ import { TouchControls } from './ui/TouchControls';
 import { patchCannon } from './core/cannonPatches';
 import { CameraFX } from './core/CameraFX';
 import { Supplies } from './core/Supplies';
+import { QuickMelee } from './core/QuickMelee';
 
 // cannon-es's trimesh octree visits every node on every query; prune it (see cannonPatches)
 patchCannon();
@@ -82,6 +83,7 @@ document.addEventListener('keydown', unlockOnce);
 // The colognes' pickup sound and achievement card
 Colognes.audio = audio;
 Supplies.init(audio);
+QuickMelee.init(engine, input, audio);
 Colognes.input = input;
 Colognes.uiRoot = uiRoot;
 

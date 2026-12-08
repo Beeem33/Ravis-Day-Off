@@ -21,16 +21,21 @@ export class InputManager {
    * while something else has his hands (a cologne he's picked up).
    */
   weaponsBlocked = false;
+  /** The same, for the length of a quick attack (H): the gun's out of sight and can't fire mid-swing. */
+  meleeBlock = false;
+  private get blocked(): boolean {
+    return this.weaponsBlocked || this.meleeBlock;
+  }
   private static readonly WEAPON_KEYS = new Set(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'KeyR', 'KeyF', 'KeyQ', 'KeyG', 'KeyV', 'KeyX']);
   get mouseHeld(): boolean {
-    return this.lmb && !this.weaponsBlocked;
+    return this.lmb && !this.blocked;
   }
   set mouseHeld(v: boolean) {
     this.lmb = v;
   }
   /** Right mouse button held (aim down sights). */
   get rightHeld(): boolean {
-    return this.rmb && !this.weaponsBlocked;
+    return this.rmb && !this.blocked;
   }
   set rightHeld(v: boolean) {
     this.rmb = v;
@@ -245,7 +250,7 @@ export class InputManager {
 
   /** True only on the frame the key first went down. */
   wasPressed(code: string): boolean {
-    if (this.weaponsBlocked && InputManager.WEAPON_KEYS.has(code)) return false;
+    if (this.blocked && InputManager.WEAPON_KEYS.has(code)) return false;
     return this.keysPressed.has(code);
   }
 
@@ -261,21 +266,21 @@ export class InputManager {
   consumeClick(): boolean {
     const c = this.clickQueued;
     this.clickQueued = false;
-    return c && !this.weaponsBlocked;
+    return c && !this.blocked;
   }
 
   /** True once per physical right click while locked. */
   consumeRightClick(): boolean {
     const c = this.rightQueued;
     this.rightQueued = false;
-    return c && !this.weaponsBlocked;
+    return c && !this.blocked;
   }
 
   /** Notches the wheel has turned since last asked: + down (next), − up (previous). */
   consumeWheel(): number {
     const w = this.wheel;
     this.wheel = 0;
-    return this.weaponsBlocked ? 0 : w;
+    return this.blocked ? 0 : w;
   }
 
   /** Call at the end of every frame. */

@@ -75,6 +75,8 @@ const STEM_GRIP: Grip = grip([0.07, -0.06, 0.01], [-0.5, 0.86, 0.0], [-1, 0.08, 
 });
 
 export class Level18RoofScene extends CombatScene<RoofData> {
+  /** No quick attack up here: the grabber is the only thing in his hands. */
+  static readonly noQuickMelee = true;
   private hud!: FPSHUD;
   private dialogue!: DialogueBox;
   private phase: Phase = 'door';

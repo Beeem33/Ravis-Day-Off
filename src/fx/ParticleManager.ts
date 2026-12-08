@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BloodStyle } from './BloodStyle';
 
 interface Particle {
   alive: boolean;
@@ -870,6 +871,10 @@ export class ParticleManager {
    * through" in that direction, and no two look alike.
    */
   bloodSpray(pos: THREE.Vector3, dir: THREE.Vector3, big: boolean, floorY: number, hue = 0.995): void {
+    if (BloodStyle.mode === 'mist') {
+      this.bloodMist(pos, dir, big, floorY, hue);
+      return;
+    }
     const lit = hue === 0.995 ? 0 : 0.12;
     const jet = (big ? 34 : 14) + Math.floor(Math.random() * 10);
     const exitSpeed = 5 + Math.random() * 3.5;
@@ -898,6 +903,61 @@ export class ParticleManager {
     for (let i = 0; i < (big ? 18 : 8); i++) {
       const c = new THREE.Color().setHSL(hue === 0.995 ? 0.99 : hue, 0.85, 0.22 + lit);
       this.solid.spawn(pos, this.scatter(dir, 1.8, 1.6), 0.18 + Math.random() * 0.25, 0.08, c, 5, 1.6, floorY);
+    }
+  }
+
+  /**
+   * The other blood (BloodStyle 'mist'): a cloud rather than a spray. Soft
+   * dark-red puffs blown out along the hit, swelling and slowing hard as the
+   * air takes them, hanging a moment and sinking as they thin; a darker core
+   * at the wound; and only a scatter of heavy drops falling out of it.
+   */
+  bloodMist(pos: THREE.Vector3, dir: THREE.Vector3, big: boolean, floorY: number, hue = 0.995): void {
+    const red = hue === 0.995;
+    const floor = floorY === -1 ? NO_FLOOR : floorY;
+    const exit = pos.clone().addScaledVector(dir, 0.12);
+    // The cloud: out along the hit, fanning, braking
+    const n = big ? 16 : 9;
+    for (let i = 0; i < n; i++) {
+      const p = this.smoke.spawn();
+      const along = Math.random();
+      p.pos.copy(exit).addScaledVector(dir, along * 0.25);
+      p.vel.copy(this.scatter(dir, 0.9 + Math.random() * 0.6, (big ? 6.5 : 4.5) * (0.5 + along)));
+      p.drag = 4.2 + Math.random() * 2;
+      p.lift = -0.35 - Math.random() * 0.3;
+      p.life = 0.9 + Math.random() * (big ? 1.1 : 0.7);
+      p.size0 = 0.08 + Math.random() * 0.08;
+      p.size1 = (big ? 0.75 : 0.5) + Math.random() * (big ? 0.7 : 0.4);
+      p.alpha = 0.5 + Math.random() * 0.3;
+      p.fadeIn = 0.03;
+      const l = 0.07 + Math.random() * 0.08;
+      if (red) p.color.setRGB(l * 3.2, l * 0.28, l * 0.3);
+      else p.color.setHSL(hue, 0.85, 0.12 + l);
+      p.floorY = floor;
+      p.wind = 0.4;
+    }
+    // A darker knot right at the wound, there for a breath
+    for (let i = 0; i < (big ? 4 : 2); i++) {
+      const p = this.smoke.spawn();
+      p.pos.copy(pos);
+      p.vel.copy(this.scatter(dir, 1.4, 1.2));
+      p.drag = 6;
+      p.lift = -0.2;
+      p.life = 0.45 + Math.random() * 0.3;
+      p.size0 = 0.12;
+      p.size1 = 0.32 + Math.random() * 0.2;
+      p.alpha = 0.8;
+      p.fadeIn = 0.01;
+      if (red) p.color.setRGB(0.2, 0.012, 0.015);
+      else p.color.setHSL(hue, 0.9, 0.12);
+      p.floorY = floor;
+      p.wind = 0.2;
+    }
+    // A few heavy drops falling out of it
+    const lit = red ? 0 : 0.12;
+    for (let i = 0; i < (big ? 12 : 5); i++) {
+      const c = new THREE.Color().setHSL(hue, 0.9, 0.1 + lit + Math.random() * 0.12);
+      this.solid.spawn(exit, this.scatter(dir, 0.7, 3.5), 0.4 + Math.random() * 0.5, 0.1 + Math.random() * 0.14, c, 13, 0.5, floorY);
     }
   }
 

@@ -1297,6 +1297,20 @@ export class AudioManager {
     setTimeout(() => this.tone('sine', 58, 34, 0.15, 0.5), 190);
   }
 
+  /** A blade drawn fast through the air: a thin bright whoosh with a ring of steel on it. */
+  knifeSlash(): void {
+    this.whoosh(0.16, 1400, 5200, 1800, 0.3, 2.2);
+    this.tone('sine', 4200, 6100, 0.09, 0.035);
+  }
+
+  /** The blade through him: a wet cut and the give of the body behind it. */
+  bladeHit(): void {
+    this.noise(0.05, 'bandpass', 2400, 0.26, true, 1.6);
+    this.noise(0.12, 'lowpass', 700, 0.42);
+    this.tone('sine', 150, 48, 0.15, 0.34);
+    this.noise(0.22, 'bandpass', 520, 0.12, true, 1.1);
+  }
+
   /** A fist going past: shorter and higher than legs. */
   punchSwish(): void {
     this.whoosh(0.13, 700, 2400, 900, 0.32, 1.3);

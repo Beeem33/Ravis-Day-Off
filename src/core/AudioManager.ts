@@ -1617,7 +1617,7 @@ export class AudioManager {
   private menuTrackSource: MediaElementAudioSourceNode | null = null;
   /** The menu's song, and where in it the menu plays it from (and loops back to). */
   private static readonly MENU_SONG = 'audio/menu-party.mp3';
-  private static readonly MENU_FROM = 37;
+  private static readonly MENU_FROM = 45;
 
   /** The menu song's element: from MENU_FROM, and round to it again at the end. */
   private menuElement(): HTMLAudioElement {

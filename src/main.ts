@@ -7,6 +7,7 @@ import { AudioManager } from './core/AudioManager';
 import { MainMenuScene } from './scenes/MainMenuScene';
 import { IntroLevelScene } from './scenes/IntroLevelScene';
 import { PrologueScene } from './scenes/PrologueScene';
+import { BalconyScene } from './scenes/BalconyScene';
 import { Colognes } from './entities/Colognes';
 import { OfficeLevelScene } from './scenes/OfficeLevelScene';
 import { Level3Scene } from './scenes/Level3Scene';
@@ -106,6 +107,9 @@ bus.on(Events.RestartIntro, () => {
   engine.setScene(new IntroLevelScene(ctx), 'THE CALL FLOOR');
 });
 bus.on(Events.IntroComplete, () => {
+  engine.setScene(new BalconyScene(ctx), 'THE GALLERY');
+});
+bus.on(Events.BalconyComplete, () => {
   engine.setScene(new OfficeLevelScene(ctx), 'LEVEL 2 — RAVI-CALL SYSTEMS');
 });
 bus.on(Events.OfficeComplete, () => {
@@ -263,6 +267,7 @@ bus.on(Events.ReturnToMenu, () => {
 const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> = {
   prologue: () => ({ scene: new PrologueScene(ctx), title: 'CLOCKING IN' }),
   intro: () => ({ scene: new IntroLevelScene(ctx, true), title: 'THE CALL FLOOR' }),
+  balcony: () => ({ scene: new BalconyScene(ctx), title: 'THE GALLERY' }),
   office: () => ({ scene: new OfficeLevelScene(ctx), title: 'LEVEL 2 — RAVI-CALL SYSTEMS' }),
   level3: () => ({ scene: new Level3Scene(ctx), title: 'LEVEL 3 — THE OTHER FLOOR' }),
   level4: () => ({ scene: new Level4Scene(ctx), title: 'LEVEL 4 — LIGHTS OUT' }),

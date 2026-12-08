@@ -60,6 +60,8 @@ export const Events = {
   /** The walk in done, at his desk: on to the opening at his computer. */
   PrologueComplete: 'prologue-complete',
   IntroComplete: 'intro-complete',
+  /** Across the gallery and through the door at the end of it: on to the office. */
+  BalconyComplete: 'balcony-complete',
   RestartIntro: 'restart-intro',
   /** Office floor cleared and the player walked out — on to level three. */
   OfficeComplete: 'office-complete',
@@ -154,6 +156,7 @@ export const Events = {
 export const LEVELS = [
   { id: 'prologue', n: '0', name: 'CLOCKING IN', blurb: 'The lobby, Maheer, and the walk through to his desk' },
   { id: 'intro', n: '1', name: 'THE CALL FLOOR', blurb: 'The desk, the drawer, the first agent' },
+  { id: 'balcony', n: '1 PT 2', name: 'THE GALLERY', blurb: 'The atrium overrun below, the man on the rail, the grenade' },
   { id: 'office', n: '2', name: 'RAVI-CALL SYSTEMS', blurb: 'The call floor proper — pistol, shotgun, AK' },
   { id: 'level3', n: '3', name: 'THE OTHER FLOOR', blurb: 'Upstairs, and whoever is still up there' },
   { id: 'level4', n: '4', name: 'LIGHTS OUT', blurb: 'The dark floor, by torchlight' },

@@ -308,6 +308,13 @@ export class Level19SkyScene implements GameScene {
   private armFrom = new THREE.Vector3();
   private wasReloading = false;
   private debris: { mesh: THREE.Object3D; body: CANNON.Body; t: number }[] = [];
+  /**
+   * The airliner's door he kicked out, falling away under him end over end
+   * (`below`: how far under him; it drops away from him slowly, gathering
+   * pace), and the gulls it goes through on the way down.
+   */
+  private doorFall: { g: THREE.Group; below: number; v: number; drift: THREE.Vector3; spin: THREE.Vector3; flock: Flock | null; t: number } | null = null;
+  private carcasses: { g: THREE.Group; below: number; v: number; drift: THREE.Vector3; spin: THREE.Vector3; t: number }[] = [];
   /** This frame's mouse movement. */
   private mouse = new THREE.Vector2();
   /** 0 spread in the arch .. 1 head-down with his arms in (W). */
@@ -1309,6 +1316,7 @@ export class Level19SkyScene implements GameScene {
       }
     }
     this.updateBirds(dt);
+    this.updateDoorFall(dt);
     this.updateCrossings(dt);
     if (!this.alive) return;
     this.updateDivers(dt);
@@ -1384,6 +1392,7 @@ export class Level19SkyScene implements GameScene {
     this.wind?.set(0.35 + 0.65 * ev.windK);
     this.wind?.setRush(ev.windK * 0.7);
     if (ev.stage === 'run' && !this.objective.textContent) this.setObjective('RUN TO THE BACK OF THE PLANE — OPEN THE EXIT DOOR');
+    if (ev.stage === 'door' && this.objective.textContent) this.setObjective('');
     if (out) this.endPlane();
   }
 
@@ -1429,6 +1438,136 @@ export class Level19SkyScene implements GameScene {
     const hint = document.querySelector<HTMLElement>('#hud .hud-bottom');
     if (hint && this.hintWas) hint.innerHTML = this.hintWas;
     this.setObjective('AFTER HIM — STAY ALIVE TILL THE PULL');
+    this.dropDoor();
+  }
+
+  /** The door he kicked out of the airliner: under him as he goes, falling away, and gulls in its way. */
+  private dropDoor(): void {
+    const fwd = V(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const side = V(-fwd.z, 0, fwd.x);
+    const g = new THREE.Group();
+    // (the airliner's own: white outside with its little window, cream inside with the red lever on it)
+    const skin = new THREE.MeshStandardMaterial({ color: 0xf0f0ec, roughness: 0.45, metalness: 0.25 });
+    const inner = new THREE.MeshStandardMaterial({ color: 0xcfcac0, roughness: 0.6 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1c2230, roughness: 0.2, metalness: 0.4 });
+    const red = new THREE.MeshStandardMaterial({ color: 0xc0201a, roughness: 0.5 });
+    const seal = new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.8 });
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): void => {
+      const mesh = new THREE.Mesh(geo, m);
+      mesh.position.set(x, y, z);
+      g.add(mesh);
+    };
+    add(new THREE.BoxGeometry(0.96, 2.1, 0.06), skin, 0, 0, 0.03);
+    add(new THREE.BoxGeometry(0.96, 2.1, 0.05), inner, 0, 0, -0.025);
+    add(new THREE.BoxGeometry(1.0, 2.14, 0.04), seal, 0, 0, 0);
+    add(new THREE.CylinderGeometry(0.13, 0.13, 0.02, 16).rotateX(Math.PI / 2), dark, 0, 0.42, 0.065);
+    add(new THREE.BoxGeometry(0.42, 0.07, 0.06), red, 0, -0.02, -0.07);
+    add(new THREE.BoxGeometry(0.3, 0.1, 0.04), dark, 0, 0.62, -0.06);
+    g.traverse((o) => {
+      o.frustumCulled = false;
+    });
+    const eye = this.eyeAt(new THREE.Vector3());
+    g.position.copy(eye).addScaledVector(fwd, 5.5).addScaledVector(side, 1.5);
+    g.rotation.set(0.6, this.yaw, 0.9);
+    this.scene.add(g);
+    const drift = fwd.clone().multiplyScalar(2.2).addScaledVector(side, 0.5);
+    const d = { g, below: 9, v: 3.5, drift, spin: V(2.6, 1.3, 3.4), flock: null as Flock | null, t: 0 };
+    // A flock of gulls where it'll be in a couple of seconds, crossing its way (not his: he's well to one side of them)
+    const T = 2.6;
+    const at = g.position.clone().addScaledVector(drift, T);
+    at.y = yAt(this.tt + T) - (d.below + d.v * T + 1.25 * T * T);
+    const vel = side.clone().multiplyScalar(3);
+    const f = this.birds.add(at.clone().addScaledVector(vel, -T), vel, 20, 'ball', 3.2, 977);
+    if (f) {
+      f.warned = true;
+      f.cried = true;
+    }
+    d.flock = f;
+    this.doorFall = d;
+  }
+
+  /** The door on its way down, and any gull it meets: feathers, and the gull after it, limp. */
+  private updateDoorFall(dt: number): void {
+    const d = this.doorFall;
+    if (d) {
+      d.t += dt;
+      d.v += 2.5 * dt;
+      d.below += d.v * dt;
+      const g = d.g;
+      g.position.addScaledVector(d.drift, dt);
+      g.position.y = this.pos.y - d.below;
+      g.rotation.x += d.spin.x * dt;
+      g.rotation.y += d.spin.y * dt;
+      g.rotation.z += d.spin.z * dt;
+      const f = d.flock;
+      if (f && f.alive) {
+        const p = Level19SkyScene._a;
+        for (let i = 0; i < f.birds.length; i++) {
+          const b = f.birds[i];
+          if (b.gone) continue;
+          this.birds.birdAt(f, i, p);
+          if (p.distanceToSquared(g.position) > 1.8 * 1.8) continue;
+          b.gone = true;
+          this.feathers.emit(p, V(d.drift.x, -d.v * 0.5, d.drift.z), 7, 24);
+          const dist = p.distanceTo(this.camera.position);
+          if (Math.random() < 0.7) this.ctx.audio.gullCry(dist * 0.25);
+          this.ctx.audio.bodyThud(Math.min(60, dist * 0.5));
+          this.carcass(p, d);
+        }
+        // The rest scatter
+        if (Math.abs(g.position.y - f.centre.y) < 5) for (const b of f.birds) b.off.addScaledVector(b.scatter, dt * 0.7);
+      }
+      if (d.below > 700 || d.t > 30) {
+        this.scene.remove(g);
+        this.doorFall = null;
+      }
+    }
+    for (let i = this.carcasses.length - 1; i >= 0; i--) {
+      const c = this.carcasses[i];
+      c.t += dt;
+      c.v += 2 * dt;
+      c.below += c.v * dt;
+      c.g.position.addScaledVector(c.drift, dt);
+      c.g.position.y = this.pos.y - c.below;
+      c.g.rotation.x += c.spin.x * dt;
+      c.g.rotation.y += c.spin.y * dt;
+      c.g.rotation.z += c.spin.z * dt;
+      if (c.below > 700 || c.t > 25) {
+        this.scene.remove(c.g);
+        this.carcasses.splice(i, 1);
+      }
+    }
+  }
+
+  /** A gull the door hit: limp, wings anyhow, dropping after it, turning over and over. */
+  private carcass(at: THREE.Vector3, d: { below: number; v: number; drift: THREE.Vector3 }): void {
+    const g = new THREE.Group();
+    const white = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.85 });
+    const grey = new THREE.MeshStandardMaterial({ color: 0x9ba3ab, roughness: 0.85, side: THREE.DoubleSide });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), white);
+    body.scale.set(1.3, 1.2, 4.2);
+    g.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 5), white);
+    head.position.set(0.05, -0.08, -0.62);
+    g.add(head);
+    for (const s of [-1, 1]) {
+      const w = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.42), grey);
+      w.position.set(s * 0.8, 0, 0.05);
+      w.rotation.set(Math.PI / 2, 0, s * (0.5 + Math.random() * 0.9));
+      g.add(w);
+    }
+    g.position.copy(at);
+    g.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    this.scene.add(g);
+    const r = (): number => (Math.random() - 0.5) * 2;
+    this.carcasses.push({
+      g,
+      below: this.pos.y - at.y,
+      v: d.v * 0.6 + Math.random() * 2,
+      drift: d.drift.clone().multiplyScalar(0.5).add(V(r() * 2.5, 0, r() * 2.5)),
+      spin: V(r() * 9, r() * 6, r() * 9),
+      t: 0
+    });
   }
 
   /** The world camera sees what his eyes see (the far pass, the markers and the sky all read it). */

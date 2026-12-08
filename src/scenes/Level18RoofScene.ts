@@ -99,6 +99,8 @@ const rungGrip = (sx: number, shape: HandShape): Grip =>
   grip([sx * 0.01, -0.055, 0.045], [0, 0.82, -0.57], [0, -0.25, -0.97], [sx * 0.25, -0.68, 0.69], shape);
 
 export class Level18RoofScene extends CombatScene<RoofData> {
+  /** No quick attack up here: the grabber is the only thing in his hands. */
+  static readonly noQuickMelee = true;
   private hud!: FPSHUD;
   private dialogue!: DialogueBox;
   private phase: Phase = 'door';

@@ -3,6 +3,7 @@ import type { AudioManager } from '../core/AudioManager';
 import { Colognes, COLOGNES, type CologneId } from '../entities/Colognes';
 import { CologneViewer } from './CologneViewer';
 import { ACTIONS, Controls, FIXED, keyName } from '../core/Controls';
+import { BloodStyle } from '../fx/BloodStyle';
 
 type Panel = 'main' | 'audio' | 'controls' | 'colognes' | 'admin' | 'credits' | 'quit';
 
@@ -57,6 +58,13 @@ export class MenuUI {
         <div class="menu-panel">
           <div>SUPERVISOR ACCESS — SHIFT PLAYBACK</div>
           <div class="dim">Jump straight to any floor. Each one starts exactly as it would have if you had reached it: same weapons, same script.</div>
+        </div>
+        <div class="menu-panel blood-pick">
+          <div>BLOOD</div>
+          <div class="blood-row">
+            <button class="menu-item blood-opt${BloodStyle.mode === 'particles' ? ' on' : ''}" data-act="blood" data-mode="particles">PARTICLES</button>
+            <button class="menu-item blood-opt${BloodStyle.mode === 'mist' ? ' on' : ''}" data-act="blood" data-mode="mist">MIST</button>
+          </div>
         </div>
         <div class="divider"></div>
         ${LEVELS.map(
@@ -175,6 +183,10 @@ export class MenuUI {
           // Playing a floor back from the admin list: its cologne is there to take (and spray) again
           Colognes.replay = true;
           this.bus.emit(Events.SelectLevel, { level: btn.dataset.level as LevelId });
+        } else if (act === 'blood') {
+          this.audio.uiBeep(true);
+          BloodStyle.mode = btn.dataset.mode === 'mist' ? 'mist' : 'particles';
+          this.renderPanel('admin');
         } else if (act === 'back') {
           this.audio.uiBeep();
           this.renderPanel('main');

@@ -122,6 +122,8 @@ interface DeadPose {
   drop?: number;
   /** His head let fall over this way once he's settled (further than his neck would hold it while he settles). */
   slump?: { d: THREE.Vector3; f: THREE.Vector3 };
+  /** His arms let fall limp once he's settled, laid joint to joint out from where his shoulders ended up (free joints won't hold a laid arm while he settles). */
+  limp?: Partial<Record<'armL' | 'foreL' | 'armR' | 'foreR', { d: THREE.Vector3; f: THREE.Vector3 }>>;
   parts: Record<'pelvis' | 'torso' | 'head' | 'armL' | 'foreL' | 'armR' | 'foreR' | 'legL' | 'shinL' | 'legR' | 'shinR', { d: THREE.Vector3; f: THREE.Vector3 }>;
 }
 /** The agents' ragdoll as it's built standing (Enemy.die): each part's centre and half-size, and the joints between them. */
@@ -210,7 +212,16 @@ const FALLEN: Fallen[] = [
     pose: {
       at: [-0.85, -0.25],
       drop: 0.045,
-      slump: { d: V3(0.6, -0.78, -0.1), f: V3(0.1, -0.3, 0.95) },
+      // (his chin dropped onto his chest, the head fallen over a little toward his right shoulder: no further, or his jaw goes into it)
+      slump: { d: V3(0.34, -0.93, -0.1), f: V3(0.15, -0.12, 0.98) },
+      limp: {
+        // (his left: hung down by his side, the elbow come to rest by his hip, the forearm flopped out onto the floor, palm up)
+        armL: { d: V3(0.2, -0.95, 0.2), f: V3(0, 0, 1) },
+        foreL: { d: V3(0.45, -0.5, 0.74), f: V3(0, 1, 0) },
+        // (his right: down by his side, the forearm lying along the top of his thigh, the hand in his lap)
+        armR: { d: V3(-0.07, -0.78, 0.62), f: V3(0, 0, 1) },
+        foreR: { d: V3(0.35, -0.32, 0.88), f: V3(0, 1, 0) }
+      },
       parts: {
         pelvis: { d: V3(0, -0.7, 0.7), f: V3(0, 0.7, 0.7) },
         torso: { d: V3(-0.3, -0.75, 0.55), f: V3(0.15, 0.55, 0.8) },
@@ -875,6 +886,29 @@ export class MainMenuScene implements GameScene {
           const c = RAG.c.head.clone().sub(RAG.joints[1][2]).applyQuaternion(hq);
           head.quaternion.set(hq.x, hq.y, hq.z, hq.w);
           head.position.set(neck.x + c.x, neck.y + c.y, neck.z + c.z);
+        }
+        const limp = fallen[i].pose?.limp;
+        if (limp && torso) {
+          for (const [arm, fore, sj, ej] of [['armL', 'foreL', 2, 3], ['armR', 'foreR', 4, 5]] as const) {
+            const a = e.ragdollPart(arm);
+            const fb = e.ragdollPart(fore);
+            const la = limp[arm];
+            const lf = limp[fore];
+            if (!a || !fb || !la || !lf) continue;
+            const sJ = RAG.joints[sj][2];
+            const eJ = RAG.joints[ej][2];
+            const s0 = torso.pointToWorldFrame(new CANNON.Vec3(sJ.x - RAG.c.torso.x, sJ.y - RAG.c.torso.y, sJ.z - RAG.c.torso.z));
+            const shoulder = V3(s0.x, s0.y, s0.z);
+            const qa = partTurn(la);
+            const qf = partTurn(lf);
+            const ac = shoulder.clone().add(RAG.c[arm].clone().sub(sJ).applyQuaternion(qa));
+            const elbow = shoulder.clone().add(eJ.clone().sub(sJ).applyQuaternion(qa));
+            const fc = elbow.clone().add(RAG.c[fore].clone().sub(eJ).applyQuaternion(qf));
+            for (const [b, c, q] of [[a, ac, qa], [fb, fc, qf]] as const) {
+              b.position.set(c.x, c.y, c.z);
+              b.quaternion.set(q.x, q.y, q.z, q.w);
+            }
+          }
         }
       });
     }

@@ -275,6 +275,9 @@ function layArmsOut(e: Enemy): void {
   }
 }
 
+/** His left hand on his knee: loose like the rest, but the thumb lifted off the palm so it lies on the inside of the knee (curled in, it went down into it). */
+const KNEE_HAND: HandShape = { ...HAND.relaxed, thumb: [-0.42, 0.08, 0.22] };
+
 /** Dev builds: everything worth tuning live from the console. */
 const TUNE = {
   cam: V3(0.1, 0.3, 3.6),
@@ -680,7 +683,7 @@ export class MainMenuScene implements GameScene {
       legs: SEAT.legs,
       arms: {
         // (the forearms take most of each hand's turn, so the wrists and elbows don't wring)
-        l: { wrist: L.wrist.clone().add(V3(0, breath * 0.004, 0)), along: L.along.clone().normalize(), palm: L.palm.clone().normalize(), elbow: L.elbow.clone().normalize(), shape: HAND.relaxed, twist: 0.9 }
+        l: { wrist: L.wrist.clone().add(V3(0, breath * 0.004, 0)), along: L.along.clone().normalize(), palm: L.palm.clone().normalize(), elbow: L.elbow.clone().normalize(), shape: KNEE_HAND, twist: 0.9 }
       }
     });
     // The gun arm: the elbow down on his thigh. With his shoulder where it sits the upper arm can't reach it,

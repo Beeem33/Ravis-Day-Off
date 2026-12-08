@@ -23,6 +23,9 @@ import type { BreakableGlass } from '../environment/BreakableGlass';
 import { TermsComputer } from '../ui/TermsComputer';
 import { PHOTOS } from '../ui/RaviFiles';
 import { shootOfficePhotos } from './OfficePhotos';
+import { SlowMo } from '../core/SlowMo';
+import { QtePrompt } from '../ui/QtePrompt';
+import { CameraFX } from '../core/CameraFX';
 
 const FIRE_COOLDOWN = 0.17;
 const MAG_SIZE = 10;
@@ -42,6 +45,8 @@ const T_GRAB = 12.05; // ...the fingers close round the grip
 const T_LIFT = 12.25; // he lifts it off the desk
 const T_DRAW1 = 12.9; // ...and it is up in the normal hold, the other hand on it
 const T_END = 13.35; // control passes to the player
+/** ...or rather: the pistol whips straight up off the desk onto the agent, and time all but stops. */
+const T_WHIP = T_LIFT + 0.24;
 /** Where he steps to, at the end of the desk the pistol is lying on. */
 const GRAB_STAND = new THREE.Vector3(-4.38, 0, -1.5);
 
@@ -118,6 +123,20 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
   private clickHandler = (): void => this.onClick();
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
   private corpsePooled = new Set<Enemy>();
+  /**
+   * The first shot. 'off' till the whip lands; 'wait' in the slow motion for
+   * the click; 'shot' while he goes over; 'done' once time has caught up.
+   */
+  private qte: 'off' | 'wait' | 'shot' | 'done' = 'off';
+  /** Real seconds in the current QTE state. */
+  private qteT = 0;
+  /** The last frame's real length: Ravi's own arms run on it while the world crawls. */
+  private realDt = 1 / 60;
+  private heartT = 0;
+  private slow!: SlowMo;
+  private prompt!: QtePrompt;
+  /** Where the camera was aiming last frame, for the whip's sway. */
+  private lastYaw = 0;
 
   /** `withTerms`: open on the Terms and Conditions (a new game, not a restart after dying). */
   constructor(ctx: GameContext, private readonly withTerms = false) {
@@ -298,6 +317,8 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 1, this.player.maxHealth);
     this.buildUI();
+    this.slow = new SlowMo(this.ctx.engine);
+    this.prompt = new QtePrompt(this.ui);
     if (this.withTerms) this.startTerms();
 
     this.unsubs.push(
@@ -322,6 +343,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.hud.destroy();
     this.ui.remove();
     this.terms?.dispose();
+    this.slow.reset();
     this.ctx.input.exitPointerLock();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -457,10 +479,12 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
 
   private updateCutscene(dt: number): void {
     const { audio } = this.ctx;
-    this.t += dt;
+    this.t = Math.min(this.t + dt, this.qte === 'off' ? Infinity : T_WHIP);
 
     // Camera: look up from the screen, turn to the glass, then down to the drawer
-    this.player.yaw = track(
+    if (this.t > T_LIFT) {
+      this.whipCamera();
+    } else this.player.yaw = track(
       [
         [0, 0], [T_TURN0, 0], [T_TURN1, this.lookYaw],
         [T_DRAW0, this.lookYaw], [T_REACH + 0.2, this.gunYaw], [T_LIFT, this.gunYaw], [T_END, this.lookYaw * 0.85]
@@ -468,7 +492,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
       this.t
     );
     const p0 = this.level.introPitch; // head down over the monitor
-    this.player.pitch = track(
+    if (this.t <= T_LIFT) this.player.pitch = track(
       [
         [0, p0], [T_TURN0, p0], [T_TURN1, -0.02],
         [T_DRAW0, -0.02], [T_REACH + 0.2, this.gunPitch], [T_LIFT, this.gunPitch], [T_DRAW1, -0.12], [T_END, -0.04]
@@ -484,9 +508,10 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.weapon.stow = t < T_REACH ? 1 : 0;
     this.weapon.gunHidden = t < T_GRAB;
     this.weapon.reachFromLow = t < T_GRAB;
-    this.weapon.reach = t < T_GRAB ? track([[T_REACH, 0], [T_GRAB, 1]], t) : track([[T_LIFT, 1], [T_DRAW1, 0]], t);
+    this.weapon.reach = t < T_GRAB ? track([[T_REACH, 0], [T_GRAB, 1]], t) : track([[T_LIFT, 1], [T_WHIP - 0.03, 0]], t);
     this.weapon.handClose = track([[T_GRAB - 0.12, 0], [T_GRAB + 0.1, 1]], t);
-    this.weapon.hideSupportHand = t < T_LIFT + 0.3;
+    // One hand: it's a snap shot, the other one never gets there
+    this.weapon.hideSupportHand = this.qte !== 'done';
     // A step along to the end of the desk where it's lying
     const step = track([[T_DRAW0, 0], [T_GRAB - 0.1, 1]], t);
     this.player.position.lerpVectors(this.level.playerSpawn, GRAB_STAND, step);
@@ -511,8 +536,13 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
       this.level.deskGun.visible = false; // the viewmodel is holding it now
       audio.scuff();
     });
-    this.beat('lift', T_LIFT, () => audio.magIn());
-    this.beat('rack', T_DRAW1 - 0.1, () => audio.slideRack());
+    this.beat('lift', T_LIFT, () => {
+      audio.magIn();
+      audio.punchSwish(); // the arm going round
+    });
+    // He hears the gun come off the desk
+    this.beat('notice', T_GRAB, () => audio.enemyShout(2));
+    this.beat('whip', T_WHIP, () => this.beginQte());
 
     // The door slams open, then rebounds a little and stays wide
     if (this.doorSwing > 0) {
@@ -539,7 +569,9 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     // He tracks her the whole way in. She is working with her back to the
     // door until the knock — turning her before that spun her round inside
     // a chair that stayed put.
-    this.agent.faceToward(this.coworker.position, dt, 4);
+    // ...till he hears the pistol come off the desk, and starts round
+    if (this.t >= T_GRAB && this.agent.alive) this.agent.faceToward(this.player.position, dt, 2.4);
+    else if (this.agent.alive) this.agent.faceToward(this.coworker.position, dt, 4);
     if (this.coworker.alive && this.t >= T_SWIVEL) {
       this.coworker.faceToward(this.agent.position, dt, 2.6);
       // Still seated? The chair swivels with her.
@@ -548,12 +580,114 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
       }
     }
 
-    if (this.t >= T_END) this.beginPlay();
+    this.updateQte(dt);
+  }
+
+  // --------------------------------------------------------- the first shot
+
+  /** The camera after the lift: whipped round onto the agent's head, with a little overshoot, and held there. */
+  private whipCamera(): void {
+    const eye = this.player.camera.getWorldPosition(new THREE.Vector3());
+    const head = this.agent.alive ? this.agent.headWorld(new THREE.Vector3()) : this.agent.corpseBase().setY(0.6);
+    const d = head.sub(eye);
+    const aimYaw = Math.atan2(-d.x, -d.z);
+    const aimPitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+    let dy = aimYaw - this.gunYaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    const u = Math.min(1, (this.t - T_LIFT) / (T_WHIP - T_LIFT));
+    // Out-back: fast off the desk, a touch past him, back on
+    const c1 = 1.1;
+    const e = 1 + (c1 + 1) * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+    if (this.qte === 'shot') {
+      // Rides the kick, then drifts after him as he goes down
+      const k = Math.min(1, this.qteT * 1.2);
+      this.player.yaw += (this.gunYaw + dy - this.player.yaw) * 0.05 * k;
+      this.player.pitch += (aimPitch - this.player.pitch) * 0.04 * k;
+      return;
+    }
+    this.player.yaw = this.gunYaw + dy * e;
+    this.player.pitch = this.gunPitch + (aimPitch - this.gunPitch) * e;
+  }
+
+  /** The whip lands on him: time all but stops, and the game asks for the shot. */
+  private beginQte(): void {
+    if (this.qte !== 'off') return;
+    this.qte = 'wait';
+    this.qteT = 0;
+    this.heartT = 0.5;
+    this.slow.target = 0.05;
+    this.slow.rate = 7;
+    this.ctx.audio.timeSlow();
+    this.prompt.show('mouse', 'SHOOT', true);
+    this.ui.querySelector('.intro-skip')!.classList.add('gone');
+  }
+
+  /** The click: one round, through the glass and into him. */
+  private qteFire(): void {
+    if (this.qte !== 'wait') return;
+    const { audio } = this.ctx;
+    this.qte = 'shot';
+    this.qteT = 0;
+    this.prompt.hit();
+    // The click is the gesture the browser wants for the mouse; control comes back a beat later
+    this.ctx.input.requestPointerLock();
+    audio.playerGunshot();
+    this.weapon.fire();
+    CameraFX.kick('shotgun');
+    this.ctx.bus.emit(Events.Sound, { position: this.player.position.clone(), radius: 30, kind: 'gunshot' });
+    this.player.camera.updateMatrixWorld(true);
+    const eye = this.player.camera.getWorldPosition(new THREE.Vector3());
+    const head = this.agent.headWorld(new THREE.Vector3());
+    const dir = head.clone().sub(eye).normalize();
+    const end = this.castBullet(eye, dir, null);
+    this.particles.tracer(this.weapon.muzzleWorld(), end);
+    // Whatever was in the way, the round was his
+    if (this.agent.alive) this.killEnemy(this.agent, head, dir, true, true, 'head', 1.6);
+    // Off his feet and back the way the round was going, a cloud of it hanging behind him
+    this.agent.launch(dir.clone().setY(0).normalize().multiplyScalar(3.2).setY(1.4));
+    this.spatter(head.clone().addScaledVector(dir, 0.12), dir, true);
+    // Hangs there a moment longer than a breath, then the world catches up
+    this.slow.target = 0.12;
+    this.slow.rate = 10;
+  }
+
+  /** Runs the QTE on the wall clock (the world's dt is crawling). */
+  private updateQte(dt: number): void {
+    const real = this.slow.update(dt);
+    this.realDt = real;
+    if (this.qte === 'off' || this.qte === 'done') return;
+    this.qteT += real;
+    // The lens closes in while it waits, and gives a little back on the shot
+    const fov = this.qte === 'wait' ? 74 - 20 * Math.min(1, this.qteT * 2.2) : 54 + 20 * Math.min(1, Math.max(0, this.qteT - 1.1) / 0.6);
+    if (Math.abs(this.player.camera.fov - fov) > 0.01) {
+      this.player.camera.fov = fov;
+      this.player.camera.updateProjectionMatrix();
+    }
+    if (this.qte === 'wait') {
+      this.heartT -= real;
+      if (this.heartT <= 0) {
+        this.heartT = 1.05;
+        this.ctx.audio.heartbeat();
+      }
+      return;
+    }
+    // 'shot': he goes over slow; then it snaps back and he's Ravi's own again
+    if (this.qteT >= 1.25 && this.slow.target !== 1) {
+      this.slow.target = 1;
+      this.slow.rate = 5;
+      this.ctx.audio.timeSnap();
+    }
+    if (this.qteT >= 1.75) {
+      this.qte = 'done';
+      this.slow.reset();
+      this.beginPlay();
+    }
   }
 
   /** How far he's leaning in over the desk for the pistol, 0..1. */
   private leanAmount(): number {
-    return track([[T_DRAW0 + 0.15, 0], [T_GRAB, 1], [T_LIFT, 1], [T_DRAW1, 0]], this.t);
+    return track([[T_DRAW0 + 0.15, 0], [T_GRAB, 1], [T_LIFT, 1], [T_WHIP, 0]], this.t);
   }
 
   /** Where his eye is when leaning `k` of the way in over the desk at the pistol. */
@@ -627,6 +761,11 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.letterbox.classList.add('open');
     this.ui.querySelector('.intro-skip')!.classList.add('gone');
     this.hud.show();
+    if (this.agentDown) {
+      this.setObjective('NOW GET OUT — THE DOOR AT THE END OF THE HALL');
+      this.ctx.input.requestPointerLock();
+      return;
+    }
     this.setObjective('THE ONE WHO SHOT HER IS STILL OUT THERE');
 
     // Now he gets to fight back
@@ -672,12 +811,19 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
       this.beats.add('exec');
       this.executeCoworker();
     }
-    this.beginPlay();
+    // Straight to the moment the pistol comes off the desk: the first shot is never skipped
+    for (const k of ['knock', 'burst', 'halt', 'grab', 'notice']) this.beats.add(k);
+    this.agent.faceToward(this.player.position, 1, 0.9);
+    if (this.t < T_GRAB) this.t = T_GRAB;
   }
 
   // ---------------------------------------------------------------- input
 
   private onClick(): void {
+    if (this.phase === 'cutscene' && this.qte !== 'off') {
+      if (this.qte === 'wait') this.qteFire();
+      return;
+    }
     if (this.phase === 'cutscene') {
       // The menu click that started the game is still propagating when this
       // scene mounts; ignore anything in the first moment.
@@ -688,7 +834,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (this.phase === 'cutscene' && (e.code === 'Space' || e.code === 'Enter')) {
+    if (this.phase === 'cutscene' && this.qte === 'off' && this.t < T_GRAB && (e.code === 'Space' || e.code === 'Enter')) {
       e.preventDefault();
       this.skipCutscene();
       return;
@@ -709,7 +855,16 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
       this.updateCutscene(dt);
       this.player.update(dt, this.level.colliders);
       this.applyLean();
-      this.weapon.update(dt, this.player, 0, 0, false);
+      // The whip drags the pistol behind the turn
+      let dYaw = this.player.yaw - this.lastYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      this.lastYaw = this.player.yaw;
+      const sway = this.t > T_LIFT && this.qte === 'off' ? THREE.MathUtils.clamp(-dYaw * 4200, -700, 700) : 0;
+      // Sights up on him from the whip on, at his own speed rather than the world's
+      const onHim = this.t > T_LIFT + 0.08;
+      this.weapon.aimLimit = this.qte === 'done' ? 1 : 0.62;
+      this.weapon.update(this.qte === 'off' ? dt : this.realDt, this.player, sway, 0, onHim);
       // These have to run during the cutscene too, or the agent's rifle never
       // leaves his hip and her ragdoll never falls — the pose only caught up
       // once gameplay started ticking them.

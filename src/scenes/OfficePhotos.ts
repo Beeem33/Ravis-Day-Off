@@ -277,7 +277,7 @@ function strandTex(base: string, streaks: string[], w: number, h: number): THREE
  * the ears down past the shoulders, streaked with pink. In the coworker
  * model's rest space (head about 1.6 up, face toward -Z).
  */
-function flatTopMullet(): THREE.Group {
+export function flatTopMullet(): THREE.Group {
   const g = new THREE.Group();
   // ---- The flat-top: a block of short hair stood straight up off the crown, cut flat across the top
   const topTex = strandTex('#cdb57a', [], 256, 128);

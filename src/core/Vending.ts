@@ -255,6 +255,7 @@ export class Vending {
 
   /** A level's with the guns and the hands: a player with a camera, and its own way of killing. */
   private static usable(h: Host): boolean {
+    if ((h as { constructor?: { noVending?: boolean } }).constructor?.noVending) return false;
     const p = h.player;
     return !!(p && p.camera && h.scene && typeof h.killEnemy === 'function');
   }

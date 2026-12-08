@@ -35,6 +35,8 @@ export interface IntroLevelData {
   exitTrigger: THREE.Box3;
   /** The face of Ravi's own monitor (0.66 x 0.44, facing +Z): the Terms and Conditions go on it. */
   ravisScreen: THREE.Mesh;
+  /** The leaf of the door out at the end of the corridor, and its handle (the prologue walks in through it). */
+  exitDoor: THREE.Object3D[];
 }
 
 const WALL_H = 3.0;
@@ -90,6 +92,7 @@ export class IntroOfficeBuilder {
   private doorPivot!: THREE.Group;
   private deskGun!: THREE.Group;
   private coworkerChair!: THREE.Group;
+  private exitDoor: THREE.Object3D[] = [];
 
   /**
    * What is on Ravi's monitor when the level opens: a news story about the
@@ -191,6 +194,7 @@ export class IntroOfficeBuilder {
       deskGun: this.deskGun,
       ravisScreen: this.ravisScreen,
       coworkerChair: this.coworkerChair,
+      exitDoor: this.exitDoor,
       exitTrigger: new THREE.Box3(
         new THREE.Vector3(12.2, 0, -0.9),
         new THREE.Vector3(13.9, 2.2, 0.9)
@@ -653,9 +657,10 @@ export class IntroOfficeBuilder {
       surface: 'wood', occlude: false, collide: false
     });
     leaf.userData.surface = 'wood';
-    this.solid(0.06, 0.26, 0.06, X1 - 0.26, 1.0, 0.6, this.darkMetalMat, {
+    const handle = this.solid(0.06, 0.26, 0.06, X1 - 0.26, 1.0, 0.6, this.darkMetalMat, {
       surface: 'metal', occlude: false, collide: false
-    }); // handle
+    });
+    this.exitDoor.push(leaf, handle);
 
     const sign = new THREE.Mesh(
       new THREE.BoxGeometry(0.06, 0.22, 0.62),

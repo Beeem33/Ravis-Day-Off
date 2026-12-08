@@ -1373,6 +1373,122 @@ export class AudioManager {
   }
 
   /** A fist going past: shorter and higher than legs. */
+  /**
+   * An office at work, under everything: the air handling, and a floor of
+   * voices too far off to make out, rising and falling. `set(k)` is how
+   * much of the floor he's in earshot of (0 in the lobby, 1 among the desks).
+   */
+  officeRoom(): { set(k: number): void; stop(): void } {
+    const idle = { set: (): void => {}, stop: (): void => {} };
+    if (!this.ctx) return idle;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    out.connect(this.sfxBus);
+    out.gain.setTargetAtTime(1, ctx.currentTime, 0.8);
+    const srcs: AudioScheduledSourceNode[] = [];
+    // The air: low, steady
+    const air = ctx.createBufferSource();
+    air.buffer = this.noiseBuffer;
+    air.loop = true;
+    const airF = ctx.createBiquadFilter();
+    airF.type = 'lowpass';
+    airF.frequency.value = 320;
+    const airG = ctx.createGain();
+    airG.gain.value = 0.05;
+    air.connect(airF).connect(airG).connect(out);
+    air.start();
+    srcs.push(air);
+    // The voices: noise through a vowel-ish band, its loudness wandering
+    const talk = ctx.createGain();
+    talk.gain.value = 0;
+    talk.connect(out);
+    for (const [f, q] of [[480, 2.2], [1150, 3], [2400, 4]] as const) {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      n.loop = true;
+      n.playbackRate.value = 0.8 + Math.random() * 0.3;
+      const bf = ctx.createBiquadFilter();
+      bf.type = 'bandpass';
+      bf.frequency.value = f;
+      bf.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.value = f < 1000 ? 0.16 : 0.07;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.7 + Math.random() * 1.6;
+      const lg = ctx.createGain();
+      lg.gain.value = g.gain.value * 0.6;
+      lfo.connect(lg).connect(g.gain);
+      n.connect(bf).connect(g).connect(talk);
+      n.start(ctx.currentTime, Math.random());
+      lfo.start();
+      srcs.push(n, lfo);
+    }
+    let alive = true;
+    return {
+      set: (k: number): void => {
+        if (alive) talk.gain.setTargetAtTime(Math.max(0, Math.min(1, k)), ctx.currentTime, 0.6);
+      },
+      stop: (): void => {
+        if (!alive) return;
+        alive = false;
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+        for (const x of srcs) x.stop(ctx.currentTime + 1.5);
+      }
+    };
+  }
+
+  /** A desk phone ringing, twice: the warble of two tones flipping fast, `distance` metres off. */
+  phoneRing(distance: number): void {
+    if (!this.ctx) return;
+    const a = this.atten(distance, 30);
+    if (a <= 0.02) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    for (const at of [0, 0.55]) {
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(1180, t + at);
+      // flip between the two tones 20 times a second
+      for (let i = 0; i < 8; i++) o.frequency.setValueAtTime(i % 2 ? 1380 : 1180, t + at + i * 0.05);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + at);
+      g.gain.exponentialRampToValueAtTime(0.05 * a, t + at + 0.01);
+      g.gain.setValueAtTime(0.05 * a, t + at + 0.38);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.42);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1800 + 2400 * a;
+      o.connect(lp).connect(g).connect(this.sfxBus);
+      o.start(t + at);
+      o.stop(t + at + 0.45);
+    }
+  }
+
+  /** A burst of typing at a desk `distance` metres off. */
+  keyClatter(distance: number): void {
+    if (!this.ctx) return;
+    const a = this.atten(distance, 9);
+    if (a <= 0.02) return;
+    const n = 3 + Math.floor(Math.random() * 6);
+    for (let i = 0; i < n; i++) {
+      setTimeout(() => this.noise(0.018, 'highpass', 2600 + Math.random() * 1600, 0.05 * a, true, 0.8), i * (55 + Math.random() * 70));
+    }
+  }
+
+  /** A security gate's glass flaps swinging back into their cabinets, and the beep that let him through. */
+  gateOpen(): void {
+    this.tone('square', 1320, 1320, 0.07, 0.05);
+    setTimeout(() => this.tone('square', 1760, 1760, 0.09, 0.05), 80);
+    this.noise(0.35, 'bandpass', 700, 0.08, true, 1.4);
+    this.tone('sine', 140, 90, 0.3, 0.06);
+  }
+
+  /** Card refused: a short low buzz. */
+  gateRefuse(): void {
+    this.tone('square', 220, 200, 0.22, 0.05);
+  }
+
   punchSwish(): void {
     this.whoosh(0.13, 700, 2400, 900, 0.32, 1.3);
   }

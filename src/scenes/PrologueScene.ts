@@ -1,0 +1,761 @@
+import * as THREE from 'three';
+import type { GameContext } from '../main';
+import { Events } from '../core/EventBus';
+import { Controls, keyName } from '../core/Controls';
+import { CombatScene } from './CombatScene';
+import { IntroOfficeBuilder, type IntroLevelData } from '../environment/IntroOfficeBuilder';
+import { PrologueBuilder, type PrologueData, type Gate, type Seat } from '../environment/PrologueBuilder';
+import type { Collider } from '../environment/OfficeLevelBuilder';
+import { FPSPlayer } from '../entities/FPSPlayer';
+import { Enemy } from '../entities/Enemy';
+import { DialogueBox, type DialogueLine } from '../ui/DialogueBox';
+import { LightBudget } from '../fx/LightBudget';
+import { flatTopMullet } from './OfficePhotos';
+
+/**
+ * The prologue: Ravi's walk in to work, the morning it all happens.
+ *
+ * Maheer meets him in the lobby and takes him through to the back — the
+ * gates, the corridor with its jammed shutter and the delivery nobody's
+ * moved, and down the call floor, everyone on their headsets — to his own
+ * office, where the new terms are waiting on his screen. The controls come
+ * up one at a time as the walk needs them: look, move, the badge, sprint,
+ * crouch, vault. At his desk it fades, and the story picks up at his
+ * computer (IntroLevelScene).
+ *
+ * Nothing here can hurt him and there are no guns: the quick attack and the
+ * drinks are switched off for it.
+ */
+
+const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+const WALK = 2.6;
+const RUN = 5.4;
+const DESK = V(-5, 0, -1.3);
+const P_MAHEER = 0.92;
+
+/** One stop on Maheer's way: where to, how, and what has to have happened before he goes on from it. */
+interface Node {
+  at: THREE.Vector3;
+  run?: boolean;
+  /** Ducking under the shutter on the way to it. */
+  duck?: boolean;
+  /** A hop over the pallet on the way to it. */
+  hop?: boolean;
+  /** Seconds to stand there once he's arrived. */
+  pause?: number;
+  /** Once there, he doesn't go on until this says so. */
+  hold?: () => boolean;
+  /** As he arrives. */
+  arrive?: () => void;
+  /** As he sets off from the one before. */
+  leave?: () => void;
+}
+
+interface Person {
+  e: Enemy;
+  seat?: Seat;
+  /** What they're doing. */
+  job: 'type' | 'call' | 'read' | 'lean' | 'chat' | 'copy' | 'guard' | 'lead' | 'priya';
+  phase: number;
+  /** For the team lead: where he's pacing between, and where he is in it. */
+  beat?: { a: THREE.Vector3; b: THREE.Vector3; k: number; dir: number; rest: number };
+  /** Seconds before the next burst of typing from this desk. */
+  clatter: number;
+  /** Updated last at, for the far ones (they're drawn every frame, posed less often). */
+  idle: number;
+  looking: boolean;
+}
+
+type Tip = 'look' | 'move' | 'badge' | 'sprint' | 'crouch' | 'vault';
+
+export class PrologueScene extends CombatScene<PrologueData> {
+  /** No quick attack, no drinks machine wheel: he's not armed yet. */
+  static noQuickMelee = true;
+  static noVending = true;
+
+  private intro!: IntroLevelData;
+  private colliders: Collider[] = [];
+  private lamps!: LightBudget;
+  private maheer!: Enemy;
+  private people: Person[] = [];
+  private dialogue!: DialogueBox;
+  private room: { set(k: number): void; stop(): void } | null = null;
+
+  private nodes: Node[] = [];
+  private node = 0;
+  private from = new THREE.Vector3();
+  private seg = 0;
+  private segLen = 1;
+  private moving = false;
+  private dwell = 0;
+  private talked = new Set<string>();
+
+  private t = 0;
+  private fade = 1;
+  private leaving = false;
+  private done = false;
+  private tip: Tip | null = null;
+  private tipsDone = new Set<Tip>();
+  private lookAccum = 0;
+  private sprintT = 0;
+  private ringIn = 3;
+  private liftT = 0;
+  private doorOpen = 0;
+  private doorPivot: THREE.Group | null = null;
+
+  private ui!: HTMLElement;
+  private tipEl!: HTMLElement;
+  private objective!: HTMLElement;
+  private fadeEl!: HTMLElement;
+  private unsubs: (() => void)[] = [];
+  private clickHandler = (): void => {
+    if (!this.ctx.input.pointerLocked && !this.leaving) this.ctx.input.requestPointerLock();
+  };
+
+  constructor(ctx: GameContext) {
+    super(ctx);
+  }
+
+  // -------------------------------------------------------------- lifecycle
+
+  enter(): void {
+    const { bus, input, audio } = this.ctx;
+    this.scene.background = new THREE.Color(0xc4d6e6);
+    this.scene.fog = new THREE.Fog(0xc4d6e6, 70, 160);
+
+    this.level = new PrologueBuilder().build();
+    this.intro = new IntroOfficeBuilder().build();
+    this.scene.add(this.level.group, this.intro.group);
+    this.colliders = [...this.level.colliders, ...this.intro.colliders];
+    // The side door in the office is shut this morning
+    this.colliders.push({ box: new THREE.Box3(V(2.45, 0, -3.15), V(3.95, 2.25, -2.85)) });
+    this.world = this.createPhysicsWorld(this.colliders);
+    // The ceiling lights of both: a handful of real lights, given to the nearest
+    this.lamps = new LightBudget(this.scene, 10);
+    this.lamps.adopt(this.level.group, () => 0);
+    this.lamps.adopt(this.intro.group, () => 0);
+    // The office's door out, put on a hinge so it can be opened from this side
+    {
+      const [leaf, handle] = this.intro.exitDoor;
+      const pivot = new THREE.Group();
+      pivot.position.set(13.84, 0, -0.85);
+      this.intro.group.add(pivot);
+      pivot.attach(leaf);
+      pivot.attach(handle);
+      this.doorPivot = pivot;
+    }
+
+    this.player = new FPSPlayer(this.level.playerSpawn.clone(), this.level.playerSpawnYaw, input, audio, bus);
+    this.player.pitch = -0.04;
+    this.scene.add(this.player.camera);
+
+    this.buildPeople();
+    this.buildRoute();
+    this.buildUI();
+    this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
+    this.room = audio.officeRoom();
+
+    this.unsubs.push(
+      bus.on(Events.Resize, () => {
+        this.player.camera.aspect = window.innerWidth / window.innerHeight;
+        this.player.camera.updateProjectionMatrix();
+      })
+    );
+    document.addEventListener('click', this.clickHandler);
+    input.requestPointerLock();
+  }
+
+  exit(): void {
+    for (const u of this.unsubs) u();
+    document.removeEventListener('click', this.clickHandler);
+    this.room?.stop();
+    this.dialogue.destroy();
+    this.ui.remove();
+    this.lamps.dispose();
+    this.ctx.input.exitPointerLock();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+    });
+  }
+
+  protected killEnemy(): void {
+    /* nobody dies on the way in */
+  }
+
+  // ------------------------------------------------------------------ people
+
+  private staff(at: THREE.Vector3, yaw: number, seed: number, name = 'STAFF'): Enemy {
+    const e = new Enemy(at.clone(), yaw, seed, { name, civilian: true });
+    const shirts = [0x2f4a6b, 0xe8e6df, 0x6b2f3a, 0x3b5a3a, 0x5b5f66, 0x8a6a4a, 0x1f2a44, 0xb8c4d0, 0x4a3b5e];
+    e.restyleCrew({ cap: false, shirt: shirts[seed % shirts.length], glasses: seed % 4 === 1 });
+    e.hideWeapon();
+    e.setCalm();
+    this.scene.add(e.root);
+    return e;
+  }
+
+  /** A headset as worn: the band over the top of the head, a cup on each ear, the mic round to the mouth (model rest space). */
+  private static wornHeadset(): THREE.Group {
+    const g = new THREE.Group();
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.5 });
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.008, 6, 20, Math.PI), dark);
+    band.position.set(0, 1.62, 0.0);
+    g.add(band);
+    for (const s of [-1, 1]) {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.022, 14), dark);
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(s * 0.104, 1.6, 0.005);
+      g.add(cup);
+    }
+    const from = V(-0.11, 1.585, -0.01);
+    const to = V(-0.035, 1.5, -0.1);
+    const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, from.distanceTo(to), 6), dark);
+    boom.position.copy(from).add(to).multiplyScalar(0.5);
+    boom.quaternion.setFromUnitVectors(V(0, 1, 0), to.clone().sub(from).normalize());
+    g.add(boom);
+    const mic = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 6), dark);
+    mic.position.copy(to);
+    g.add(mic);
+    return g;
+  }
+
+  private buildPeople(): void {
+    // Maheer: the haircut
+    this.maheer = new Enemy(V(84.6, 0, 1.4), -Math.PI / 2, 877, { name: 'MAHEER', civilian: true });
+    this.maheer.restyleCrew({ cap: false, shirt: 0x1f1f24, glasses: false });
+    this.maheer.setHair('Buzz');
+    this.maheer.wear(flatTopMullet());
+    this.maheer.hideWeapon();
+    this.maheer.setCalm();
+    this.scene.add(this.maheer.root);
+
+    // Everyone sitting down: at the desks, on reception, on the sofas
+    let seed = 300;
+    this.level.seats.forEach((s, i) => {
+      const e = this.staff(s.pos, s.yaw, seed++);
+      e.setSitting(true, true);
+      const job: Person['job'] = s.kind === 'reception' ? 'type' : s.kind === 'sofa' ? (i % 2 ? 'read' : 'lean') : i % 3 === 1 ? 'call' : 'type';
+      if (s.kind === 'desk' || s.kind === 'reception') e.wear(PrologueScene.wornHeadset());
+      this.people.push({ e, seat: s, job, phase: Math.random() * 10, clatter: Math.random() * 2, idle: 0, looking: false });
+    });
+    // Priya at her desk, in the office at the end
+    {
+      const cw = this.intro.coworkerSpawn;
+      const e = new Enemy(cw.pos.clone(), cw.yaw, 0, { name: 'PRIYA', civilian: true });
+      e.setSitting(true, true);
+      this.scene.add(e.root);
+      this.people.push({ e, job: 'priya', phase: 2, clatter: 1, idle: 0, looking: false });
+    }
+    // Standing about: the guard by the gates, two at the cooler, one at the copier, the floor's team lead
+    const guard = this.staff(V(76.3, 0, -2.35), -Math.PI / 2 - 0.5, 41, 'SECURITY');
+    guard.restyleCrew({ cap: true, shirt: 0x1d2330, glasses: false });
+    this.people.push({ e: guard, job: 'guard', phase: 0, clatter: 99, idle: 0, looking: false });
+    const c = this.level.cooler;
+    const a = this.staff(V(c.x - 0.55, 0, c.z + 1.0), -Math.PI / 2 + 0.6, 52);
+    const b = this.staff(V(c.x + 0.6, 0, c.z + 1.05), Math.PI / 2 - 0.6, 57);
+    this.people.push({ e: a, job: 'chat', phase: 0, clatter: 99, idle: 0, looking: false }, { e: b, job: 'chat', phase: 1.7, clatter: 99, idle: 0, looking: false });
+    const cp = this.level.copier;
+    const copier = this.staff(V(cp.x, 0, cp.z - 0.85), Math.PI, 63);
+    this.people.push({ e: copier, job: 'copy', phase: 0, clatter: 99, idle: 0, looking: false });
+    const lead = this.staff(V(20, 0, -7.1), -Math.PI / 2, 71, 'TEAM LEAD');
+    lead.restyleCrew({ cap: false, shirt: 0xe8e6df, glasses: true });
+    this.people.push({ e: lead, job: 'lead', phase: 0, clatter: 99, idle: 0, looking: false, beat: { a: V(19.5, 0, -7.1), b: V(41, 0, -7.1), k: 0, dir: 1, rest: 0 } });
+  }
+
+  // -------------------------------------------------------------- Maheer's way
+
+  /** Lines waiting for the box (one exchange doesn't talk over another). */
+  private queue: { lines: DialogueLine[]; auto: number; then?: () => void }[] = [];
+
+  private say(key: string, lines: DialogueLine[], auto = 2.3, then?: () => void): void {
+    if (this.talked.has(key)) return;
+    this.talked.add(key);
+    this.queue.push({ lines, auto, then });
+    this.nextLines();
+  }
+
+  private nextLines(): void {
+    if (this.dialogue.isActive) return;
+    const q = this.queue.shift();
+    if (!q) return;
+    this.dialogue.play(q.lines, () => {
+      q.then?.();
+      // the next exchange, once this one's finished
+      setTimeout(() => this.nextLines(), 0);
+    }, q.auto);
+  }
+
+  private get ravi(): THREE.Vector3 {
+    return this.player.position;
+  }
+
+  private buildRoute(): void {
+    const L = this.level;
+    const M = (x: number, z: number, o: Omit<Node, 'at'> = {}): Node => ({ at: V(x, 0, z), ...o });
+    const ga = L.gates.a;
+    const greeted = (): boolean => this.talked.has('greet') && !this.dialogue.isActive;
+    this.nodes = [
+      M(84.6, 1.4, { hold: greeted }),
+      M(77.6, -0.72),
+      M(L.gates.a.mouth.x - 0.55, ga.mouth.z, {
+        pause: 0.5,
+        arrive: () => {
+          this.ctx.audio.gateOpen();
+          this.openGate(ga, 2.2);
+        }
+      }),
+      M(72.2, -0.4, {
+        hold: () => this.ravi.x < 74.2,
+        arrive: () => this.say('badge', [{ speaker: 'MAHEER', text: 'Badge.', pitch: P_MAHEER }], 1.6)
+      }),
+      M(63.0, 0, {
+        run: true,
+        leave: () => this.say('run', [{ speaker: 'MAHEER', text: "Briefing's already started. Come on.", pitch: P_MAHEER }], 2.0)
+      }),
+      M(59.2, 0.25, {
+        duck: true,
+        hold: () => this.ravi.x < L.shutterX - 0.35,
+        arrive: () => this.say('shutter', [{ speaker: 'MAHEER', text: "That shutter's been stuck for a week. Get under it.", pitch: P_MAHEER }], 2.4)
+      }),
+      M(53.4, 0),
+      M(50.2, 0.3, {
+        hop: true,
+        hold: () => this.ravi.x < L.palletX0 - 0.1,
+        arrive: () => this.say('pallet', [{ speaker: 'MAHEER', text: "Chairs. Nobody's moved them since Friday. Over you go.", pitch: P_MAHEER }], 2.4)
+      }),
+      M(44.4, 0),
+      M(30.0, 0, {
+        pause: 1.0,
+        arrive: () => this.say('floor', [{ speaker: 'MAHEER', text: "Everyone's on already. He'll want you on the phones the second you're signed.", pitch: P_MAHEER }], 2.6)
+      }),
+      M(15.2, 0),
+      M(9.0, 0),
+      M(4.7, -0.55, {
+        pause: 0.6,
+        arrive: () =>
+          this.say('priya', [
+            { speaker: 'MAHEER', text: 'Morning, Priya.', pitch: P_MAHEER },
+            { speaker: 'PRIYA', text: 'Morning. Nice hair.', pitch: 1.25 },
+            { speaker: 'MAHEER', text: 'Thank you.', pitch: P_MAHEER }
+          ], 1.6)
+      }),
+      M(0.9, 0.95, {
+        hold: () => {
+          if (this.dialogue.isActive) return false;
+          if (!this.talked.has('desk') && this.ravi.distanceTo(V(0.9, 0, 0.95)) < 3.4)
+            this.say('desk', [
+              { speaker: 'MAHEER', text: 'The new terms are up on your screen. Sign them before the briefing — he wants everyone done today.', pitch: P_MAHEER },
+              { speaker: 'MAHEER', text: "I'll save you a seat.", pitch: P_MAHEER }
+            ], 2.4, () => this.setObjective('GO TO YOUR DESK'));
+          return this.talked.has('desk') && !this.dialogue.isActive;
+        }
+      }),
+      M(12.5, 0, { arrive: () => (this.maheer.root.visible = false) })
+    ];
+    // He's stood at the first already
+    this.from.copy(this.maheer.position);
+    this.node = 1;
+    this.moving = false;
+  }
+
+  private openGate(g: Gate, closeAfter: number): void {
+    g.target = 1;
+    if (closeAfter > 0) setTimeout(() => (g.target = 0), closeAfter * 1000);
+  }
+
+  /** Maheer, a frame: on to the next stop if he can, or stood waiting for Ravi. */
+  private updateMaheer(dt: number): void {
+    const m = this.maheer;
+    const n = this.nodes[this.node];
+    if (!n) {
+      m.setWalk(0);
+      return;
+    }
+    const eye = this.player.eyePosition();
+    const behind = m.position.distanceTo(this.ravi);
+    if (!this.moving) {
+      // Stood at the last stop: Ravi's the one he's looking at
+      m.setWalk(0);
+      m.setRun(false);
+      m.faceToward(this.ravi, dt, 5);
+      m.setHeadLook(eye);
+      this.dwell -= dt;
+      if (this.dwell > 0) return;
+      const here = this.nodes[this.node - 1];
+      if (here?.hold && !here.hold()) return;
+      // And off
+      this.from.copy(m.position);
+      this.segLen = Math.max(0.01, this.from.distanceTo(n.at));
+      this.seg = 0;
+      this.moving = true;
+      n.leave?.();
+      return;
+    }
+    // Too far ahead of him (and he's behind): wait up
+    const ahead = n.at.clone().sub(m.position).setY(0);
+    const toRavi = this.ravi.clone().sub(m.position).setY(0);
+    if (behind > 9 && toRavi.dot(ahead) < 0) {
+      m.setWalk(0);
+      m.faceToward(this.ravi, dt, 4);
+      m.setHeadLook(eye);
+      return;
+    }
+    m.setHeadLook(null);
+    // Ravi's gone on ahead of him: he hurries to catch up
+    const hurry = behind > 6 && toRavi.dot(ahead) > 0;
+    const speed = n.run || hurry ? RUN : n.duck ? 1.9 : WALK;
+    this.seg = Math.min(this.segLen, this.seg + speed * dt);
+    const u = this.seg / this.segLen;
+    const p = this.from.clone().lerp(n.at, u);
+    // The hop: up and over in the middle of the stretch, legs tucked
+    let lift = 0;
+    m.pose = null;
+    if (n.hop) {
+      const x0 = this.level.palletX1 + 0.55;
+      const x1 = this.level.palletX0 - 0.55;
+      const k = THREE.MathUtils.clamp((x0 - p.x) / (x0 - x1), 0, 1);
+      lift = 4 * 1.05 * k * (1 - k);
+      if (k > 0 && k < 1) m.pose = { crouch: 0.55 * Math.sin(k * Math.PI), lean: 0.25 };
+    }
+    if (n.duck) {
+      const d = Math.abs(p.x - this.level.shutterX);
+      const k = THREE.MathUtils.clamp(1 - (d - 0.4) / 1.2, 0, 1);
+      if (k > 0) m.pose = { crouch: 0.85 * k, lean: 0.5 * k };
+    }
+    p.y = lift;
+    m.position.copy(p);
+    m.faceToward(n.at, dt, 8);
+    m.setWalk(1);
+    m.setRun(!!n.run || hurry);
+    if (u >= 1) {
+      this.moving = false;
+      m.pose = null;
+      m.position.y = 0;
+      this.dwell = n.pause ?? 0;
+      n.arrive?.();
+      this.node++;
+    }
+  }
+
+  // ------------------------------------------------------------------ the floor
+
+  private updatePeople(dt: number): void {
+    const eye = this.player.eyePosition();
+    const t = this.t;
+    for (const p of this.people) {
+      const e = p.e;
+      const d = e.position.distanceTo(this.ravi);
+      // Anyone he walks right past looks up at him for a moment
+      const look = d < 2.6 && p.job !== 'priya';
+      if (look !== p.looking) {
+        p.looking = look;
+        e.setHeadLook(look ? eye : null);
+      } else if (look) e.setHeadLook(eye);
+      const ph = p.phase;
+      switch (p.job) {
+        case 'type':
+        case 'priya': {
+          const hy = 0.98;
+          const tapR = Math.max(0, Math.sin(t * 15 + ph)) * 0.014;
+          const tapL = Math.max(0, Math.sin(t * 13 + ph * 1.7 + 1)) * 0.014;
+          // Now and then a hand off to the mouse
+          const mouse = Math.sin(t * 0.4 + ph) > 0.6;
+          e.pose = {
+            handR: mouse ? V(0.3, hy - 0.01, -0.4) : V(0.15, hy + tapR, -0.44),
+            handL: V(-0.15, hy + tapL, -0.44),
+            curl: 0.35,
+            shift: V(0, 0, -0.04)
+          };
+          p.clatter -= dt;
+          if (p.clatter <= 0) {
+            p.clatter = 0.6 + Math.random() * 2.2;
+            if (d < 9) this.ctx.audio.keyClatter(d);
+          }
+          break;
+        }
+        case 'call': {
+          // On a call: talking it through with the hands, the other on the desk
+          const g = Math.sin(t * 1.3 + ph);
+          e.pose = {
+            handR: V(0.2 + 0.06 * Math.sin(t * 2.2 + ph), 1.08 + 0.05 * g, -0.36),
+            handL: V(-0.15, 0.98, -0.44),
+            curl: 0.15,
+            head: look ? undefined : new THREE.Euler(0.05 * Math.sin(t * 2.6 + ph), 0.15 * Math.sin(t * 0.7 + ph), 0)
+          };
+          break;
+        }
+        case 'read': {
+          // Head down over a phone, both hands on it
+          e.pose = { handR: V(0.06, 1.1, -0.3), handL: V(-0.05, 1.1, -0.3), curl: 0.8, head: look ? undefined : new THREE.Euler(-0.45, 0, 0) };
+          break;
+        }
+        case 'lean':
+          break;
+        case 'chat': {
+          const g = Math.sin(t * 1.1 + ph);
+          if (g > 0.2) e.pose = { handR: V(0.24, 1.18 + 0.06 * Math.sin(t * 3 + ph), -0.3), curl: 0.2 };
+          else e.pose = null;
+          break;
+        }
+        case 'copy':
+          e.pose = { handR: V(0.15, 1.05, -0.45), handL: V(-0.2, 0.95, -0.25), curl: 0.3, head: look ? undefined : new THREE.Euler(-0.35, 0, 0) };
+          break;
+        case 'guard':
+          // Arms folded
+          e.pose = { handR: V(-0.12, 1.22, -0.18), handL: V(0.12, 1.2, -0.17), curl: 0.9 };
+          if (d < 4 && !this.talked.has('guard')) this.say('guard', [{ speaker: 'SECURITY', text: 'Morning, Ravi.', pitch: 0.75 }], 1.4);
+          break;
+        case 'lead': {
+          const b = p.beat!;
+          if (b.rest > 0) {
+            b.rest -= dt;
+            e.setWalk(0);
+            e.pose = { handR: V(0.1, 1.15, -0.3), handL: V(-0.08, 1.12, -0.3), curl: 0.6, head: look ? undefined : new THREE.Euler(-0.3, 0, 0) };
+          } else {
+            e.pose = null;
+            const len = b.a.distanceTo(b.b);
+            b.k += (b.dir * 1.2 * dt) / len;
+            if (b.k >= 1 || b.k <= 0) {
+              b.k = THREE.MathUtils.clamp(b.k, 0, 1);
+              b.dir *= -1;
+              b.rest = 2.5;
+            } else if (Math.random() < dt * 0.08) b.rest = 2.2;
+            const at = b.a.clone().lerp(b.b, b.k);
+            e.position.copy(at);
+            e.faceToward(b.dir > 0 ? b.b : b.a, dt, 6);
+            e.setWalk(0.8);
+          }
+          break;
+        }
+      }
+      // The far ones are only posed a few times a second
+      p.idle += dt;
+      if (d < 20 || p.idle > 0.2) {
+        e.update(p.idle);
+        p.idle = 0;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------- tips
+
+  private buildUI(): void {
+    const el = document.createElement('div');
+    el.id = 'prologue-ui';
+    el.innerHTML = `
+      <div class="intro-objective"></div>
+      <div class="pro-tip"></div>
+      <div class="intro-fade" style="opacity:1"></div>
+    `;
+    this.ctx.uiRoot.appendChild(el);
+    this.ui = el;
+    this.tipEl = el.querySelector('.pro-tip')!;
+    this.objective = el.querySelector('.intro-objective')!;
+    this.fadeEl = el.querySelector('.intro-fade')!;
+  }
+
+  private setObjective(text: string): void {
+    if (this.objective.textContent === text) return;
+    this.objective.textContent = text;
+    this.objective.classList.remove('show');
+    void this.objective.offsetWidth;
+    this.objective.classList.add('show');
+  }
+
+  private showTip(t: Tip | null): void {
+    if (t === this.tip) return;
+    this.tip = t;
+    if (!t) {
+      this.tipEl.classList.remove('show');
+      return;
+    }
+    const k = (id: string): string => `<span class="k">${keyName(Controls.key(id))}</span>`;
+    const html: Record<Tip, string> = {
+      look: '<span class="k wide">MOUSE</span><b>Look around</b>',
+      move: `${k('forward')}${k('left')}${k('back')}${k('right')}<b>Move</b>`,
+      badge: `${k('interact')}<b>Tap your badge</b>`,
+      sprint: `<span class="hold">HOLD</span>${k('sprint')}<b>Sprint</b>`,
+      crouch: `${k('crouch')}<b>Crouch</b>`,
+      vault: `${k('jump')}<b>Vault</b>`
+    };
+    this.tipEl.innerHTML = html[t];
+    this.tipEl.classList.remove('show');
+    void this.tipEl.offsetWidth;
+    this.tipEl.classList.add('show');
+  }
+
+  private finishTip(t: Tip): void {
+    if (this.tipsDone.has(t)) return;
+    this.tipsDone.add(t);
+    if (this.tip === t) {
+      this.tipEl.classList.add('done');
+      setTimeout(() => {
+        this.tipEl.classList.remove('done');
+        if (this.tip === t) this.showTip(null);
+      }, 450);
+    }
+  }
+
+  private updateTips(dt: number): void {
+    const p = this.player;
+    const r = this.ravi;
+    const L = this.level;
+    const locked = this.ctx.input.pointerLocked;
+    // Look, then move
+    if (!this.tipsDone.has('look')) {
+      if (locked) this.lookAccum += Math.abs(p.lastMouseDX) + Math.abs(p.lastMouseDY);
+      if (this.lookAccum > 260) this.finishTip('look');
+      else if (this.t > 0.8 && this.tip !== 'look') this.showTip('look');
+    } else if (!this.tipsDone.has('move')) {
+      if (r.distanceTo(L.playerSpawn) > 2.5) this.finishTip('move');
+      else if (this.tip === null) this.showTip('move');
+    }
+    // The gates
+    const g = this.nearGate();
+    if (g && g.target === 0 && r.x > L.gates.a.mouth.x - 1.5) {
+      if (!this.tipsDone.has('badge') || this.tip === null) this.showTip('badge');
+      if (this.ctx.input.wasPressed('KeyE') && locked) {
+        this.ctx.audio.gateOpen();
+        this.openGate(g, 3.5);
+        this.finishTip('badge');
+      }
+    } else if (this.tip === 'badge' && !g) this.showTip(null);
+    // Sprint, through the corridor
+    if (r.x < 73.6 && r.x > 62 && !this.tipsDone.has('sprint')) {
+      if (this.tip !== 'sprint' && this.tip !== 'badge') this.showTip('sprint');
+      if (p.sprinting && p.currentSpeed > 5) this.sprintT += dt;
+      if (this.sprintT > 0.9) this.finishTip('sprint');
+    }
+    // Under the shutter
+    if (r.x < 65.5 && r.x > L.shutterX - 0.4) {
+      if (!this.tipsDone.has('crouch') && this.tip !== 'crouch') {
+        this.tipsDone.add('sprint');
+        this.showTip('crouch');
+      }
+    } else if (r.x <= L.shutterX - 0.4) this.finishTip('crouch');
+    // Over the pallet
+    if (r.x < 56 && r.x > L.palletX0 - 0.2) {
+      if (!this.tipsDone.has('vault') && this.tip !== 'vault') this.showTip('vault');
+    } else if (r.x <= L.palletX0 - 0.2) this.finishTip('vault');
+  }
+
+  /** The gate lane he's standing at (lobby side, within reach of its reader), if any. */
+  private nearGate(): Gate | null {
+    const r = this.ravi;
+    let best: Gate | null = null;
+    let bd = 1.9;
+    for (const g of [this.level.gates.a, this.level.gates.b]) {
+      const d = Math.hypot(r.x - g.mouth.x, r.z - g.mouth.z);
+      if (d < bd && r.x > g.mouth.x - 1.0) {
+        bd = d;
+        best = g;
+      }
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------------ the world
+
+  private updateWorld(dt: number): void {
+    const L = this.level;
+    // Gates: the flaps fold back into the cabinets
+    for (const g of [L.gates.a, L.gates.b]) {
+      g.open += (g.target - g.open) * Math.min(1, dt * 7);
+      for (const f of g.flaps) f.scale.z = Math.max(0.06, 1 - g.open);
+      g.collider.disabled = g.open > 0.45;
+      g.led.color.setHex(g.target > 0 ? 0x3aff6a : 0xff3a2a);
+    }
+    // The middle lift: a ding, its doors open on an empty car, and shut again
+    this.liftT += dt;
+    const lift = L.lifts[1];
+    if (this.liftT > 7 && this.liftT - dt <= 7) {
+      this.ctx.audio.elevatorDing();
+      setTimeout(() => this.ctx.audio.elevatorDoors(1.0), 300);
+      lift.target = 1;
+    }
+    if (this.liftT > 13 && this.liftT - dt <= 13) {
+      this.ctx.audio.elevatorDoors(1.0);
+      lift.target = 0;
+    }
+    for (const l of L.lifts) {
+      l.open += Math.sign(l.target - l.open) * Math.min(Math.abs(l.target - l.open), dt * 1.1);
+      l.doors.forEach((d, i) => (d.position.x = l.shut[i] + (i === 0 ? -1 : 1) * l.open * 0.52));
+    }
+    // Phones going off round the floor
+    this.ringIn -= dt;
+    if (this.ringIn <= 0) {
+      this.ringIn = 1.6 + Math.random() * 3.4;
+      const ph = L.phones[Math.floor(Math.random() * L.phones.length)];
+      if (ph) this.ctx.audio.phoneRing(ph.distanceTo(this.ravi));
+    }
+    // The office door, opened as Maheer gets to it
+    if (this.doorPivot) {
+      const want = this.maheer.position.x < 17 || this.ravi.x < 15.5 ? 1 : 0;
+      this.doorOpen += (want - this.doorOpen) * Math.min(1, dt * 3);
+      this.doorPivot.rotation.y = -1.45 * this.doorOpen;
+    }
+    // How much of the floor he can hear
+    const x = this.ravi.x;
+    const k = x > 74 ? 0.12 : x > 44 ? 0.3 : x > 14 ? 1 : 0.35;
+    this.room?.set(k);
+  }
+
+  // ---------------------------------------------------------------- update
+
+  update(dt: number): void {
+    const { input } = this.ctx;
+    this.t += dt;
+    // In from black
+    if (!this.leaving && this.fade > 0) {
+      this.fade = Math.max(0, this.fade - dt * 0.7);
+      this.fadeEl.style.opacity = String(this.fade);
+    }
+    // The greeting, once he's close enough or has had a moment
+    if (!this.talked.has('greet') && (this.ravi.distanceTo(this.maheer.position) < 6 || this.t > 4)) {
+      this.say('greet', [
+        { speaker: 'MAHEER', text: 'Ravi. There you are.', pitch: P_MAHEER },
+        { speaker: 'MAHEER', text: "He's been asking for you since eight.", pitch: P_MAHEER },
+        { speaker: 'RAVI', text: 'What happened to your hair?', pitch: 1.0 },
+        { speaker: 'MAHEER', text: "Don't. Come on, I'll walk you up.", pitch: P_MAHEER }
+      ], 1.8, () => this.setObjective('FOLLOW MAHEER'));
+    }
+    if (!this.talked.has('greet') || this.dialogue.isActive) {
+      // Waving him over until they're talking
+      if (this.node === 1 && !this.moving && this.t < 4.5) this.maheer.pose = { handR: V(0.32, 1.75, -0.12 + 0.1 * Math.sin(this.t * 9)), curl: 0 };
+      else if (this.node === 1 && !this.moving) this.maheer.pose = null;
+    }
+
+    this.player.update(dt, this.colliders);
+    this.updateMaheer(dt);
+    this.maheer.update(dt);
+    this.updatePeople(dt);
+    this.updateWorld(dt);
+    if (!this.leaving) this.updateTips(dt);
+    this.dialogue.update(dt);
+    this.lamps.update(dt, this.player.camera.getWorldPosition(new THREE.Vector3()), () => true);
+    this.world.step(1 / 60, dt, 2);
+
+    // At his desk: the walk's over
+    if (!this.leaving && this.talked.has('desk') && Math.hypot(this.ravi.x - DESK.x, this.ravi.z - DESK.z) < 1.1) {
+      this.leaving = true;
+      this.showTip(null);
+      this.setObjective('');
+    }
+    if (this.leaving) {
+      this.fade = Math.min(1, this.fade + dt * 0.9);
+      this.fadeEl.style.opacity = String(this.fade);
+      this.room?.set(0);
+      if (this.fade >= 1 && !this.done) {
+        this.done = true;
+        this.ctx.bus.emit(Events.PrologueComplete);
+      }
+    }
+    if (!input.pointerLocked && input.mouseHeld && !this.leaving) input.requestPointerLock();
+    input.endFrame();
+  }
+
+  render(renderer: THREE.WebGLRenderer): void {
+    renderer.render(this.scene, this.player.camera);
+  }
+}

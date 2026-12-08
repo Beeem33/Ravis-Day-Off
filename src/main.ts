@@ -6,6 +6,7 @@ import { InputManager } from './core/InputManager';
 import { AudioManager } from './core/AudioManager';
 import { MainMenuScene } from './scenes/MainMenuScene';
 import { IntroLevelScene } from './scenes/IntroLevelScene';
+import { PrologueScene } from './scenes/PrologueScene';
 import { Colognes } from './entities/Colognes';
 import { OfficeLevelScene } from './scenes/OfficeLevelScene';
 import { Level3Scene } from './scenes/Level3Scene';
@@ -90,11 +91,15 @@ Colognes.input = input;
 Colognes.uiRoot = uiRoot;
 
 // ---- Scene flow
-// A new game opens on the intro, which hands off to the call centre.
+// A new game opens on the walk in, which hands off to the intro at his
+// computer, which hands off to the call centre.
 bus.on(Events.StartGame, () => {
   audio.stopMenuMusic();
   Supplies.newRun();
   Vending.newRun();
+  engine.setScene(new PrologueScene(ctx), 'CLOCKING IN');
+});
+bus.on(Events.PrologueComplete, () => {
   engine.setScene(new IntroLevelScene(ctx, true), 'THE CALL FLOOR');
 });
 bus.on(Events.RestartIntro, () => {
@@ -256,6 +261,7 @@ bus.on(Events.ReturnToMenu, () => {
 // The menu's level-select page: start any floor as if it had been reached
 // normally, so a single level can be played without the four before it.
 const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> = {
+  prologue: () => ({ scene: new PrologueScene(ctx), title: 'CLOCKING IN' }),
   intro: () => ({ scene: new IntroLevelScene(ctx, true), title: 'THE CALL FLOOR' }),
   office: () => ({ scene: new OfficeLevelScene(ctx), title: 'LEVEL 2 — RAVI-CALL SYSTEMS' }),
   level3: () => ({ scene: new Level3Scene(ctx), title: 'LEVEL 3 — THE OTHER FLOOR' }),

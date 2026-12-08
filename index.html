@@ -380,6 +380,22 @@
     }
     .intro-objective.show { animation: obj-in 5s ease-out forwards; }
     /* The torch prompt, once it's dark enough to need it: till he first switches it on */
+    /* The prologue's controls, one at a time as the walk needs them */
+    .pro-tip {
+      position: absolute; left: 50%; bottom: 15%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
+      padding: 10px 18px; background: rgba(8,10,14,0.62); border: 1px solid rgba(232,244,236,0.2); border-radius: 4px;
+      color: #e8f4ec; font-size: 14px; letter-spacing: 2px; white-space: nowrap; pointer-events: none;
+      opacity: 0; transition: opacity 0.35s, transform 0.35s; text-shadow: 0 0 8px rgba(0,0,0,0.9);
+    }
+    .pro-tip.show { opacity: 1; }
+    .pro-tip.done { opacity: 0; transform: translateX(-50%) translateY(8px); }
+    .pro-tip .k {
+      display: inline-block; min-width: 30px; padding: 5px 8px 3px; border: 1px solid #ffd85e; border-bottom-width: 3px;
+      border-radius: 4px; color: #ffd85e; text-align: center; font-weight: bold; font-size: 13px; letter-spacing: 1px;
+    }
+    .pro-tip .k.wide { min-width: 64px; }
+    .pro-tip .hold { font-size: 11px; color: rgba(232,244,236,0.6); margin-right: 2px; }
+    .pro-tip b { margin-left: 12px; font-weight: normal; }
     .torch-hint {
       position: absolute; left: 50%; bottom: 17%; transform: translateX(-50%); white-space: nowrap;
       color: #e8f4ec; font-size: 14px; letter-spacing: 3px; padding: 7px 16px;

@@ -57,6 +57,8 @@ export const Events = {
   ReturnToMenu: 'return-menu',
   RestartLevel: 'restart-level',
   /** Intro cleared — hand off to the main office level. */
+  /** The walk in done, at his desk: on to the opening at his computer. */
+  PrologueComplete: 'prologue-complete',
   IntroComplete: 'intro-complete',
   RestartIntro: 'restart-intro',
   /** Office floor cleared and the player walked out — on to level three. */
@@ -150,6 +152,7 @@ export const Events = {
 
 /** The levels the menu's test page can start from, in running order. */
 export const LEVELS = [
+  { id: 'prologue', n: '0', name: 'CLOCKING IN', blurb: 'The lobby, Maheer, and the walk through to his desk' },
   { id: 'intro', n: '1', name: 'THE CALL FLOOR', blurb: 'The desk, the drawer, the first agent' },
   { id: 'office', n: '2', name: 'RAVI-CALL SYSTEMS', blurb: 'The call floor proper — pistol, shotgun, AK' },
   { id: 'level3', n: '3', name: 'THE OTHER FLOOR', blurb: 'Upstairs, and whoever is still up there' },

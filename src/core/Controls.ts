@@ -40,6 +40,7 @@ export const ACTIONS: Action[] = [
   { id: 'melee', label: 'Quick attack', code: 'KeyH', group: 'COMBAT' },
   { id: 'interact', label: 'Interact / pick up', code: 'KeyE', group: 'OTHER' },
   { id: 'drink', label: 'Deadbull (heal)', code: 'KeyG', group: 'OTHER' },
+  { id: 'drinks', label: 'Drink wheel (hold)', code: 'KeyJ', group: 'OTHER' },
   { id: 'flip', label: 'Flip them off', code: 'KeyT', group: 'OTHER' },
   { id: 'tablet', label: 'Tablet', code: 'KeyM', group: 'OTHER' }
 ];

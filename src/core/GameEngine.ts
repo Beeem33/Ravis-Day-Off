@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Supplies } from './Supplies';
 import { QuickMelee } from './QuickMelee';
+import { Vending } from './Vending';
 import { CameraFX } from './CameraFX';
 import { EventBus, Events } from './EventBus';
 import { Colognes } from '../entities/Colognes';
@@ -148,6 +149,7 @@ export class GameEngine {
     Colognes.clear(); // the old level's bottle goes with it
     Supplies.onSceneChange();
     QuickMelee.onSceneChange();
+    Vending.onSceneChange(label);
     this.loadingCard = this.showLoading(label);
     // Not counting down until the new scene is built. (A level that ends
     // itself calls this from inside its own update, in the middle of a loop
@@ -242,12 +244,16 @@ export class GameEngine {
       }
       if (this.scene) {
         QuickMelee.preUpdate(this.scene);
+        Vending.preUpdate(this.scene);
         this.scene.update(dt * this.timeScale, this.elapsed);
         Colognes.update(dt * this.timeScale);
         Supplies.update(dt * this.timeScale, this.scene);
         QuickMelee.update(dt * this.timeScale, this.scene);
+        Vending.update(dt * this.timeScale, dt, this.scene);
         QuickMelee.beforeRender(this.scene);
+        Vending.beforeRender(this.scene);
         this.scene.render(this.renderer);
+        Vending.afterRender();
         QuickMelee.afterRender();
         // Under the card: the level's colognes' pick-ups paid for now, not on the frame he takes one
         if (this.loadingCard) Colognes.prewarm(this.renderer);

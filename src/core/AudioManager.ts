@@ -1311,6 +1311,67 @@ export class AudioManager {
     this.noise(0.22, 'bandpass', 520, 0.12, true, 1.1);
   }
 
+  /** A credit chip picked up: a bright two-note metallic tick. */
+  creditGet(): void {
+    this.tone('triangle', 1760, 1760, 0.07, 0.07);
+    this.noise(0.03, 'highpass', 6000, 0.05);
+    setTimeout(() => this.tone('sine', 2640, 2640, 0.2, 0.07), 60);
+    setTimeout(() => this.tone('sine', 5280, 5280, 0.12, 0.015), 60);
+  }
+
+  /** A button on the vending machine's panel. */
+  vendClick(): void {
+    this.noise(0.018, 'bandpass', 3200, 0.16, true, 2);
+    this.tone('square', 1200, 1100, 0.035, 0.018);
+  }
+
+  /** Not enough credits: a short low double buzz. */
+  vendDenied(): void {
+    this.tone('square', 150, 140, 0.09, 0.05);
+    setTimeout(() => this.tone('square', 150, 140, 0.12, 0.05), 120);
+  }
+
+  /** The can coming off its coil and down into the tray: a whirr, a drop, a thump and a rattle. */
+  vendDrop(): void {
+    this.noise(0.45, 'bandpass', 380, 0.09, false, 3);
+    this.tone('sawtooth', 96, 92, 0.42, 0.025);
+    setTimeout(() => {
+      this.noise(0.12, 'lowpass', 300, 0.5);
+      this.tone('sine', 120, 52, 0.18, 0.45);
+      this.noise(0.06, 'bandpass', 2400, 0.12, true, 3);
+    }, 470);
+    setTimeout(() => this.noise(0.05, 'bandpass', 1700, 0.1, true, 4), 590);
+    setTimeout(() => this.noise(0.04, 'bandpass', 2100, 0.06, true, 4), 660);
+  }
+
+  /** A drink taking hold: a rising swell. */
+  boostOn(amped: boolean): void {
+    if (amped) {
+      this.tone('sawtooth', 70, 420, 0.7, 0.08);
+      this.tone('square', 140, 840, 0.7, 0.03);
+      this.noise(0.6, 'bandpass', 4200, 0.08, true, 2);
+    } else {
+      this.tone('sine', 220, 660, 0.55, 0.12);
+      this.tone('triangle', 330, 990, 0.55, 0.05);
+    }
+  }
+
+  /** A drink wearing off. */
+  boostOff(): void {
+    this.tone('sine', 520, 180, 0.5, 0.08);
+  }
+
+  /** Two hands brought together hard enough to split the air: the crack, the boom and the rolling tail. */
+  thunderclap(): void {
+    this.noise(0.035, 'highpass', 2500, 0.9);
+    this.noise(0.08, 'bandpass', 1500, 0.7, true, 0.8);
+    this.tone('sine', 110, 28, 0.9, 0.9);
+    this.tone('triangle', 60, 24, 1.3, 0.5);
+    this.noise(1.6, 'lowpass', 180, 0.75);
+    this.noise(0.9, 'bandpass', 5200, 0.12, true, 1.5);
+    setTimeout(() => this.noise(1.2, 'lowpass', 120, 0.4), 140);
+  }
+
   /** A fist going past: shorter and higher than legs. */
   punchSwish(): void {
     this.whoosh(0.13, 700, 2400, 900, 0.32, 1.3);

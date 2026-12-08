@@ -101,7 +101,7 @@ export class QuickMelee {
       if (QuickMelee.t >= 0) QuickMelee.end();
       return;
     }
-    if (QuickMelee.t < 0 && input.wasPressed('KeyH') && !input.weaponsBlocked && input.pointerLocked) QuickMelee.start(h);
+    if (QuickMelee.t < 0 && input.wasPressed('KeyH') && !input.weaponsBlocked && !input.vendBlock && input.pointerLocked) QuickMelee.start(h);
     input.meleeBlock = QuickMelee.t >= 0;
   }
 

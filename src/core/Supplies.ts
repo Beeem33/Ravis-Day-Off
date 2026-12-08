@@ -115,12 +115,14 @@ export class Supplies {
 
   /** A man down: maybe a can where he fell (not the unarmed, not those already dead when the level was built). */
   static enemyDied(at: THREE.Vector3, civilian: boolean): void {
+    Supplies.onDeath?.(at, civilian);
     if (civilian || Supplies.frames < 30 || !Supplies.host?.scene) return;
     if (Math.random() < DROP_CHANCE) Supplies.drop(at);
   }
 
   /** Anything else that's killed (the cave's crawlers): the same chance. */
   static creatureDied(at: THREE.Vector3): void {
+    Supplies.onDeath?.(at.clone().setY(at.y - 0.25), false);
     if (Supplies.frames < 30 || !Supplies.host?.scene) return;
     // (cast from just under it: one that dies on the cave roof drops its can to the floor)
     if (Math.random() < DROP_CHANCE) Supplies.drop(at, at.y - 0.25);
@@ -163,9 +165,12 @@ export class Supplies {
     Supplies.cans.push({ obj, pos, vy: 2.2, floor, t: Math.random() * 6 });
   }
 
+  /** Told of every man down and every creature killed, with where (the credit chips). */
+  static onDeath: ((at: THREE.Vector3, civilian: boolean) => void) | null = null;
+
   private static ray = new THREE.Raycaster();
   /** The height of the first upward-facing surface under `from` (the floor, a desk, a step), or null. */
-  private static groundBelow(scene: THREE.Scene, from: THREE.Vector3): number | null {
+  static groundBelow(scene: THREE.Scene, from: THREE.Vector3): number | null {
     const r = Supplies.ray;
     r.set(from, new THREE.Vector3(0, -1, 0));
     r.far = 6;

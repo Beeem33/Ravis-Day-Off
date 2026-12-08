@@ -58,6 +58,10 @@ export class FPSPlayer {
   /** The settings menu's mouse sensitivity (a multiplier) and invert-Y, for every level. */
   static lookScale = 1;
   static invertY = false;
+  /** His top speed, scaled (Amped). */
+  static speedScale = 1;
+  /** Held where he stands: no walking, no jumping (a drinks machine open in front of him). */
+  static hold = false;
   sensitivity = 0.0021;
   alive = true;
   readonly maxHealth = MAX_HEALTH;
@@ -288,7 +292,7 @@ export class FPSPlayer {
     // ---- Wish direction
     let fwd = 0;
     let strafe = 0;
-    if (!this.stunned) {
+    if (!this.stunned && !FPSPlayer.hold) {
       if (input.isDown('KeyW')) fwd += 1;
       if (input.isDown('KeyS')) fwd -= 1;
       if (input.isDown('KeyD')) strafe += 1;
@@ -298,6 +302,7 @@ export class FPSPlayer {
     this.sprinting = input.isDown('ShiftLeft') && fwd > 0 && !this.crouching && !this.aiming;
     let maxSpeed = this.crouching ? CROUCH_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED;
     if (this.aiming) maxSpeed *= 0.62; // ADS walk
+    maxSpeed *= FPSPlayer.speedScale;
 
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
@@ -333,7 +338,7 @@ export class FPSPlayer {
     // ---- Jump / gravity
     const onGround = this.grounded;
     let jumped = false;
-    if (input.wasPressed('Space') && !this.stunned) this.jumpBuffer = JUMP_BUFFER;
+    if (input.wasPressed('Space') && !this.stunned && !FPSPlayer.hold) this.jumpBuffer = JUMP_BUFFER;
     if ((this.grounded || this.coyote > 0) && this.jumpBuffer > 0) {
       jumped = true;
       this.jumpBuffer = 0;

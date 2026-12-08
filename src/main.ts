@@ -42,6 +42,7 @@ import { patchCannon } from './core/cannonPatches';
 import { CameraFX } from './core/CameraFX';
 import { Supplies } from './core/Supplies';
 import { QuickMelee } from './core/QuickMelee';
+import { Vending } from './core/Vending';
 
 // cannon-es's trimesh octree visits every node on every query; prune it (see cannonPatches)
 patchCannon();
@@ -84,6 +85,7 @@ document.addEventListener('keydown', unlockOnce);
 Colognes.audio = audio;
 Supplies.init(audio);
 QuickMelee.init(engine, input, audio);
+Vending.init(engine, input, audio);
 Colognes.input = input;
 Colognes.uiRoot = uiRoot;
 
@@ -92,6 +94,7 @@ Colognes.uiRoot = uiRoot;
 bus.on(Events.StartGame, () => {
   audio.stopMenuMusic();
   Supplies.newRun();
+  Vending.newRun();
   engine.setScene(new IntroLevelScene(ctx, true), 'THE CALL FLOOR');
 });
 bus.on(Events.RestartIntro, () => {
@@ -283,12 +286,13 @@ bus.on<{ level: LevelId }>(Events.SelectLevel, ({ level }) => {
   if (!make) return;
   audio.stopMenuMusic();
   Supplies.newRun();
+  Vending.newRun();
   const { scene, title } = make();
   engine.setScene(scene, title);
 });
 
 // Dev builds only: a handle for poking at the game from the console
-if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { bus, engine, input, Events, audio };
+if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { bus, engine, input, Events, audio, Vending, QuickMelee };
 
 // ---- Pause: Esc in any level holds the game and puts up a menu over it
 {

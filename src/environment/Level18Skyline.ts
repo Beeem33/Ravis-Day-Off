@@ -32,16 +32,20 @@ export const TIP_LOCAL = V(HALF_SPAN - 0.1, 1.05, 12.8);
 const G = 9.8;
 const CITY_V = 86;
 
-/** The turns through the city: where (along her path from the runway's end), how long either side, how far round (rad, + to her left). */
+/**
+ * The turns through the city: where (along her path from the runway's end), how long either side, how far round (rad, + to her left).
+ * Long sweeping ones, as a big jet turns: none tighter than about a 480 m radius (some 10°/s at her speed, banked over 50–57°),
+ * the two through the scrapes just enough to have her at the bank she scrapes at; far enough apart for her to roll from one
+ * to the next; the last one, as she climbs away, putting her back on her heading.
+ */
 const TURNS: [number, number, number][] = [
-  [700, 70, 0.45],
-  [885, 80, -0.8],
-  [1065, 68, 0.7],
-  [1330, 80, -0.6],
-  [1505, 70, 0.75],
-  [1770, 70, -0.55],
-  [1935, 60, 0.05]
+  [640, 170, -0.3],
+  [1150, 230, 0.4745],
+  [1640, 230, -0.4745],
+  [2150, 190, 0.3]
 ];
+/** How fast she can roll (rad a metre at her speed: some 29°/s, a big jet hauled over hard). */
+const ROLL_RATE = 0.5 / CITY_V;
 
 /** Where she rolls into a tower's face: her path's s there, which way she's rolled (+ right wing down), and the tower's on her other side, under the high wing. */
 export interface ScrapeSpec {
@@ -49,12 +53,12 @@ export interface ScrapeSpec {
   bank: number;
 }
 const SCRAPES: ScrapeSpec[] = [
-  { s: 1200, bank: -1.0 },
+  { s: 1150, bank: -1.0 },
   { s: 1640, bank: 1.0 }
 ];
 /** The bank held flat through a scrape, either side of its middle, and the roll into and out of it. */
 const SCRAPE_HOLD = 34;
-const SCRAPE_RAMP = 36;
+const SCRAPE_RAMP = 90;
 
 const hann = (u: number): number => (Math.abs(u) >= 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * u)));
 const smooth01 = (t: number): number => {
@@ -96,8 +100,8 @@ export class FlightPath {
       x += -Math.cos(th);
       z += Math.sin(th);
     }
-    // The roll eased (a moving average over 30 m), capped, and then held flat through each scrape
-    const W = 15;
+    // The roll eased (a moving average over 60 m), capped, held flat through each scrape, and no faster than she can roll
+    const W = 30;
     for (let i = 0; i < n; i++) {
       let sum = 0;
       let c = 0;
@@ -113,6 +117,8 @@ export class FlightPath {
       }
       this.bank[i] = b;
     }
+    for (let i = 1; i < n; i++) this.bank[i] = THREE.MathUtils.clamp(this.bank[i], this.bank[i - 1] - ROLL_RATE, this.bank[i - 1] + ROLL_RATE);
+    for (let i = n - 2; i >= 0; i--) this.bank[i] = THREE.MathUtils.clamp(this.bank[i], this.bank[i + 1] - ROLL_RATE, this.bank[i + 1] + ROLL_RATE);
   }
 
   /** Her height: off the lip, down in the dive, level just over the cloud, and up and away after the city. */
@@ -295,6 +301,134 @@ function cloudSea(): THREE.Mesh {
   return mesh;
 }
 
+// =============================================================== the sky over it
+
+/**
+ * The red obstruction lights on the towers' tips and corners: a flash some
+ * forty times a minute, each tower's lights together, a dim glow between.
+ */
+function beaconPoints(at: { p: THREE.Vector3; ph: number }[]): THREE.Points {
+  const g = new THREE.BufferGeometry();
+  const pos = new Float32Array(at.length * 3);
+  const ph = new Float32Array(at.length);
+  at.forEach((b, i) => {
+    pos[i * 3] = b.p.x;
+    pos[i * 3 + 1] = b.p.y;
+    pos[i * 3 + 2] = b.p.z;
+    ph[i] = b.ph;
+  });
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('aPhase', new THREE.BufferAttribute(ph, 1));
+  const m = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    uniforms: { uTime: { value: 0 }, uMap: { value: glowTexture() } },
+    vertexShader: /* glsl */ `
+      attribute float aPhase;
+      uniform float uTime;
+      varying float vOn;
+      varying float vFade;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float d = max(-mv.z, 1.0);
+        float t = fract(uTime * 0.67 + aPhase);
+        vOn = 0.1 + 0.9 * smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.34, 0.46, t));
+        vFade = exp(-d * 0.00042);
+        gl_PointSize = clamp(2.6 * 1100.0 / d, 2.0, 40.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      varying float vOn;
+      varying float vFade;
+      void main() {
+        float a = texture2D(uMap, gl_PointCoord).a;
+        gl_FragColor = vec4(vec3(1.0, 0.13, 0.07) * a * vOn * vFade * 1.7, 1.0);
+      }
+    `
+  });
+  const pts = new THREE.Points(g, m);
+  pts.frustumCulled = false;
+  pts.name = 'obstruction lights';
+  return pts;
+}
+
+/**
+ * High cirrus, far over everything: long combed streaks in patches, lit
+ * rose and gold from under by the low sun, brightest towards it; thinning
+ * into the haze far off.
+ */
+function cirrus(): THREE.Mesh {
+  const m = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    side: THREE.DoubleSide,
+    uniforms: { uSun: { value: SUN.clone() }, uHaze: { value: DAWN_HAZE.clone() }, uTime: { value: 0 } },
+    vertexShader: /* glsl */ `
+      varying vec3 vW;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSun, uHaze;
+      uniform float uTime;
+      varying vec3 vW;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      float fbm(vec2 p) {
+        float a = 0.5, s = 0.0;
+        for (int i = 0; i < 6; i++) { s += a * noise(p); p = p * 2.07 + vec2(5.1, 1.3); a *= 0.5; }
+        return s;
+      }
+      void main() {
+        vec2 q = vW.xz;
+        // Combed one way (the wind up there), warped so the streaks bend and hook
+        vec2 p = mat2(0.8, -0.6, 0.6, 0.8) * q;
+        vec2 s = vec2(p.x / 1500.0, p.y / 170.0) + vec2(uTime * 0.0006, 0.0);
+        float w = fbm(s + vec2(fbm(s * 0.45 + 7.0) * 1.8, 0.0));
+        float fine = fbm(vec2(p.x / 260.0, p.y / 34.0));
+        float d = smoothstep(0.5, 0.82, w) * (0.45 + 0.75 * fine);
+        // In patches, with clear sky between
+        d *= smoothstep(0.38, 0.62, fbm(q / 2800.0 + 3.0));
+        vec3 ray = normalize(vW - cameraPosition);
+        float toward = pow(clamp(dot(ray, uSun) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+        vec3 col = mix(vec3(0.84, 0.72, 0.84), vec3(1.0, 0.74, 0.52), toward);
+        col += vec3(1.0, 0.6, 0.32) * pow(max(dot(ray, uSun), 0.0), 10.0) * 0.6;
+        float dist = length(vW.xz - cameraPosition.xz);
+        col = mix(col, uHaze * 1.15 + vec3(0.08), smoothstep(1500.0, 7500.0, dist) * 0.6);
+        float a = d * 0.6 * (1.0 - smoothstep(3800.0, 8000.0, dist));
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(col, a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(18000, 18000), m);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(-1500, 1400, 0);
+  mesh.renderOrder = -6;
+  mesh.frustumCulled = false;
+  mesh.name = 'cirrus';
+  return mesh;
+}
+
+/** One value for a whole tower, so its glass knows which tower it is (its plant floors, its blinds, what's reflected in it). */
+function seedOf(g: THREE.BufferGeometry, v: number): void {
+  g.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(v), 1));
+}
+
 // =============================================================== the towers
 
 /**
@@ -314,14 +448,17 @@ function glassMaterial(tint: number): THREE.ShaderMaterial {
       uCloud: { value: CLOUD_TOP }
     },
     vertexShader: /* glsl */ `
+      attribute float aSeed;
       varying vec3 vW;
       varying vec3 vN;
       varying vec3 vDir;
+      varying float vSeed;
       void main() {
         vec4 w = modelMatrix * vec4(position, 1.0);
         vW = w.xyz;
         vN = normalize(mat3(modelMatrix) * normal);
         vDir = vec3(0.0);
+        vSeed = aSeed;
         gl_Position = projectionMatrix * viewMatrix * w;
       }
     `,
@@ -330,41 +467,106 @@ function glassMaterial(tint: number): THREE.ShaderMaterial {
       uniform float uDensity, uCloud;
       varying vec3 vW;
       varying vec3 vN;
+      varying float vSeed;
       ${SKY_GLSL}
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float hash1(float x) { return fract(sin(x * 127.1 + 3.7) * 43758.5453); }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      // The rest of the city as it shows in the glass: towers stood up out of the cloud all round, by which way you look
+      float cityIn(float az) {
+        float a = az * 40.0;
+        float i = floor(a);
+        float f = fract(a);
+        float w = 0.2 + 0.55 * hash1(i + 7.3);
+        float on = step(abs(f - 0.5), w * 0.5) * step(0.3, hash1(i + 2.1));
+        float h = on * (0.015 + 0.17 * pow(hash1(i), 2.0));
+        float b = az * 97.0;
+        float j = floor(b);
+        float on2 = step(abs(fract(b) - 0.5), 0.28) * step(0.5, hash1(j + 11.0));
+        return max(h, on2 * (0.01 + 0.06 * hash1(j + 5.0)));
+      }
       void main() {
+        // (rounded: interpolated, the same value comes out a hair different pixel to pixel, and the hashes turn that to noise)
+        float seed = floor(vSeed * 512.0 + 0.5) / 512.0;
         vec3 n = normalize(vN);
         vec3 v = normalize(vW - cameraPosition);
         float lit = max(dot(n, uSun), 0.0);
         vec3 col;
         if (n.y > 0.7) {
-          // Roofs and ledges: pale stone in the sun
-          col = vec3(0.5, 0.47, 0.45) * (0.45 + lit * 1.2);
+          // Roofs and ledges: pale stone and gravel in the sun, darker round their edges
+          float grit = vnoise(vW.xz * 0.9) * 0.5 + vnoise(vW.xz * 4.0) * 0.25;
+          col = vec3(0.5, 0.47, 0.45) * (0.45 + lit * 1.2) * (0.82 + grit * 0.3);
         } else {
           // The grid on the wall: across it (round the building), and up it floor by floor
           vec2 t = normalize(vec2(-n.z, n.x) + vec2(1e-5, 0.0));
           vec2 f = vec2(dot(vW.xz, t), vW.y);
-          vec2 cell = floor(f / vec2(1.55, 3.9));
-          vec2 inC = fract(f / vec2(1.55, 3.9));
-          float mull = 1.0 - step(0.07, inC.x) * step(inC.x, 0.93) * step(0.1, inC.y) * step(inC.y, 0.9);
-          float spandrel = step(0.86, inC.y);
-          float h = hash(cell);
+          vec2 cs = vec2(1.55, 3.9);
+          vec2 g = f / cs;
+          vec2 cell = floor(g);
+          vec2 inC = fract(g);
+          // (how many panes to a pixel: far off, the lines are averaged, or they'd only shimmer)
+          // (each way on its own: the floor lines hold out further than the mullions)
+          vec2 fw = fwidth(g);
+          float aaX = smoothstep(0.25, 0.9, fw.x);
+          float aaY = smoothstep(0.25, 0.9, fw.y);
+          float aa = max(aaX, aaY);
+          float colM = 1.0 - step(0.07, inC.x) * step(inC.x, 0.93);
+          float rowM = 1.0 - step(0.1, inC.y) * step(inC.y, 0.9);
+          colM = mix(colM, 0.14, aaX);
+          rowM = mix(rowM, 0.2, aaY);
+          float mull = max(colM, rowM) * mix(1.0, 0.75, aa);
+          float spandrel = mix(step(0.86, inC.y), 0.14, aaY);
+          float h = hash(cell + seed * 17.0);
           // Each pane a touch out of true, so the reflection breaks up across them
-          vec3 nn = normalize(n + vec3(h - 0.5, hash(cell + 3.1) - 0.5, h * 0.7 - 0.35) * 0.05);
+          vec3 nn = normalize(n + vec3(h - 0.5, hash(cell + 3.1) - 0.5, h * 0.7 - 0.35) * 0.05 * (1.0 - aa));
           vec3 r = reflect(v, nn);
           vec3 sky = r.y > 0.0 ? dawn(r) : mix(vec3(0.98, 0.84, 0.76), vec3(0.72, 0.62, 0.72), clamp(-r.y * 4.0, 0.0, 1.0));
+          // The other towers in it, low round the horizon: hazy, the ones towards the sun dark against it
+          if (r.y > 0.0) {
+            float az = atan(r.z, r.x);
+            float ch = cityIn(az + seed * 0.37);
+            float tow = (1.0 - smoothstep(ch * 0.85, ch, r.y)) * step(0.001, ch);
+            float sunSide = clamp(dot(normalize(vec3(r.x, 0.0, r.z)), normalize(vec3(uSun.x, 0.0, uSun.z))) * 0.5 + 0.5, 0.0, 1.0);
+            vec3 other = mix(vec3(0.55, 0.56, 0.64), vec3(0.32, 0.3, 0.38), pow(sunSide, 2.0));
+            other = mix(other, uHaze, 0.35 + 0.4 * (1.0 - r.y / max(ch, 1e-3)) * 0.5);
+            sky = mix(sky, other, tow * (1.0 - aa * 0.5));
+          }
           float fres = 0.12 + 0.88 * pow(1.0 - max(dot(-v, n), 0.0), 4.0);
-          vec3 glass = mix(uTint * (0.22 + 0.08 * h), sky, 0.3 + 0.62 * fres);
-          glass += uTint * lit * 0.16;
+          // Behind the glass: the dark of the floor in there, a ceiling light strip or a blind pulled part way down here and there
+          vec3 inside = uTint * (0.16 + 0.07 * h);
+          // (blinds go by the office: a run of panes along a floor, pulled down to much the same)
+          vec2 office = vec2(floor(cell.x / 4.0), cell.y);
+          float blind = step(0.86, hash(office * 0.91 + seed * 3.0 + 9.0));
+          float down = 0.2 + 0.5 * hash(office + 13.0) + 0.06 * (hash(cell + 2.0) - 0.5);
+          inside = mix(inside, vec3(0.4, 0.38, 0.35) * (0.45 + 0.4 * lit), blind * step(1.0 - down, inC.y) * 0.75);
+          float on = step(0.975, hash(cell * 1.7 + 5.0 + seed));
+          inside += vec3(1.0, 0.86, 0.64) * on * (0.08 + 0.16 * smoothstep(0.55, 0.85, inC.y));
+          inside = mix(inside, uTint * 0.2 + vec3(0.012), aa);
+          vec3 glass = mix(inside, sky, 0.28 + 0.64 * fres);
+          glass += uTint * lit * 0.14;
           glass += vec3(1.0, 0.82, 0.56) * pow(max(dot(r, uSun), 0.0), 420.0) * 4.0;
-          // A few still lit inside from the night
-          glass += vec3(1.0, 0.76, 0.46) * step(0.965, hash(cell * 1.7 + 5.0)) * 0.35 * (1.0 - fres);
+          // The frame: aluminium, a bright edge down the side of each mullion the sun's on, and the slab line dark
           vec3 frame = mix(vec3(0.42, 0.44, 0.48), uTint * 0.9, 0.35) * (0.3 + 1.0 * lit);
-          col = mix(glass, frame, max(mull, spandrel * 0.6));
+          float edge = (step(inC.x, 0.035) + step(0.965, inC.x)) * step(0.1, inC.y) * (1.0 - aa);
+          frame += vec3(1.0, 0.86, 0.7) * edge * lit * 0.45;
+          vec3 slab = frame * 0.55;
+          col = mix(glass, frame, mull * (1.0 - spandrel));
+          col = mix(col, slab, spandrel * 0.7);
+          // Every so many floors, a plant floor: two storeys of louvres where there'd be glass
+          float fl = cell.y + floor(seed * 23.0);
+          float plant = step(mod(fl, 26.0), 1.0) * step(0.25, fract(seed * 7.0));
+          vec3 louvre = frame * (0.55 + 0.35 * step(0.5, fract(g.y * 7.0)) * (1.0 - aa));
+          col = mix(col, mix(louvre, frame * 0.7, aa), plant);
         }
+        // Light thrown up off the cloud onto the lower floors, warm
+        col += vec3(1.0, 0.86, 0.74) * 0.07 * smoothstep(uCloud + 90.0, uCloud + 5.0, vW.y);
         // Into the cloud at its foot, softly, not a cut
-        float edge = uCloud + 16.0 + (hash(floor(vW.xz / 7.0)) - 0.5) * 8.0;
-        float cb = smoothstep(edge, uCloud - 2.0, vW.y);
+        float edge2 = uCloud + 16.0 + (hash(floor(vW.xz / 7.0)) - 0.5) * 8.0;
+        float cb = smoothstep(edge2, uCloud - 2.0, vW.y);
         // (none of it down in the hole round the roof's tower: there's no cloud there for them to go into)
         cb *= smoothstep(380.0, 470.0, length(vW.xz - vec2(-110.0, 0.0)));
         col = mix(col, vec3(0.98, 0.86, 0.79), cb * 0.92);
@@ -404,9 +606,11 @@ function block(w: number, h: number, d: number, x: number, y: number, z: number,
 }
 
 /** Up out of its base, with a tower's foot hid in the cloud: only what's above the sea, and a little under, is built. */
-function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number): { glass: THREE.BufferGeometry; metal: THREE.BufferGeometry | null } {
+function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number): { glass: THREE.BufferGeometry; metal: THREE.BufferGeometry | null; lights: THREE.Vector3[] } {
   const glass: THREE.BufferGeometry[] = [];
   const metal: THREE.BufferGeometry[] = [];
+  /** Where its red obstruction lights are: the tips of its spires and masts, the corners of its roof. */
+  const lights: THREE.Vector3[] = [];
   // (nothing of it is seen under the cloud but near the hole round the roof: the base is a plain shaft)
   switch (kind) {
     case 'needle': {
@@ -430,6 +634,7 @@ function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number)
       const sp = new THREE.CylinderGeometry(0.25, R * 0.12, H - core, 10);
       sp.translate(0, core + (H - core) / 2, 0);
       metal.push(sp);
+      lights.push(V(0, H, 0), V(0, core * 0.995, R * 0.2), V(0, core * 0.995, -R * 0.2));
       break;
     }
     case 'twist': {
@@ -453,6 +658,7 @@ function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number)
       cap.rotateY(Math.PI / 4 + turn);
       cap.translate(0, H + 7, 0);
       glass.push(cap);
+      lights.push(V(0, H + 14, 0));
       break;
     }
     case 'sail': {
@@ -475,6 +681,7 @@ function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number)
       const mast = new THREE.CylinderGeometry(0.3, 1.4, H, 8);
       mast.translate(0, H / 2, -R * 0.5);
       metal.push(mast);
+      lights.push(V(0, H, -R * 0.5));
       break;
     }
     case 'twin': {
@@ -491,6 +698,7 @@ function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number)
         const g = new THREE.ExtrudeGeometry(prof, { depth: w, bevelEnabled: false });
         g.translate(sx * R * 0.55, 0, -w / 2);
         glass.push(g);
+        lights.push(V(sx * R * 0.55 - w / 2 + 0.4, h + 0.4, 0));
       }
       const yb = H * 0.62;
       glass.push(block(R * 0.6, 9, R * 0.3, 0, yb, 0));
@@ -513,6 +721,8 @@ function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number)
       const sp = new THREE.CylinderGeometry(0.2, 1.6, H - body + 6, 8);
       sp.translate(0, body - 6 + (H - body + 6) / 2, 0);
       metal.push(sp);
+      lights.push(V(0, H, 0));
+      for (let i = 0; i < 4; i++) lights.push(V(Math.sin((i + 0.5) * Math.PI / 2) * R * 0.95, body - 2.6, Math.cos((i + 0.5) * Math.PI / 2) * R * 0.95));
       break;
     }
     case 'blade': {
@@ -528,6 +738,7 @@ function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number)
       const g = new THREE.ExtrudeGeometry(prof, { depth: d, bevelEnabled: false });
       g.translate(0, 0, -d / 2);
       glass.push(g);
+      lights.push(V(w / 2 - 0.5, H + 0.4, 0), V(-w / 2 + 0.5, H - w * 0.8 + 0.4, 0));
       break;
     }
     case 'stepped': {
@@ -539,6 +750,17 @@ function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number)
         const h = H * hs[i];
         glass.push(block(R * 1.3 * k, h, R * 1.3 * k, 0, y, 0));
         y += h;
+        // (on each terrace it steps back to, its plant: a louvred box each side, a light on each corner)
+        const hw = (R * 1.3 * k) / 2;
+        const hn = i < steps.length - 1 ? (R * 1.3 * steps[i + 1]) / 2 : 0;
+        if (hn > 0) {
+          const mid = (hw + hn) / 2;
+          const dw = (hw - hn) * 0.55;
+          for (const [px, pz, yw] of [[mid, 0, 0], [-mid, 0, 0], [0, mid, Math.PI / 2], [0, -mid, Math.PI / 2]] as const) {
+            if (rnd() < 0.6) metal.push(block(dw, 2.5 + rnd() * 2, 4 + rnd() * 6, px, y, pz, yw));
+          }
+        }
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) lights.push(V(sx * (hw - 0.4), y + 0.4, sz * (hw - 0.4)));
       });
       for (let i = 0; i < 8; i++) {
         const a = (i * Math.PI) / 4;
@@ -547,17 +769,32 @@ function towerGeometry(kind: TowerKind, H: number, R: number, rnd: () => number)
       const sp = new THREE.CylinderGeometry(0.2, 1.2, H - y + 4, 8);
       sp.translate(0, y + (H - y + 4) / 2 - 4, 0);
       metal.push(sp);
+      lights.push(V(0, H, 0));
       break;
     }
     case 'slab': {
       // A plain block, sheer glass all down its faces (the ones she can put a wing along)
-      glass.push(block(R * 1.4, H, R * 1.0, 0, 0, 0));
-      glass.push(block(R * 1.1, 8, R * 0.7, 0, H, 0));
+      // (its roof under its top: the masts go up to that)
+      const Hb = H - 26;
+      glass.push(block(R * 1.4, Hb, R * 1.0, 0, 0, 0));
+      glass.push(block(R * 1.1, 8, R * 0.7, 0, Hb, 0));
+      // On the roof: two masts on the plant room, the window-cleaning crane on its rail along one side, lights on the corners
+      const m1 = new THREE.CylinderGeometry(0.16, 0.45, 18, 6);
+      m1.translate(R * 0.3, Hb + 8 + 9, R * 0.15);
+      const m2 = new THREE.CylinderGeometry(0.14, 0.35, 11, 6);
+      m2.translate(-R * 0.25, Hb + 8 + 5.5, -R * 0.1);
+      metal.push(m1, m2);
+      lights.push(V(R * 0.3, Hb + 26, R * 0.15), V(-R * 0.25, Hb + 19, -R * 0.1));
+      metal.push(block(R * 1.25, 0.5, 0.8, 0, Hb, R * 0.42));
+      const cx = (rnd() - 0.5) * R * 0.8;
+      const jib = R * 0.2 + 4;
+      metal.push(block(3.5, 2.5, 3.5, cx, Hb + 0.5, R * 0.42), block(0.9, 7, 0.9, cx, Hb + 3, R * 0.42), block(0.7, 0.7, jib, cx, Hb + 9.3, R * 0.42 + jib / 2 - 2));
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) lights.push(V(sx * R * 0.68, Hb + 0.5, sz * R * 0.48));
       break;
     }
   }
   const flat = (g: THREE.BufferGeometry): THREE.BufferGeometry => (g.index ? g.toNonIndexed() : g);
-  return { glass: mergeGeometries(glass.map(flat), false)!, metal: metal.length ? mergeGeometries(metal.map(flat), false)! : null };
+  return { glass: mergeGeometries(glass.map(flat), false)!, metal: metal.length ? mergeGeometries(metal.map(flat), false)! : null, lights };
 }
 
 /** How far out a kind of tower reaches from its middle, for its size R. */
@@ -697,6 +934,10 @@ export function buildSkyline(path: FlightPath): Skyline {
   // Puffs and lumps sat on the sea, small, for something to go past
   const puffs = new DawnClouds(CLOUD_TOP - 9, 12, 300, 2600, 21, { x: -110, z: 0, r: 430 }, 0.2).mesh;
   group.add(puffs);
+  const high = cirrus();
+  group.add(high);
+  /** The obstruction lights, every tower's, and which tower (for their flash, together). */
+  const beacons: { p: THREE.Vector3; ph: number }[] = [];
 
   let seed = 1777;
   const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -761,16 +1002,20 @@ export function buildSkyline(path: FlightPath): Skyline {
     // (its own z along her line, x out across it)
     const g = new THREE.BoxGeometry(depth, H, half * 2);
     g.translate(0, H / 2, 0);
+    seedOf(g, 0.31 + i * 0.27);
     const m = new THREE.Mesh(g, glassMats[i === 0 ? 3 : 0]);
     m.position.set(mid.x, GROUND_Y, mid.z);
     m.rotation.y = yaw;
     m.castShadow = true;
     group.add(m);
     // Its crown: a lip and a plant room
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(depth * 0.7, 10, half * 1.6), glassMats[2]);
+    const crownG = new THREE.BoxGeometry(depth * 0.7, 10, half * 1.6);
+    seedOf(crownG, 0.77 + i * 0.1);
+    const crown = new THREE.Mesh(crownG, glassMats[2]);
     crown.position.set(mid.x, top + 5, mid.z);
     crown.rotation.y = yaw;
     group.add(crown);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) beacons.push({ p: V(sx * depth * 0.35, top + 10.4, sz * half * 0.8).applyAxisAngle(V(0, 1, 0), yaw).add(V(mid.x, 0, mid.z)), ph: i * 0.37 });
     // Its banner, a little ahead of where the tip comes along it, so he can read it before it's gone
     const banTex = bannerTexture(SCRAPE_BANNERS[i]);
     const ban = new THREE.Mesh(new THREE.PlaneGeometry(18, 36), new THREE.MeshStandardMaterial({ map: banTex, roughness: 0.85, side: THREE.DoubleSide }));
@@ -875,6 +1120,7 @@ export function buildSkyline(path: FlightPath): Skyline {
     const H = p.top - GROUND_Y;
     const R = p.r / REACH[p.kind];
     const geo = towerGeometry(p.kind, H, R, rnd);
+    seedOf(geo.glass, rnd());
     const mat = glassMats[Math.floor(rnd() * glassMats.length)];
     // (one with a banner is turned square to the east, so the face it's on looks back at her coming)
     const yaw = p.banner >= 0 ? Math.PI / 2 : p.yaw;
@@ -883,6 +1129,8 @@ export function buildSkyline(path: FlightPath): Skyline {
     m.rotation.y = yaw;
     m.castShadow = true;
     group.add(m);
+    const ph = rnd();
+    for (const l of geo.lights) beacons.push({ p: l.clone().applyAxisAngle(V(0, 1, 0), yaw).add(V(p.x, GROUND_Y, p.z)), ph });
     if (geo.metal) {
       const mm = new THREE.Mesh(geo.metal, metalMat);
       mm.position.copy(m.position);
@@ -900,6 +1148,27 @@ export function buildSkyline(path: FlightPath): Skyline {
       group.add(ban);
     }
   }
+  const lights = beaconPoints(beacons);
+  group.add(lights);
+  // Mist hung round the towers' feet where they stand up out of the cloud, and wisps of it about her height for her to tear past
+  const feet: [number, number, number][] = [];
+  for (const p of plans) {
+    if (Math.hypot(p.x + 110, p.z) < 480) continue;
+    // (none on those close by her line: her low wing goes down into it, and in it, it looks to have come off)
+    if (room(p.x, p.z, p.r, CLOUD_TOP + 40) < 45) continue;
+    feet.push([p.x, p.z, p.r * 1.15]);
+  }
+  const feetMist = new DawnClouds(CLOUD_TOP + 10, 18, feet.length * 4, 0, 31, null, 0.32, feet);
+  group.add(feetMist.mesh);
+  const wisps: [number, number, number][] = [];
+  for (let s = DIVE_LEN + 60; s < CITY_END + 300; s += 55) {
+    const c = path.point(s);
+    const rt = path.levelRight(s);
+    const off = (rnd() < 0.5 ? -1 : 1) * (62 + rnd() * 70);
+    wisps.push([c.x + rt.x * off, c.z + rt.z * off, 18 + rnd() * 16]);
+  }
+  const pathWisps = new DawnClouds(CRUISE_Y - 20, 26, wisps.length * 3, 0, 37, null, 0.22, wisps);
+  group.add(pathWisps.mesh);
   return {
     group,
     sea,
@@ -907,6 +1176,8 @@ export function buildSkyline(path: FlightPath): Skyline {
     scrapes,
     update(time: number): void {
       (sea.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
+      (high.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
+      (lights.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
     }
   };
 }

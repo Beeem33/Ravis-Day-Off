@@ -262,25 +262,71 @@ function puffTexture(): THREE.CanvasTexture {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   };
+  // Value noise, for the billowed edges
+  const P = new Float32Array(64 * 64);
+  for (let i = 0; i < P.length; i++) P[i] = rnd();
+  const at = (x: number, y: number): number => P[(x & 63) + (y & 63) * 64];
+  const vn = (x: number, y: number): number => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const fx = x - xi;
+    const fy = y - yi;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const a = at(xi, yi) + (at(xi + 1, yi) - at(xi, yi)) * ux;
+    const b = at(xi, yi + 1) + (at(xi + 1, yi + 1) - at(xi, yi + 1)) * ux;
+    return a + (b - a) * uy;
+  };
+  const fbm = (x: number, y: number): number => {
+    let s = 0;
+    let a = 0.5;
+    for (let o = 0; o < 5; o++) {
+      s += a * vn(x, y);
+      x = x * 2.03 + 17.1;
+      y = y * 2.03 + 3.7;
+      a *= 0.5;
+    }
+    return s;
+  };
+  const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+  const img = g.createImageData(S * 2, S * 2);
   for (let v = 0; v < 4; v++) {
     const ox = (v % 2) * S;
     const oy = Math.floor(v / 2) * S;
-    for (let i = 0; i < 46; i++) {
-      const a = rnd() * Math.PI * 2;
-      const rr = Math.pow(rnd(), 0.7) * S * 0.3;
-      const x = ox + S / 2 + Math.cos(a) * rr;
-      const y = oy + S * 0.52 + Math.sin(a) * rr * 0.6 - rnd() * S * 0.06;
-      const r = S * (0.08 + rnd() * 0.13) * (1 - rr / (S * 0.45));
-      const grd = g.createRadialGradient(x, y, 0, x, y, r);
-      grd.addColorStop(0, 'rgba(255,255,255,0.55)');
-      grd.addColorStop(0.55, 'rgba(255,255,255,0.28)');
-      grd.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = grd;
-      g.beginPath();
-      g.arc(x, y, r, 0, Math.PI * 2);
-      g.fill();
+    // A heap of rounded bulges on a flattish base, the biggest in the middle, a couple more piled on top
+    const base = S * 0.66;
+    const lobes: { x: number; y: number; r: number }[] = [];
+    const n = 6 + Math.floor(rnd() * 4);
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n - 0.5;
+      const r = S * (0.1 + 0.08 * rnd()) * (1 - Math.abs(t) * 0.8);
+      lobes.push({ x: S / 2 + t * S * 0.5 + (rnd() - 0.5) * S * 0.05, y: base - r * 0.6 - rnd() * S * 0.04, r });
+    }
+    for (let k = 0; k < 2 + Math.floor(rnd() * 2); k++) {
+      const r = S * (0.11 + 0.06 * rnd());
+      lobes.push({ x: S / 2 + (rnd() - 0.5) * S * 0.28, y: base - S * 0.14 - rnd() * S * 0.08, r });
+    }
+    for (let py = 0; py < S; py++) {
+      for (let px = 0; px < S; px++) {
+        let d = 0;
+        for (const l of lobes) d = Math.max(d, 1 - Math.hypot(px - l.x, py - l.y) / l.r);
+        // (the base flat, softly)
+        d *= clamp01((base + S * 0.05 - py) / (S * 0.09));
+        const nz = fbm(px / 20 + v * 9.3, py / 20 + v * 4.1);
+        d += (nz - 0.5) * 0.6;
+        // (nothing near the tile's edge)
+        const ex = Math.min(px, S - 1 - px, py, S - 1 - py);
+        const a = clamp01((d - 0.04) / 0.34) * clamp01(ex / 10);
+        // The light on it: the tops bright, the base in its own shade, thin edges lit through
+        const up = clamp01((base - py) / (S * 0.42));
+        const L = clamp01(0.22 + 0.55 * up + (1 - clamp01(d / 0.45)) * 0.32 + (nz - 0.5) * 0.35);
+        const o = ((oy + py) * S * 2 + ox + px) * 4;
+        img.data[o] = img.data[o + 1] = img.data[o + 2] = Math.round(L * 255);
+        img.data[o + 3] = Math.round(a * 0.85 * 255);
+      }
     }
   }
+  g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.NoColorSpace;
   return t;
@@ -296,7 +342,8 @@ export class DawnClouds {
   readonly mesh: THREE.Mesh;
   private mat: THREE.ShaderMaterial;
 
-  constructor(y: number, thick: number, count: number, spread: number, seed: number, hole: { x: number; z: number; r: number } | null, size = 1) {
+  /** `spots`: where its clumps go (x, z, how far round), in place of scattered round the roof. */
+  constructor(y: number, thick: number, count: number, spread: number, seed: number, hole: { x: number; z: number; r: number } | null, size = 1, spots?: [number, number, number][]) {
     const base = new THREE.PlaneGeometry(1, 1);
     const g = new THREE.InstancedBufferGeometry();
     g.index = base.index;
@@ -309,9 +356,9 @@ export class DawnClouds {
       s = (s * 9301 + 49297) % 233280;
       return s / 233280;
     };
-    const nc = Math.max(6, Math.floor(count / 14));
-    const centres: [number, number, number][] = [];
-    for (let i = 0; i < nc; i++) {
+    const nc = spots ? spots.length : Math.max(6, Math.floor(count / 14));
+    const centres: [number, number, number][] = spots ? spots.map((p) => [p[0], p[1], p[2]]) : [];
+    for (let i = 0; !spots && i < nc; i++) {
       let x = 0;
       let z = 0;
       let tries = 0;
@@ -390,11 +437,13 @@ export class DawnClouds {
         varying vec2 vUv;
         varying float vShade, vNear, vDist, vSunward, vUnder;
         void main() {
-          float a = texture2D(uMap, vUv).a;
+          vec4 tx = texture2D(uMap, vUv);
+          float a = tx.a;
           if (a < 0.01) discard;
           vec3 lit = vec3(1.0, 0.8, 0.62);
           vec3 shade = vec3(0.52, 0.45, 0.6);
-          vec3 col = mix(shade, lit, clamp(vShade, 0.0, 1.0));
+          // (its own billows lit and shaded, on top of where it sits in the deck)
+          vec3 col = mix(shade, lit, clamp(vShade * 0.7 + (tx.r - 0.45) * 0.85 + 0.12, 0.0, 1.0));
           // Undersides catching the sun coming in under them: rose and gold
           col += vec3(1.0, 0.45, 0.25) * vUnder * 0.35;
           // Towards the sun, rimmed bright

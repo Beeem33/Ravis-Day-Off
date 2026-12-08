@@ -79,11 +79,12 @@ const MOMENT_LEN = 7.5;
 const TONGUE_SPEED = 95;
 
 /**
- * His right hand round the tongue's stem, just out of the grabber's mouth:
- * the anchor's −Z runs along the tongue; the fingers come over the top of it
- * from his side, the palm on it, the wrist under and to the right.
+ * His right hand hanging on to the grabber on his other arm, round its neck
+ * just under its head (in the grabber's own frame: −Z out to its mouth): the
+ * palm on its outer side, the fingers clamped over the top of it, the forearm
+ * going off down and back to his shoulder.
  */
-const STEM_GRIP: Grip = grip([0.07, -0.06, 0.01], [-0.5, 0.86, 0.0], [-1, 0.08, 0], [0.35, -0.65, 0.68], {
+const ARM_GRIP: Grip = grip([0.12, 0.02, -0.19], [-0.5, 0.87, 0], [-0.9, -0.45, 0], [0.75, -0.3, 0.55], {
   fingers: [[80, 96, 62], [82, 98, 62], [84, 98, 62], [86, 98, 62]],
   thumb: [0.62, 0.85, 0.6]
 });
@@ -168,6 +169,11 @@ export class Level18RoofScene extends CombatScene<RoofData> {
   /** Where he was (in her frame) when the reel brought him up to the ladder, and since: swung round onto it. */
   private climbFrom = new THREE.Vector3();
   private climbT = 0;
+  /** His swing on the end of the tongue (m, across her line and up), and how fast it's going. */
+  private swayX = 0;
+  private swayVX = 0;
+  private swayY = 0;
+  private swayVY = 0;
   private inT = 0;
   private gruntAt = 2;
   private handL = new THREE.Object3D();
@@ -735,8 +741,25 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     const at = this.path.point(rs);
     const slack = clamp01(this.tether / 25);
     const under = rs < 40 ? -1.2 : THREE.MathUtils.lerp(-1.2, -5, smooth((rs - 40) / 220));
-    at.y += under * slack + Math.sin(r * 0.9) * 1.1 * slack;
-    at.addScaledVector(this.path.levelRight(rs), Math.sin(r * 1.3) * 1.8 * slack);
+    // His swing: flung wide of her turns as she rolls into them (out to the side of her high wing), knocked about by her wake,
+    // the pull of the tongue bringing him back in under her line, over and over
+    const bank = this.path.rollAt(rs);
+    const gust = Math.sin(r * 0.71) * 3.2 + Math.sin(r * 1.93 + 2) * 2.1 + Math.sin(r * 3.7 + 1) * 0.9;
+    this.swayVX += ((-bank * 6 - this.swayX) * 2.4 - this.swayVX * 0.45 + gust * 2.6) * dt;
+    this.swayX += this.swayVX * dt;
+    const bob = Math.sin(r * 0.83 + 1) * 1.6 + Math.sin(r * 2.3) * 0.7;
+    this.swayVY += (-this.swayY * 3.0 - this.swayVY * 0.6 + bob * 2.0) * dt;
+    this.swayY += this.swayVY * dt;
+    const swing = slack * smooth(r / 2.5);
+    at.y += under * slack + this.swayY * swing;
+    at.addScaledVector(this.path.levelRight(rs), this.swayX * swing);
+    // (never swung into the glass of a tower she's scraping: he goes by it, close)
+    for (const sc of this.sky.scrapes) {
+      const rel = at.clone().sub(sc.at);
+      const k = smooth((sc.half + 45 - Math.abs(rel.dot(sc.along))) / 25);
+      const off = rel.dot(sc.normal);
+      if (k > 0 && off < 6) at.addScaledVector(sc.normal, (6 - off) * k);
+    }
     // Reeled in close: just behind her ladder's foot and under it, looking on up it at her belly and the hatch
     const lad = J.ladder.bottom.getWorldPosition(new THREE.Vector3());
     const jUp = V(0, 1, 0).applyQuaternion(J.root.quaternion);
@@ -761,7 +784,9 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     cam.up.set(0, 1, 0);
     cam.lookAt(this.rideLook);
     const roll = this.path.rollAt(ps);
-    cam.rotateZ(-roll * 0.42 + Math.sin(r * 1.7) * 0.1 * yank + Math.sin(r * 0.6) * 0.05);
+    // (and hung off the end of it: his body leaning over with the swing, the horizon going with it)
+    const lean = THREE.MathUtils.clamp(this.swayX * 0.014 + this.swayVX * 0.03, -0.22, 0.22) * swing;
+    cam.rotateZ(-roll * 0.3 + lean + Math.sin(r * 1.7) * 0.1 * yank + Math.sin(r * 0.6) * 0.05);
     cam.fov = THREE.MathUtils.lerp(54, 80, smooth(r / 0.6));
     cam.updateProjectionMatrix();
     this.shake = Math.max(this.shake, 0.32 + 0.3 * clamp01(this.jetV / 80));
@@ -769,7 +794,10 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     // The grabber out at her, the tongue from its mouth to the ladder, his right hand round its stem, white-knuckled
     this.grabArm.stow = 0;
     // (low in the bottom right corner, angled up at her, out of the way of the view past her)
-    this.grabArm.pose = { p: V(-0.22, -0.36, -0.46), r: new THREE.Euler(0.6, 0.28, 0.2) };
+    // (jerked about with his swing: he's only got it by the one arm and the hand on it)
+    const jx = THREE.MathUtils.clamp(this.swayVX * 0.004, -0.03, 0.03) * swing;
+    const jy = THREE.MathUtils.clamp(this.swayVY * 0.006, -0.025, 0.025) * swing;
+    this.grabArm.pose = { p: V(-0.22 + jx, -0.36 + jy, -0.46), r: new THREE.Euler(0.6 + jy * 2, 0.28, 0.2 + jx * 3) };
     this.grabArm.tremor = 1;
     this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.35);
     this.grabArm.update(dt, p);
@@ -779,11 +807,11 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     T.len = T.from.distanceTo(T.tip);
     T.update(dt);
     cam.updateMatrixWorld(true);
-    // (on the grabber's own barrel, halfway to its mouth, in its frame)
+    // (his other hand on the grabber itself, in its frame)
     const h = this.grabArm.hand;
     this.holdAnchor.quaternion.copy(h.quaternion);
-    this.holdAnchor.position.copy(h.position).add(V(0, 0, -0.24).applyQuaternion(h.quaternion));
-    this.holdArms.set('r', this.holdAnchor, STEM_GRIP);
+    this.holdAnchor.position.copy(h.position);
+    this.holdArms.set('r', this.holdAnchor, ARM_GRIP);
     this.holdArms.set('l', null);
     this.holdArms.update();
     this.updateScrapes(dt);

@@ -615,6 +615,79 @@ function liveryTexture(L: Livery, len: number, R: number, cabin: [number, number
   return t;
 }
 
+/** Every vertex's uv at the middle of its texture (for the fan texture: its dark hub, a flat dark). */
+function centreUV(g: THREE.BufferGeometry): void {
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5, 0.5);
+}
+
+/** Turned inside out (a non-indexed geometry): its faces and normals facing in, for a duct seen from inside. */
+function inward(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  for (const name of ['position', 'normal', 'uv']) {
+    const a = g.getAttribute(name) as THREE.BufferAttribute;
+    const n = a.itemSize;
+    for (let t = 0; t < a.count; t += 3) {
+      // swap the triangle's second and third corners
+      for (let k = 0; k < n; k++) {
+        const i1 = (t + 1) * n + k;
+        const i2 = (t + 2) * n + k;
+        const tmp = a.array[i1];
+        (a.array as Float32Array)[i1] = a.array[i2];
+        (a.array as Float32Array)[i2] = tmp;
+      }
+    }
+    if (name === 'normal') for (let i = 0; i < a.array.length; i++) (a.array as Float32Array)[i] = -a.array[i];
+    a.needsUpdate = true;
+  }
+  return g;
+}
+
+let fanTex: THREE.CanvasTexture | null = null;
+/** A turbofan's face from in front: wide swept blades round a dark hub, the shadow deep between them. */
+function fanTexture(): THREE.CanvasTexture {
+  if (fanTex) return fanTex;
+  const S = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#0b0c0e';
+  g.fillRect(0, 0, S, S);
+  g.translate(S / 2, S / 2);
+  const N = 22;
+  for (let i = 0; i < N; i++) {
+    g.save();
+    g.rotate((i / N) * Math.PI * 2);
+    // one blade: from the hub out to the tip, swept round as it goes, lit along its leading edge
+    const grd = g.createLinearGradient(0, -S * 0.5, S * 0.06, -S * 0.12);
+    grd.addColorStop(0, '#6b7078');
+    grd.addColorStop(0.6, '#3a3e44');
+    grd.addColorStop(1, '#202226');
+    g.fillStyle = grd;
+    g.beginPath();
+    g.moveTo(-S * 0.02, -S * 0.1);
+    g.quadraticCurveTo(-S * 0.01, -S * 0.32, S * 0.08, -S * 0.49);
+    g.lineTo(S * 0.155, -S * 0.47);
+    g.quadraticCurveTo(S * 0.06, -S * 0.3, S * 0.035, -S * 0.1);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
+  // The hub, and the rim's shadow round the outside
+  g.fillStyle = '#101114';
+  g.beginPath();
+  g.arc(0, 0, S * 0.12, 0, Math.PI * 2);
+  g.fill();
+  const rim = g.createRadialGradient(0, 0, S * 0.38, 0, 0, S * 0.5);
+  rim.addColorStop(0, 'rgba(0,0,0,0)');
+  rim.addColorStop(1, 'rgba(0,0,0,0.75)');
+  g.fillStyle = rim;
+  g.fillRect(-S / 2, -S / 2, S, S);
+  fanTex = new THREE.CanvasTexture(cv);
+  fanTex.colorSpace = THREE.SRGBColorSpace;
+  fanTex.anisotropy = 4;
+  return fanTex;
+}
+
 /** A swept, tapered lifting surface in its own XZ plane (root along z at x = 0), `t` thick. */
 function surface(span: number, rootChord: number, tipChord: number, sweep: number, t: number): THREE.BufferGeometry {
   const sh = new THREE.Shape();
@@ -741,11 +814,35 @@ export function aircraft(o: { length: number; radius: number; span: number; live
     const screenN = new THREE.Vector3(0, n.z, -n.y).normalize();
     if (screenN.y < 0) screenN.negate();
     cockpit = { front, sides, screenAt: at, screenN };
-    // The radome: a dark tip on the very front of the nose
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(R * 0.2, 16, 10), new THREE.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.5 }));
-    skin(0.985, 0, tip.position).setY(droop(-L / 2) + 0.0);
-    tip.scale.set(1, 0.9, 0.8);
-    group.add(tip);
+    // The radome: the very tip of the nose in a darker grey, a shell just proud of the skin (its rings close-spaced
+    // toward the point, where the nose curves hardest, and round it in step with the fuselage's own, so the
+    // fuselage never shows through it)
+    {
+      const nu = 48;
+      const nv = 16;
+      const pos: number[] = [];
+      const idx: number[] = [];
+      const a = new THREE.Vector3();
+      for (let j = 0; j <= nv; j++) {
+        const k = 1 - 0.1 * (1 - j / nv) ** 2;
+        for (let i = 0; i <= nu; i++) {
+          const phi = (i / nu) * Math.PI * 2;
+          skin(k, phi, a);
+          pos.push(a.x + Math.sin(phi) * 0.012, a.y + Math.cos(phi) * 0.012, a.z - 0.012);
+        }
+      }
+      for (let j = 0; j < nv; j++) {
+        for (let i = 0; i < nu; i++) {
+          const q = j * (nu + 1) + i;
+          idx.push(q, q + 1, q + nu + 1, q + 1, q + nu + 2, q + nu + 1);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      group.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x6f747b, roughness: 0.45, metalness: 0.15 })));
+    }
   }
   // ---- wings, tailplane, fin (one material, merged)
   const parts: THREE.BufferGeometry[] = [];
@@ -789,8 +886,27 @@ export function aircraft(o: { length: number; radius: number; span: number; live
   const exhausts: THREE.Vector3[] = [];
   const propList: THREE.Object3D[] = [];
   const engParts: THREE.BufferGeometry[] = [];
+  // (the dark parts — fan faces, exhaust annuli, the APU's outlet — one mesh; spinners, lips and cones one each)
+  const fanParts: THREE.BufferGeometry[] = [];
+  const spinParts: THREE.BufferGeometry[] = [];
+  const lipParts: THREE.BufferGeometry[] = [];
+  const coneParts: THREE.BufferGeometry[] = [];
   const engR = props ? R * 0.32 : R * 0.42;
   const engL = props ? R * 2.0 : R * 1.75;
+  // The tail cone's end is an open ring where the lathe stops: close it with the APU's stub, its outlet dark
+  {
+    const tr = R * 0.18;
+    const ty = R * 0.72;
+    const h = R * 0.16;
+    const stub = new THREE.CylinderGeometry(tr * 0.78, tr * 1.02, h, 20, 1, false);
+    stub.rotateX(Math.PI / 2);
+    stub.translate(0, ty, L / 2 + h / 2 - 0.02);
+    engParts.push(stub);
+    const outlet = new THREE.CircleGeometry(tr * 0.55, 16);
+    centreUV(outlet);
+    outlet.translate(0, ty, L / 2 + h - 0.015);
+    fanParts.push(outlet);
+  }
   for (const side of [1, -1]) {
     const x = side * S * (props ? 0.2 : 0.18);
     // The wing where the engine hangs: it's swept back and set up at a dihedral, so at this station its
@@ -804,10 +920,20 @@ export function aircraft(o: { length: number; radius: number; span: number; live
     // Props: on the wing, the spinner out in front
     const y = props ? under - engR * 0.2 : under - engR - 0.35;
     const zc = props ? le - engL * 0.2 : le + c * 0.22 - engL * 0.42;
-    const nac = new THREE.CylinderGeometry(engR * (props ? 0.6 : 0.82), engR, engL, 20, 1, false);
+    // (a jet's nacelle is open at the front, down a short duct to the fan; its back closed round the exhaust)
+    const nac = new THREE.CylinderGeometry(engR * (props ? 0.6 : 0.82), engR, engL, 24, 1, !props);
     nac.rotateX(Math.PI / 2);
     nac.translate(x, y, zc);
     engParts.push(nac);
+    if (!props) {
+      const back = new THREE.CircleGeometry(engR * 0.82, 24);
+      back.translate(x, y, zc + engL / 2);
+      engParts.push(back);
+      const duct = new THREE.CylinderGeometry(engR * 0.9, engR * 0.84, engL * 0.2, 24, 1, true);
+      duct.rotateX(-Math.PI / 2);
+      duct.translate(x, y, zc - engL / 2 + engL * 0.1);
+      engParts.push(inward(duct.toNonIndexed()));
+    }
     if (!props) {
       // The pylon: from the top of the nacelle up into the wing, back along under it
       const top = y + engR * 0.75;
@@ -820,22 +946,28 @@ export function aircraft(o: { length: number; radius: number; span: number; live
     const z = zc - engL * 0.3;
     exhausts.push(new THREE.Vector3(x, y, zc + engL * 0.5));
     if (!props) {
-      // In the intake: the dark fan, the spinner out of its middle; out of the back, the exhaust cone
-      const fan = new THREE.Mesh(new THREE.CircleGeometry(engR * 0.76, 24), new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.5, metalness: 0.6 }));
-      fan.position.set(x, y, zc - engL / 2 + 0.12);
-      fan.rotation.y = Math.PI;
-      group.add(fan);
-      const spin = new THREE.Mesh(new THREE.ConeGeometry(engR * 0.26, engR * 0.5, 16), new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.3, metalness: 0.6 }));
-      spin.rotation.x = -Math.PI / 2;
-      spin.position.set(x, y, zc - engL / 2 + 0.05);
-      group.add(spin);
-      const lip = new THREE.Mesh(new THREE.TorusGeometry(engR * 0.8, engR * 0.07, 8, 28), new THREE.MeshStandardMaterial({ color: 0xe8ebee, roughness: 0.25, metalness: 0.7 }));
-      lip.position.set(x, y, zc - engL / 2);
-      group.add(lip);
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(engR * 0.42, engR * 0.9, 16), new THREE.MeshStandardMaterial({ color: 0x5a5e64, roughness: 0.5, metalness: 0.5 }));
-      cone.rotation.x = Math.PI / 2;
-      cone.position.set(x, y, zc + engL / 2 + engR * 0.4);
-      group.add(cone);
+      // Down the intake: the fan (its blades), the spinner out of its middle; round the mouth, the polished lip
+      // joining the skin to the duct; out of the back, the dark exhaust round its cone
+      const fanZ = zc - engL / 2 + engL * 0.2;
+      const fan = new THREE.CircleGeometry(engR * 0.85, 28);
+      fan.rotateY(Math.PI);
+      fan.translate(x, y, fanZ);
+      fanParts.push(fan);
+      const spin = new THREE.ConeGeometry(engR * 0.24, engR * 0.46, 18);
+      spin.rotateX(-Math.PI / 2);
+      spin.translate(x, y, fanZ - engR * 0.23);
+      spinParts.push(spin);
+      const lip = new THREE.TorusGeometry(engR * 0.95, engR * 0.055, 8, 32);
+      lip.translate(x, y, zc - engL / 2);
+      lipParts.push(lip);
+      const ex = new THREE.RingGeometry(engR * 0.42, engR * 0.8, 24);
+      centreUV(ex);
+      ex.translate(x, y, zc + engL / 2 + 0.01);
+      fanParts.push(ex);
+      const cone = new THREE.ConeGeometry(engR * 0.42, engR * 0.9, 18);
+      cone.rotateX(Math.PI / 2);
+      cone.translate(x, y, zc + engL / 2 + engR * 0.45);
+      coneParts.push(cone);
     }
     if (props) {
       const hub = new THREE.Group();
@@ -854,7 +986,14 @@ export function aircraft(o: { length: number; radius: number; span: number; live
     }
   }
   const engMat = new THREE.MeshStandardMaterial({ color: props ? o.livery.body : 0xc9ced3, roughness: 0.35, metalness: 0.55 });
-  group.add(new THREE.Mesh(mergeGeometries(engParts.map((g) => g.toNonIndexed()), false)!, engMat));
+  const merged = (parts: THREE.BufferGeometry[], mat: THREE.Material): void => {
+    if (parts.length) group.add(new THREE.Mesh(mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)), false)!, mat));
+  };
+  merged(engParts, engMat);
+  merged(fanParts, new THREE.MeshStandardMaterial({ map: fanTexture(), roughness: 0.5, metalness: 0.3 }));
+  merged(spinParts, new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.3, metalness: 0.6 }));
+  merged(lipParts, new THREE.MeshStandardMaterial({ color: 0xe8ebee, roughness: 0.25, metalness: 0.7 }));
+  merged(coneParts, new THREE.MeshStandardMaterial({ color: 0x5a5e64, roughness: 0.5, metalness: 0.5 }));
   group.traverse((x) => {
     const m = x as THREE.Mesh;
     if (m.isMesh) m.frustumCulled = false;

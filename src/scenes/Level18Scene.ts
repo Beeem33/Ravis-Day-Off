@@ -1631,7 +1631,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.fadeEl.style.transition = 'opacity 1.2s';
     this.fadeEl.style.background = '#000';
     this.fadeEl.style.opacity = '1';
-    window.setTimeout(() => this.ctx.bus.emit(Events.Level18Complete), 1700);
+    window.setTimeout(() => this.ctx.bus.emit(Events.Level18Roof), 1700);
   }
 
   /** The two in the site office, waiting for whoever comes down for the code. */

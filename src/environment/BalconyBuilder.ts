@@ -315,7 +315,7 @@ export class BalconyBuilder {
   private M = {
     wall: lam(0xdcd7cd),
     wallCool: lam(0xc9ccd0),
-    cladding: lam(0xb9b4aa),
+    cladding: lam(0xd2cdc3),
     skirting: lam(0x3e4045),
     ceiling: (() => {
       const t = tex(ceilingTileCanvas(), 24, 2);
@@ -539,11 +539,11 @@ export class BalconyBuilder {
     }
 
     // The banners, hung from the trusses
-    for (let i = 0; i < 3; i++) {
-      const b = this.plane(1.3, 5.2, new THREE.MeshLambertMaterial({ map: tex(bannerCanvas(i)), side: THREE.DoubleSide }), 4 + i * 12.5, ROOF - 4.2, -10.4, 0, 0.12 * (i - 1));
-      void b;
-      this.box(1.45, 0.06, 0.06, 4 + i * 12.5, ROOF - 1.6, -10.4, M.darkSteel);
-    }
+    // (clear of the lockdown screen behind, at x 12..20)
+    [2.5, 27.5, 35.5].forEach((bx, i) => {
+      this.plane(1.3, 5.2, new THREE.MeshLambertMaterial({ map: tex(bannerCanvas(i)), side: THREE.DoubleSide }), bx, ROOF - 4.2, -10.4, 0, 0.12 * (i - 1));
+      this.box(1.45, 0.06, 0.06, bx, ROOF - 1.6, -10.4, M.darkSteel);
+    });
   }
 
   private wallX(x0: number, x1: number, z: number, y: number, h: number, mat: THREE.Material, face: number): void {
@@ -772,7 +772,7 @@ export class BalconyBuilder {
     this.box(0.1, 2.6, 2.6, x + 2.5, 0, z0 + w / 2, M.wallCool);
     this.box(0.5, 0.03, 0.5, x + 1.3, 2.55, z0 + w / 2, M.led);
     this.place(doorSign('STAIRS', 'Call Floor 2 →', 0.6, 0.22), x - 0.01, 1.55, z0 + w + 0.45, -Math.PI / 2);
-    this.exitSign(x - 0.1, 2.42, z0 + w / 2, Math.PI / 2);
+    this.exitSign(x - 0.1, 2.42, z0 + w / 2, -Math.PI / 2);
   }
 
   // ---------------------------------------------------------------- far side
@@ -1132,8 +1132,8 @@ export class BalconyBuilder {
   private buildLights(): void {
     const g = this.group;
     // Daylight down through the skylight; a grey morning
-    g.add(new THREE.HemisphereLight(0xd8e2ec, 0x40382f, 0.7));
-    const sun = new THREE.DirectionalLight(0xf4f0e8, 0.9);
+    g.add(new THREE.HemisphereLight(0xdde6ee, 0x5a5046, 1.2));
+    const sun = new THREE.DirectionalLight(0xf4f0e8, 1.1);
     sun.position.set(20, 40, -6);
     sun.target.position.set(16, L, -10);
     g.add(sun, sun.target);
@@ -1145,6 +1145,12 @@ export class BalconyBuilder {
     // The gallery
     for (const x of [-3, 5, 13, 21, 29, 37]) lamp(x, 2.9, 0.2, 5, 9);
     lamp(0, 2.4, 4.2, 4, 6);
+    // On the man at the rail, from behind: he's what the passage frames
+    lamp(0.2, 2.6, 1.2, 4, 5);
+    // The stairs door at the end
+    lamp(38.4, 2.8, 0.2, 5, 7);
+    // High in the atrium: the upper walls and the far side
+    for (const x of [4, 20, 34]) lamp(x, 6.5, -10, 8, 22, 0xf0f2f6);
     // The atrium floor
     for (const x of [0, 12, 24, 35])
       for (const z of [-5, -14]) lamp(x, L + 4, z, 6, 14, 0xf2f4f8);

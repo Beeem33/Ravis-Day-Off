@@ -33,8 +33,6 @@ export class FloorHandsViewmodel {
     this.root.visible = false;
     scene.add(this.anchorL, this.anchorR, this.reachTo);
     this.arms = new FirstPersonArms(this.root, camera).set('l', this.anchorL, PALM_L).set('r', this.anchorR, PALM_R);
-    // On all fours the shoulders are under and ahead of the eyes, not beside them
-    this.arms.shoulder('l', new THREE.Vector3(-0.19, -0.2, -0.16)).shoulder('r', new THREE.Vector3(0.19, -0.2, -0.16));
     this.root.traverse((o) => (o.frustumCulled = false));
   }
 
@@ -74,6 +72,10 @@ export class FloorHandsViewmodel {
       this.anchorR.position.copy(floorR);
       this.anchorR.quaternion.copy(q);
     }
+    // On all fours the shoulders are straight over the hands, a touch behind them
+    const back = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(0.06);
+    this.arms.shoulder('l', floorL.clone().add(back).setY(floorL.y + 0.56), true);
+    this.arms.shoulder('r', floorR.clone().add(back).setY(floorR.y + 0.56), true);
     this.anchorL.updateMatrixWorld(true);
     this.anchorR.updateMatrixWorld(true);
     this.camera.updateMatrixWorld(true);

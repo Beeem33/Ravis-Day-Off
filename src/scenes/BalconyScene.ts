@@ -145,7 +145,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.world = this.createPhysicsWorld(this.level.colliders);
     // The balustrade's full height is for him alone: a body going over the rail goes over it
     this.level.colliders.push(...this.level.guards);
-    this.lamps = new LightBudget(this.scene, 12);
+    this.lamps = new LightBudget(this.scene, 14);
     this.lamps.adopt(this.level.group, () => 0);
 
     this.player = new FPSPlayer(this.level.playerSpawn, this.level.playerSpawnYaw, input, audio, bus);
@@ -601,6 +601,8 @@ export class BalconyScene extends CombatScene<BalconyData> {
         this.updatePickUp();
         break;
       case 'rising':
+        // Eyes up off the floor as he gets up, back along the gallery
+        p.pitch += (-0.06 - p.pitch) * Math.min(1, this.realDt * 3.5);
         if (this.stageT >= 0.9) {
           p.cinematic = false;
           this.hands.visible = false;
@@ -852,7 +854,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     while (dy > Math.PI) dy -= Math.PI * 2;
     while (dy < -Math.PI) dy += Math.PI * 2;
     p.yaw += dy * Math.min(1, this.realDt * 3);
-    p.pitch += (-0.62 - p.pitch) * Math.min(1, this.realDt * 4);
+    p.pitch += (-0.86 - p.pitch) * Math.min(1, this.realDt * 4);
     if (t > 0.55 && !this.hands.visible) {
       this.hands.visible = true;
       this.ctx.audio.bodyThud(0);
@@ -924,7 +926,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     tilt.add(body);
     tilt.rotation.z = Math.PI / 2;
     g.add(tilt);
-    this.canAt.copy(p).addScaledVector(fwd, 0.95).addScaledVector(right, 0.08).setY(0.042);
+    this.canAt.copy(p).addScaledVector(fwd, 0.85).addScaledVector(right, 0.1).setY(0.042);
     this.canFrom.copy(this.canAt).addScaledVector(right, 1.6).addScaledVector(fwd, 0.5);
     g.position.copy(this.canFrom);
     g.rotation.y = yaw;
@@ -940,8 +942,8 @@ export class BalconyScene extends CombatScene<BalconyData> {
     const yaw = this.player.yaw;
     const fwd = V(-Math.sin(yaw), 0, -Math.cos(yaw));
     const right = V(Math.cos(yaw), 0, -Math.sin(yaw));
-    const base = p.clone().addScaledVector(fwd, 0.5).setY(0.005);
-    return { l: base.clone().addScaledVector(right, -0.24), r: base.clone().addScaledVector(right, 0.24) };
+    const base = p.clone().addScaledVector(fwd, 0.4).setY(0.005);
+    return { l: base.clone().addScaledVector(right, -0.22), r: base.clone().addScaledVector(right, 0.22) };
   }
 
   private updateHands(): void {
@@ -1000,7 +1002,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     if (near) this.exitOpen = Math.min(1, this.exitOpen + dt * 2.2);
     const k = this.exitOpen * this.exitOpen * (3 - 2 * this.exitOpen);
     this.level.exitPivot.rotation.y = 1.45 * k;
-    if (this.stage === 'free' && near && p.x > at.x - 1.0) {
+    if (this.stage === 'free' && near && p.x > at.x - 1.4) {
       this.setStage('leaving');
       this.setObjective('');
       this.ctx.input.exitPointerLock();

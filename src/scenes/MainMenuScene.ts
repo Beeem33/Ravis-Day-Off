@@ -276,7 +276,7 @@ function layArmsOut(e: Enemy): void {
 }
 
 /** His left hand on his knee: loose like the rest, but the thumb lifted off the palm so it lies on the inside of the knee (curled in, it went down into it). */
-const KNEE_HAND: HandShape = { ...HAND.relaxed, thumb: [-0.42, 0.08, 0.22] };
+const KNEE_HAND: HandShape = { ...HAND.relaxed, thumb: [-0.33, 0.22, 0.4] };
 
 /** Dev builds: everything worth tuning live from the console. */
 const TUNE = {

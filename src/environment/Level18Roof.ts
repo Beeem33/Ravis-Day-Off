@@ -36,7 +36,7 @@ export const JET_RIDE = 5.15;
 
 // =============================================================== the sky
 
-const SKY_GLSL = /* glsl */ `
+export const SKY_GLSL = /* glsl */ `
   uniform vec3 uSun;
   varying vec3 vDir;
   vec3 dawn(vec3 d) {
@@ -205,7 +205,9 @@ function city(): { group: THREE.Group; aviation: THREE.InstancedMesh } {
     // (none standing in the tower's own footprint)
     if (x > ROOF.x0 - 60 && x < ROOF.x1 + 60 && Math.abs(z) < 120) continue;
     const near = r < 900 ? 1 : 0.65;
-    const h = (40 + Math.pow(rnd(), 2.4) * 330) * near;
+    let h = (40 + Math.pow(rnd(), 2.4) * 330) * near;
+    // (west of the roof, where she goes, the plain ones stay down under the cloud: the glass towers there are the skyline's)
+    if (x < ROOF.x0 - 40 && x > -3400 && Math.abs(z) < 900) h = Math.min(h, 235);
     const w = 24 + rnd() * 42;
     const d = 24 + rnd() * 42;
     m.compose(V(x, GROUND_Y, z), new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.floor(rnd() * 4) * 0.05), V(w, h, d));
@@ -894,8 +896,11 @@ function dressJet(glow: THREE.Texture): DressedJet {
   return { craft, root, gear, door, ladder: { links, bottom, hit, top }, beacons, strobes, taxi, landing, noseLamp, exhausts: craft.exhausts };
 }
 
-/** The jet's lights blinking, its ladder swinging (in the wind of `speed` m/s, `sway` 0..1 how hard it's thrown about). */
-export function animateJet(J: DressedJet, time: number, dt: number, speed: number, sway: number): void {
+/**
+ * The jet's lights blinking, its ladder swinging (in the wind of `speed` m/s, `sway` 0..1 how hard it's thrown about);
+ * `deck` the height it mustn't hang down through (the roof's, while she's over it), or null once she's away off it.
+ */
+export function animateJet(J: DressedJet, time: number, dt: number, speed: number, sway: number, deck: number | null = 0): void {
   const beat = time % 1.2;
   for (const b of J.beacons) (b.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - beat / 0.22);
   const sb = time % 1.4;
@@ -910,12 +915,12 @@ export function animateJet(J: DressedJet, time: number, dt: number, speed: numbe
   });
   // Never down through the deck: a rung that would be under it is swung on aft till it's on it, dragging behind her
   const p = new THREE.Vector3();
-  for (const l of J.ladder.links) {
+  for (const l of deck === null ? [] : J.ladder.links) {
     for (let k = 0; k < 18; k++) {
       l.updateMatrixWorld(true);
       p.set(0, -RUNG_GAP, 0);
       l.localToWorld(p);
-      if (p.y > 0.05 || l.rotation.x < -1.5) break;
+      if (p.y > deck! + 0.05 || l.rotation.x < -1.5) break;
       l.rotation.x -= 0.1;
     }
   }

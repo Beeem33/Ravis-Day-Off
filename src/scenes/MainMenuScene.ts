@@ -114,6 +114,14 @@ interface DeadPose {
   at: [number, number];
   /** Parts laid further round than their joints let them go: left free of their limits while he settles, so they stay as laid. */
   loose?: string[];
+  /**
+   * How far his trunk, head and legs settle below the floor: their boxes are
+   * bulkier than he is and would hold him up off it. His arms settle on the
+   * floor itself, so a hand that's down on it stays on it.
+   */
+  drop?: number;
+  /** His head let fall over this way once he's settled (further than his neck would hold it while he settles). */
+  slump?: { d: THREE.Vector3; f: THREE.Vector3 };
   parts: Record<'pelvis' | 'torso' | 'head' | 'armL' | 'foreL' | 'armR' | 'foreR' | 'legL' | 'shinL' | 'legR' | 'shinR', { d: THREE.Vector3; f: THREE.Vector3 }>;
 }
 /** The agents' ragdoll as it's built standing (Enemy.die): each part's centre and half-size, and the joints between them. */
@@ -137,16 +145,18 @@ const RAG = {
     ['pelvis', 'legR', V3(0.115, 0.82, 0)], ['legR', 'shinR', V3(0.115, 0.41, 0)]
   ] as [string, string, THREE.Vector3][]
 };
+/** A part's turn for the way it's laid: running `d`, its front to `f`. */
+function partTurn(s: { d: THREE.Vector3; f: THREE.Vector3 }): THREE.Quaternion {
+  const y = s.d.clone().normalize().negate();
+  // (the agents face −Z as they stand)
+  const z = s.f.clone().addScaledVector(y, -s.f.dot(y)).normalize().negate();
+  const x = new THREE.Vector3().crossVectors(y, z);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
 function layDead(e: Enemy, pose: DeadPose): void {
   const parts = e.ragdollParts();
   const q = new Map<string, THREE.Quaternion>();
-  for (const [k, s] of Object.entries(pose.parts)) {
-    const y = s.d.clone().normalize().negate();
-    // (the agents face −Z as they stand)
-    const z = s.f.clone().addScaledVector(y, -s.f.dot(y)).normalize().negate();
-    const x = new THREE.Vector3().crossVectors(y, z);
-    q.set(k, new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)));
-  }
+  for (const [k, s] of Object.entries(pose.parts)) q.set(k, partTurn(s));
   // Joint to joint out from the pelvis
   const at = new Map<string, THREE.Vector3>([['pelvis', V3(0, 0, 0)]]);
   for (const [a, b, j] of RAG.joints) {
@@ -176,7 +186,7 @@ const FALLEN: Fallen[] = [
   {
     x: 1.05, z: 0.6, head: -0.15, yaw: Math.PI, dir: 0, part: 'head', push: 0.3, seed: 11, spin: 0.6, flail: 3.0,
     pose: {
-      at: [1.06, 0.36],
+      at: [0.9, 0.36],
       loose: ['armL', 'foreL'],
       parts: {
         pelvis: { d: V3(0.25, 0, -0.97), f: V3(0.14, 1, 0.05) },
@@ -186,10 +196,10 @@ const FALLEN: Fallen[] = [
         shinR: { d: V3(0.39, -0.55, -0.74), f: V3(0.47, 0.8, 0.18) },
         legL: { d: V3(0.25, 0.02, -0.97), f: V3(-0.42, 0.89, -0.16) },
         shinL: { d: V3(0.31, -0.05, -0.95), f: V3(-0.42, 0.89, -0.16) },
-        armL: { d: V3(-0.6, -0.1, 0.8), f: V3(0, 1, 0) },
-        foreL: { d: V3(-0.1, -0.05, 0.99), f: V3(0, 1, 0) },
-        armR: { d: V3(0.5, -0.1, -0.87), f: V3(0, 1, 0) },
-        foreR: { d: V3(-0.62, 0.45, -0.62), f: V3(0, 1, 0) }
+        armL: { d: V3(-0.3, -0.1, 0.95), f: V3(0, 1, 0) },
+        foreL: { d: V3(0.05, -0.05, 1), f: V3(0, 1, 0) },
+        armR: { d: V3(0.97, -0.05, -0.2), f: V3(0, 1, 0) },
+        foreR: { d: V3(0.4, -0.05, -0.92), f: V3(0, 1, 0) }
       }
     }
   },
@@ -199,6 +209,8 @@ const FALLEN: Fallen[] = [
     x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'head', push: 0.25, seed: 13, spin: -1.2, flail: 2.6,
     pose: {
       at: [-0.85, -0.25],
+      drop: 0.045,
+      slump: { d: V3(0.6, -0.78, -0.1), f: V3(0.1, -0.3, 0.95) },
       parts: {
         pelvis: { d: V3(0, -0.7, 0.7), f: V3(0, 0.7, 0.7) },
         torso: { d: V3(-0.3, -0.75, 0.55), f: V3(0.15, 0.55, 0.8) },
@@ -814,8 +826,23 @@ export class MainMenuScene implements GameScene {
     });
     // The laid ones let settle a moment under their own weight, so all of them that should be on the floor (or against the wall) is
     if (fallen.some((f) => f.pose)) {
-      const wall = new CANNON.Body({ mass: 0, shape: new CANNON.Plane(), position: new CANNON.Vec3(0, 0, BACK) });
+      const wall = new CANNON.Body({ mass: 0, shape: new CANNON.Plane(), position: new CANNON.Vec3(0, 0, BACK), collisionFilterGroup: 32 });
       world.addBody(wall);
+      // (a floor of their own under the floor for the bulky parts of any let down: they don't touch the real one; their arms do)
+      dead.forEach((e, i) => {
+        const drop = fallen[i].pose?.drop;
+        if (!drop) return;
+        const under = new CANNON.Body({ mass: 0, shape: new CANNON.Plane(), position: new CANNON.Vec3(0, -drop, 0), collisionFilterGroup: 16 });
+        under.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+        world.addBody(under);
+        for (const [k, p] of e.ragdollParts()) {
+          if (/arm|fore/.test(k)) p.collisionFilterGroup = 64;
+          else {
+            p.collisionFilterGroup = 128;
+            p.collisionFilterMask = ~1;
+          }
+        }
+      });
       dead.forEach((e, i) => {
         for (const b of e.ragdollParts().values()) {
           if (fallen[i].pose) b.position.y += 0.02;
@@ -837,6 +864,19 @@ export class MainMenuScene implements GameScene {
         }
       }
       for (let i = 0; i < 40; i++) world.step(1 / 60);
+      dead.forEach((e, i) => {
+        const slump = fallen[i].pose?.slump;
+        const torso = e.ragdollPart('torso');
+        const head = e.ragdollPart('head');
+        if (slump && torso && head) {
+          // (round his neck: the joint's at the top of his chest, the head's middle a little above it)
+          const neck = torso.pointToWorldFrame(new CANNON.Vec3(RAG.joints[1][2].x - RAG.c.torso.x, RAG.joints[1][2].y - RAG.c.torso.y, 0));
+          const hq = partTurn(slump);
+          const c = RAG.c.head.clone().sub(RAG.joints[1][2]).applyQuaternion(hq);
+          head.quaternion.set(hq.x, hq.y, hq.z, hq.w);
+          head.position.set(neck.x + c.x, neck.y + c.y, neck.z + c.z);
+        }
+      });
     }
     for (const e of dead) {
       e.update(1 / 60);

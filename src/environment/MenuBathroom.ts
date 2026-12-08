@@ -498,7 +498,7 @@ function brokenBasin(add: (m: THREE.Object3D, shadows?: boolean) => THREE.Object
   const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.2, 10), new THREE.MeshStandardMaterial({ color: 0xc8c8d6, roughness: 0.2, metalness: 0.9 }));
   pipe.position.set(-1.22, 0.62, BACK + 0.1);
   add(pipe);
-  // What came off it, on the floor: the corner in a few big pieces, and chips of it out round him
+  // What came off it, on the floor: the corner in a few big pieces straight down under where it broke, round his hand there, and chips of it out round him
   let r = 23;
   const rnd = (): number => ((r = (r * 16807) % 2147483647) - 1) / 2147483646;
   const piece = (size: number, thick: number, x: number, z: number, tilt: number): void => {
@@ -524,13 +524,13 @@ function brokenBasin(add: (m: THREE.Object3D, shadows?: boolean) => THREE.Object
     add(s);
   };
   // The corner itself, broken in three
-  piece(0.085, 0.022, -1.3, -0.3, 0.1);
-  piece(0.065, 0.02, -1.25, -0.06, 0.12);
-  piece(0.07, 0.024, -1.46, 0.12, 0.08);
+  piece(0.075, 0.022, -1.21, -0.25, 0.1);
+  piece(0.065, 0.02, -1.25, -0.43, 0.12);
+  piece(0.05, 0.022, -1.2, -0.55, 0.08);
   // Bits of it
   for (const [x, z, size] of [
-    [-1.32, -0.42, 0.03], [-1.18, -0.24, 0.022], [-1.42, -0.02, 0.025], [-1.12, 0.12, 0.018], [-1.3, 0.3, 0.016],
-    [-1.52, -0.48, 0.02], [-0.42, 0.38, 0.014], [-0.38, -0.12, 0.018], [-1.05, 0.5, 0.013], [-1.48, 0.42, 0.012]
+    [-1.07, -0.23, 0.02], [-0.94, -0.46, 0.018], [-1.14, -0.12, 0.016], [-1.32, -0.33, 0.024], [-1.31, -0.52, 0.02],
+    [-1.12, -0.31, 0.012], [-0.42, 0.38, 0.014], [-0.38, -0.12, 0.018], [-1.3, 0.3, 0.016], [-1.05, 0.5, 0.013]
   ]) piece(size, size * 0.5, x, z, 0.5);
 }
 

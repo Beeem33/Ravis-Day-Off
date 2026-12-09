@@ -138,3 +138,59 @@ export function mergeStatic(
   }
   return shootables.filter((o) => !folded.has(o)).concat(added);
 }
+
+/**
+ * Fold a rig's meshes one moving part at a time: every mesh that hangs off
+ * `node` without passing through another of the `parts` is baked into
+ * `node`'s own frame and folded in with the rest of its material, as one mesh
+ * that's a child of `node`. So a tank's hull, turret, gun and barrel each come
+ * out as a handful of meshes and still turn, elevate and recoil as they did.
+ * Anything that isn't a plain single-material mesh is left where it is.
+ */
+export function foldRig(parts: THREE.Object3D[]): void {
+  const stop = new Set(parts);
+  const inv = new THREE.Matrix4();
+  const rel = new THREE.Matrix4();
+  for (const node of parts) node.updateMatrixWorld(true);
+  for (const node of parts) {
+    inv.copy(node.matrixWorld).invert();
+    const buckets = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; src: THREE.Mesh[] }>();
+    const walk = (o: THREE.Object3D): void => {
+      for (const c of o.children) {
+        if (stop.has(c)) continue;
+        const m = c as THREE.Mesh;
+        if (m.isMesh && m.geometry && !Array.isArray(m.material) && !(m as THREE.SkinnedMesh).isSkinnedMesh && !(m as THREE.InstancedMesh).isInstancedMesh) {
+          rel.multiplyMatrices(inv, m.matrixWorld);
+          const g = m.geometry.clone().applyMatrix4(rel);
+          const key = materialKey(m.material as THREE.Material);
+          const b = buckets.get(key);
+          if (b) {
+            b.geos.push(g);
+            b.src.push(m);
+          } else buckets.set(key, { mat: m.material as THREE.Material, geos: [g], src: [m] });
+        }
+        walk(c);
+      }
+    };
+    walk(node);
+    for (const { mat, geos, src } of buckets.values()) {
+      if (src.length < 2) {
+        geos.forEach((g) => g.dispose());
+        continue;
+      }
+      const flat = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+      const keys = Object.keys(flat[0].attributes).sort().join(',');
+      const one = flat.every((g) => Object.keys(g.attributes).sort().join(',') === keys) ? mergeGeometries(flat, false) : null;
+      geos.forEach((g) => g.dispose());
+      if (!one) continue;
+      one.computeBoundingSphere();
+      const mesh = new THREE.Mesh(one, mat);
+      node.add(mesh);
+      for (const s of src) {
+        // (its children, if it had any that aren't folded away, stay where they were)
+        for (const k of [...s.children]) s.parent!.attach(k);
+        s.removeFromParent();
+      }
+    }
+  }
+}

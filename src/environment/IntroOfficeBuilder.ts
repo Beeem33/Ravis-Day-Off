@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BreakableGlass } from './BreakableGlass';
+import { mergeStatic } from './mergeStatic';
 import { FlickeringLight } from './FlickeringLight';
 import { Collider, Waypoint, EnemySpawn, noiseCanvas, ceilingTileCanvas, spreadsheetCanvas, makeTex } from './OfficeLevelBuilder';
 import { officeChair, trashCan, sodaCan, paperStack, fileCabinet, book, spilledCoffee, chipsBox, flowerPot, printer, wallArt, deskPhone } from './OfficeProps';
@@ -173,6 +174,7 @@ export class IntroOfficeBuilder {
     this.buildCorridor();
     this.buildLighting();
     this.buildDressing();
+    this.foldDressing();
 
     return {
       group: this.group,
@@ -212,6 +214,36 @@ export class IntroOfficeBuilder {
         new THREE.Vector3(13.9, 2.2, 0.9)
       )
     };
+  }
+
+  /**
+   * Fold the static dressing into a mesh per material. The office was four
+   * hundred little meshes, and the prologue and the call floor draw it too,
+   * next door: five milliseconds a frame of draw calls. Anything that moves,
+   * flickers, breaks, takes a bullet its own way or blocks a line of sight is
+   * left as it is — the doors, the desk gun, his screen, her chair, the glass,
+   * the walls, and every group with a light in it.
+   */
+  private foldDressing(): void {
+    const keep = new Set<THREE.Object3D>([this.doorPivot, this.deskGun, this.ravisScreen, this.coworkerChair, this.closetSpill, ...this.exitDoor]);
+    for (const o of [...this.shootables, ...this.occluders]) keep.add(o);
+    for (const p of this.glassPanes) {
+      keep.add(p.mesh);
+      keep.add(p.group);
+    }
+    const fold: THREE.Object3D[] = [];
+    for (const c of this.group.children) {
+      let ok = true;
+      c.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (keep.has(o) || (o as THREE.Light).isLight || (o as THREE.Sprite).isSprite || (m.isMesh && Array.isArray(m.material))) ok = false;
+      });
+      if (ok) fold.push(c);
+    }
+    const props = new THREE.Group();
+    this.group.add(props);
+    for (const c of fold) props.attach(c);
+    this.shootables = mergeStatic(this.group, [props], this.shootables, { cell: 8 });
   }
 
   /**

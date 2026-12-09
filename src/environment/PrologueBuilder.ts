@@ -4,7 +4,7 @@ import { ceilingTileCanvas, spreadsheetCanvas } from './OfficeLevelBuilder';
 import { officeChair, trashCan, paperStack, fileCabinet, flowerPot, printer, wallArt, deskPhone, officeDesk, coffeeTable, waterCooler, pcTower, namePlate, roomSign } from './OfficeProps';
 import { blindWindow, wallBoard, wallClock, fireExtinguisher, rug } from './Dressing';
 import { cardboardBox, wetFloorSign, mopBucket, mop, janitorCart, headset, stickyNotes, penCup, ecMug, doorSign } from './Level13Props';
-import { mergeStatic } from './mergeStatic';
+import { mergeStatic, foldRig } from './mergeStatic';
 
 /**
  * The prologue: the way in to work, east of the office the story opens in.
@@ -496,6 +496,8 @@ export class PrologueBuilder {
     const gates = this.buildGates();
     this.buildLights();
     this.shootables = mergeStatic(this.group, [this.props], this.shootables, { cell: 16 });
+    // The chairs people sit in swivel and roll, so they stay their own objects: each folded into a few meshes in its own frame
+    for (const s of this.seats) if (s.chair) foldRig([s.chair]);
     return {
       group: this.group,
       colliders: this.colliders,

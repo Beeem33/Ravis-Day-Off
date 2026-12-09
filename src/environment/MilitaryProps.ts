@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { foldRig } from './mergeStatic';
 
 /**
  * Heavy armour for out on the street: a main battle tank and a covered troop
@@ -283,6 +284,8 @@ export function battleTank(number = '214'): TankRig {
     o.castShadow = false;
     o.receiveShadow = false;
   });
+  // Some three hundred little meshes: folded per moving part, so it still turns, elevates and recoils
+  foldRig([root, turret, gun, barrel]);
   return { root, turret, gun, muzzle, barrel };
 }
 

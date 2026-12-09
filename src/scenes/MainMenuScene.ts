@@ -101,6 +101,8 @@ interface Fallen {
   armsOut?: boolean;
   /** Laid exactly so, limb by limb (in place of where the fall left him). */
   pose?: DeadPose;
+  /** His face put into something hard: blood all down it and down his shirt (see smashFace). */
+  smashed?: boolean;
 }
 
 /**
@@ -208,7 +210,7 @@ const FALLEN: Fallen[] = [
   // Sat dead against the wall under the basin he was put through, slumped over to one side, his head gone over onto his shoulder:
   // one knee up, the other leg out, a hand in his lap and the other down on the floor
   {
-    x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'head', push: 0.25, seed: 13, spin: -1.2, flail: 2.6,
+    x: -0.8, z: 0.75, head: 0.6, yaw: 0, dir: 0, part: 'head', push: 0.25, seed: 13, spin: -1.2, flail: 2.6, smashed: true,
     pose: {
       at: [-0.85, -0.25],
       drop: 0.045,
@@ -920,6 +922,10 @@ export class MainMenuScene implements GameScene {
       // (they're still now: no more physics for them)
       for (const b of e.ragdollParts().values()) b.sleep();
     }
+    dead.forEach((e, i) => {
+      const model = e.model;
+      if (fallen[i].smashed && model) smashFace(model);
+    });
     // A pool under each, where the head and the chest lie
     const pool = bloodTexture();
     dead.forEach((e, i) => {
@@ -1326,6 +1332,214 @@ function bloodyShirt(m: THREE.MeshStandardMaterial): void {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.3, smoothstep(0.3, 1.0, bl.x));');
   };
   m.customProgramCacheKey = () => 'menu-shirt-blood';
+}
+
+/**
+ * His face put into the basin, in the model's own rest frame (y up, his
+ * front −Z, his right +X): the brow split open on his right at the hairline,
+ * the blood welled out of it and run down over his eye and cheek in trickles
+ * to the jaw; the nose broken, the lip and mouth and chin covered from it;
+ * a smear across his other cheek where he went sideways off the edge; spatter
+ * round all of it. Then off his chin, slumped as he is, onto his chest: the
+ * collar soaked through, a soak down the front of the shirt and tie with runs
+ * out of the bottom of it, drops fallen round it. x: how much (0..1), y: how
+ * thick (a skin of it shows what's under it; a pool of it doesn't), z: the
+ * pink round a soak's edge where the cloth has wicked it.
+ */
+const SMASH = /* glsl */ `
+  float trickle(vec2 q, float x0, float top, float len, float w, float sd) {
+    float t = clamp((top - q.y) / len, 0.0, 1.0);
+    float x = x0 + 0.003 * sin(q.y * 70.0 + sd * 7.0) + 0.009 * (vnoise(vec2(q.y * 38.0, sd * 13.0)) - 0.5);
+    float ww = w * mix(1.0, 0.5, t) * (0.75 + 0.5 * vnoise(vec2(q.y * 90.0, sd * 5.0)));
+    float body = (1.0 - smoothstep(ww * 0.55, ww, abs(q.x - x))) * smoothstep(top - len - 0.001, top - len + 0.001, q.y) * step(q.y, top);
+    float bead = 1.0 - smoothstep(ww * 0.9, ww * 1.45, length((q - vec2(x, top - len)) * vec2(1.0, 0.8)));
+    return max(body, bead);
+  }
+  vec3 smashBlood(vec3 p, float lens) {
+    vec2 q = p.xy;
+    float f = -p.z;
+    float m = 0.0;
+    float thick = 0.0;
+    float halo = 0.0;
+    // ---- the face, the neck
+    float front = smoothstep(-0.015, 0.04, f);
+    // (the edges of all of it wandered a little, so nothing's a clean shape)
+    vec2 w = q + 0.007 * vec2(fbm(q * 38.0) - 0.5, fbm(q * 38.0 + 5.2) - 0.5);
+    // The split: a ragged line across his right brow up into the hairline
+    vec2 g = w - vec2(0.032, 1.688);
+    float gash = (1.0 - smoothstep(0.0015, 0.0045, abs(g.y - 0.3 * g.x + 0.0025 * sin(g.x * 320.0)))) * (1.0 - smoothstep(0.02, 0.03, abs(g.x)));
+    // What welled out of it and clotted round it, matted up into the hair over it
+    float wr = 1.0 + 0.5 * (fbm(q * 45.0 + 4.0) - 0.5);
+    float well = 1.0 - smoothstep(wr * 0.8, wr, length((g - vec2(0.002, 0.008)) / vec2(0.036, 0.026)));
+    m = max(m, well);
+    thick = max(thick, max(gash, well * smoothstep(0.35, 0.7, fbm(q * 80.0))));
+    // A thin wash of it over that side of his face, smeared about, under the runs
+    float side = smoothstep(-0.012, 0.012, w.x) * (1.0 - smoothstep(0.07, 0.095, w.x)) * smoothstep(1.47, 1.52, w.y) * (1.0 - smoothstep(1.69, 1.72, w.y));
+    m = max(m, side * smoothstep(0.3, 0.75, fbm(q * vec2(22.0, 11.0) + 1.7)) * mix(0.62, 0.4, lens));
+    // Runs down out of it, each from its own place in the clot: over the brow, the eye, the cheek, to the jaw
+    for (int i = 0; i < 6; i++) {
+      float fi = float(i);
+      float x0 = 0.006 + 0.068 * bh(fi + 2.0);
+      float top = 1.682 - 0.018 * bh(fi + 3.0);
+      float len = 0.05 + 0.17 * bh(fi + 5.0) * bh(fi + 6.0) + 0.04 * bh(fi + 7.0);
+      float wd = 0.0025 + 0.005 * bh(fi + 8.0);
+      m = max(m, trickle(q, x0, top, len, wd, fi) * (1.0 - lens) * (0.8 + 0.2 * bh(fi + 9.0)));
+    }
+    // The broken nose: out of each nostril, over the lip, through the mouth, merging on the chin
+    for (int i = 0; i < 2; i++) {
+      float fi = float(i);
+      float x0 = i == 0 ? -0.011 : 0.012;
+      float t = trickle(q, x0, 1.586, 0.07 + 0.02 * fi, 0.0075, fi + 11.0) * (1.0 - lens);
+      m = max(m, t);
+      thick = max(thick, t * 0.85);
+    }
+    float lip = 1.0 - smoothstep(0.8, 1.0, length((w - vec2(0.0, 1.548)) / vec2(0.034, 0.03)));
+    float chin = 1.0 - smoothstep(0.7, 1.0, length((w - vec2(0.002, 1.488)) / vec2(0.036, 0.03)) + 0.3 * (fbm(q * 60.0 + 9.0) - 0.5));
+    m = max(m, max(lip, chin));
+    thick = max(thick, max(lip, chin) * smoothstep(0.45, 0.75, fbm(q * 60.0 + 2.0)));
+    // Off his chin and down his throat into the collar
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      m = max(m, trickle(q, -0.022 + fi * 0.014 + 0.006 * (bh(fi + 31.0) - 0.5), 1.49, 0.06 + 0.04 * bh(fi + 33.0), 0.004 + 0.003 * bh(fi + 35.0), fi + 20.0));
+    }
+    // Smeared back across his left cheek, where he went off the edge sideways
+    vec2 sm = w - vec2(-0.045, 1.6);
+    float smear = (1.0 - smoothstep(0.005, 0.016, abs(sm.y + sm.x * 0.35))) * (1.0 - smoothstep(0.018, 0.04, abs(sm.x)));
+    m = max(m, smear * (0.35 + 0.5 * vnoise(q * vec2(420.0, 90.0))));
+    // Spatter across all of it
+    for (int i = 0; i < 26; i++) {
+      float fi = float(i);
+      vec2 c = vec2(-0.07 + 0.14 * bh(fi + 40.0), 1.5 + 0.2 * bh(fi + 60.0));
+      float r = mix(0.0015, 0.0045, bh(fi + 80.0) * bh(fi + 81.0));
+      m = max(m, drop(q, c, r, normalize(vec2(bh(fi + 90.0) - 0.5, 1.0)), 1.6));
+    }
+    float face = step(1.44, p.y) * front;
+    float neck = step(1.4, p.y) * (1.0 - step(1.44, p.y)) * smoothstep(0.0, 0.03, f);
+    m *= max(face, neck);
+    thick *= face;
+    // ---- the shirt, the tie, the suit's front
+    float chest = smoothstep(-0.005, 0.03, f) * (1.0 - step(1.5, p.y));
+    // The collar soaked right through, all round the front of it
+    vec2 cd = (q - vec2(0.005, 1.455)) / vec2(0.085, 0.05);
+    float cr = 1.0 + 0.4 * (fbm(q * 40.0 + 1.0) - 0.5);
+    float collar = 1.0 - smoothstep(cr * 0.85, cr, length(cd));
+    // Down the front from it, where it ran off his chin as he sat slumped
+    vec2 sd2 = (q - vec2(0.012, 1.34)) / vec2(0.06, 0.12);
+    float sr = 1.0 + 0.45 * (fbm(q * 32.0 + 6.0) - 0.5) + 0.12 * (fbm(q * 110.0) - 0.5);
+    float soak = 1.0 - smoothstep(sr * 0.9, sr, length(sd2));
+    float wet = max(collar, soak);
+    halo = max(halo, (1.0 - smoothstep(sr, sr + 0.22, length(sd2))) * (1.0 - soak));
+    halo = max(halo, (1.0 - smoothstep(cr, cr + 0.25, length(cd))) * (1.0 - collar));
+    float cloth = wet;
+    thick = max(thick, chest * smoothstep(0.55, 0.8, wet * fbm(q * 45.0 + 3.0) * 1.6));
+    // Runs out of the bottom of the soak
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      cloth = max(cloth, trickle(q, -0.035 + fi * 0.024 + 0.008 * (bh(fi + 50.0) - 0.5), 1.24, 0.05 + 0.09 * bh(fi + 52.0), 0.004 + 0.004 * bh(fi + 54.0), fi + 40.0));
+    }
+    // Drops come down off his chin round it
+    for (int i = 0; i < 22; i++) {
+      float fi = float(i);
+      vec2 c = vec2(-0.1 + 0.2 * bh(fi + 100.0), 1.15 + 0.33 * bh(fi + 120.0));
+      float r = mix(0.002, 0.007, bh(fi + 140.0));
+      cloth = max(cloth, 1.0 - smoothstep(r * 0.6, r, length(q - c) + 0.0015 * (vnoise(q * 900.0) - 0.5)));
+    }
+    m = max(m, cloth * chest);
+    halo *= chest;
+    return vec3(m, clamp(thick, 0.0, 1.0), halo);
+  }
+  vec3 smashColour(vec3 b, vec3 base, vec2 q, float onDark) {
+    // A thin skin of it: a stain over what's under it. A pool of it: almost black-red. Browning where it's drying.
+    vec3 thin = vec3(0.42, 0.025, 0.03);
+    vec3 deep = vec3(0.13, 0.004, 0.008);
+    vec3 dried = vec3(0.1, 0.028, 0.02);
+    vec3 col = mix(thin, deep, b.y);
+    col = mix(col, dried, 0.45 * smoothstep(0.35, 0.8, vnoise(q * 45.0 + 7.0)));
+    vec3 stain = base * vec3(0.75, 0.1, 0.1);
+    vec3 c = mix(stain, col, smoothstep(0.25, 0.85, b.x));
+    c = mix(base, c, smoothstep(0.0, 0.3, b.x));
+    // (on black cloth it only shows as wet and a little redder)
+    c = mix(c, mix(base, base * vec3(1.6, 0.6, 0.6) + vec3(0.025, 0.0, 0.0), smoothstep(0.0, 0.3, b.x)), onDark);
+    return mix(c, base * vec3(0.92, 0.55, 0.55), b.z * 0.6 * (1.0 - onDark));
+  }
+`;
+
+/**
+ * His right lens, the side that went into the basin: a hole knocked out of
+ * it where it hit, jagged, and the rest of it crazed: cracks out from the
+ * hole every way, and broken rings of them round it. (GLSL, in the colour
+ * pass of the lens's material: sets `crack`.)
+ */
+const LENS_BROKEN = /* glsl */ `
+  vec2 lc = vSmash.xy - vec2(0.046, 1.628);
+  if (vSmash.x > 0.004) {
+    float r = length(lc);
+    float ang = atan(lc.y, lc.x);
+    // The hole: ragged all round
+    float hole = 0.0075 + 0.007 * vnoise(vec2(ang * 2.2 + 3.0, 0.5)) + 0.002 * vnoise(vec2(ang * 9.0, 4.0));
+    if (r < hole) discard;
+    // Cracks out from it, each wandering a little, running out at their own length
+    for (int i = 0; i < 11; i++) {
+      float fi = float(i);
+      float a = bh(fi + 200.0) * 6.2832 + 0.06 * (vnoise(vec2(r * 260.0, fi)) - 0.5) * 6.0;
+      float da = abs(mod(ang - a + 3.1416, 6.2832) - 3.1416);
+      float d = r * sin(min(da, 1.5));
+      float len = 0.018 + 0.035 * bh(fi + 210.0);
+      crack = max(crack, (1.0 - smoothstep(0.00025, 0.0007, d)) * step(da, 1.2) * (1.0 - smoothstep(len * 0.7, len, r)));
+    }
+    // And rings of them round it, broken up
+    for (int k = 0; k < 2; k++) {
+      float R = k == 0 ? 0.013 : 0.021;
+      float ring = 1.0 - smoothstep(0.0003, 0.0008, abs(r - R - 0.0025 * (vnoise(vec2(ang * 5.0, float(k) * 7.0)) - 0.5)));
+      crack = max(crack, ring * step(0.45, vnoise(vec2(ang * 4.0 + float(k) * 11.0, 2.0))));
+    }
+    // (crazed glass round the hole: lighter, frosted)
+    float craze = (1.0 - smoothstep(hole, hole + 0.004, r)) * 0.7;
+    crack = max(crack, craze);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.6, 0.66), crack * 0.85);
+  }
+`;
+
+/**
+ * His face put through the basin: blood down his face and neck, the shirt
+ * collar soaked through and down the front, on whichever of his face, hair,
+ * glasses, shirt, tie and suit it reaches (see SMASH). His own copies of
+ * those materials: the rest of them in the model share theirs.
+ */
+function smashFace(root: THREE.Object3D): void {
+  const dark: Record<string, number> = { HM_Suit: 1, HM_Tie: 0.6, HM_Lens: 0.5, HM_Hair: 0.35, HM_Brow: 0.3 };
+  const reach = new Set(['HM_Skin', 'HM_Lip', 'HM_Teeth', 'HM_Brow', 'HM_Hair', 'HM_Lens', 'HM_Metal', 'HM_Shirt', 'HM_Tie', 'HM_Suit']);
+  const made = new Map<THREE.Material, THREE.Material>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible || Array.isArray(mesh.material)) return;
+    const src = mesh.material as THREE.MeshStandardMaterial;
+    if (!reach.has(src.name)) return;
+    let m = made.get(src);
+    if (!m) {
+      const c = src.clone();
+      const onDark = (dark[src.name] ?? 0).toFixed(2);
+      // (on the glasses: the spatter and a smear, not the runs: those went down the face behind them)
+      const lens = src.name === 'HM_Lens' || src.name === 'HM_Metal' ? '1.0' : '0.0';
+      if (src.name === 'HM_Lens') c.defines = { ...c.defines, SMASH_LENS: '' };
+      c.onBeforeCompile = (sh) => {
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vSmash;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSmash = position;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vSmash;\n' + NOISE + BLOOD + SMASH)
+          .replace('#include <color_fragment>', `#include <color_fragment>\n  vec3 sb = smashBlood(vSmash, ${lens});\n  diffuseColor.rgb = smashColour(sb, diffuseColor.rgb, vSmash.xy, ${onDark});\n  float crack = 0.0;\n#ifdef SMASH_LENS\n${LENS_BROKEN}\n#endif`)
+          .replace(
+            '#include <roughnessmap_fragment>',
+            '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, mix(0.32, 0.16, sb.y), smoothstep(0.2, 0.7, sb.x) * (1.0 - 0.5 * smoothstep(0.35, 0.8, vnoise(vSmash.xy * 45.0 + 7.0))));\n  roughnessFactor = mix(roughnessFactor, 0.6, crack);'
+          );
+      };
+      c.customProgramCacheKey = () => `menu-smashed-${src.name}`;
+      made.set(src, c);
+      m = c;
+    }
+    mesh.material = m;
+  });
 }
 
 /** The grade: the neon's colour kept, the shadows violet, a heavy vignette, film grain; up out of black as it opens. */

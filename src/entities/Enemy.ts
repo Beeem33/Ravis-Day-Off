@@ -223,6 +223,11 @@ export class Enemy {
 
   private static unseen = new THREE.MeshBasicMaterial({ visible: false });
 
+  /** The modelled man he's drawn as (out in the scene once he's dead), or null if he's the primitive build. */
+  get model(): THREE.Object3D | null {
+    return this.hitman?.model ?? null;
+  }
+
   /**
    * Dress an agent as the hitman: the primitive build stays as the skeleton
    * everything animates, but stops drawing, and the model is posed off it

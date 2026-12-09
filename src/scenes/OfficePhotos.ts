@@ -279,46 +279,52 @@ function strandTex(base: string, streaks: string[], w: number, h: number): THREE
  */
 export function flatTopMullet(): THREE.Group {
   const g = new THREE.Group();
-  // ---- The flat-top: a block of short hair stood straight up off the crown, cut flat across the top
-  const topTex = strandTex('#cdb57a', [], 256, 128);
+  // One blond all through: the same base under every texture, every material white so nothing tints it
+  const BLOND = '#d8bf86';
+  // ---- A close cap of hair over the whole skull, the hairline high at the front and down to
+  // the nape at the back (tilted), so there's no scalp showing anywhere under the rest
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: strandTex(BLOND, [], 256, 128), roughness: 0.85 });
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 18, 0, Math.PI * 2, 0, Math.PI * 0.56), capMat);
+  skull.scale.set(0.097, 0.094, 0.108);
+  skull.position.set(0, 1.655, 0.008);
+  skull.rotation.x = 0.5;
+  g.add(skull);
+  // ---- The flat-top: short hair stood straight up off the crown and cut flat, its foot sunk into the cap
+  const topTex = strandTex(BLOND, [], 256, 128);
   topTex.repeat.set(3, 1);
-  const blondMat = new THREE.MeshStandardMaterial({ color: 0xe0c890, map: topTex, roughness: 0.85 });
-  // Under it, the hair lying over the crown down to the hairline
-  const crown = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), blondMat);
-  crown.scale.set(0.1, 0.082, 0.109);
-  crown.position.set(0, 1.682, 0.004);
-  g.add(crown);
-  const block = new THREE.Mesh(new THREE.CylinderGeometry(1.04, 0.97, 1, 40, 1), blondMat);
-  block.scale.set(0.1, 0.1, 0.11);
-  block.position.set(0, 1.78, 0.006);
+  const blondMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: topTex, roughness: 0.85 });
+  // (tapering in at its foot to the curve of the skull, so it grows out of the cap with no ledge)
+  const block = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 0.94, 1, 40, 2, true), blondMat);
+  block.scale.set(0.1, 0.095, 0.11);
+  block.position.set(0, 1.733, 0.008);
   g.add(block);
   // Its top: the ends of the hair, bristly — a plate and a field of short spikes standing up off it
   const cc = document.createElement('canvas');
   cc.width = cc.height = 128;
   const cx = cc.getContext('2d')!;
-  cx.fillStyle = '#c9b073';
+  cx.fillStyle = BLOND;
   cx.fillRect(0, 0, 128, 128);
   for (let i = 0; i < 1800; i++) {
-    cx.fillStyle = Math.random() < 0.5 ? 'rgba(255,245,210,0.6)' : 'rgba(110,88,45,0.5)';
+    cx.fillStyle = Math.random() < 0.5 ? 'rgba(255,245,210,0.6)' : 'rgba(120,96,50,0.4)';
     cx.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.5);
   }
   const capTex = new THREE.CanvasTexture(cc);
   capTex.colorSpace = THREE.SRGBColorSpace;
   const cap = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshStandardMaterial({ color: 0xffffff, map: capTex, roughness: 0.9 }));
   cap.rotation.x = -Math.PI / 2;
-  cap.scale.set(0.102, 0.112, 1);
-  cap.position.set(0, 1.83, 0.006);
+  cap.scale.set(0.1, 0.11, 1);
+  cap.position.set(0, 1.78, 0.006);
   g.add(cap);
   const N = 420;
-  const spikes = new THREE.InstancedMesh(new THREE.ConeGeometry(0.0035, 0.024, 4), new THREE.MeshStandardMaterial({ color: 0xdcc58c, roughness: 0.8 }), N);
+  const spikes = new THREE.InstancedMesh(new THREE.ConeGeometry(0.0035, 0.022, 4), new THREE.MeshStandardMaterial({ color: 0xdcc48c, roughness: 0.8 }), N);
   const m = new THREE.Matrix4();
   for (let i = 0; i < N; i++) {
     const a = Math.random() * Math.PI * 2;
     const r = Math.sqrt(Math.random());
     m.compose(
-      V(Math.cos(a) * r * 0.1, 1.836 + Math.random() * 0.006, 0.006 + Math.sin(a) * r * 0.11),
+      V(Math.cos(a) * r * 0.1, 1.785 + Math.random() * 0.004, 0.006 + Math.sin(a) * r * 0.11),
       new THREE.Quaternion().setFromEuler(new THREE.Euler((Math.random() - 0.5) * 0.25, 0, (Math.random() - 0.5) * 0.25)),
-      new THREE.Vector3(1, 0.6 + Math.random() * 0.8, 1)
+      new THREE.Vector3(1, 0.5 + Math.random() * 0.6, 1)
     );
     spikes.setMatrixAt(i, m);
   }
@@ -327,7 +333,7 @@ export function flatTopMullet(): THREE.Group {
   // shoulders and in front of them; blond, with pink streaks through it
   const longMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: strandTex('#d9c088', ['rgba(240,120,170,0.9)', 'rgba(250,160,195,0.85)', 'rgba(232,96,150,0.9)', 'rgba(255,190,210,0.8)'], 128, 256),
+    map: strandTex('#d8bf86', ['rgba(240,120,170,0.9)', 'rgba(250,160,195,0.85)', 'rgba(232,96,150,0.9)', 'rgba(255,190,210,0.8)'], 128, 256),
     roughness: 0.75,
     side: THREE.DoubleSide
   });
@@ -355,22 +361,51 @@ export function flatTopMullet(): THREE.Group {
     geo.computeVertexNormals();
     g.add(new THREE.Mesh(geo, mat));
   };
-  for (const sx of [-1, 1]) {
-    for (let k = 0; k < 11; k++) {
-      // A curtain from behind the ear, hanging straight, coming forward a little over the shoulder
-      const z0 = 0.0 + k * 0.01;
-      const x0 = sx * (0.095 + (k % 4) * 0.003);
-      const x1 = sx * (0.13 + (k % 4) * 0.008);
-      const len = 0.48 + (k % 3) * 0.035;
-      // (over the collarbone and down the front of the chest, clear of the shirt)
-      const front = -0.135 - (k % 4) * 0.007;
-      ribbon([V(x0, 1.72, z0), V(x0 * 1.02, 1.6, z0 * 0.6), V(x1, 1.47, -0.07 - (k % 4) * 0.006), V(x1 * 1.04, 1.72 - len, front)], 0.04, k % 4 === 1 ? pinkMat : longMat, V(sx, 0, 0));
+  // The back and sides: one curtain of it, close round the skull under the flat-top and from
+  // behind the ears, falling straight and widening a little to the shoulders
+  {
+    const len = 0.5;
+    const geo = new THREE.CylinderGeometry(0.09, 0.135, len, 40, 12, true, -Math.PI * 0.53, Math.PI * 1.06);
+    // The top pulled in under the cap, the bottom edge cut ragged
+    const pos = geo.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      if (y < -len / 2 + 0.001) pos.setY(i, y + (Math.random() - 0.3) * 0.04);
+    }
+    geo.computeVertexNormals();
+    // (its top swelling out over the back of the skull first, then falling)
+    for (let i = 0; i < pos.count; i++) {
+      const u = (pos.getY(i) + len / 2) / len;
+      const bulge = 1 + Math.sin(Math.min(1, (1 - u) / 0.35) * Math.PI) * 0.12 * (u > 0.65 ? 1 : 0);
+      pos.setX(i, pos.getX(i) * bulge);
+      pos.setZ(i, pos.getZ(i) * bulge);
+    }
+    geo.computeVertexNormals();
+    const curtainMat = longMat.clone();
+    curtainMat.map = longMat.map!.clone();
+    curtainMat.map.repeat.set(4, 1);
+    curtainMat.map.needsUpdate = true;
+    const curtain = new THREE.Mesh(geo, curtainMat);
+    curtain.scale.set(1, 1, 1.1);
+    curtain.position.set(0, 1.735 - len / 2, 0.01);
+    g.add(curtain);
+    // Streaks lying over it down the back
+    for (let k = 0; k < 7; k++) {
+      const a = -0.85 + k * 0.28;
+      const at = (r: number, y: number) => V(Math.sin(a) * r, y, 0.01 + Math.cos(a) * r * 1.1);
+      ribbon([at(0.096, 1.7), at(0.108, 1.6), at(0.12, 1.44), at(0.138, 1.25)], 0.026, k % 2 ? pinkMat : longMat, V(Math.sin(a), 0, Math.cos(a)));
     }
   }
-  // And down the back
-  for (let k = 0; k < 10; k++) {
-    const x0 = -0.08 + k * 0.018;
-    ribbon([V(x0, 1.72, 0.1), V(x0, 1.58, 0.108), V(x0 * 1.1, 1.42, 0.115), V(x0 * 1.15, 1.26, 0.12)], 0.034, k % 3 === 1 ? pinkMat : longMat, V(0, 0, 1));
+  // And in front of the shoulders: a few long strands from behind each ear, down over the collarbone
+  for (const sx of [-1, 1]) {
+    for (let k = 0; k < 6; k++) {
+      const z0 = 0.005 + k * 0.008;
+      const x0 = sx * (0.096 + (k % 3) * 0.002);
+      const x1 = sx * (0.13 + (k % 3) * 0.008);
+      const len = 0.48 + (k % 3) * 0.035;
+      const front = -0.135 - (k % 3) * 0.007;
+      ribbon([V(x0, 1.7, z0), V(x0 * 1.01, 1.6, z0 * 0.6), V(x1, 1.47, -0.07 - (k % 3) * 0.006), V(x1 * 1.04, 1.72 - len, front)], 0.04, k % 3 === 1 ? pinkMat : longMat, V(sx, 0, 0));
+    }
   }
   return g;
 }

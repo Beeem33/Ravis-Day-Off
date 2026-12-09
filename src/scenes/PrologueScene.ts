@@ -64,11 +64,127 @@ interface Person {
   /** Updated last at, for the far ones (they're drawn every frame, posed less often). */
   idle: number;
   looking: boolean;
+  /** At a desk: something they break off to do for a few seconds, and when the next one comes. */
+  act?: DeskAct;
+  actT?: number;
+  nextAct?: number;
+}
+
+/** The little things people at a desk do between calls. */
+type DeskAct = 'stretch' | 'ear' | 'chin' | 'rub' | 'scratch' | 'neighbour' | 'point';
+const ACT_LEN: Record<DeskAct, number> = { stretch: 3.2, ear: 2.6, chin: 3.4, rub: 1.8, scratch: 1.6, neighbour: 4.2, point: 2.4 };
+
+type Pose = NonNullable<Enemy['pose']>;
+
+/** What a desk act looks like at `u` seconds in. Sat, body frame (his head's about 1.25 up, sat). */
+function deskActPose(act: DeskAct, u: number, ph: number): Pose {
+  const w = Math.sin(u * 5 + ph);
+  switch (act) {
+    case 'stretch':
+      // Back in the chair, hands laced behind the head, elbows out
+      return { handR: V(0.08, 1.32, 0.09), handL: V(-0.08, 1.32, 0.09), elbow: V(1, 0.4, 0.3), curl: 0.6, shift: V(0, 0.01, 0.07), head: new THREE.Euler(0.22, 0, 0) };
+    case 'ear':
+      // Pressing the earpiece in to hear the caller, the other hand still on the keys
+      return { handR: V(0.13, 1.19, 0.01), palmR: V(-1, 0, 0), thumbR: V(0, 0, -1), handL: V(-0.12, 0.795, -0.47), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.35, shift: V(0, 0, -0.05), head: new THREE.Euler(-0.08, 0, 0.12) };
+    case 'chin':
+      // Elbow on the desk, chin on the hand, reading the screen
+      return { handR: V(0.05, 1.21, -0.13), palmR: V(-0.3, 0, 1), thumbR: V(0, 1, 0), handL: V(-0.12, 0.8, -0.4), curl: 0.75, shift: V(0, -0.03, -0.1), head: new THREE.Euler(0.05, 0, 0.06) };
+    case 'rub':
+      // Tired: the heels of both hands into the eyes
+      return { handR: V(0.04, 1.2, -0.11 + 0.01 * w), handL: V(-0.04, 1.2, -0.11 - 0.01 * w), curl: 0.4, shift: V(0, 0, -0.06), head: new THREE.Euler(-0.15, 0, 0) };
+    case 'scratch':
+      return { handR: V(0.05, 1.37 + 0.012 * Math.sin(u * 18), 0.02), handL: V(-0.12, 0.795, -0.47), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.5, head: new THREE.Euler(-0.1, 0, -0.08) };
+    case 'neighbour': {
+      // Turned to the next desk to say something, a hand going
+      const s = ph % 2 < 1 ? 1 : -1;
+      return { handR: V(0.2 * s + 0.04 * w, 0.96 + 0.04 * Math.sin(u * 3.3), -0.3), handL: V(-0.12, 0.8, -0.42), curl: 0.2, head: new THREE.Euler(0.05, -0.85 * s, 0), twist: -0.3 * s };
+    }
+    case 'point':
+      // Something on the screen: leant in, pointing at it
+      return { handR: V(0.12, 0.98, -0.58), handL: V(-0.12, 0.795, -0.47), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.2, shift: V(0, 0, -0.12), head: new THREE.Euler(0.08, 0, 0) };
+  }
+}
+
+/** Part way from pose `a` to `b` (hands, lean, head, the hand shapes). */
+function mixPose(a: Pose, b: Pose, k: number): Pose {
+  const v = (x?: THREE.Vector3, y?: THREE.Vector3, d?: THREE.Vector3) => (x || y ? (x ?? d ?? y!).clone().lerp(y ?? d ?? x!, k) : undefined);
+  const zero = V(0, 0, 0);
+  const ha = a.head ?? new THREE.Euler();
+  const hb = b.head ?? new THREE.Euler();
+  return {
+    handR: v(a.handR, b.handR),
+    handL: v(a.handL, b.handL),
+    palmR: k < 0.5 ? a.palmR : b.palmR,
+    thumbR: k < 0.5 ? a.thumbR : b.thumbR,
+    palmL: k < 0.5 ? a.palmL : b.palmL,
+    thumbL: k < 0.5 ? a.thumbL : b.thumbL,
+    elbow: k < 0.5 ? a.elbow : b.elbow,
+    curl: (a.curl ?? 0.3) + ((b.curl ?? 0.3) - (a.curl ?? 0.3)) * k,
+    shift: v(a.shift ?? zero, b.shift ?? zero),
+    twist: (a.twist ?? 0) + ((b.twist ?? 0) - (a.twist ?? 0)) * k,
+    head: new THREE.Euler(ha.x + (hb.x - ha.x) * k, ha.y + (hb.y - ha.y) * k, ha.z + (hb.z - ha.z) * k)
+  };
 }
 
 type Tip = 'look' | 'move' | 'badge' | 'sprint' | 'crouch' | 'vault';
 
+/**
+ * Somebody sat typing, in their body's frame: leant in a little, wrists just
+ * over the keyboard at the front of the desk, palms down, the fingers going;
+ * now and then the right hand off to the mouse beside it. `where` is which
+ * kind of desk (the call floor's, reception's raised work surface, Priya's).
+ */
+export function typingPose(t: number, ph: number, where: 'desk' | 'reception' | 'priya'): NonNullable<Enemy['pose']> {
+  const hy = where === 'reception' ? 0.825 : where === 'priya' ? 0.98 : 0.795;
+  const hz = where === 'reception' ? -0.4 : where === 'priya' ? -0.44 : -0.47;
+  const tapR = Math.max(0, Math.sin(t * 15 + ph)) * 0.012;
+  const tapL = Math.max(0, Math.sin(t * 13 + ph * 1.7 + 1)) * 0.012;
+  const mouse = Math.sin(t * 0.4 + ph) > 0.6;
+  return {
+    handR: mouse ? V(0.3, hy - 0.005, hz + 0.02) : V(0.12, hy + tapR, hz),
+    handL: V(-0.12, hy + tapL, hz),
+    palmR: V(0, -1, 0),
+    thumbR: V(-1, 0, 0),
+    palmL: V(0, -1, 0),
+    thumbL: V(1, 0, 0),
+    curl: 0.3,
+    shift: V(0, 0, where === 'priya' ? -0.04 : -0.09)
+  };
+}
+
 export class PrologueScene extends CombatScene<PrologueData> {
+  /**
+   * A phone, for somebody sat looking at one: its body-frame spot between
+   * their hands (the 'read' pose), screen lit and tipped up toward their face.
+   */
+  static heldPhone(): THREE.Group {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.009, 0.148), new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.35, metalness: 0.4 }));
+    g.add(body);
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const x = c.getContext('2d')!;
+    const grd = x.createLinearGradient(0, 0, 0, 128);
+    grd.addColorStop(0, '#3b6fb6');
+    grd.addColorStop(1, '#1d2d55');
+    x.fillStyle = grd;
+    x.fillRect(0, 0, 64, 128);
+    x.fillStyle = 'rgba(255,255,255,0.85)';
+    for (let i = 0; i < 6; i++) x.fillRect(8, 22 + i * 16, 30 + ((i * 17) % 18), 6);
+    const tx = new THREE.CanvasTexture(c);
+    tx.colorSpace = THREE.SRGBColorSpace;
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.064, 0.136), new THREE.MeshBasicMaterial({ map: tx }));
+    screen.rotation.x = -Math.PI / 2;
+    screen.rotation.z = Math.PI;
+    screen.position.y = 0.0051;
+    g.add(screen);
+    // Between the hands, tipped up toward his face
+    g.position.set(0, 1.02, -0.33);
+    g.rotation.x = 0.75;
+    return g;
+  }
+
   /** No quick attack, no drinks machine wheel: he's not armed yet. */
   static noQuickMelee = true;
   static noVending = true;
@@ -237,6 +353,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
       e.setSitting(true, true);
       const job: Person['job'] = s.kind === 'reception' ? 'type' : s.kind === 'sofa' ? (i % 2 ? 'read' : 'lean') : i % 3 === 1 ? 'call' : 'type';
       if (s.kind === 'desk' || s.kind === 'reception') e.wear(PrologueScene.wornHeadset());
+      if (job === 'read') e.root.add(PrologueScene.heldPhone());
       this.people.push({ e, seat: s, job, phase: Math.random() * 10, clatter: Math.random() * 2, idle: 0, looking: false });
     });
     // Priya at her desk, in the office at the end
@@ -440,6 +557,37 @@ export class PrologueScene extends CombatScene<PrologueData> {
 
   // ------------------------------------------------------------------ the floor
 
+  /**
+   * A desk worker's base pose (typing, on a call), broken now and then by
+   * one of the little things people do: a stretch, a hand to the headset, a
+   * chin on a hand, eyes rubbed, a word to the next desk, a finger at the
+   * screen. Eased in and out of; never started while he's right there.
+   */
+  private withAct(p: Person, dt: number, look: boolean, base: Pose): Pose {
+    if (p.seat?.kind !== 'desk') return base;
+    if (!p.act) {
+      p.nextAct = (p.nextAct ?? 2 + ((p.phase * 7.3) % 12)) - dt;
+      if (p.nextAct > 0 || look) return base;
+      const acts: DeskAct[] = p.job === 'call' ? ['ear', 'ear', 'chin', 'stretch', 'scratch', 'point'] : ['stretch', 'chin', 'rub', 'scratch', 'neighbour', 'neighbour', 'point'];
+      p.act = acts[Math.floor(Math.random() * acts.length)];
+      p.actT = 0;
+    }
+    const act = p.act;
+    const len = ACT_LEN[act];
+    const u = (p.actT = (p.actT ?? 0) + dt);
+    if (u >= len) {
+      p.act = undefined;
+      p.nextAct = 7 + Math.random() * 14;
+      return base;
+    }
+    const r = Math.min(1, u / 0.45, (len - u) / 0.45);
+    const k = r * r * (3 - 2 * r);
+    const pose = mixPose(base, deskActPose(act, u, p.phase), k);
+    // Looking at Ravi wins over whatever the head was doing
+    if (look) pose.head = undefined;
+    return pose;
+  }
+
   private updatePeople(dt: number): void {
     const eye = this.player.eyePosition();
     const t = this.t;
@@ -456,17 +604,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
       switch (p.job) {
         case 'type':
         case 'priya': {
-          const hy = 0.98;
-          const tapR = Math.max(0, Math.sin(t * 15 + ph)) * 0.014;
-          const tapL = Math.max(0, Math.sin(t * 13 + ph * 1.7 + 1)) * 0.014;
-          // Now and then a hand off to the mouse
-          const mouse = Math.sin(t * 0.4 + ph) > 0.6;
-          e.pose = {
-            handR: mouse ? V(0.3, hy - 0.01, -0.4) : V(0.15, hy + tapR, -0.44),
-            handL: V(-0.15, hy + tapL, -0.44),
-            curl: 0.35,
-            shift: V(0, 0, -0.04)
-          };
+          e.pose = this.withAct(p, dt, look, typingPose(t, ph, p.job === 'priya' ? 'priya' : p.seat?.kind === 'reception' ? 'reception' : 'desk'));
           p.clatter -= dt;
           if (p.clatter <= 0) {
             p.clatter = 0.6 + Math.random() * 2.2;
@@ -477,17 +615,36 @@ export class PrologueScene extends CombatScene<PrologueData> {
         case 'call': {
           // On a call: talking it through with the hands, the other on the desk
           const g = Math.sin(t * 1.3 + ph);
-          e.pose = {
+          e.pose = this.withAct(p, dt, look, {
             handR: V(0.2 + 0.06 * Math.sin(t * 2.2 + ph), 1.08 + 0.05 * g, -0.36),
-            handL: V(-0.15, 0.98, -0.44),
+            handL: V(-0.14, 0.8, -0.46),
+            palmL: V(0, -1, 0),
+            thumbL: V(1, 0, 0),
             curl: 0.15,
             head: look ? undefined : new THREE.Euler(0.05 * Math.sin(t * 2.6 + ph), 0.15 * Math.sin(t * 0.7 + ph), 0)
-          };
+          });
+          // Swinging the chair a little side to side while they talk
+          if (p.seat?.chair) {
+            const sw = 0.2 * Math.sin(t * 0.45 + ph) + 0.06 * Math.sin(t * 1.3 + ph * 2);
+            e.yaw = p.seat.yaw + sw;
+            e.root.rotation.y = e.yaw;
+            p.seat.chair.rotation.y = p.seat.yaw + sw;
+          }
           break;
         }
         case 'read': {
-          // Head down over a phone, both hands on it
-          e.pose = { handR: V(0.06, 1.1, -0.3), handL: V(-0.05, 1.1, -0.3), curl: 0.8, head: look ? undefined : new THREE.Euler(-0.45, 0, 0) };
+          // Head down over his phone, a hand either side of it, a thumb going now and then
+          const thumb = Math.sin(t * 2.3 + ph) > 0.4 ? 0.006 * Math.sin(t * 14) : 0;
+          e.pose = {
+            handR: V(0.05, 1.0 + thumb, -0.31),
+            handL: V(-0.05, 1.0, -0.31),
+            palmR: V(-1, 0.3, 0.2),
+            thumbR: V(0, 0.4, -1),
+            palmL: V(1, 0.3, 0.2),
+            thumbL: V(0, 0.4, -1),
+            curl: 0.55,
+            head: look ? undefined : new THREE.Euler(-0.5, 0, 0)
+          };
           break;
         }
         case 'lean':

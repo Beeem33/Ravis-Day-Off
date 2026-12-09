@@ -719,8 +719,17 @@ export class PrologueBuilder {
     for (const s of [-1, 1]) this.solid(0.5, 1.08, 1.9, 86 + s * 3.35, 0, dz - 0.7, M.counter, { surface: 'wood' });
     this.box(6.2, 0.04, 0.7, 86, 0.74, dz - 0.6, M.counterTop);
     // On it: the screens, a phone, the visitors' book, a bell, flowers, a card stand
-    this.monitor(85.2, 0.78, dz - 0.75, Math.PI, 'mail', 0);
-    this.monitor(87.4, 0.78, dz - 0.75, Math.PI, 'cctv', 1);
+    this.monitor(85.8, 0.78, dz - 0.62, Math.PI, 'mail', 0);
+    this.monitor(87.4, 0.78, dz - 0.62, Math.PI + 0.35, 'cctv', 1);
+    // Her keyboard and mouse, at the front of the work surface where she sits
+    {
+      const kb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.14), M.black);
+      kb.position.set(85.85, 0.79, dz - 0.87);
+      this.props.add(kb);
+      const mouse = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.025, 0.1), M.black);
+      mouse.position.set(85.85 - 0.32, 0.792, dz - 0.85);
+      this.props.add(mouse);
+    }
     this.place(deskPhone(), 86.3, 0.78, dz - 0.6, Math.PI + 0.3);
     {
       const book = new THREE.Group();
@@ -752,9 +761,10 @@ export class PrologueBuilder {
       }
     }
     // Her chair, and the seat
+    // (turned to face the desk, like the one she's sat in)
     const rc = officeChair(0.5, lam(0x1e2226));
-    this.place(rc, 86.2, 0, dz - 1.45, 0, this.group);
-    this.seats.push({ pos: new THREE.Vector3(86.2, 0, dz - 1.45), yaw: Math.PI, kind: 'reception', chair: rc });
+    this.place(rc, 85.85, 0, dz - 1.3, Math.PI, this.group);
+    this.seats.push({ pos: new THREE.Vector3(85.85, 0, dz - 1.3), yaw: Math.PI, kind: 'reception', chair: rc });
 
     // ---- The directory, and a clock, by the gates
     this.place(wallBoard(directoryCanvas(), 1.2, 1.5, { frame: 0x111111, depth: 0.04 }), L.x0 + T / 2 + 0.17, 1.55, -3.4, Math.PI / 2);
@@ -1600,7 +1610,8 @@ export class PrologueBuilder {
       const aisleSign = divZ < 0 ? 1 : -1; // +z is toward the aisle on the north side
       const dir = toAisle * aisleSign; // +1: desk on the aisle side of the divider (z larger on north)
       const deskZ = divZ + dir * 0.42;
-      const userZ = divZ + dir * 1.36;
+      // (close enough in to the desk to reach the keyboard)
+      const userZ = divZ + dir * 1.2;
       // Facing -Z means yaw 0; the user faces the divider: from userZ toward divZ
       const userYaw = userZ > divZ ? 0 : Math.PI;
       const deskYaw = userYaw === 0 ? 0 : Math.PI; // the desk's +Z (its user side) toward the user
@@ -1622,11 +1633,13 @@ export class PrologueBuilder {
           } else {
             this.monitor(x, 0.745, sz, screenYaw, 'sheet', 0);
           }
+          // Keyboard square in front of the chair near the front edge, the mouse to the right of it
+          const rs = userYaw === 0 ? 1 : -1;
           const kb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.14), M.black);
-          kb.position.set(x - 0.1, 0.755, deskZ - fwd * 0.12);
+          kb.position.set(x - rs * 0.02, 0.755, deskZ - fwd * 0.22);
           this.props.add(kb);
           const mouse = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.025, 0.1), M.black);
-          mouse.position.set(x + 0.25, 0.757, deskZ - fwd * 0.12);
+          mouse.position.set(x + rs * 0.3, 0.757, deskZ - fwd * 0.2);
           this.props.add(mouse);
           if (r() < 0.75) {
             const ph = deskPhone();

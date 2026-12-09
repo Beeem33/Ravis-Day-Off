@@ -29,6 +29,7 @@ import { SlowMo } from '../core/SlowMo';
 import { CameraFX } from '../core/CameraFX';
 import { Controls, keyName } from '../core/Controls';
 import { flatTopMullet } from './OfficePhotos';
+import { typingPose } from './PrologueScene';
 
 const FIRE_COOLDOWN = 0.17;
 const MAG_SIZE = 10;
@@ -553,17 +554,13 @@ export class ReturnScene extends CombatScene<PrologueData> {
         }
         if (s.mode === 'look') {
           // Hands off the keyboard, turned in the chair toward him
-          e.pose = { handR: V(0.18, 0.92, -0.3), handL: V(-0.18, 0.92, -0.3), curl: 0.4 };
+          e.pose = { handR: V(0.17, 0.8, -0.42), handL: V(-0.17, 0.8, -0.42), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.4 };
           if (!s.sat) e.faceToward(this.player.position, dt, 2);
           continue;
         }
         const ph = s.phase;
         if (s.job === 'type') {
-          const hy = 0.98;
-          const tapR = Math.max(0, Math.sin(t * 15 + ph)) * 0.014;
-          const tapL = Math.max(0, Math.sin(t * 13 + ph * 1.7 + 1)) * 0.014;
-          const mouse = Math.sin(t * 0.4 + ph) > 0.6;
-          e.pose = { handR: mouse ? V(0.3, hy - 0.01, -0.4) : V(0.15, hy + tapR, -0.44), handL: V(-0.15, hy + tapL, -0.44), curl: 0.35, shift: V(0, 0, -0.04) };
+          e.pose = typingPose(t, ph, 'desk');
           s.clatter -= dt;
           if (s.clatter <= 0) {
             s.clatter = 0.6 + Math.random() * 2.2;
@@ -571,7 +568,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
           }
         } else {
           const g = Math.sin(t * 1.3 + ph);
-          e.pose = { handR: V(0.2 + 0.06 * Math.sin(t * 2.2 + ph), 1.08 + 0.05 * g, -0.36), handL: V(-0.15, 0.98, -0.44), curl: 0.15 };
+          e.pose = { handR: V(0.2 + 0.06 * Math.sin(t * 2.2 + ph), 1.08 + 0.05 * g, -0.36), handL: V(-0.14, 0.8, -0.46), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.15 };
         }
         continue;
       }

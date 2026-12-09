@@ -1074,6 +1074,33 @@ export class AudioManager {
    * stomach: a low closed "UH" that barely moves in pitch and shakes. 'oof'
    * is a fist in the gut — the air driven out of him in one short drop.
    */
+  /**
+   * Somebody talking low and worried, too far off to make out: a run of
+   * short voiced syllables, the pitch lifting at the end like a question.
+   * `high` for a lighter voice.
+   */
+  murmur(distance: number, high = false): void {
+    if (!this.ctx) return;
+    const a = this.atten(distance, 22);
+    if (a <= 0.02) return;
+    const vowels: (readonly [number, number, number])[][] = [
+      [[700, 6, 1.0], [1200, 7, 0.6], [2500, 8, 0.25]],
+      [[400, 6, 1.0], [2000, 8, 0.45], [2700, 8, 0.2]],
+      [[500, 6, 1.0], [900, 7, 0.7], [2400, 8, 0.25]],
+      [[350, 6, 1.0], [800, 7, 0.5], [2300, 8, 0.2]]
+    ];
+    const base = (high ? 190 : 118) * (0.92 + Math.random() * 0.16);
+    const n = 3 + Math.floor(Math.random() * 5);
+    let at = 0;
+    for (let i = 0; i < n; i++) {
+      const D = 0.09 + Math.random() * 0.12;
+      const lift = i === n - 1 ? 1.22 : 1 + (Math.random() - 0.5) * 0.12;
+      const f = vowels[Math.floor(Math.random() * vowels.length)];
+      setTimeout(() => this.voice({ D, base: base * lift * 0.97, peak: base * lift, end: base * lift * (i === n - 1 ? 1.12 : 0.95), attack: 0.02, level: 0.11 * a, breath: 0.12, formants: f }), at * 1000);
+      at += D + 0.02 + Math.random() * 0.05;
+    }
+  }
+
   enemyGrunt(kind: 'strain' | 'oof'): void {
     const base = 110 + Math.random() * 20;
     if (kind === 'strain') {

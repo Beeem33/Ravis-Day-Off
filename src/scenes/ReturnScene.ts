@@ -60,8 +60,15 @@ interface Staffer {
   job: 'type' | 'call' | 'lead' | 'talk';
   phase: number;
   clatter: number;
-  /** work: as they were. look: up at him. hide: down behind the desk. flee: off out the back. */
-  mode: 'work' | 'look' | 'hide' | 'flee' | 'gone';
+  /** work: as they were. look: up at him. worry: up out of their chairs, talking it over. flee: off out the back. */
+  mode: 'work' | 'look' | 'worry' | 'flee' | 'gone';
+  /** Worrying: how long they've been at it, who they're talking to, which way the bang was, when they last spoke. */
+  worryT?: number;
+  partner?: Staffer;
+  pairKey?: number;
+  /** The one of a pair who speaks first. */
+  first?: boolean;
+  spoke?: number;
   /** Still in the chair. */
   sat: boolean;
   /** For the ones running: the way out, and how far along it. */
@@ -459,19 +466,50 @@ export class ReturnScene extends CombatScene<PrologueData> {
       s.e.flinch(0.8);
       if (s.mode === 'gone') continue;
       s.e.setHeadLook(null);
-      // The lead and the ones nearest the back take the side door Ravi came in by; the rest get down
-      const back = s === this.lead || s === this.kavya || (s.seat && s.e.position.x < 22 && Math.random() < 0.6);
+      // The lead takes Kavya out the side door Ravi came in by, to find another way out; the rest
+      // don't know what to do with it yet: up out of their chairs, talking it over
+      const back = s === this.lead || s === this.kavya;
       if (back) {
         s.mode = 'flee';
         s.route = [V(Math.max(15.6, s.e.position.x), 0, 0.3), V(14.9, 0, -0.1), V(12.6, 0, -0.1), V(9.5, 0, -0.4)];
         s.leg = 0;
         s.delay = s === this.lead ? 0.6 : 0.3 + Math.random() * 1.3;
       } else {
-        s.mode = 'hide';
-        s.delay = 0.1 + Math.random() * 0.9;
+        s.mode = 'worry';
+        s.worryT = 0;
+        s.spoke = 0;
+        s.delay = 0.15 + Math.random() * 0.8;
       }
     }
-    this.later(1.2, () => this.say('lead', [{ speaker: 'TEAM LEAD', text: "Everybody down! You lot — with me, out the back. Go, go!", pitch: 0.85 }], 2.0));
+    // Pair them up with whoever's nearest, so they've somebody to turn to
+    const left = this.staff.filter((s) => s.mode === 'worry');
+    let key = 0;
+    while (left.length) {
+      const a = left.shift()!;
+      let best = -1;
+      let bd = 3.6;
+      left.forEach((b, i) => {
+        const d = a.e.position.distanceTo(b.e.position);
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      });
+      if (best >= 0) {
+        const b = left.splice(best, 1)[0];
+        a.partner = b;
+        b.partner = a;
+        b.pairKey = key;
+        a.first = true;
+      } else {
+        // Nobody near: the nearest of anybody's
+        const others = this.staff.filter((s) => s !== a && s.mode === 'worry');
+        a.partner = others.reduce<Staffer | undefined>((m, s) => (!m || s.e.position.distanceTo(a.e.position) < m.e.position.distanceTo(a.e.position) ? s : m), undefined);
+      }
+      a.pairKey = key++;
+      a.first = true;
+    }
+    this.later(1.2, () => this.say('lead', [{ speaker: 'TEAM LEAD', text: "Okay. Okay — nobody panic. Kavya, with me. We'll find another way out.", pitch: 0.85 }], 2.4));
   }
 
   private timers: { at: number; fn: () => void }[] = [];
@@ -539,14 +577,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
       }
       s.delay -= dt;
       if (s.delay > 0) continue;
-      if (s.mode === 'hide') {
-        // Out of the chair and down behind the desk, hands over their heads
-        if (s.sat) {
-          s.sat = false;
-          e.setSitting(false);
-        }
-        e.setCoveringEars(true);
-        e.pose = { crouch: 0.95, lean: 0.45 };
+      if (s.mode === 'worry') {
+        this.updateWorry(s, dt, d);
         continue;
       }
       // Running for it
@@ -579,6 +611,69 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const k = this.t < 0.5 ? 1 : want;
     this.officeDoorOpen += (k - this.officeDoorOpen) * Math.min(1, dt * (k ? 4 : 2.5));
     if (this.officeDoor) this.officeDoor.rotation.y = -1.45 * this.officeDoorOpen;
+  }
+
+  /**
+   * Somebody who's just been told: a look round, the way the bang came from,
+   * at each other; up out of the chair (it rolls back); then turned to whoever's
+   * nearest, talking it over low, hands going, one talking while the other
+   * nods, both glancing off toward the front now and then.
+   */
+  private updateWorry(s: Staffer, dt: number, d: number): void {
+    const e = s.e;
+    const w = (s.worryT = (s.worryT ?? 0) + dt);
+    const ph = s.phase;
+    const p = s.partner;
+    const pHead = p ? p.e.position.clone().setY(1.55) : null;
+    const front = V(70, 1.6, 0);
+    if (w < 1.5) {
+      // Still sat, hands up off the desk, looking round: the way it came from, the people either side
+      const k = Math.floor(w / 0.5 + ph) % 3;
+      const fwd = V(-Math.sin(e.yaw), 0, -Math.cos(e.yaw));
+      const side = V(-fwd.z, 0, fwd.x).multiplyScalar(Math.sin(ph) > 0 ? 1 : -1);
+      const at = k === 0 ? front : k === 1 && pHead ? pHead : e.position.clone().addScaledVector(side, 3).setY(1.4);
+      e.setHeadLook(at);
+      e.pose = s.sat ? { handR: V(0.2, 0.95, -0.3), handL: V(-0.2, 0.95, -0.3), curl: 0.35 } : { handR: V(0.2, 0.98, -0.18), handL: V(-0.2, 0.98, -0.18), curl: 0.3 };
+      return;
+    }
+    if (s.sat) {
+      // Up: the chair rolls back out of the way as they stand
+      s.sat = false;
+      e.setSitting(false);
+      if (s.seat?.chair) {
+        const c = s.seat.chair;
+        c.position.x += Math.sin(e.yaw) * 0.55;
+        c.position.z += Math.cos(e.yaw) * 0.55;
+        c.rotation.y += (Math.random() - 0.5) * 0.8;
+      }
+      if (d < 14) this.ctx.audio.chairScrape();
+    }
+    if (pHead) e.faceToward(p!.e.position, dt, 2.2);
+    // Taking turns: one of each pair talks while the other listens
+    const turn = Math.floor((w + (s.pairKey ?? 0) * 1.7) / 2.6);
+    const talking = !p || p.partner !== s || (turn + (s.first ? 0 : 1)) % 2 === 0;
+    e.speaking = talking;
+    const glance = Math.sin(w * 0.7 + ph * 2) > 0.85;
+    e.setHeadLook(glance ? front : pHead);
+    const g = Math.sin(w * 3.1 + ph);
+    const g2 = Math.sin(w * 2.3 + ph * 1.3);
+    if (talking) {
+      // Hands going: palms up, what do we do; one to the chest
+      e.pose = (Math.floor(w / 2.6 + ph) % 2 === 0)
+        ? { handR: V(0.24 + 0.05 * g, 1.08 + 0.06 * g2, -0.3), handL: V(-0.24 - 0.04 * g2, 1.04 + 0.05 * g, -0.28), curl: 0.15, palmR: V(0, 1, 0), thumbR: V(1, 0, 0), palmL: V(0, 1, 0), thumbL: V(-1, 0, 0) }
+        : { handR: V(0.22 + 0.06 * g, 1.12 + 0.05 * g2, -0.32), handL: V(-0.05, 1.28, -0.14), curl: 0.25 };
+      s.spoke = (s.spoke ?? 0) - dt;
+      if (s.spoke <= 0) {
+        s.spoke = 1.1 + Math.random() * 1.4;
+        if (d < 16) this.ctx.audio.murmur(d, (Math.floor(ph * 10) % 2) === 0);
+      }
+    } else {
+      // Listening: arms folded or a hand to the mouth, nodding
+      const nod = Math.sin(w * 4.2 + ph) * 0.08;
+      e.pose = (Math.floor(ph * 7) % 2 === 0)
+        ? { handR: V(0.07, 1.12, -0.2), handL: V(-0.07, 1.1, -0.2), curl: 0.5, head: new THREE.Euler(nod, 0, 0) }
+        : { handR: V(0.04, 1.42, -0.12), handL: V(-0.08, 1.12, -0.2), curl: 0.45, head: new THREE.Euler(nod * 0.6, 0, 0) };
+    }
   }
 
   // ---------------------------------------------------------------- the lobby

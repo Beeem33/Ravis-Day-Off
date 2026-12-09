@@ -162,6 +162,11 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private missileFrom = new THREE.Vector3();
   private missileT = 0;
   private missileLen = 1;
+  /** Where the missile's own origin stops: its nose just touching the back of the shutter, never through it. */
+  private missileEnd = new THREE.Vector3();
+  /** Seconds since the blast tore the shutter loose. */
+  private shutterT = 0;
+  private shutterDown = false;
   private paneHit = false;
   private flash: THREE.PointLight | null = null;
   private front = -1;
@@ -169,7 +174,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
 
   // Him, thrown
   private flyFrom = new THREE.Vector3();
-  private shutterVel = new THREE.Vector3();
   private shutterSpin = new THREE.Vector3();
   private shutterFlying = false;
   private falls: Fall[] = [];
@@ -1069,7 +1073,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.scene.add(g);
     this.missile = g;
     this.missileFrom.copy(m);
-    this.missileLen = m.distanceTo(IMPACT);
+    // The nose is 0.72 ahead of the origin, times the 1.5 scale: stop with its tip on the shutter's far face
+    this.missileEnd.copy(IMPACT).addScaledVector(dir, -(0.72 * 1.5 + 0.1));
+    this.missileLen = m.distanceTo(this.missileEnd);
     this.missileT = 0;
     // The world all but stops to watch it come
     this.slow.target = 0.16;
@@ -1083,8 +1089,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const prev = g.position.clone();
     this.missileT += dt * 95;
     const k = Math.min(1, this.missileT / this.missileLen);
-    g.position.lerpVectors(this.missileFrom, IMPACT, k);
-    const dir = IMPACT.clone().sub(this.missileFrom).normalize();
+    g.position.lerpVectors(this.missileFrom, this.missileEnd, k);
+    const dir = this.missileEnd.clone().sub(this.missileFrom).normalize();
     this.particles.rocketTrail(g.position.clone().addScaledVector(dir, -0.5), dir, 0.35);
     this.easeLook(g.position, 6);
     // Through the glass front
@@ -1282,6 +1288,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     // The shutter's torn out of its channels and goes down the corridor ahead of him
     this.level.shutterCollider.box.makeEmpty();
     this.shutterFlying = true;
+    this.shutterT = 0;
     const sh = this.level.shutter;
     // (recentred on the middle of the curtain, so it can tumble about that)
     sh.position.set(0, 0, 0);
@@ -1532,32 +1539,42 @@ export class ReturnScene extends CombatScene<PrologueData> {
    * the corridor (it's what took the blast), then as he lands it goes on over
    * him, skids, and fetches up on its edge against the wall.
    */
-  private updateShutter(_dt: number): void {
+  /**
+   * The shutter, torn out of its channels by the blast: it slams into him and
+   * is thrown after him a few metres, but it's far heavier than he is, so it
+   * drops out of the air fast, tipping over onto its face, and skids to a stop
+   * flat on the floor well short of where he lands. Low and behind him the
+   * whole way: nothing in front of his eyes but the corridor, the fire and the
+   * ceiling coming down.
+   */
+  private updateShutter(dt: number): void {
     if (!this.shutterFlying) return;
     const s = this.level.shutter;
-    const p = this.player;
-    if (this.stage === 'flight') {
-      const u = Math.min(1, this.stageT / 1.65);
-      // A pace in front of his face, buckling, tipping back with him
-      s.position.set(p.position.x + 1.25 + u * 0.9, 0.9 + p.position.y * 0.9 - u * 0.3, p.position.z * 0.6);
-      s.rotation.set(Math.sin(u * 9) * 0.12, Math.sin(u * 6) * 0.1, -0.25 - u * 0.75);
-      this.shutterVel.set(2.4, 1.8, 0.5);
+    const t = (this.shutterT += dt);
+    const FALL = 0.62; // in the air
+    const SKID = 0.5; // sliding to a stop on its face
+    const LIE_X = SHUTTER_X - 4.6;
+    if (t < FALL) {
+      const u = t / FALL;
+      // Out of the frame and down: most of its run in the first part, the drop accelerating
+      s.position.set(SHUTTER_X - 3.4 * (1 - Math.pow(1 - u, 1.8)), 1.35 + 0.35 * u - 1.6 * u * u, 0.15 * u);
+      // Over backwards onto its face (top toward the blast), buckling as it goes
+      s.rotation.set(Math.sin(u * 11) * 0.1 * (1 - u), 0.18 * u, -(Math.PI / 2 - 0.06) * Math.pow(u, 1.3));
       return;
     }
-    const dt = this.realDt;
-    // Off him as he hits the floor, over onto its face down the corridor
-    this.shutterVel.y -= 9.8 * dt;
-    s.position.addScaledVector(this.shutterVel, dt);
-    s.rotation.z += 2.6 * dt;
-    if (s.position.y < 0.6 && this.shutterVel.y < 0) {
-      this.shutterFlying = false;
-      // On its long edge, leant back against the wall past his feet
-      s.position.set(LAND_X + 2.9, 0.72, 1.22);
-      s.rotation.set(0.35, Math.PI / 2, 0);
-      this.ctx.audio.shutterRattle(0.15, true);
-      this.ctx.audio.bodyThud(3);
-      this.particles.dust(V(LAND_X + 2.9, 0.2, 1.0), 1.5, 1);
+    if (!this.shutterDown) {
+      this.shutterDown = true;
+      this.ctx.audio.shutterRattle(0.25, true);
+      this.ctx.audio.bodyThud(this.player.position.distanceTo(s.position));
+      this.particles.dust(V(SHUTTER_X - 3.4, 0.1, 0.15), 2.2, 1.4);
+      CameraFX.kick('pistol');
     }
+    const v = Math.min(1, (t - FALL) / SKID);
+    const e = 1 - Math.pow(1 - v, 2);
+    const hit = SHUTTER_X - 3.4;
+    s.position.set(hit + (LIE_X - hit) * e, 0.09 + 0.12 * Math.sin(v * Math.PI) * (1 - v), 0.15 + 0.1 * e);
+    s.rotation.set(0.03 * (1 - v), 0.18 + 0.1 * e, -(Math.PI / 2 - 0.04));
+    if (v >= 1) this.shutterFlying = false;
   }
 
   // ------------------------------------------------------------------ on the floor

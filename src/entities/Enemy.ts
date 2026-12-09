@@ -2792,14 +2792,15 @@ export class Enemy {
       this.shinR.rotation.x = THREE.MathUtils.lerp(this.shinR.rotation.x, -0.2, slump);
     }
 
-    // ---- Kneeling: thighs vertical, shins folded back under the seat
+    // ---- Kneeling: thighs near vertical, shins flat back along the floor behind the knees
+    // (not folded up past flat: that kicks the feet up into the air, a jump, not a kneel)
     this.kneelBlend += (this.kneelTarget - this.kneelBlend) * Math.min(1, dt * 5);
     const kneel = this.kneelBlend;
     if (kneel > 0.001) {
       this.legL.rotation.x = THREE.MathUtils.lerp(this.legL.rotation.x, 0.15, kneel);
       this.legR.rotation.x = THREE.MathUtils.lerp(this.legR.rotation.x, 0.15, kneel);
-      this.shinL.rotation.x = THREE.MathUtils.lerp(this.shinL.rotation.x, -2.5, kneel);
-      this.shinR.rotation.x = THREE.MathUtils.lerp(this.shinR.rotation.x, -2.5, kneel);
+      this.shinL.rotation.x = THREE.MathUtils.lerp(this.shinL.rotation.x, -1.68, kneel);
+      this.shinR.rotation.x = THREE.MathUtils.lerp(this.shinR.rotation.x, -1.68, kneel);
     }
     // Hip height: seated on a chair, or down on the knees
     const drop = bob - 0.355 * sit - 0.38 * kneel - 0.66 * slump;

@@ -13,6 +13,7 @@ import { FPSPlayer } from '../entities/FPSPlayer';
 import { WeaponViewmodel } from '../entities/WeaponViewmodel';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
 import { Enemy } from '../entities/Enemy';
+import { FloorPlanner } from '../entities/FloorPlanner';
 import { armWithAK } from '../entities/AkModel';
 import { FPSHUD } from '../ui/FPSHUD';
 import { QtePrompt } from '../ui/QtePrompt';
@@ -39,6 +40,8 @@ interface Runner {
   stay?: boolean;
   /** Shooting back: who they go for first. */
   threat?: boolean;
+  /** Till the next look back over the shoulder (below zero: looking). */
+  lookT?: number;
 }
 
 /** One of them down there with a rifle. */
@@ -50,6 +53,8 @@ interface Agent {
   target: Runner | null;
   cool: number;
   shout: number;
+  /** The corners still to go by on the way to the next post. */
+  way?: THREE.Vector3[];
 }
 
 /** One of the staff with a gun now. */
@@ -115,6 +120,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
   private falling = false;
   private fallVoice: { set(distance: number): void; stop(): void } | null = null;
   private agents: Agent[] = [];
+  private floor!: FloorPlanner;
   private guard!: Agent;
   private foot!: Agent;
   private hostages: Enemy[] = [];
@@ -205,6 +211,12 @@ export class BalconyScene extends CombatScene<BalconyData> {
     Enemy.flashPool = this.flashPool;
     this.decals = new BloodDecalSystem(this.scene);
 
+    // The atrium floor's ways round its furniture, for everybody moving down there
+    {
+      const L = this.level.lowerY;
+      const solids = this.level.colliders.map((c) => c.box).filter((b) => b.min.y < L + 1 && b.max.y > L + 0.25);
+      this.floor = new FloorPlanner(solids, { x0: -7, x1: 24, z0: -20, z1: 1.8 }, L);
+    }
     this.populate();
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
@@ -377,7 +389,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     const e = this.idle.pop();
     if (!e) return;
     const paths = this.level.runnerPaths;
-    const path = paths[Math.floor(Math.random() * paths.length)];
+    const path = this.floor.routeVia(paths[Math.floor(Math.random() * paths.length)]);
     e.root.visible = true;
     e.position.copy(path[0]);
     e.faceToward(path[1], 1, 100);
@@ -394,7 +406,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     const exitW = V(-6.6, this.level.lowerY, -17);
     const exitE = V(23.6, this.level.lowerY, -17);
     const west = p.x < 9;
-    const path = west ? [p.clone(), V(Math.min(p.x, 2.4), this.level.lowerY, -15.4), exitW] : [p.clone(), V(Math.max(p.x, 16.8), this.level.lowerY, -15.6), exitE];
+    const path = this.floor.routeVia(west ? [p.clone(), V(Math.min(p.x, 2.4), this.level.lowerY, -15.4), exitW] : [p.clone(), V(Math.max(p.x, 16.8), this.level.lowerY, -15.6), exitE]);
     e.setKneeling(false);
     e.setHandsUp(false);
     e.setCoveringEars(false);
@@ -429,8 +441,28 @@ export class BalconyScene extends CombatScene<BalconyData> {
         }
       } else {
         r.e.position.addScaledVector(to.normalize(), step);
+        this.floor.pushOut(r.e.position);
       }
       r.e.faceToward(r.path[r.leg], dt, 10);
+      // Now and then a look back over the shoulder for the nearest of them with a rifle
+      r.lookT = (r.lookT ?? 0.4 + Math.random() * 1.6) - dt;
+      if (r.lookT < 0) {
+        let near: Enemy | null = null;
+        let nd = 18;
+        for (const a of this.agents) {
+          if (!a.e.alive) continue;
+          const d = a.e.position.distanceTo(r.e.position);
+          if (d < nd) {
+            nd = d;
+            near = a.e;
+          }
+        }
+        if (near && r.lookT > -0.55) r.e.setHeadLook(near.headWorld());
+        else {
+          r.e.setHeadLook(null);
+          r.lookT = 1.4 + Math.random() * 2.2;
+        }
+      }
     }
   }
 
@@ -460,6 +492,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
       }
       if (a.target) {
         e.setWalk(0);
+        e.setHeadLook(null);
         const chest = a.target.e.position.clone().add(V(0, a.target.e.position.y > -20 ? 1.25 : 0, 0));
         e.faceToward(a.target.e.position, dt, 6);
         if (a.cool <= 0) {
@@ -501,19 +534,33 @@ export class BalconyScene extends CombatScene<BalconyData> {
         if (this.chaosT >= 0) e.faceToward(this.player.position, dt, 3);
         continue;
       }
-      const goal = a.posts[a.post];
+      // Round the furniture to the next post, not through it
+      if (!a.way) a.way = this.floor.route(e.position, a.posts[a.post]);
+      while (a.way.length > 1 && a.way[0].clone().sub(e.position).setY(0).length() < 0.3) a.way.shift();
+      const goal = a.way[0];
       const to = goal.clone().sub(e.position).setY(0);
-      if (to.length() < 0.3) {
+      if (a.way.length === 1 && to.length() < 0.3) {
         e.setWalk(0);
         a.wait -= dt;
-        if (this.chaosT >= 0) e.faceToward(this.player.position, dt, 3);
+        if (this.chaosT >= 0) {
+          e.setHeadLook(null);
+          e.faceToward(this.player.position, dt, 3);
+        } else {
+          // Stood at a post: the head going slowly over the floor, left to right and back
+          const s = Math.sin(this.t * 0.9 + e.position.x) * 1.0;
+          const yaw = e.yaw + s;
+          e.setHeadLook(e.position.clone().add(V(-Math.sin(yaw) * 6, 1.3, -Math.cos(yaw) * 6)));
+        }
         if (a.wait <= 0) {
           a.post = (a.post + 1) % a.posts.length;
           a.wait = 1 + Math.random() * 2;
+          a.way = undefined;
         }
       } else {
         e.setWalk(0.55);
+        e.setHeadLook(null);
         e.position.addScaledVector(to.normalize(), 1.3 * dt);
+        this.floor.pushOut(e.position);
         e.faceToward(goal, dt, 5);
       }
     }
@@ -845,6 +892,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     h.faceToward(g.position, dt, 14);
     if (to.length() > 0.75) {
       h.position.addScaledVector(to.normalize(), 5.2 * dt);
+      this.floor.pushOut(h.position);
       return;
     }
     // Into him at a run, shoulder first
@@ -902,6 +950,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
         // A little staggered: the ones behind come wide
         const side = V(-to.z, 0, to.x).normalize().multiplyScalar((i - 1) * 0.35 * Math.min(1, to.length() / 3));
         e.position.addScaledVector(to.normalize().add(side).normalize(), 5.0 * dt);
+        this.floor.pushOut(e.position);
         continue;
       }
       // On him: all of them at once, and he goes down under them

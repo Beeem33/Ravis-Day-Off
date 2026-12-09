@@ -5047,6 +5047,28 @@ export class AudioManager {
    * bars, the steel tearing and folding, the hinges going, the wire
    * whipping, and the two leaves clanging down onto the road.
    */
+  /**
+   * A roller shutter: the slats rattling up their channels for `dur`
+   * seconds as it's heaved, or (`slam`) dropped and hitting the floor.
+   */
+  shutterRattle(dur: number, slam = false): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.55, 0.25);
+    const r = Math.random;
+    const n = Math.max(3, Math.round(dur * 22));
+    for (let i = 0; i < n; i++) {
+      const at = (i / n) * dur + r() * 0.02;
+      this.burst(out, { at, D: 0.03, type: 'bandpass', f: 1800 + r() * 1400, q: 4, gain: 0.12 + r() * 0.08, attack: 0.002 });
+      if (i % 3 === 0) this.clang(out, at, 420 + r() * 160, 0.05, 0.18);
+    }
+    this.crumple(out, 0, dur, Math.round(dur * 10), 0.25, 500, 3200);
+    if (slam) {
+      this.clang(out, dur, 150 + r() * 30, 0.55, 1.3);
+      this.burst(out, { at: dur, D: 0.3, type: 'lowpass', f: 500, gain: 0.9 });
+      this.crumple(out, dur, 0.25, 10, 0.5, 300, 2200);
+    }
+  }
+
   gateCrash(dist: number): void {
     if (!this.ctx) return;
     const ctx = this.ctx;

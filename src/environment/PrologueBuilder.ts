@@ -1150,13 +1150,28 @@ export class PrologueBuilder {
       }
     }), 6, 2.2);
     this.group.add(this.shutter);
-    const curtain = this.solid(0.06, C.h - SHUTTER_Y - 0.3, CORR_Z * 2, sx, SHUTTER_Y, 0, new THREE.MeshStandardMaterial({ map: slats, roughness: 0.45, metalness: 0.6 }), { surface: 'metal', into: this.shutter });
+    // (by the way back out it's come the rest of the way down, all the way to the floor)
+    const sy = this.aftermath ? 0 : SHUTTER_Y;
+    const curtain = this.solid(0.06, C.h - sy - 0.3, CORR_Z * 2, sx, sy, 0, new THREE.MeshStandardMaterial({ map: slats, roughness: 0.45, metalness: 0.6 }), { surface: 'metal', into: this.shutter });
     curtain.userData.surface = 'metal';
     this.shutterCollider = this.colliders[this.colliders.length - 1];
     {
       const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, CORR_Z * 2), M.darkSteel);
-      bar.position.set(sx, SHUTTER_Y, 0);
+      bar.position.set(sx, sy + (this.aftermath ? 0.04 : 0), 0);
       this.shutter.add(bar);
+      // A handle on each face of the bar, to get your fingers under
+      if (this.aftermath) for (const f of [-1, 1]) for (const z of [-0.38, 0.38]) {
+        // A D-handle: a round grip stood off the face of the bar on two lugs
+        const g = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.15, 8), M.darkSteel);
+        g.rotation.x = Math.PI / 2;
+        g.position.set(sx + f * 0.115, 0.05, z);
+        this.shutter.add(g);
+        for (const dz of [-0.065, 0.065]) {
+          const lug = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.022, 0.016), M.darkSteel);
+          lug.position.set(sx + f * 0.085, 0.05, z + dz);
+          this.shutter.add(lug);
+        }
+      }
     }
     this.box(0.4, 0.3, CORR_Z * 2, sx, C.h - 0.3, 0, lam(0x9a9ea2));
     for (const s of [-1, 1]) {
@@ -1193,6 +1208,13 @@ export class PrologueBuilder {
     nm.rotation.y = Math.PI / 2;
     nm.position.set(sx + 0.035, 2.05, -0.35);
     this.shutter.add(nm);
+    if (this.aftermath) {
+      // And on his side of it, coming the other way
+      const nw = nm.clone();
+      nw.rotation.y = -Math.PI / 2;
+      nw.position.set(sx - 0.035, 1.55, 0.3);
+      this.shutter.add(nw);
+    }
     // A stepladder folded against the wall beside it, a toolbox
     this.box(0.08, 1.7, 0.5, sx + 0.9, 0, CORR_Z - T / 2 - 0.12, lam(0xc8c9c4));
 

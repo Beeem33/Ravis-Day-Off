@@ -18,6 +18,8 @@ import { FPSPlayer } from '../entities/FPSPlayer';
 import { WeaponViewmodel } from '../entities/WeaponViewmodel';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { FloorHandsViewmodel } from '../entities/FloorHandsViewmodel';
+import { WorldHandsViewmodel, HAND_HOOK, HAND_OPEN } from '../entities/WorldHandsViewmodel';
+import { mixShape } from '../entities/RaviVisual';
 import { Enemy } from '../entities/Enemy';
 import { armWithAK } from '../entities/AkModel';
 import { FPSHUD } from '../ui/FPSHUD';
@@ -35,7 +37,12 @@ const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(
 const DOWN_EYE = 0.7;
 const LIE_EYE = 0.26;
 /** Where the shot comes in, where he's thrown to, and the stretch of corridor that comes down. */
-const IMPACT = V(73.5, 2.1, 0.2);
+/** Where the round lands: square on the shutter he's just let drop, a step in front of him. */
+const IMPACT = V(61.12, 1.25, 0.15);
+/** The shutter's x, where he stands to heave it, and how high it goes. */
+const SHUTTER_X = 61;
+const LIFT_AT = V(60.42, 0, 0);
+const LIFT_TOP = 1.8;
 const LAND_X = 47.7;
 const RUBBLE_X0 = 56.3;
 const RUBBLE_X1 = 64.8;
@@ -43,7 +50,7 @@ const RUBBLE_X1 = 64.8;
 const EAST = -Math.PI / 2;
 
 type Stage =
-  | 'floor' | 'corridor' | 'spotted' | 'missile' | 'flight' | 'lying' | 'down' | 'drinkQte' | 'drinking' | 'rising'
+  | 'floor' | 'corridor' | 'lift' | 'spotted' | 'missile' | 'flight' | 'lying' | 'down' | 'drinkQte' | 'drinking' | 'rising'
   | 'free' | 'barge' | 'climb' | 'leaving';
 
 /** Somebody on the call floor, and what they're doing about it. */
@@ -97,6 +104,12 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private weapon!: WeaponViewmodel;
   private drink!: DrinkViewmodel;
   private hands!: FloorHandsViewmodel;
+  /** His hands on the shutter's bottom bar. */
+  private barHands!: WorldHandsViewmodel;
+  /** How far up the shutter is (its bottom edge), and when he let it go (stage seconds, -1 while held). */
+  private lifted = 0;
+  private letGo = -1;
+  private slammed = false;
   private hud!: FPSHUD;
   private prompt!: QtePrompt;
   private slow!: SlowMo;
@@ -242,6 +255,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
       else if (e === 'done') this.beginRising();
     };
     this.hands = new FloorHandsViewmodel(this.player.camera, this.scene);
+    this.barHands = new WorldHandsViewmodel(this.player.camera, this.scene);
 
     this.particles = new ParticleManager(this.scene, { smoke: 700 });
     this.flashPool = new MuzzleFlashPool(this.scene);
@@ -286,6 +300,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.ui.remove();
     this.prompt.destroy();
     this.hands.dispose();
+    this.barHands.dispose();
     this.lamps.dispose();
     this.ctx.input.exitPointerLock();
     this.scene.traverse((o) => {
@@ -691,12 +706,13 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.player.aiming = aiming;
     this.player.update(dt, this.colliders);
     this.applyBody();
-    const stowed = this.stage === 'flight' || this.stage === 'lying' || this.stage === 'down' || this.stage === 'drinkQte' || this.stage === 'drinking' || (this.stage === 'rising' && this.stageT < 0.5) || this.stage === 'barge';
+    const stowed = this.stage === 'lift' || this.stage === 'spotted' || this.stage === 'missile' || this.stage === 'flight' || this.stage === 'lying' || this.stage === 'down' || this.stage === 'drinkQte' || this.stage === 'drinking' || (this.stage === 'rising' && this.stageT < 0.5) || this.stage === 'barge';
     this.weapon.stow = stowed ? Math.min(1, this.weapon.stow + this.realDt * 6) : Math.max(0, this.weapon.stow - this.realDt * 4);
     this.weapon.update(dt, this.player, this.player.lastMouseDX, this.player.lastMouseDY, aiming);
     this.drink.update(this.realDt, this.player);
     this.updateHands();
-    const targetFov = this.stage === 'spotted' || this.stage === 'missile' ? 46 : 74 - 22 * this.weapon.aimBlend;
+    this.updateBarHands();
+    const targetFov = this.stage === 'spotted' || this.stage === 'missile' ? 66 : 74 - 22 * this.weapon.aimBlend;
     const fov = this.player.camera.fov + (targetFov - this.player.camera.fov) * Math.min(1, this.realDt * 5);
     if (Math.abs(this.player.camera.fov - fov) > 0.01) {
       this.player.camera.fov = fov;
@@ -741,10 +757,17 @@ export class ReturnScene extends CombatScene<PrologueData> {
           this.room?.set(0.12);
         }
         break;
-      case 'corridor':
-        // Boots under the shutter as he comes up to it, the engines louder; past it, they see him
-        this.rumble?.set(THREE.MathUtils.clamp((p.position.x - 44) / 22, 0.05, 0.7));
-        if (p.position.x > 64.2) this.beginSpotted();
+      case 'corridor': {
+        // Boots on the far side of the shutter as he comes up to it, the engines louder
+        this.rumble?.set(THREE.MathUtils.clamp((p.position.x - 44) / 22, 0.05, 0.5));
+        const near = p.position.x > 58.9 && Math.abs(p.position.z) < 1.3;
+        if (near && !this.prompt.showing) this.prompt.show(keyName(Controls.key('interact')), 'LIFT THE SHUTTER');
+        else if (!near && this.prompt.showing) this.prompt.hide();
+        if (near && input.wasPressed('KeyE')) this.beginLift();
+        break;
+      }
+      case 'lift':
+        this.updateLift();
         break;
       case 'spotted':
         this.updateSpotted();
@@ -790,6 +813,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
         break;
     }
     this.updateCollapse(dt);
+    this.updateHeldShutter();
     this.updateShutter(dt);
     this.updateDoor(dt);
   }
@@ -820,7 +844,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private updateLobby(dt: number): void {
     const { audio } = this.ctx;
     const eye = this.player.eyePosition();
-    const spotted = this.stage !== 'floor' && this.stage !== 'corridor';
+    const spotted = this.stage !== 'floor' && this.stage !== 'corridor' && (this.stage !== 'lift' || this.lifted > 1.2);
     for (const [i, e] of this.agents.entries()) {
       if (!e.alive) continue;
       if (spotted && this.blastT < 0 && e.position.x < 97) {
@@ -948,6 +972,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     light.position.x = 0.6;
     g.add(light);
     g.position.copy(m);
+    g.scale.setScalar(1.5);
     g.quaternion.setFromUnitVectors(V(-1, 0, 0), dir);
     this.scene.add(g);
     this.missile = g;
@@ -964,7 +989,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const g = this.missile;
     if (!g) return;
     const prev = g.position.clone();
-    this.missileT += dt * 75;
+    this.missileT += dt * 95;
     const k = Math.min(1, this.missileT / this.missileLen);
     g.position.lerpVectors(this.missileFrom, IMPACT, k);
     const dir = IMPACT.clone().sub(this.missileFrom).normalize();
@@ -985,7 +1010,147 @@ export class ReturnScene extends CombatScene<PrologueData> {
       // The ones it passes over hit the deck
       for (const e of this.agents) if (e.alive && Math.abs(e.position.z - z) < 4 && e.position.x < 96) e.pose = { crouch: 0.9, lean: 0.5 };
     }
+    // Through the security gates' glass on the way in
+    if (g.position.x < 73.8 && prev.x >= 73.8) {
+      for (const gt of [this.level.gates.a, this.level.gates.b]) for (const f of gt.flaps) f.visible = false;
+      this.particles.glassShards(V(73.6, 1.0, 0.2), V(-1, 0.1, 0), 0);
+      this.ctx.audio.glassShatter(12);
+    }
+    // He sees it coming down the corridor at him, and lets go
+    if (this.letGo < 0 && g.position.x < 72.5) this.release();
     if (k >= 1) this.explode();
+  }
+
+  // ---------------------------------------------------------------- the shutter
+
+  /** Hands on the bottom bar: down for it, and heave. */
+  private beginLift(): void {
+    this.prompt.hit();
+    this.setStage('lift');
+    this.setObjective('');
+    this.player.aiming = false;
+    this.lifted = 0;
+    this.barHands.visible = true;
+  }
+
+  /** Crouch, hook the bar, heave it to the waist, then push it on up overhead. */
+  private liftHeight(t: number): number {
+    const s = (a: number, b: number): number => {
+      const u = THREE.MathUtils.clamp((t - a) / (b - a), 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+    return 1.0 * s(0.62, 1.4) + 0.12 * s(1.4, 1.7) + (LIFT_TOP - 1.12) * s(1.75, 2.35);
+  }
+
+  /** How far down he is, 0..1: right down to the bar, then up with it. */
+  private liftCrouch(t: number): number {
+    if (t < 0.6) {
+      const u = t / 0.6;
+      return u * u * (3 - 2 * u);
+    }
+    const u = THREE.MathUtils.clamp((t - 0.62) / 0.85, 0, 1);
+    return 1 - u * u * (3 - 2 * u);
+  }
+
+  private updateLift(): void {
+    const p = this.player;
+    const t = this.stageT;
+    const { audio } = this.ctx;
+    // Square on to it, where he can get both hands on the bar
+    p.position.lerp(LIFT_AT, Math.min(1, this.realDt * 8));
+    let dy = EAST - p.yaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    p.yaw += dy * Math.min(1, this.realDt * 8);
+    const prevH = this.lifted;
+    this.lifted = this.liftHeight(t);
+    // Eyes on the bar going down to it; through the gap as it goes up
+    // (while he heaves, his eyes on his hands on the bar, the bar a little below the middle of the picture)
+    const eyeY = this.player.camera.getWorldPosition(new THREE.Vector3()).y;
+    const onBar = Math.atan2(this.lifted + 0.05 - eyeY, SHUTTER_X - 0.2 - p.position.x) + 0.32;
+    const look = t < 0.62 ? -0.72 * this.liftCrouch(t) - 0.08 : t < 1.75 ? Math.max(-0.75, Math.min(0.02, onBar)) : 0.02;
+    p.pitch += (look - p.pitch) * Math.min(1, this.realDt * 6);
+    // The noise of it
+    if (prevH === 0 && this.lifted > 0) {
+      audio.effortGrunt(1);
+      audio.shutterRattle(0.8);
+    }
+    if (prevH < 1.12 && this.lifted >= 1.12 && t > 1.75) {
+      audio.effortGrunt(1.2);
+      audio.shutterRattle(0.6);
+    }
+    if (t > 1.62 && t - this.realDt <= 1.62) audio.scuff();
+    // Light from the lobby under it, and what's out there
+    if (t >= 2.5) this.beginSpotted();
+  }
+
+  /** The shutter where he's holding it (and, let go, dropping). */
+  private updateHeldShutter(): void {
+    const s = this.level.shutter;
+    if (this.shutterFlying || this.blastT >= 0) return;
+    if (this.letGo >= 0) {
+      // Dropped: it comes down its channels faster and faster and hits the floor
+      const u = this.stageT - this.letGo;
+      const h = Math.max(0, LIFT_TOP - 0.5 * 7 * u * u);
+      this.lifted = h;
+      if (h === 0 && !this.slammed) {
+        this.slammed = true;
+        this.particles.dust(V(SHUTTER_X - 0.3, 0.05, 0), 1.2, 0.8);
+        CameraFX.kick('pistol');
+      }
+    } else if (this.stage === 'spotted' || this.stage === 'missile') {
+      // Held up overhead, trembling with it
+      this.lifted = LIFT_TOP + Math.sin(this.t * 31) * 0.006;
+    }
+    s.position.y = this.lifted;
+    // Up, it's not in his way; down, it is
+    const box = this.level.shutterCollider.box;
+    if (!box.isEmpty()) box.min.y = this.lifted;
+  }
+
+  /** Lets go: it drops, and he's a step back off it with his arms up over his face. */
+  private release(): void {
+    this.letGo = this.stageT;
+    this.ctx.audio.shutterRattle(0.74, true);
+  }
+
+  /** Both hands on the bottom bar of the shutter, from the moment he goes down for it till he lets go. */
+  private updateBarHands(): void {
+    const h = this.barHands;
+    const held = this.stage === 'lift' || ((this.stage === 'spotted' || this.stage === 'missile') && this.letGo < 0);
+    const dropping = this.stage === 'missile' && this.letGo >= 0 && this.stageT - this.letGo < 0.2;
+    if (!held && !dropping) {
+      if (h.visible) h.visible = false;
+      return;
+    }
+    if (!h.visible) h.visible = true;
+    const barY = this.lifted + 0.04;
+    const reach = this.stage === 'lift' ? THREE.MathUtils.clamp((this.stageT - 0.1) / 0.5, 0, 1) : 1;
+    const k = reach * reach * (3 - 2 * reach);
+    const off = dropping ? Math.min(1, (this.stageT - this.letGo) / 0.2) : 0;
+    // Let go, his hands fall away from it, down out of the picture, and he flinches back
+    const eye = this.player.eyePosition();
+    // Low down: overhand on the D-handles, knuckles up, fingers round the grips.
+    // Once it's past his chest the hands go under the bar and push, palms up.
+    const up = THREE.MathUtils.clamp((barY - 1.15) / 0.5, 0, 1);
+    const hy = this.lifted + 0.05;
+    for (const side of ['l', 'r'] as const) {
+      const s = side === 'r' ? 1 : -1;
+      const z = 0.38 * s;
+      const onHandle = V(SHUTTER_X - 0.115 - 0.085, hy + 0.035, z + 0.01 * s);
+      const underBar = V(SHUTTER_X - 0.12, this.lifted - 0.03, 0.24 * s);
+      const onBar = onHandle.lerp(underBar, up);
+      // From where his hands hang, to the bar
+      const from = this.barHands.shoulderAt(side).add(V(0.25, -0.55, 0));
+      const wrist = from.lerp(onBar, k);
+      const brace = eye.clone().add(V(0.3, -0.85, 0.2 * s));
+      if (off > 0) wrist.lerp(brace, off * off * (3 - 2 * off));
+      const along = V(1, -0.35, 0).lerp(V(1, 0.45, 0), up).lerp(V(0.5, -1, 0.1 * s), off).normalize();
+      const palm = V(0.25, -1, 0).lerp(V(-0.3, 1, 0), up).lerp(V(-1, -0.3, 0), off).normalize();
+      const grip = HAND_HOOK;
+      h.hand(side, { wrist, along, palm, shape: mixShape(HAND_OPEN, grip, Math.min(1, k * 1.4) * (1 - off)), lean: (0.1 * up + 0.2 * (1 - up)) * (1 - off) });
+    }
+    h.update();
   }
 
   // ------------------------------------------------------------------ the blast
@@ -1007,11 +1172,10 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.flash = new THREE.PointLight(0xffb066, 90, 30, 1.3);
     this.flash.position.copy(at).add(V(-3, -0.6, 0));
     this.scene.add(this.flash);
-    // The gates' glass goes, the mouth of the corridor blackened
-    for (const g of [this.level.gates.a, this.level.gates.b]) for (const f of g.flaps) f.visible = false;
-    this.scorch(V(73.6, 0.01, 0), 3.4, 'floor');
-    this.scorch(V(73.7, 1.5, -1.48), 2.6, 'north');
-    this.scorch(V(73.7, 1.5, 1.48), 2.6, 'south');
+    // The corridor blackened where the shutter was
+    this.scorch(V(61.6, 0.01, 0), 3.2, 'floor');
+    this.scorch(V(61.8, 1.5, -1.48), 2.4, 'north');
+    this.scorch(V(61.8, 1.5, 1.48), 2.4, 'south');
     // Him: one hit point, deaf, and off his feet
     this.player.health = 1;
     bus.emit(Events.PlayerDamaged, { health: 1, maxHealth: this.player.maxHealth });
@@ -1027,10 +1191,11 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.level.shutterCollider.box.makeEmpty();
     this.shutterFlying = true;
     const sh = this.level.shutter;
-    for (const c of sh.children) c.position.add(V(-61, -2.0, 0));
-    sh.position.set(61, 2.0, 0);
-    this.shutterVel.set(0, 2.4, 0);
-    this.shutterSpin.set(0.5, 0.4, 3.2);
+    // (recentred on the middle of the curtain, so it can tumble about that)
+    sh.position.set(0, 0, 0);
+    for (const c of sh.children) c.position.add(V(-SHUTTER_X, -1.35, 0));
+    sh.position.set(SHUTTER_X, 1.35, 0);
+    sh.rotation.set(0, 0, 0);
     // Ceiling tiles come down the length of it
     for (let i = 0; i < 12; i++) {
       const x = 58 + Math.random() * 15;
@@ -1042,7 +1207,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
       this.addDebris(tile, body);
     }
     // The corridor's lights: the one at the lobby end gone; the rest stutter (and go when the ceiling does)
-    for (const l of this.corrLamps) if (l.position.x > 66) l.intensity = 0;
+    for (const l of this.corrLamps) if (Math.abs(l.position.x - SHUTTER_X) < 3) l.intensity = 0;
     this.blastT = 0;
     this.front = IMPACT.x;
     this.beginFlight();
@@ -1079,13 +1244,14 @@ export class ReturnScene extends CombatScene<PrologueData> {
     p.pitch = Math.sin(u * Math.PI) * 0.32 + Math.max(0, (u - 0.82) / 0.18) * 0.8;
     p.yaw = EAST + Math.sin(u * 5) * 0.12;
     // The lamps he goes under stutter
-    for (const l of this.corrLamps) if (l.position.x <= 66) l.intensity = Math.random() < 0.3 ? 0.3 : 6;
+    for (const l of this.corrLamps) if (Math.abs(l.position.x - SHUTTER_X) >= 3) l.intensity = Math.random() < 0.3 ? 0.3 : 6;
     // The fire chasing him up the corridor, falling behind
     if (this.front > 0) {
       this.front -= this.realDt * 9;
       if (Math.random() < 0.8) this.particles.fire(V(this.front, 1.5, (Math.random() - 0.5) * 2), 1.6, 1);
       if (Math.random() < 0.4) this.particles.explosion(V(this.front + 0.5, 1.6, 0), 1.6);
-      if (this.front < 61) this.front = -1;
+      this.front = Math.max(this.front, p.position.x + 2.2);
+      if (u > 0.75) this.front = -1;
     }
     if (u >= 1) {
       p.position.set(LAND_X, 0, 0.1);
@@ -1269,23 +1435,36 @@ export class ReturnScene extends CombatScene<PrologueData> {
    * of metres further on than he is, so he never flies through it), tumbling,
    * and slammed up against the north wall past the boxes before he comes down past it.
    */
+  /**
+   * The shutter, blown out of its channels: flat against him the length of
+   * the corridor (it's what took the blast), then as he lands it goes on over
+   * him, skids, and fetches up on its edge against the wall.
+   */
   private updateShutter(_dt: number): void {
     if (!this.shutterFlying) return;
     const s = this.level.shutter;
+    const p = this.player;
+    if (this.stage === 'flight') {
+      const u = Math.min(1, this.stageT / 1.65);
+      // A pace in front of his face, buckling, tipping back with him
+      s.position.set(p.position.x + 1.25 + u * 0.9, 0.9 + p.position.y * 0.9 - u * 0.3, p.position.z * 0.6);
+      s.rotation.set(Math.sin(u * 9) * 0.12, Math.sin(u * 6) * 0.1, -0.25 - u * 0.75);
+      this.shutterVel.set(2.4, 1.8, 0.5);
+      return;
+    }
     const dt = this.realDt;
-    const x = Math.min(s.position.x - 17 * dt, this.player.position.x - 2.4);
-    s.position.x = x;
-    this.shutterVel.y -= 7 * dt;
-    s.position.y = Math.max(0.2, s.position.y + this.shutterVel.y * dt);
-    s.rotation.x += this.shutterSpin.x * dt;
-    s.rotation.z += this.shutterSpin.z * dt;
-    if (x < 53.6) {
+    // Off him as he hits the floor, over onto its face down the corridor
+    this.shutterVel.y -= 9.8 * dt;
+    s.position.addScaledVector(this.shutterVel, dt);
+    s.rotation.z += 2.6 * dt;
+    if (s.position.y < 0.6 && this.shutterVel.y < 0) {
       this.shutterFlying = false;
-      // On its long edge, leant back against the wall
-      s.position.set(53.4, 0.72, -1.22);
-      s.rotation.set(-0.35, Math.PI / 2, 0);
+      // On its long edge, leant back against the wall past his feet
+      s.position.set(LAND_X + 2.9, 0.72, 1.22);
+      s.rotation.set(0.35, Math.PI / 2, 0);
+      this.ctx.audio.shutterRattle(0.15, true);
       this.ctx.audio.bodyThud(3);
-      this.particles.dust(V(53.4, 0.2, -1.0), 1.5, 1);
+      this.particles.dust(V(LAND_X + 2.9, 0.2, 1.0), 1.5, 1);
     }
   }
 
@@ -1329,7 +1508,18 @@ export class ReturnScene extends CombatScene<PrologueData> {
     let fwdBy = 0;
     let roll = 0;
     const breathe = Math.sin((this.t * 2.6) / Math.max(0.05, this.slow.scale)) * 0.012;
-    if (s === 'flight') {
+    if (s === 'lift') {
+      drop = this.liftCrouch(this.stageT) * 0.72;
+      fwdBy = this.liftCrouch(this.stageT) * 0.1;
+    } else if ((s === 'spotted' || s === 'missile') && this.letGo < 0) {
+      roll = Math.sin(this.t * 23) * 0.004;
+      drop = 0.03;
+    } else if (s === 'missile') {
+      const u = Math.min(1, (this.stageT - this.letGo) / 0.3);
+      fwdBy = -0.35 * (u * u * (3 - 2 * u));
+      drop = 0.12 * u;
+      roll = -0.05 * u;
+    } else if (s === 'flight') {
       const u = Math.min(1, this.stageT / 1.65);
       roll = Math.sin(u * Math.PI * 1.5) * 0.35;
       drop = u > 0.8 ? (stand - LIE_EYE) * ((u - 0.8) / 0.2) : 0;

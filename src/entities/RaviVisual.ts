@@ -309,7 +309,37 @@ export class RaviVisual {
     const key = `${limb}_${side}`;
     if (limb === 'leg' && !LEG_MATS.has(prim.mat.name)) return null;
     const m = RaviVisual.mask(prim, key, (n) => n.endsWith(`_${side}`) && LIMB_BONES[limb].test(n));
+    if (limb === 'arm' && prim.mat.name === 'SkinGame') {
+      // The skin of the upper arm and elbow is all under his sleeve; left in,
+      // it pokes out through the rolled cuff whenever the elbow bends. Keep
+      // only what's past the end of the cuff.
+      const along = RaviVisual.alongForearm(prim, side);
+      const cuff = RaviVisual.cuffAt(side);
+      return RaviVisual.cutBy(prim, `${key}_bare`, (a, b, c) => !!(m[a] & m[b] & m[c]) && Math.min(along[a], along[b], along[c]) > cuff - 0.006);
+    }
     return RaviVisual.cutBy(prim, key, (a, b, c) => !!(m[a] & m[b] & m[c]));
+  }
+
+  /** How far each vertex of `prim` is down his forearm from the elbow, metres (rest pose). */
+  private static alongForearm(prim: Prim, side: Side): Float32Array {
+    const elbow = RaviVisual.restBone(`lowerarm_${side}`).modelP;
+    const dir = RaviVisual.restBone(`hand_${side}`).modelP.clone().sub(elbow).normalize();
+    const pos = prim.geo.getAttribute('position');
+    const out = new Float32Array(pos.count);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) out[i] = v.fromBufferAttribute(pos, i).applyMatrix4(RaviVisual.bindMatrix).sub(elbow).dot(dir);
+    return out;
+  }
+
+  /** How far down his forearm his rolled shirt cuff comes, from the elbow. */
+  private static cuffAt(side: Side): number {
+    const shirt = RaviVisual.prims.find((p) => p.mat.name === 'G_Shirt');
+    if (!shirt) return 0;
+    const fore = RaviVisual.mask(shirt, `fore_${side}`, (n) => n.endsWith(`_${side}`) && /^(lowerarm|hand)/.test(n));
+    const along = RaviVisual.alongForearm(shirt, side);
+    let most = 0;
+    for (let i = 0; i < along.length; i++) if (fore[i] && along[i] > most && along[i] < 0.3) most = along[i];
+    return most;
   }
 
   /** Everything but his head and his two arms. */

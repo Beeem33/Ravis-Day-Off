@@ -196,7 +196,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
   }
 
   /** A headset as worn: the band over the top of the head, a cup on each ear, the mic round to the mouth (model rest space). */
-  private static wornHeadset(): THREE.Group {
+  static wornHeadset(): THREE.Group {
     const g = new THREE.Group();
     const dark = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.5 });
     const band = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.008, 6, 20, Math.PI), dark);

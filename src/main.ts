@@ -8,6 +8,7 @@ import { MainMenuScene } from './scenes/MainMenuScene';
 import { IntroLevelScene } from './scenes/IntroLevelScene';
 import { PrologueScene } from './scenes/PrologueScene';
 import { BalconyScene } from './scenes/BalconyScene';
+import { ReturnScene } from './scenes/ReturnScene';
 import { Colognes } from './entities/Colognes';
 import { OfficeLevelScene } from './scenes/OfficeLevelScene';
 import { Level3Scene } from './scenes/Level3Scene';
@@ -107,6 +108,9 @@ bus.on(Events.RestartIntro, () => {
   engine.setScene(new IntroLevelScene(ctx), 'THE CALL FLOOR');
 });
 bus.on(Events.IntroComplete, () => {
+  engine.setScene(new ReturnScene(ctx), 'THE WAY OUT');
+});
+bus.on(Events.ReturnComplete, () => {
   engine.setScene(new BalconyScene(ctx), 'THE GALLERY');
 });
 bus.on(Events.BalconyComplete, () => {
@@ -267,6 +271,7 @@ bus.on(Events.ReturnToMenu, () => {
 const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> = {
   prologue: () => ({ scene: new PrologueScene(ctx), title: 'CLOCKING IN' }),
   intro: () => ({ scene: new IntroLevelScene(ctx, true), title: 'THE CALL FLOOR' }),
+  return: () => ({ scene: new ReturnScene(ctx), title: 'THE WAY OUT' }),
   balcony: () => ({ scene: new BalconyScene(ctx), title: 'THE GALLERY' }),
   office: () => ({ scene: new OfficeLevelScene(ctx), title: 'LEVEL 2 — RAVI-CALL SYSTEMS' }),
   level3: () => ({ scene: new Level3Scene(ctx), title: 'LEVEL 3 — THE OTHER FLOOR' }),

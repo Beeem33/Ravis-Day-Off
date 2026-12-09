@@ -3,7 +3,7 @@ import type { Collider } from './OfficeLevelBuilder';
 import { ceilingTileCanvas, spreadsheetCanvas } from './OfficeLevelBuilder';
 import { officeChair, trashCan, paperStack, fileCabinet, flowerPot, printer, wallArt, deskPhone, officeDesk, coffeeTable, waterCooler, pcTower, namePlate, roomSign } from './OfficeProps';
 import { blindWindow, wallBoard, wallClock, fireExtinguisher, rug } from './Dressing';
-import { cardboardBox, wetFloorSign, mopBucket, mop, janitorCart, headset, stickyNotes, penCup, ecMug } from './Level13Props';
+import { cardboardBox, wetFloorSign, mopBucket, mop, janitorCart, headset, stickyNotes, penCup, ecMug, doorSign } from './Level13Props';
 import { mergeStatic } from './mergeStatic';
 
 /**
@@ -74,9 +74,31 @@ export interface PrologueData {
   copier: THREE.Vector3;
   /** The doors at either end of the corridor (the double doors stand open). */
   floorDoorX: number;
+  /** The fire stairs off the corridor's north side, up to the first floor. */
+  stairs: Stairs;
+  /** The shutter as one piece (curtain, bottom bar, the notice), and its collider. */
+  shutter: THREE.Object3D;
+  shutterCollider: Collider;
+  /** The lobby's glass front, pane by pane (z of each pane's middle in userData.z). */
+  frontPanes: THREE.Mesh[];
+}
+
+export interface Stairs {
+  /** The door off the corridor: hinged at its west edge, swings in (north). */
+  pivot: THREE.Group;
+  collider: Collider;
+  /** Middle of that doorway, on the corridor's side. */
+  door: THREE.Vector3;
+  /** The door at the top (hinged at its west edge, swings out, north), and the middle of it. */
+  topPivot: THREE.Group;
+  top: THREE.Vector3;
+  /** Height of the steps and landings under (x, z); null outside the stairwell. */
+  ground: (x: number, z: number) => number | null;
 }
 
 export const SHUTTER_Y = 1.3;
+/** The stairwell: its inside, the flight's foot and head (z), and the door off the corridor (x). */
+export const STAIR = { x0: 49.2, x1: 52.2, z0: -1.71, foot: -3.5, head: -7.9, z1: -9.7, rise: 3.2, top: 6.0, doorX0: 49.9, doorX1: 51.0 };
 const T = 0.22;
 const CORR_Z = 1.6;
 const LOBBY = { x0: 74, x1: 96, z0: -10, z1: 10, h: 6 };
@@ -423,6 +445,13 @@ export class PrologueBuilder {
   private seats: Seat[] = [];
   private phones: THREE.Vector3[] = [];
   private lifts: Lift[] = [];
+  private stairs!: Stairs;
+  private shutter = new THREE.Group();
+  private shutterCollider!: Collider;
+  private frontPanes: THREE.Mesh[] = [];
+
+  /** `aftermath`: the same floor later that morning, on the way back out (the delivery's been shoved aside). */
+  constructor(private readonly aftermath = false) {}
 
   private M = {
     wall: lam(0xd9d5cc),
@@ -462,6 +491,7 @@ export class PrologueBuilder {
     this.buildLobby();
     this.buildStreet();
     this.buildCorridor();
+    this.buildStairs();
     this.buildFloor();
     const gates = this.buildGates();
     this.buildLights();
@@ -482,7 +512,11 @@ export class PrologueBuilder {
       palletX1: 52.6,
       cooler: new THREE.Vector3(30.2, 0, -8.9),
       copier: new THREE.Vector3(35.5, 0, 9.1),
-      floorDoorX: CORR.x0
+      floorDoorX: CORR.x0,
+      stairs: this.stairs,
+      shutter: this.shutter,
+      shutterCollider: this.shutterCollider,
+      frontPanes: this.frontPanes
     };
   }
 
@@ -649,7 +683,9 @@ export class PrologueBuilder {
       const pane = new THREE.Mesh(new THREE.PlaneGeometry(2, L.h), M.glass);
       pane.rotation.y = -Math.PI / 2;
       pane.position.set(gx, L.h / 2, z + 1);
+      pane.userData.z = z + 1;
       this.group.add(pane);
+      this.frontPanes.push(pane);
     }
     for (let z = L.z0; z <= L.z1 + 0.01; z += 2) this.box(0.12, L.h, 0.1, gx, 0, z, M.darkSteel);
     this.box(0.12, 0.12, L.z1 - L.z0, gx, 3.2, 0, M.darkSteel);
@@ -1024,10 +1060,15 @@ export class PrologueBuilder {
     const cx = (C.x0 + C.x1) / 2;
     this.solid(C.x1 - C.x0, 0.3, CORR_Z * 2 + T, cx, -0.3, 0, M.lino, { surface: 'concrete' });
     this.solid(C.x1 - C.x0, 0.3, CORR_Z * 2 + T, cx, C.h, 0, new THREE.MeshLambertMaterial({ map: tex(ceilingTileCanvas(), 15, 1.7) }));
-    this.wallX(C.x0, C.x1, -CORR_Z, C.h, M.corrWall, 1);
+    this.wallX(C.x0, STAIR.doorX0, -CORR_Z, C.h, M.corrWall, 1);
+    this.wallX(STAIR.doorX1, C.x1, -CORR_Z, C.h, M.corrWall, 1);
+    this.solid(STAIR.doorX1 - STAIR.doorX0, C.h - 2.2, T, (STAIR.doorX0 + STAIR.doorX1) / 2, 2.2, -CORR_Z, M.corrWall, { collide: false });
     this.wallX(C.x0, C.x1, CORR_Z, C.h, M.corrWall, -1);
     // A dado rail along both walls
-    for (const s of [-1, 1]) this.box(C.x1 - C.x0, 0.05, 0.03, cx, 0.95, s * (CORR_Z - T / 2 - 0.015), lam(0x9aa0a6));
+    // (the north one stops either side of the stair door)
+    const dado = lam(0x9aa0a6);
+    this.box(C.x1 - C.x0, 0.05, 0.03, cx, 0.95, CORR_Z - T / 2 - 0.015, dado);
+    for (const [a, b] of [[C.x0, STAIR.doorX0 - 0.08], [STAIR.doorX1 + 0.08, C.x1]]) this.box(b - a, 0.05, 0.03, (a + b) / 2, 0.95, -(CORR_Z - T / 2 - 0.015), dado);
     // Ceiling panels, lit
     for (let x = C.x0 + 3; x < C.x1; x += 4) this.box(1.2, 0.02, 0.6, x, C.h - 0.02, 0, M.led);
 
@@ -1053,7 +1094,7 @@ export class PrologueBuilder {
     // Along the walls: art, an extinguisher, a noticeboard, a bench and a fountain
     this.place(wallArt('dunes'), 63.0, 1.65, -CORR_Z + T / 2 + 0.03, 0);
     this.place(wallArt('peaks'), 59.0, 1.65, CORR_Z - T / 2 - 0.03, Math.PI);
-    this.place(wallArt('coast'), 49.5, 1.65, -CORR_Z + T / 2 + 0.03, 0);
+    this.place(wallArt('coast'), 54.0, 1.65, -CORR_Z + T / 2 + 0.03, 0);
     this.place(fireExtinguisher(), 62.2, 0, CORR_Z - T / 2, Math.PI);
     this.place(fireExtinguisher(), 45.2, 0, -CORR_Z + T / 2, 0);
     {
@@ -1108,9 +1149,15 @@ export class PrologueBuilder {
         g.fillRect(0, y, 64, 16);
       }
     }), 6, 2.2);
-    const curtain = this.solid(0.06, C.h - SHUTTER_Y - 0.3, CORR_Z * 2, sx, SHUTTER_Y, 0, new THREE.MeshStandardMaterial({ map: slats, roughness: 0.45, metalness: 0.6 }), { surface: 'metal' });
+    this.group.add(this.shutter);
+    const curtain = this.solid(0.06, C.h - SHUTTER_Y - 0.3, CORR_Z * 2, sx, SHUTTER_Y, 0, new THREE.MeshStandardMaterial({ map: slats, roughness: 0.45, metalness: 0.6 }), { surface: 'metal', into: this.shutter });
     curtain.userData.surface = 'metal';
-    this.box(0.12, 0.08, CORR_Z * 2, sx, SHUTTER_Y - 0.04, 0, M.darkSteel);
+    this.shutterCollider = this.colliders[this.colliders.length - 1];
+    {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, CORR_Z * 2), M.darkSteel);
+      bar.position.set(sx, SHUTTER_Y, 0);
+      this.shutter.add(bar);
+    }
     this.box(0.4, 0.3, CORR_Z * 2, sx, C.h - 0.3, 0, lam(0x9a9ea2));
     for (const s of [-1, 1]) {
       this.box(0.14, C.h, 0.08, sx, 0, s * (CORR_Z - T / 2 - 0.04), M.darkSteel);
@@ -1145,11 +1192,56 @@ export class PrologueBuilder {
     const nm = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.27), new THREE.MeshLambertMaterial({ map: tex(note) }));
     nm.rotation.y = Math.PI / 2;
     nm.position.set(sx + 0.035, 2.05, -0.35);
-    this.props.add(nm);
+    this.shutter.add(nm);
     // A stepladder folded against the wall beside it, a toolbox
     this.box(0.08, 1.7, 0.5, sx + 0.9, 0, CORR_Z - T / 2 - 0.12, lam(0xc8c9c4));
 
     // ---- The delivery: a pallet of boxed chairs right across the corridor
+    // (by the way back out, somebody's finally dragged the boxes off it, up against the wall)
+    if (this.aftermath) this.shovedDelivery();
+    else this.delivery();
+    // ---- The doors through to the call floor: glass, both standing open
+    const ex = C.x0;
+    this.wallZ(-CORR_Z, -1.2, ex, C.h, M.corrWall, 0);
+    this.wallZ(1.2, CORR_Z, ex, C.h, M.corrWall, 0);
+    this.solid(T, C.h - 2.3, 2.4, ex, 2.3, 0, M.corrWall, { collide: false });
+    for (const s of [-1, 1]) {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.28, 0.03), M.glass);
+      leaf.position.set(ex + 0.62, 1.14, s * 1.24);
+      this.group.add(leaf);
+      this.box(1.18, 0.06, 0.05, ex + 0.62, 2.22, s * 1.24, M.darkSteel);
+      this.box(1.18, 0.1, 0.05, ex + 0.62, 0, s * 1.24, M.darkSteel);
+      this.box(0.05, 0.9, 0.04, ex + 1.0, 0.65, s * 1.2, M.steel);
+    }
+    const sign = cv(512, 96, (g) => {
+      g.fillStyle = '#1b1f26';
+      g.fillRect(0, 0, 512, 96);
+      g.fillStyle = '#d8c48e';
+      g.font = 'bold 44px Arial';
+      g.fillText('CALL FLOOR  ·  1', 40, 64);
+    });
+    const sm = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.3), new THREE.MeshBasicMaterial({ map: tex(sign) }));
+    sm.rotation.y = Math.PI / 2;
+    sm.position.set(ex + T / 2 + 0.01, 2.6, 0);
+    this.props.add(sm);
+  }
+
+  /** Later: the chairs' boxes pulled off the pallet and stacked along the south wall, the pallet on its edge. */
+  private shovedDelivery(): void {
+    const r = rng(23);
+    const z = CORR_Z - T / 2 - 0.39;
+    for (let i = 0; i < 4; i++) {
+      const b = cardboardBox(1.1, 0.8, 0.74);
+      this.place(b, 66.4 + (i % 2) * 1.16 + (r() - 0.5) * 0.06, i < 2 ? 0 : 0.8, z, (r() - 0.5) * 0.12);
+    }
+    this.block(65.8, z - 0.42, 68.1, z + 0.42, 1.6);
+    // One of them opened: the chair inside half out of its wrapping
+    this.place(cardboardBox(0.74, 0.5, 0.6), 64.9, 0, CORR_Z - T / 2 - 0.36, 0.3);
+    this.block(64.5, CORR_Z - 0.75, 65.3, CORR_Z, 0.5);
+  }
+
+  private delivery(): void {
+    const M = this.M;
     const px0 = 51.4;
     const px1 = 52.6;
     const pallet = new THREE.Group();
@@ -1214,31 +1306,216 @@ export class PrologueBuilder {
       g.add(handle);
       this.place(g, (px0 + px1) / 2 - 0.15, 0, 0.6, 0);
     }
+  }
 
-    // ---- The doors through to the call floor: glass, both standing open
-    const ex = C.x0;
-    this.wallZ(-CORR_Z, -1.2, ex, C.h, M.corrWall, 0);
-    this.wallZ(1.2, CORR_Z, ex, C.h, M.corrWall, 0);
-    this.solid(T, C.h - 2.3, 2.4, ex, 2.3, 0, M.corrWall, { collide: false });
-    for (const s of [-1, 1]) {
-      const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.18, 2.28, 0.03), M.glass);
-      leaf.position.set(ex + 0.62, 1.14, s * 1.24);
-      this.group.add(leaf);
-      this.box(1.18, 0.06, 0.05, ex + 0.62, 2.22, s * 1.24, M.darkSteel);
-      this.box(1.18, 0.1, 0.05, ex + 0.62, 0, s * 1.24, M.darkSteel);
-      this.box(0.05, 0.9, 0.04, ex + 1.0, 0.65, s * 1.2, M.steel);
+  // -------------------------------------------------------------------- the fire stairs
+
+  /**
+   * Stair B: a painted-block well off the corridor's north side, one straight
+   * flight up to the first floor. Its door off the corridor is a fire door,
+   * shut (and on the way in, the delivery's parked right in front of it).
+   */
+  private buildStairs(): void {
+    const M = this.M;
+    const S = STAIR;
+    const cx = (S.x0 + S.x1) / 2;
+    const len = S.z0 - S.z1;
+    const cz = (S.z0 + S.z1) / 2;
+    const block = lam(0xc4c6c0);
+    const green = lam(0x3d5a4a);
+    const concrete = new THREE.MeshLambertMaterial({ map: tex(cv(128, 128, (g) => {
+      g.fillStyle = '#8d8e8a';
+      g.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 900; i++) {
+        const v = 110 + Math.random() * 60;
+        g.fillStyle = `rgba(${v},${v},${v - 4},0.25)`;
+        g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+      }
+    }), 3, 6) });
+    const nosing = lam(0xe2b52a);
+    // Floor, ceiling, the three walls (the corridor's is the fourth)
+    this.solid(S.x1 - S.x0 + T * 2, 0.3, len, cx, -0.3, cz, concrete);
+    this.solid(S.x1 - S.x0 + T * 2, 0.3, len + T, cx, S.top, cz - T / 2, block);
+    this.solid(T, S.top, len, S.x0 - T / 2, 0, cz, block);
+    this.solid(T, S.top, len, S.x1 + T / 2, 0, cz, block);
+    // The north wall, with the top door in it
+    const tx0 = 50.2;
+    const tx1 = 51.3;
+    const nz = S.z1 - T / 2;
+    this.solid(S.x1 - S.x0 + T * 2, S.rise, T, cx, 0, nz, block);
+    this.solid(tx0 - S.x0 + T, S.top - S.rise, T, (S.x0 - T + tx0) / 2, S.rise, nz, block);
+    this.solid(S.x1 + T - tx1, S.top - S.rise, T, (tx1 + S.x1 + T) / 2, S.rise, nz, block);
+    this.solid(tx1 - tx0, S.top - S.rise - 2.2, T, (tx0 + tx1) / 2, S.rise + 2.2, nz, block, { collide: false });
+    // A green band round the walls at hand height, the floor numbers painted big
+    for (const [x, ry] of [[S.x0 + 0.005, Math.PI / 2], [S.x1 - 0.005, -Math.PI / 2]] as [number, number][]) {
+      const band = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.12), green);
+      band.position.set(x, 1.0, cz);
+      band.rotation.y = ry;
+      this.props.add(band);
     }
-    const sign = cv(512, 96, (g) => {
-      g.fillStyle = '#1b1f26';
-      g.fillRect(0, 0, 512, 96);
-      g.fillStyle = '#d8c48e';
-      g.font = 'bold 44px Arial';
-      g.fillText('CALL FLOOR  ·  1', 40, 64);
+    const num = (text: string, sub: string): HTMLCanvasElement => cv(256, 256, (g) => {
+      g.fillStyle = '#3d5a4a';
+      g.font = 'bold 190px Arial';
+      g.textAlign = 'center';
+      g.fillText(text, 128, 190);
+      g.font = 'bold 26px Arial';
+      g.fillText(sub, 128, 240);
     });
-    const sm = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.3), new THREE.MeshBasicMaterial({ map: tex(sign) }));
-    sm.rotation.y = Math.PI / 2;
-    sm.position.set(ex + T / 2 + 0.01, 2.6, 0);
-    this.props.add(sm);
+    const n0 = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshLambertMaterial({ map: tex(num('G', 'STAIR B · GROUND')), transparent: true }));
+    n0.position.set(S.x1 - 0.006, 1.7, -2.6);
+    n0.rotation.y = -Math.PI / 2;
+    this.props.add(n0);
+    const n1 = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshLambertMaterial({ map: tex(num('1', 'GALLERY · ATRIUM')), transparent: true }));
+    n1.position.set(S.x0 + 0.006, S.rise + 1.7, -8.8);
+    n1.rotation.y = Math.PI / 2;
+    this.props.add(n1);
+
+    // The flight: sixteen risers, a yellow nosing on every tread
+    const n = 16;
+    const run = (S.foot - S.head) / n;
+    const rise = S.rise / n;
+    for (let i = 0; i < n; i++) {
+      const z0 = S.foot - i * run;
+      const h = (i + 1) * rise;
+      this.box(S.x1 - S.x0 - 0.06, h, run, cx, 0, z0 - run / 2, concrete);
+      this.box(S.x1 - S.x0 - 0.06, 0.012, 0.05, cx, h, z0 - 0.03, nosing);
+    }
+    // The top landing, its edge marked
+    this.box(S.x1 - S.x0 - 0.06, S.rise, S.head - S.z1, cx, 0, (S.head + S.z1) / 2, concrete);
+    this.box(S.x1 - S.x0 - 0.06, 0.012, 0.06, cx, S.rise, S.head - 0.03, nosing);
+    // Handrails up both walls, on brackets
+    const slope = Math.atan2(S.rise, S.foot - S.head);
+    const railLen = Math.hypot(S.rise, S.foot - S.head) + 0.5;
+    for (const x of [S.x0 + 0.07, S.x1 - 0.07]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, railLen, 8), M.steel);
+      rail.rotation.x = Math.PI / 2 + slope;
+      rail.position.set(x, 0.92 + S.rise / 2, (S.foot + S.head) / 2);
+      this.props.add(rail);
+      for (let k = 0.1; k < 1; k += 0.27) {
+        const br = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.02, 0.02), M.darkSteel);
+        br.position.set(x + (x < cx ? -0.03 : 0.03), 0.92 + S.rise * k, S.foot - (S.foot - S.head) * k);
+        this.props.add(br);
+      }
+    }
+    // Bulkhead lamps on each landing, an extinguisher, the hose reel's cabinet, a fire point
+    for (const [x, y, z] of [[S.x1 - 0.06, 2.5, -2.4], [S.x0 + 0.06, S.rise + 2.4, -8.6]] as [number, number, number][]) {
+      this.box(0.1, 0.14, 0.32, x, y, z, M.ledCool);
+      const l = new THREE.PointLight(0xe8f0ff, 3.5, 8, 1.5);
+      l.position.set(x + (x < cx ? 0.4 : -0.4), y, z);
+      this.group.add(l);
+    }
+    this.place(fireExtinguisher(), S.x0 + 0.12, 0, -2.2, Math.PI / 2);
+    this.box(0.12, 0.7, 0.55, S.x1 - 0.06, S.rise + 0.9, -9.0, lam(0xb4281e));
+    this.place(doorSign('FIRE POINT', 'Break glass · Call 999', 0.46, 0.16), S.x1 - 0.005, S.rise + 1.75, -9.0, -Math.PI / 2);
+    // Exit signs: over the top door, and pointing up from the bottom
+    const exitC = cv(256, 96, (g) => {
+      g.fillStyle = '#12a250';
+      g.fillRect(0, 0, 256, 96);
+      g.fillStyle = '#fff';
+      g.font = 'bold 50px Arial';
+      g.fillText('EXIT', 112, 66);
+      g.beginPath();
+      g.moveTo(56, 18);
+      g.lineTo(84, 52);
+      g.lineTo(66, 52);
+      g.lineTo(66, 80);
+      g.lineTo(46, 80);
+      g.lineTo(46, 52);
+      g.lineTo(28, 52);
+      g.closePath();
+      g.fill();
+    });
+    const exitMat = new THREE.MeshBasicMaterial({ map: tex(exitC) });
+    const e0 = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), exitMat);
+    e0.position.set((tx0 + tx1) / 2, S.rise + 2.45, S.z1 + 0.01);
+    this.props.add(e0);
+    const e1 = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), exitMat);
+    e1.position.set(cx, 2.6, S.foot + 0.2);
+    e1.rotation.y = Math.PI;
+    this.props.add(e1);
+
+    // ---- The door off the corridor: a steel fire door, hinged at the west jamb, opening in
+    const dx0 = S.doorX0;
+    const dx1 = S.doorX1;
+    const steel = std(0x7d8a86, 0.55, 0.35);
+    const pivot = new THREE.Group();
+    pivot.position.set(dx0 + 0.02, 0, -CORR_Z);
+    this.group.add(pivot);
+    const w = dx1 - dx0 - 0.04;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, 2.16, 0.05), steel);
+    leaf.position.set(w / 2, 1.08, 0);
+    leaf.userData.surface = 'metal';
+    pivot.add(leaf);
+    this.shootables.push(leaf);
+    // Wired glass in a narrow panel, the pull handle, the push bar on the far side, the round blue sign
+    const wired = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.6, 0.055), new THREE.MeshStandardMaterial({ color: 0xa8c0c8, roughness: 0.2, transparent: true, opacity: 0.55 }));
+    wired.position.set(w - 0.24, 1.5, 0);
+    pivot.add(wired);
+    const pull = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.32, 0.04), M.steel);
+    pull.position.set(w - 0.12, 1.05, 0.06);
+    pivot.add(pull);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.75, 0.05, 0.05), M.steel);
+    bar.position.set(w / 2, 1.0, -0.06);
+    pivot.add(bar);
+    const keep = new THREE.Mesh(new THREE.CircleGeometry(0.1, 24), new THREE.MeshBasicMaterial({ map: tex(cv(128, 128, (g) => {
+      g.fillStyle = '#1d4f9a';
+      g.beginPath();
+      g.arc(64, 64, 63, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#fff';
+      g.font = 'bold 17px Arial';
+      g.textAlign = 'center';
+      ['FIRE DOOR', 'KEEP', 'SHUT'].forEach((t, i) => g.fillText(t, 64, 46 + i * 22));
+    })) }));
+    keep.position.set(w / 2 - 0.15, 1.55, 0.027);
+    pivot.add(keep);
+    // Frame, a closer arm, and the signs either side
+    this.box(dx1 - dx0 + 0.12, 0.07, T + 0.04, (dx0 + dx1) / 2, 2.2, -CORR_Z, M.doorFrame);
+    for (const x of [dx0 - 0.03, dx1 + 0.03]) this.box(0.06, 2.2, T + 0.04, x, 0, -CORR_Z, M.doorFrame);
+    this.box(0.4, 0.05, 0.06, dx0 + 0.3, 2.1, -CORR_Z - 0.14, M.darkSteel);
+    this.place(doorSign('STAIRS B', 'Fire exit · Keep clear', 0.6, 0.2), dx1 + 0.48, 1.55, -CORR_Z + T / 2 + 0.012, 0);
+    {
+      const s = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16), exitMat);
+      s.position.set((dx0 + dx1) / 2, 2.42, -CORR_Z + T / 2 + 0.02);
+      this.props.add(s);
+    }
+    const collider: Collider = { box: new THREE.Box3(new THREE.Vector3(dx0, 0, -CORR_Z - T / 2), new THREE.Vector3(dx1, 2.2, -CORR_Z + T / 2)) };
+    this.colliders.push(collider);
+
+    // ---- The door at the top: the same, opening out onto the gallery
+    const topPivot = new THREE.Group();
+    topPivot.position.set(tx0 + 0.02, S.rise, nz);
+    this.group.add(topPivot);
+    const tw = tx1 - tx0 - 0.04;
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(tw, 2.16, 0.05), steel);
+    tl.position.set(tw / 2, 1.08, 0);
+    topPivot.add(tl);
+    const tb = bar.clone();
+    tb.position.set(tw / 2, 1.0, 0.06);
+    topPivot.add(tb);
+    const tg = wired.clone();
+    tg.position.set(tw - 0.24, 1.5, 0);
+    topPivot.add(tg);
+    this.box(tx1 - tx0 + 0.12, 0.07, T + 0.04, (tx0 + tx1) / 2, S.rise + 2.2, nz, M.doorFrame);
+    for (const x of [tx0 - 0.03, tx1 + 0.03]) this.box(0.06, 2.2, T + 0.04, x, S.rise, nz, M.doorFrame);
+    // Daylight round the edge of it: the gallery's bright beyond
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(tx1 - tx0, 2.2), new THREE.MeshBasicMaterial({ color: 0xf2efe6 }));
+    glow.position.set((tx0 + tx1) / 2, S.rise + 1.1, nz - T / 2 - 0.02);
+    this.group.add(glow);
+
+    this.stairs = {
+      pivot,
+      collider,
+      door: new THREE.Vector3((dx0 + dx1) / 2, 0, -CORR_Z + 0.3),
+      topPivot,
+      top: new THREE.Vector3((tx0 + tx1) / 2, S.rise, S.z1 + 0.3),
+      ground: (x: number, z: number): number | null => {
+        if (x < S.x0 - 0.3 || x > S.x1 + 0.3 || z > S.z0 - 0.1) return null;
+        if (z >= S.foot) return 0;
+        if (z <= S.head) return S.rise;
+        return ((S.foot - z) / (S.foot - S.head)) * S.rise;
+      }
+    };
   }
 
   // -------------------------------------------------------------------- the call floor

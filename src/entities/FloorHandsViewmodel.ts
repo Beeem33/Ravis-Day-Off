@@ -5,8 +5,10 @@ import { FirstPersonArms, grip, type HandShape } from './RaviVisual';
  * Ravi on his hands and knees: both palms flat on the floor in front of him,
  * and the right one able to leave it — out to something lying there, round
  * it, and back up. His real arms, laid onto two anchors in the world each
- * frame (after the camera has been placed), from shoulders set low and
- * forward of the eyes the way they are on all fours.
+ * frame (after the camera has been placed). The shoulders sit just under
+ * and behind the eyes, out of the bottom of the frame, so all that's ever in
+ * view is what you'd see of your own arms on all fours: forearms and hands,
+ * the sleeves running off the edge of the picture, never the cut ends of them.
  */
 
 const FLAT: HandShape = { fingers: [[10, 8, 4], [8, 8, 4], [8, 8, 4], [10, 10, 6]], thumb: [0.12, 0.1, 0.05], spread: 9 };
@@ -60,9 +62,10 @@ export class FloorHandsViewmodel {
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0));
     this.anchorL.position.copy(floorL);
     this.anchorL.quaternion.copy(q);
+    let k = 0;
     if (rightTo && reach > 0) {
       // Up off the floor, over, and down round it
-      const k = reach * reach * (3 - 2 * reach);
+      k = reach * reach * (3 - 2 * reach);
       const p = floorR.clone().lerp(rightTo, k);
       p.y += Math.sin(k * Math.PI) * 0.12;
       this.anchorR.position.copy(p);
@@ -72,10 +75,17 @@ export class FloorHandsViewmodel {
       this.anchorR.position.copy(floorR);
       this.anchorR.quaternion.copy(q);
     }
-    // On all fours the shoulders are straight over the hands, a touch behind them
-    const back = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).multiplyScalar(0.06);
-    this.arms.shoulder('l', floorL.clone().add(back).setY(floorL.y + 0.56), true);
-    this.arms.shoulder('r', floorR.clone().add(back).setY(floorR.y + 0.56), true);
+    // The shoulders: under the eyes and a touch behind, out of the frame. The
+    // right one goes with the reach (he leans out onto it), so the arm is
+    // never stretched past its length to get to the can.
+    this.camera.updateMatrixWorld(true);
+    const eye = this.camera.getWorldPosition(new THREE.Vector3());
+    const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const sh = (s: number, lean: number): THREE.Vector3 =>
+      eye.clone().addScaledVector(right, s * 0.19).addScaledVector(fwd, -0.2 + lean).add(new THREE.Vector3(0, -0.22, 0));
+    this.arms.shoulder('l', sh(-1, 0), true);
+    this.arms.shoulder('r', sh(1, 0.14 * k), true);
     this.anchorL.updateMatrixWorld(true);
     this.anchorR.updateMatrixWorld(true);
     this.camera.updateMatrixWorld(true);

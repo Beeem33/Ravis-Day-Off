@@ -4,6 +4,7 @@ import { FlickeringLight } from './FlickeringLight';
 import { Collider, Waypoint, EnemySpawn, noiseCanvas, ceilingTileCanvas, spreadsheetCanvas, makeTex } from './OfficeLevelBuilder';
 import { officeChair, trashCan, sodaCan, paperStack, fileCabinet, book, spilledCoffee, chipsBox, flowerPot, printer, wallArt, deskPhone } from './OfficeProps';
 import { blindWindow, wallBoard, wallClock, coatStand, fireExtinguisher, rug } from './Dressing';
+import { shelfUnit, shelfTops, cleanerJug, sprayBottle, cardboardBox, rollPack, mopBucket, broom, paintCan } from './Level13Props';
 
 export interface IntroLevelData {
   group: THREE.Group;
@@ -29,8 +30,15 @@ export interface IntroLevelData {
   coworkerChair: THREE.Object3D;
   /** The pistol on Ravi's desk; hidden once he picks it up. */
   deskGun: THREE.Object3D;
-  /** The side-entrance door, hinged: the scene kicks this open. */
+  /**
+   * The maintenance closet's door, origin at the middle of its foot, shut in
+   * the frame: the scene kicks it off its hinges and down.
+   */
   doorPivot: THREE.Group;
+  /** The closet door's lever handle (world), for Ravi's hand. */
+  closetHandle: THREE.Vector3;
+  /** The strip of the closet's light on the floor under its door: gone once the door is. */
+  closetSpill: THREE.Object3D;
   /** Walk in here (once the agent is down) to finish the level. */
   exitTrigger: THREE.Box3;
   /** The face of Ravi's own monitor (0.66 x 0.44, facing +Z): the Terms and Conditions go on it. */
@@ -56,10 +64,10 @@ const DOOR_Z1 = 0.7;
 const HALL_Z0 = -1.5; // corridor east to the exit
 const HALL_Z1 = 1.5;
 const HALL_X = 7;
-// Side entrance in the north wall — the door the agent comes through
-const BURST_X0 = 2.45;
-const BURST_X1 = 3.95;
-const VEST_Z = -5.0; // back of the little lobby behind it
+// The maintenance closet in the north wall: the door the agent comes out of
+const BURST_X0 = 2.75;
+const BURST_X1 = 3.65;
+const VEST_Z = -4.7; // back wall of the closet
 
 /**
  * IntroOfficeBuilder — the opening level: Ravi's private office behind a
@@ -90,6 +98,8 @@ export class IntroOfficeBuilder {
   private newsMat!: THREE.MeshBasicMaterial;
   private ravisScreen!: THREE.Mesh;
   private doorPivot!: THREE.Group;
+  private closetHandle = new THREE.Vector3();
+  private closetSpill!: THREE.Object3D;
   private deskGun!: THREE.Group;
   private coworkerChair!: THREE.Group;
   private exitDoor: THREE.Object3D[] = [];
@@ -181,16 +191,18 @@ export class IntroOfficeBuilder {
         new THREE.Vector3(-5, 0, -1.3),
         new THREE.Vector3(-5, 0.995, Z0 + 0.72 - 0.4 + 0.16)
       ),
-      // Staged side-on to Ravi: she is south, the agent walks in from the
-      // north, so the player sees both of them in profile with the rifle
-      // clearly pointed across the view rather than at the camera.
+      // At her desk on the floor, her back to the closet
       coworkerSpawn: { pos: new THREE.Vector3(4.15, 0, 1.35), yaw: Math.PI },
-      /** Where she backs to once she is on her feet with her hands up. */
-      coworkerStandPos: new THREE.Vector3(3.25, 0, 1.15),
-      agentSpawn: { pos: new THREE.Vector3(3.2, 0, -4.0), yaw: Math.PI },
-      /** Where the agent stops before raising the rifle. */
-      agentFiringPos: new THREE.Vector3(3.2, 0, -0.7),
+      /** Where she waits, a step behind Ravi, while he goes for the closet door. */
+      coworkerStandPos: new THREE.Vector3(3.05, 0, -0.5),
+      // In the closet, waiting on the word, facing the door
+      // (far enough back that the rifle up at his shoulder doesn't come through the door)
+      agentSpawn: { pos: new THREE.Vector3(3.2, 0, -4.15), yaw: Math.PI },
+      /** Where he stands once the door's down: in the doorway, on top of it. */
+      agentFiringPos: new THREE.Vector3(3.2, 0, -2.55),
       doorPivot: this.doorPivot,
+      closetHandle: this.closetHandle,
+      closetSpill: this.closetSpill,
       deskGun: this.deskGun,
       ravisScreen: this.ravisScreen,
       coworkerChair: this.coworkerChair,
@@ -381,40 +393,186 @@ export class IntroOfficeBuilder {
   }
 
   /**
-   * The side entrance: a small lobby beyond the north wall and the door
-   * itself, hinged so the scene can kick it open. Something has to be back
-   * there or the doorway opens onto nothing once it swings.
+   * The maintenance closet: a narrow steel door in the north wall with a
+   * lever handle and a plate on it, and behind it a cupboard of a room —
+   * shelving of cleaning stuff, the mop bucket, a broom, the fuse board, a
+   * bare bulb. The agent waits in here. The door's built as one piece round
+   * the middle of its foot so the scene can kick it off its hinges.
    */
   private buildEntry(): void {
     const cx = (BURST_X0 + BURST_X1) / 2;
-    const w = BURST_X1 - BURST_X0 + 1.2;
+    const w = BURST_X1 - BURST_X0 + 1.3;
     const d = Z0 - VEST_Z;
-    this.solid(w, 0.3, d, cx, -0.3, (Z0 + VEST_Z) / 2, this.carpetMat, { surface: 'concrete' });
+    const vinyl = new THREE.MeshLambertMaterial({ map: makeTex(noiseCanvas([112, 110, 104], 10), 2, 2) });
+    this.solid(w, 0.3, d, cx, -0.3, (Z0 + VEST_Z) / 2, vinyl, { surface: 'concrete' });
     this.solid(w, 0.3, d, cx, WALL_H, (Z0 + VEST_Z) / 2, this.ceilMat, { surface: 'concrete' });
     this.wallZ(VEST_Z, Z0, cx - w / 2);
     this.wallZ(VEST_Z, Z0, cx + w / 2);
     this.wallX(cx - w / 2, cx + w / 2, VEST_Z);
+    const inX0 = cx - w / 2 + T / 2; // inner faces
+    const inX1 = cx + w / 2 - T / 2;
+    const back = VEST_Z + T / 2;
+    const room = Z0 + T / 2; // the office side of the north wall
 
-    // The door: pivot at the left jamb so it swings into the room
+    // ---- The door: steel, painted, on three hinges on the right (it opens out into the office)
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8b949c, roughness: 0.55, metalness: 0.35 });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.25, metalness: 0.9 });
+    const leafW = BURST_X1 - BURST_X0 - 0.03;
+    const leafH = 2.2;
     this.doorPivot = new THREE.Group();
-    this.doorPivot.position.set(BURST_X0, 0, Z0);
+    this.doorPivot.position.set(cx, 0, Z0);
     this.group.add(this.doorPivot);
-    const leafW = BURST_X1 - BURST_X0 - 0.04;
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, 2.2, 0.06), this.deskMat);
-    leaf.position.set(leafW / 2 + 0.02, 1.1, 0);
-    leaf.userData.surface = 'wood';
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, 0.05), steel);
+    leaf.position.y = leafH / 2 + 0.01;
+    leaf.userData.surface = 'metal';
     this.doorPivot.add(leaf);
     this.shootables.push(leaf);
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(leafW * 0.8, 0.07, 0.07), this.darkMetalMat);
-    bar.position.set(leafW / 2 + 0.02, 1.02, -0.07); // push bar, on the outside face
-    this.doorPivot.add(bar);
-    const kick = new THREE.Mesh(new THREE.BoxGeometry(leafW, 0.3, 0.02), this.darkMetalMat);
-    kick.position.set(leafW / 2 + 0.02, 0.2, 0.04);
-    this.doorPivot.add(kick);
+    const face = 0.026; // the office face of the leaf
+    // Lever handle and its rose on the left, a keyhole under it
+    const hx = -leafW / 2 + 0.1;
+    const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 16), chrome);
+    rose.rotation.x = Math.PI / 2;
+    rose.position.set(hx, 1.0, face + 0.006);
+    const shank = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.05, 8), chrome);
+    shank.rotation.x = Math.PI / 2;
+    shank.position.set(hx, 1.0, face + 0.03);
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.02, 0.022), chrome);
+    lever.position.set(hx + 0.06, 1.0, face + 0.055);
+    const key = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 0.006), chrome);
+    key.position.set(hx, 0.88, face + 0.003);
+    this.doorPivot.add(rose, shank, lever, key);
+    this.closetHandle.set(cx + hx + 0.05, 1.0, Z0 + face + 0.055);
+    // Hinge knuckles on the right edge
+    for (const y of [0.25, 1.1, 1.95]) {
+      const k = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.11, 8), chrome);
+      k.position.set(leafW / 2 - 0.004, y, face + 0.008);
+      this.doorPivot.add(k);
+    }
+    // Kick plate, the plate with the name on, a STAFF ONLY sticker
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(leafW - 0.06, 0.22, 0.004), chrome);
+    plate.position.set(0, 0.14, face + 0.002);
+    this.doorPivot.add(plate);
+    {
+      const c = document.createElement('canvas');
+      c.width = 320;
+      c.height = 96;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#2c3138';
+      g.fillRect(0, 0, 320, 96);
+      g.strokeStyle = '#6f7780';
+      g.lineWidth = 3;
+      g.strokeRect(5, 5, 310, 86);
+      g.fillStyle = '#e8e4d8';
+      g.textAlign = 'center';
+      g.font = 'bold 34px Arial, Helvetica, sans-serif';
+      g.fillText('MAINTENANCE', 160, 48);
+      g.font = '22px Arial, Helvetica, sans-serif';
+      g.fillStyle = '#d9a23a';
+      g.fillText('STAFF ONLY', 160, 78);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.008), [this.darkMetalMat, this.darkMetalMat, this.darkMetalMat, this.darkMetalMat, new THREE.MeshLambertMaterial({ map: tex }), this.darkMetalMat]);
+      sign.position.set(0, 1.6, face + 0.004);
+      this.doorPivot.add(sign);
+    }
+    // The closet side (what's on top once it's down): pressed panels, a push plate, and the boot print it was kicked with
+    const seam = new THREE.MeshLambertMaterial({ color: 0x6d757c });
+    for (const [py, ph] of [[0.62, 0.78], [1.6, 0.9]] as const) {
+      for (const [w, h, x, y] of [[leafW - 0.24, 0.015, 0, py + ph / 2], [leafW - 0.24, 0.015, 0, py - ph / 2], [0.015, ph, -(leafW - 0.24) / 2, py], [0.015, ph, (leafW - 0.24) / 2, py]] as const) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.004), seam);
+        m.position.set(x, y, -face - 0.002);
+        this.doorPivot.add(m);
+      }
+    }
+    const push = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.004), chrome);
+    push.position.set(-leafW / 2 + 0.1, 1.05, -face - 0.003);
+    this.doorPivot.add(push);
+    {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 128;
+      const g = c.getContext('2d')!;
+      g.fillStyle = 'rgba(40,34,28,0.75)';
+      // Sole, then the heel, a tread of bars across both
+      g.beginPath();
+      g.ellipse(32, 40, 22, 34, 0, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.ellipse(32, 104, 17, 20, 0, 0, Math.PI * 2);
+      g.fill();
+      g.globalCompositeOperation = 'destination-out';
+      for (let y = 10; y < 124; y += 9) g.fillRect(8, y, 48, 3);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const print = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.27), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+      print.rotation.y = Math.PI;
+      print.rotation.z = 0.25;
+      print.position.set(0.12, 0.95, -face - 0.004);
+      this.doorPivot.add(print);
+    }
 
-    // Dim light in the lobby so the doorway isn't a black rectangle
-    const l = new THREE.PointLight(0xdfe6f0, 3.5, 6, 1.7);
-    l.position.set(cx, 2.5, Z0 - 1.6);
+    // The frame round the opening, on the office side
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0x6f767d });
+    this.solid(0.06, 2.25, 0.05, BURST_X0 - 0.03, 0, room + 0.01, frameMat, { surface: 'metal', collide: false });
+    this.solid(0.06, 2.25, 0.05, BURST_X1 + 0.03, 0, room + 0.01, frameMat, { surface: 'metal', collide: false });
+    this.solid(BURST_X1 - BURST_X0 + 0.12, 0.06, 0.05, cx, 2.25, room + 0.01, frameMat, { surface: 'metal', collide: false });
+
+    // The bulb's light, a sliver of it on the carpet under the door
+    const spill = new THREE.Mesh(
+      new THREE.PlaneGeometry(leafW - 0.04, 0.16),
+      new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0.22, depthWrite: false })
+    );
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(cx, 0.004, room + 0.07);
+    this.group.add(spill);
+    this.closetSpill = spill;
+
+    // ---- What's in it
+    const put = (o: THREE.Object3D, x: number, y: number, z: number, yaw = 0): THREE.Object3D => {
+      o.position.set(x, y, z);
+      o.rotation.y = yaw;
+      this.group.add(o);
+      return o;
+    };
+    // Shelving down the west wall, stocked
+    const shH = 1.85;
+    put(shelfUnit(1.1, 0.42, shH, 4), inX0 + 0.22, 0, (Z0 + VEST_Z) / 2 - 0.05, Math.PI / 2);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(inX0, 0, (Z0 + VEST_Z) / 2 - 0.6), new THREE.Vector3(inX0 + 0.44, shH, (Z0 + VEST_Z) / 2 + 0.5)) });
+    const tops = shelfTops(shH, 4);
+    const sx = inX0 + 0.22;
+    const sz = (Z0 + VEST_Z) / 2 - 0.05;
+    put(rollPack(), sx, tops[0], sz - 0.3, Math.PI / 2);
+    put(cardboardBox(0.36, 0.26, 0.3), sx, tops[0], sz + 0.25, Math.PI / 2 + 0.1);
+    [0x2f7fd0, 0xd0492f, 0x3fae5a].forEach((c, i) => put(cleanerJug(c), sx + 0.05, tops[1], sz - 0.38 + i * 0.17, -Math.PI / 2 + 0.2));
+    [0x4fc3e8, 0xf1c232, 0xe85f9e, 0x4fc3e8].forEach((c, i) => put(sprayBottle(c), sx + 0.08, tops[1], sz + 0.18 + i * 0.09, -Math.PI / 2 + i * 0.4));
+    put(paintCan(0xd0d0c8), sx, tops[2], sz - 0.3);
+    put(paintCan(0x6a8fb0), sx + 0.02, tops[2], sz - 0.1);
+    put(cardboardBox(0.4, 0.22, 0.34), sx, tops[2], sz + 0.27, Math.PI / 2 - 0.08);
+    put(rollPack(), sx, tops[3], sz + 0.1, Math.PI / 2);
+    // The mop bucket in the far corner, a broom stood against the east wall
+    put(mopBucket(), inX1 - 0.32, 0, back + 0.3, -0.4);
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(inX1 - 0.6, 0, back), new THREE.Vector3(inX1, 0.6, back + 0.55)) });
+    const br = put(broom(), inX1 - 0.06, 0, Z0 - 0.5, Math.PI / 2);
+    br.rotation.z = 0.12;
+    // The fuse board on the back wall, a gas-meter-grey box with a warning label
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.12), new THREE.MeshLambertMaterial({ color: 0xb7bbb2 }));
+    board.position.set(cx + 0.1, 1.55, back + 0.06);
+    this.group.add(board);
+    const warn = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.1), new THREE.MeshBasicMaterial({ color: 0xf2c414 }));
+    warn.position.set(cx + 0.1, 1.72, back + 0.121);
+    this.group.add(warn);
+    const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.15, 8), this.darkMetalMat);
+    conduit.position.set(cx + 0.24, 2.43, back + 0.04);
+    this.group.add(conduit);
+
+    // A bare bulb on a flex: the only light in here
+    const flex = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.35, 5), this.plasticMat);
+    flex.position.set(cx, WALL_H - 0.175, (Z0 + VEST_Z) / 2);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), new THREE.MeshBasicMaterial({ color: 0xfff0c8 }));
+    bulb.position.set(cx, WALL_H - 0.39, (Z0 + VEST_Z) / 2);
+    this.group.add(flex, bulb);
+    const l = new THREE.PointLight(0xffdcae, 4.2, 5.5, 1.6);
+    l.position.copy(bulb.position).y -= 0.06;
     this.group.add(l);
   }
 

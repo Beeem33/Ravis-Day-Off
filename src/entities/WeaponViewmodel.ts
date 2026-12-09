@@ -134,6 +134,12 @@ export class WeaponViewmodel {
   private static _q = new THREE.Quaternion();
   /** Hook for the scene: 'magOut' | 'magDrop' | 'magIn' | 'rack' | 'done'. */
   onReloadEvent: ((e: 'magOut' | 'magDrop' | 'magIn' | 'rack' | 'done') => void) | null = null;
+  /**
+   * His right shoulder, in camera space, while it isn't where it usually is:
+   * a cutscene reaching low and far (a pistol on the floor) drops it so the
+   * upper arm runs out of the bottom of the frame rather than across it.
+   */
+  shoulderR: THREE.Vector3 | null = null;
   /** True while the emote borrows the left hand — hides the support hand. */
   hideSupportHand = false;
 
@@ -179,7 +185,7 @@ export class WeaponViewmodel {
     if (!this.reloading) {
       this.magazine.position.set(0, 0, 0);
       this.magazine.rotation.set(0, 0, 0);
-      this.magazine.visible = true;
+      this.magazine.visible = !this.gunHidden; // (not while the gun itself is hidden: the hand going for a real one)
       this.supportHand.position.copy(this.handHome);
       this.supportHand.rotation.set(0, 0, 0.4);
       this.slidePull = 0;
@@ -300,6 +306,34 @@ export class WeaponViewmodel {
       shape: GRIP_RACK.shape
     };
     return k >= 1 ? rack : mixGrip(GRIP_L, rack, k);
+  }
+
+  /**
+   * A copy of the pistol itself, no hands, in the frame of this viewmodel's
+   * root: for the real gun lying somewhere before he picks it up, so the one
+   * on the desk (or the floor) is the one that ends up in his hand. Null
+   * until the model has loaded.
+   */
+  propCopy(): THREE.Group | null {
+    let meshes = 0;
+    this.model.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) meshes++;
+    });
+    if (!meshes) return null;
+    const g = new THREE.Group();
+    const inner = new THREE.Group();
+    inner.position.copy(this.gun.position);
+    inner.quaternion.copy(this.gun.quaternion);
+    g.add(inner);
+    for (const part of [this.model, this.slide, this.magazine]) {
+      const c = part.clone(true);
+      c.traverse((o) => {
+        o.visible = true;
+        o.frustumCulled = true;
+      });
+      inner.add(c);
+    }
+    return g;
   }
 
   constructor(camera: THREE.PerspectiveCamera) {
@@ -540,6 +574,7 @@ export class WeaponViewmodel {
       a > 0.001 ? mixGrip(GRIP_R, GRIP_R_AIM, a) : this.handClose < 0.999 ? mixGrip(GRIP_R_OPEN, GRIP_R, Math.max(0, this.handClose)) : GRIP_R
     );
     this.arms.set('l', this.supportHand, this.leftGrip());
+    this.arms.shoulder('r', this.shoulderR);
     this.arms.update();
 
     // ---- Muzzle flash decay

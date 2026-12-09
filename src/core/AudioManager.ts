@@ -1137,6 +1137,49 @@ export class AudioManager {
     this.noise(0.14, 'bandpass', 1500, 0.06 * a, true, 2.2);
   }
 
+  /**
+   * Somebody talking into a radio on the other side of a door: the key
+   * clicks, a hiss of static under it, and a clipped voice with no body to
+   * it (only the upper formants come through a handset speaker), then the
+   * key lets go. `syllables` sets how long he talks.
+   */
+  radioChatter(distance: number, syllables = 10): void {
+    if (!this.ctx) return;
+    const a = this.atten(distance, 26);
+    if (a <= 0.02) return;
+    this.radioChirp(distance);
+    const vowels: (readonly [number, number, number])[][] = [
+      [[1100, 5, 1.0], [1900, 6, 0.6], [2800, 7, 0.3]],
+      [[900, 5, 1.0], [2200, 6, 0.5], [3000, 7, 0.25]],
+      [[1250, 5, 1.0], [1700, 6, 0.6], [2600, 7, 0.3]]
+    ];
+    const base = 105 * (0.95 + Math.random() * 0.1);
+    let at = 0.12;
+    for (let i = 0; i < syllables; i++) {
+      const D = 0.08 + Math.random() * 0.11;
+      const f = vowels[Math.floor(Math.random() * vowels.length)];
+      const p = base * (1 + (Math.random() - 0.5) * 0.14) * (i === syllables - 1 ? 0.9 : 1);
+      setTimeout(() => this.voice({ D, base: p, peak: p * 1.04, end: p * 0.92, attack: 0.015, level: 0.13 * a, breath: 0.05, formants: f }), at * 1000);
+      // Short gaps between words, a longer one now and then
+      at += D + (Math.random() < 0.25 ? 0.12 : 0.025);
+    }
+    // Static the length of it, then the key letting go
+    this.noise(at + 0.1, 'bandpass', 2400, 0.035 * a, false, 0.7);
+    setTimeout(() => this.radioChirp(distance), (at + 0.08) * 1000);
+  }
+
+  /** A pistol knocked out of a hand: it hits the floor, skips and skids. */
+  pistolClatter(distance = 1): void {
+    const a = this.atten(distance, 18);
+    this.noise(0.05, 'highpass', 2800, 0.3 * a);
+    this.tone('square', 760, 420, 0.05, 0.07 * a);
+    setTimeout(() => {
+      this.noise(0.04, 'highpass', 3200, 0.18 * a);
+      this.tone('square', 640, 380, 0.04, 0.05 * a);
+    }, 130);
+    setTimeout(() => this.noise(0.28, 'bandpass', 1400, 0.09 * a, true, 1.2), 210);
+  }
+
   /** Magazine release: a light click and the mag sliding free. */
   magOut(): void {
     this.tone('square', 900, 300, 0.04, 0.12);

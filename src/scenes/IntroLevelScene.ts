@@ -26,29 +26,83 @@ import { shootOfficePhotos } from './OfficePhotos';
 import { SlowMo } from '../core/SlowMo';
 import { QtePrompt } from '../ui/QtePrompt';
 import { CameraFX } from '../core/CameraFX';
+import { DialogueBox } from '../ui/DialogueBox';
+import { WorldHandsViewmodel, HAND_HOOK, HAND_OPEN, mixShape } from '../entities/WorldHandsViewmodel';
+import { typingPose } from './PrologueScene';
 
 const FIRE_COOLDOWN = 0.17;
 const MAG_SIZE = 10;
 
 // ---- Cutscene beats, in seconds from the top of the level
-const T_KNOCK = 4.4; // three knocks on the side door
-const T_SWIVEL = 5.0; // she turns her chair towards the noise
-const T_TURN0 = 4.75; // Ravi looks up from his screen
-const T_TURN1 = 6.4; // ...and is facing the glass
-const T_BURST = 6.55; // the door goes in
-const T_WALK0 = 6.6; // the agent comes through it, rifle already up
-const T_WALK1 = 8.3; // ...and stops, two metres off her
-const T_EXEC = 9.4; // he fires; she goes down
-const T_DRAW0 = 11.0; // Ravi looks down at the pistol on his desk, and steps to it
-const T_REACH = 11.35; // his open hand comes in from the right, over the desk
-const T_GRAB = 12.05; // ...the fingers close round the grip
-const T_LIFT = 12.25; // he lifts it off the desk
-const T_DRAW1 = 12.9; // ...and it is up in the normal hold, the other hand on it
-const T_END = 13.35; // control passes to the player
-/** ...or rather: the pistol whips straight up off the desk onto the agent, and time all but stops. */
-const T_WHIP = T_LIFT + 0.24;
+const T_CHIRP = 0.8; // a radio keyed somewhere close: nobody thinks anything of it
+const T_HEAR = 1.6; // Priya stops typing: "you hear that sound?"
+const T_TURN0 = 2.0; // Ravi looks up from his screen...
+const T_TURN1 = 3.3; // ...and round at the closet door across the floor
+const T_RADIO1 = 3.5; // the voice in there: reporting normal activity
+const T_RADIO2 = 6.1; // ...preparing to breach
+const T_UP = 8.2; // Priya up out of her chair
+const T_DRAW0 = 8.4; // Ravi looks down at the pistol on his desk, and steps to it
+const T_REACH = 8.75; // his open hand comes in from the right, over the desk
+const T_GRAB = 9.45; // ...the fingers close round the grip
+const T_LIFT = 9.65; // he lifts it off the desk
+const T_DRAW1 = 10.3; // ...into the hold, the other hand on it
+const T_WALK0 = 10.4; // across to the closet
+const T_WALK1 = 15.6; // ...and stops at its door
+const T_PRIYA0 = 12.6; // she falls in behind him as he crosses the floor
+const T_PRIYA1 = 15.9;
+const T_HANDLE0 = 15.8; // the left hand off the gun, out to the handle
+const T_HANDLE1 = 16.45; // ...on it
+const T_KICK = 16.85; // and the door comes in on him
+const T_DOWN = T_KICK + 0.62; // on his back on the carpet
+const T_STEP0 = T_KICK + 0.75; // the agent steps out onto the door
+const T_STEP1 = T_KICK + 1.55;
+const T_EXEC = T_KICK + 2.15; // over Ravi, at her
+const T_LOOKGUN = T_KICK + 3.25; // eyes off her, onto the pistol on the floor
+const T_FREACH = T_KICK + 3.5; // his hand out to it
+const T_FGRAB = T_KICK + 4.1;
+const T_FLIFT = T_KICK + 4.28;
+/** ...the pistol whips up off the floor onto the agent, and time all but stops. */
+const T_WHIP = T_FLIFT + 0.24;
+const T_END = T_WHIP + 1;
+/** Real seconds to get up off the floor once the agent's down. */
+const RISE_TIME = 1.35;
 /** Where he steps to, at the end of the desk the pistol is lying on. */
 const GRAB_STAND = new THREE.Vector3(-4.38, 0, -1.5);
+/** His walk to the closet: round the end of his desk, out through his doorway, across the floor. */
+const WALK = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(-4.38, 0, -1.5),
+  new THREE.Vector3(-2.7, 0, -0.35),
+  new THREE.Vector3(-1.0, 0, 0.15),
+  new THREE.Vector3(0.8, 0, -0.25),
+  new THREE.Vector3(2.45, 0, -1.45),
+  new THREE.Vector3(3.2, 0, -2.3)
+]);
+const DOOR_STAND = new THREE.Vector3(3.2, 0, -2.3);
+/** Where the door throws him: back and off to the left of it, on the carpet. */
+const FLOOR_AT = new THREE.Vector3(2.25, 0, -0.62);
+const FLOOR_EYE = 0.44;
+/** Where the pistol ends up when it leaves his hand. */
+const GUN_REST = new THREE.Vector3(2.62, 0, -1.15);
+const STAND_EYE = 1.63;
+
+function smooth(u: number): number {
+  const c = Math.min(1, Math.max(0, u));
+  return c * c * (3 - 2 * c);
+}
+
+/** Yaw/pitch that looks from `from` at `to` (camera convention: yaw 0 looks down -z). */
+function lookAngles(from: THREE.Vector3, to: THREE.Vector3): [number, number] {
+  const d = to.clone().sub(from);
+  return [Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z))];
+}
+
+/** Nearest way round from angle `a` to `b`. */
+function wrapTo(a: number, b: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d;
+}
 
 /** Smoothstepped keyframe track: [time, value] pairs. */
 function track(keys: readonly (readonly [number, number])[], t: number): number {
@@ -66,9 +120,12 @@ function track(keys: readonly (readonly [number, number])[], t: number): number 
 
 /**
  * IntroLevelScene — the opening. Ravi is at his desk in the back office when
- * the police force come through the front; a scripted first-person beat shows his last
- * coworker shot through the glass, then hands control over mid-motion as he
- * pulls the gun out of his drawer.
+ * Priya hears a radio in the maintenance closet across the floor: somebody in
+ * there reporting in, and getting ready to breach. He takes the pistol off his
+ * desk and the two of them go to the door; as he reaches for the handle it's
+ * kicked down on top of him, the gun goes out of his hand, and the agent
+ * shoots her over him. Flat on his back, he gets to the pistol on the floor —
+ * slow motion, one shot — and gets up.
  *
  * The cutscene and the gameplay share one camera (the FPSPlayer's, in
  * `cinematic` mode) so the handover is a continuation rather than a cut.
@@ -106,9 +163,6 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
   private ammo = MAG_SIZE;
   private agentDown = false;
   private fade = 0; // 0..1 black wipe on the way out
-  private lookYaw = 0;
-  /** 0 until the door is kicked, then eases to 1 as it swings wide. */
-  private doorSwing = 0;
   /** The chair's built-in yaw, so the swivel is relative to it. */
   private chairYaw = 0;
   /** Looking down at the pistol on the desk, from where he leans in over it. */
@@ -137,6 +191,26 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
   private prompt!: QtePrompt;
   /** Where the camera was aiming last frame, for the whip's sway. */
   private lastYaw = 0;
+  /** Lines along the bottom: Priya, the radio, Ravi. */
+  private dialogue!: DialogueBox;
+  /** His left hand out to the closet's handle (the right's got the gun). */
+  private closetHands!: WorldHandsViewmodel;
+  /** Looking at the closet door from his desk. */
+  private closetYaw = 0;
+  /** Where the camera's eye is while it's not at his standing height (knocked down, getting up), and its roll. */
+  private camEye: THREE.Vector3 | null = null;
+  private camRoll = 0;
+  /** A bob and a lean added to the standing eye (the walk over, leaning in at the door). */
+  private camOffset = new THREE.Vector3();
+  /** Real seconds into getting up, once the first shot's done; -1 before. */
+  private riseT = -1;
+  /** Where the look was when the door hit him, to come off it. */
+  private hitYaw = 0;
+  private hitPitch = 0;
+  /** The desk pistol's been swapped for a copy of the real one. */
+  private propSwapped = false;
+  /** The chair she rolls back out of when she stands. */
+  private chairFrom = new THREE.Vector3();
 
   /** `withTerms`: open on the Terms and Conditions (a new game, not a restart after dying). */
   constructor(ctx: GameContext, private readonly withTerms = false) {
@@ -291,17 +365,15 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     // The real AK, the whole textured model: he is seen from a few metres
     // away, side-on, for the length of the cutscene
     armWithAK(this.agent, true);
-    this.agent.setAiming(true); // comes through the door with it already shouldered
+    this.agent.setAiming(true); // waiting behind the door with it already shouldered
     this.scene.add(this.agent.root);
     for (const p of this.agent.parts) this.level.shootables.push(p);
 
-    // Ravi ends up looking at the midpoint of the pair, so both of them are
-    // in frame side-on rather than one hidden behind the other.
-    const mid = this.level.coworkerStandPos.clone().add(this.level.agentFiringPos).multiplyScalar(0.5);
-    this.lookYaw = Math.atan2(
-      -(mid.x - this.level.playerSpawn.x),
-      -(mid.z - this.level.playerSpawn.z)
-    );
+    // From his desk, the closet door across the floor (through the glass)
+    this.closetYaw = lookAngles(this.level.playerSpawn.clone().setY(STAND_EYE), new THREE.Vector3(3.2, 1.3, -3))[0];
+    this.chairFrom.copy(this.level.coworkerChair.position);
+    this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
+    this.closetHands = new WorldHandsViewmodel(this.player.camera, this.scene);
 
     // The pistol on the desk: the gun's own frame where it lies (the prop is
     // built upright and tipped onto its flank; the viewmodel's frame sits
@@ -341,6 +413,8 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     document.removeEventListener('click', this.clickHandler);
     document.removeEventListener('keydown', this.keyHandler);
     this.hud.destroy();
+    this.dialogue.destroy();
+    this.closetHands.dispose();
     this.ui.remove();
     this.terms?.dispose();
     this.slow.reset();
@@ -477,110 +551,446 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     fn();
   }
 
+  /**
+   * The pistol lying on the desk is the low-detail stand-in till the real
+   * model's loaded; then it becomes a copy of the very gun he'll be holding,
+   * laid exactly where the viewmodel picks it up from.
+   */
+  private realPistolProp(): void {
+    if (this.propSwapped) return;
+    const copy = this.weapon.propCopy();
+    if (!copy) return;
+    this.propSwapped = true;
+    const lying = this.level.deskGun.children[0];
+    for (const c of lying.children) c.visible = false;
+    copy.position.set(0, 0.07, 0);
+    lying.add(copy);
+  }
+
   private updateCutscene(dt: number): void {
     const { audio } = this.ctx;
     this.t = Math.min(this.t + dt, this.qte === 'off' ? Infinity : T_WHIP);
-
-    // Camera: look up from the screen, turn to the glass, then down to the drawer
-    if (this.t > T_LIFT) {
-      this.whipCamera();
-    } else this.player.yaw = track(
-      [
-        [0, 0], [T_TURN0, 0], [T_TURN1, this.lookYaw],
-        [T_DRAW0, this.lookYaw], [T_REACH + 0.2, this.gunYaw], [T_LIFT, this.gunYaw], [T_END, this.lookYaw * 0.85]
-      ],
-      this.t
-    );
-    const p0 = this.level.introPitch; // head down over the monitor
-    if (this.t <= T_LIFT) this.player.pitch = track(
-      [
-        [0, p0], [T_TURN0, p0], [T_TURN1, -0.02],
-        [T_DRAW0, -0.02], [T_REACH + 0.2, this.gunPitch], [T_LIFT, this.gunPitch], [T_DRAW1, -0.12], [T_END, -0.04]
-      ],
-      this.t
-    );
-    // The pistol is a real object on the desk until T_GRAB; after that the
-    // viewmodel takes over, starting out at arm's length where it was lying.
-    // His open hand comes in low from the right and over the desk to it, the
-    // fingers close round the grip, and he lifts it into the hold; the left
-    // hand joins it on the way up.
     const t = this.t;
-    this.weapon.stow = t < T_REACH ? 1 : 0;
-    this.weapon.gunHidden = t < T_GRAB;
-    this.weapon.reachFromLow = t < T_GRAB;
-    this.weapon.reach = t < T_GRAB ? track([[T_REACH, 0], [T_GRAB, 1]], t) : track([[T_LIFT, 1], [T_WHIP - 0.03, 0]], t);
-    this.weapon.handClose = track([[T_GRAB - 0.12, 0], [T_GRAB + 0.1, 1]], t);
-    // One hand: it's a snap shot, the other one never gets there
-    this.weapon.hideSupportHand = this.qte !== 'done';
-    // A step along to the end of the desk where it's lying
-    const step = track([[T_DRAW0, 0], [T_GRAB - 0.1, 1]], t);
-    this.player.position.lerpVectors(this.level.playerSpawn, GRAB_STAND, step);
+    const L = this.level;
+    this.dialogue.update(this.realDt);
+    this.camOffset.set(0, 0, 0);
+    this.camRoll = 0;
+    this.camEye = null;
 
-    // Beats
-    // Three knocks on the side door — the only warning anyone gets
-    this.beat('knock', T_KNOCK, () => audio.knockSet());
-    // She is already on her feet with her hands up when he walks in
-    // The door goes in. He's already got the rifle up as he comes through it.
-    this.beat('burst', T_BURST, () => {
-      this.doorSwing = 1;
-      audio.doorBreach();
-      this.doorDust();
-      // She is out of the chair and her hands go up the moment it goes in
-      this.coworker.setSitting(false);
-      this.coworker.setHandsUp(true);
-      this.ctx.bus.emit(Events.Sound, { position: this.agent.position.clone(), radius: 26, kind: 'impact' });
+    // ---------------------------------------------------------------- beats
+    const closetMouth = new THREE.Vector3(3.2, 1.1, -3);
+    const toCloset = (): number => this.player.position.distanceTo(closetMouth);
+    this.beat('chirp', T_CHIRP, () => audio.radioChirp(toCloset()));
+    this.beat('hear', T_HEAR, () => {
+      this.dialogue.play([{ speaker: 'PRIYA', text: 'Ravi... you hear that sound?', pitch: 1.25 }], () => {}, 1.0);
+      this.coworker.setConcerned();
     });
-    this.beat('halt', T_WALK1, () => this.agent.setWalk(0));
-    this.beat('exec', T_EXEC, () => this.executeCoworker());
+    this.beat('radio1', T_RADIO1, () => {
+      audio.radioChatter(toCloset(), 13);
+      this.dialogue.play([{ speaker: 'RADIO', text: '...Unit Four. Floor one — reporting normal activity.', pitch: 0.7 }], () => {}, 0.9);
+    });
+    this.beat('radio2', T_RADIO2, () => {
+      audio.radioChatter(toCloset(), 12);
+      this.dialogue.play([{ speaker: 'RADIO', text: 'Copy. Preparing to breach. Exterminate the facility.', pitch: 0.7 }], () => {}, 1.1);
+      this.coworker.setScared();
+    });
+    this.beat('up', T_UP, () => {
+      this.coworker.setSitting(false);
+      audio.chairScrape?.();
+    });
     this.beat('grab', T_GRAB, () => {
-      this.level.deskGun.visible = false; // the viewmodel is holding it now
+      L.deskGun.visible = false; // the viewmodel is holding it now
       audio.scuff();
     });
-    this.beat('lift', T_LIFT, () => {
-      audio.magIn();
-      audio.punchSwish(); // the arm going round
+    this.beat('lift', T_LIFT, () => audio.magIn());
+    this.beat('behind', T_DRAW1, () =>
+      this.dialogue.play(
+        [
+          { speaker: 'PRIYA', text: 'Ravi — is that a gun?', pitch: 1.3 },
+          { speaker: 'RAVI', text: 'Stay behind me.', pitch: 1 }
+        ],
+        () => {},
+        0.8
+      )
+    );
+    this.beat('dont', T_HANDLE0, () => this.dialogue.play([{ speaker: 'PRIYA', text: "Ravi, don't—", pitch: 1.3 }], () => {}, 0.5));
+    this.beat('handle', T_HANDLE1, () => audio.scuff());
+    this.beat('kick', T_KICK, () => this.kickDoor());
+    this.beat('down', T_DOWN, () => {
+      audio.backLanding();
+      audio.knockoutHit(2.2);
+      CameraFX.kick('shotgun');
     });
-    // He hears the gun come off the desk
-    this.beat('notice', T_GRAB, () => audio.enemyShout(2));
+    this.beat('exec', T_EXEC, () => this.executeCoworker());
+    this.beat('lookgun', T_LOOKGUN, () => this.aimAtFloorGun());
+    this.beat('fgrab', T_FGRAB, () => {
+      L.deskGun.visible = false;
+      audio.scuff();
+      // He hears it come off the floor
+      audio.enemyShout(2);
+    });
+    this.beat('flift', T_FLIFT, () => {
+      audio.magIn();
+      audio.punchSwish();
+    });
     this.beat('whip', T_WHIP, () => this.beginQte());
 
-    // The door slams open, then rebounds a little and stays wide
-    if (this.doorSwing > 0) {
-      this.doorSwing = Math.min(1, this.doorSwing + dt * 4.5);
-      const k = 1 - Math.pow(1 - this.doorSwing, 3);
-      const rebound = Math.sin(this.doorSwing * Math.PI) * 0.16; // kicks past, settles back
-      this.level.doorPivot.rotation.y = -(2.0 * k - rebound);
+    // ------------------------------------------------------------- Ravi
+    this.updateRaviCut(t, dt);
+    // ---------------------------------------------------------- the door
+    this.updateDoorCut(t);
+    // ------------------------------------------------------------ Priya
+    this.updatePriyaCut(t, dt);
+    // -------------------------------------------------------- the agent
+    if (t >= T_STEP0 && t <= T_STEP1 + 0.2) {
+      const u = smooth((t - T_STEP0) / (T_STEP1 - T_STEP0));
+      this.agent.position.lerpVectors(L.agentSpawn.pos, L.agentFiringPos, u);
+      this.agent.setWalk(u < 1 ? 1 : 0);
     }
-
-    // The agent comes through it and stops short of her
-    if (this.t >= T_WALK0 && this.t <= T_WALK1) {
-      const u = (this.t - T_WALK0) / (T_WALK1 - T_WALK0);
-      const s = u * u * (3 - 2 * u);
-      this.agent.position.lerpVectors(this.level.agentSpawn.pos, this.level.agentFiringPos, s);
-      this.agent.setWalk(1);
-    }
-    // Up out of the chair, she backs off the desk to where the shot is staged
-    if (this.t > T_BURST && this.coworker.alive) {
-      const u = Math.min(1, (this.t - T_BURST) / 1.1);
-      const e = u * u * (3 - 2 * u);
-      this.coworker.position.lerpVectors(this.level.coworkerSpawn.pos, this.level.coworkerStandPos, e);
-    }
-
-    // He tracks her the whole way in. She is working with her back to the
-    // door until the knock — turning her before that spun her round inside
-    // a chair that stayed put.
-    // ...till he hears the pistol come off the desk, and starts round
-    if (this.t >= T_GRAB && this.agent.alive) this.agent.faceToward(this.player.position, dt, 2.4);
-    else if (this.agent.alive) this.agent.faceToward(this.coworker.position, dt, 4);
-    if (this.coworker.alive && this.t >= T_SWIVEL) {
-      this.coworker.faceToward(this.agent.position, dt, 2.6);
-      // Still seated? The chair swivels with her.
-      if (!this.coworker.standing) {
-        this.level.coworkerChair.rotation.y = this.chairYaw + (this.coworker.yaw - this.level.coworkerSpawn.yaw);
+    if (this.agent.alive && t >= T_KICK) {
+      // At her first, over him; then round on Ravi as he goes for the pistol
+      if (t < T_EXEC + 0.6 && this.coworker.alive) {
+        this.agent.faceToward(this.coworker.position, dt, 5);
+        this.agent.setAimPitch(0);
+      } else {
+        this.agent.faceToward(this.player.position, dt, 2.6);
+        // Down at him on the floor, not out over his head
+        const eye = this.player.camera.getWorldPosition(new THREE.Vector3());
+        const flat = Math.hypot(eye.x - this.agent.position.x, eye.z - this.agent.position.z);
+        this.agent.setAimPitch(Math.atan2(eye.y - (this.agent.position.y + 1.45), flat));
       }
     }
 
     this.updateQte(dt);
+  }
+
+  /** Ravi's own camera, hands and gun through the cutscene, by the clock. */
+  private updateRaviCut(t: number, dt: number): void {
+    const p = this.player;
+    const w = this.weapon;
+    const p0 = this.level.introPitch; // head down over the monitor
+
+    // ---- At the desk: look up and round at the closet, then down to the pistol and up with it
+    if (t < T_WALK0) {
+      p.yaw = track(
+        [
+          [0, 0], [T_TURN0, 0], [T_TURN1, this.closetYaw],
+          [T_DRAW0, this.closetYaw], [T_REACH + 0.2, this.gunYaw], [T_LIFT, this.gunYaw], [T_WALK0, this.walkYaw(0)]
+        ],
+        t
+      );
+      p.pitch = track(
+        [[0, p0], [T_TURN0, p0], [T_TURN1, -0.02], [T_DRAW0, -0.02], [T_REACH + 0.2, this.gunPitch], [T_LIFT, this.gunPitch], [T_DRAW1, -0.06]],
+        t
+      );
+      // A step along to the end of the desk where it's lying
+      const step = track([[T_DRAW0, 0], [T_GRAB - 0.1, 1]], t);
+      p.position.lerpVectors(this.level.playerSpawn, GRAB_STAND, step);
+    } else if (t < T_KICK) {
+      // ---- Across the floor to the closet, the gun up, then the hand out to the handle
+      const u = smooth((t - T_WALK0) / (T_WALK1 - T_WALK0));
+      p.position.copy(WALK.getPointAt(u));
+      const yaw = this.walkYaw(u);
+      const handle = this.level.closetHandle;
+      const eye = p.position.clone().setY(STAND_EYE);
+      const [hy, hp] = lookAngles(eye, handle.clone().setY(1.25));
+      const k = smooth((t - T_WALK1 + 0.6) / 0.8);
+      p.yaw = yaw + (wrapTo(yaw, hy) - yaw) * k * 0.6;
+      p.pitch = -0.06 + (hp - -0.06) * k * 0.7;
+      // Walking: a soft bob and sway, fading as he slows at the door
+      const pace = Math.min(1, Math.min(t - T_WALK0, T_WALK1 - t) / 0.5);
+      if (pace > 0) {
+        const ph = (t - T_WALK0) * 9.2;
+        const fwd = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
+        const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+        this.camOffset.y = Math.abs(Math.sin(ph)) * 0.035 * pace - 0.02 * pace;
+        this.camOffset.addScaledVector(right, Math.sin(ph) * 0.015 * pace);
+        this.camRoll = Math.sin(ph) * 0.006 * pace;
+      }
+      // Leaning in at the door, his ear to it
+      const lean = smooth((t - T_HANDLE0) / 0.6);
+      if (lean > 0) {
+        const fwd = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
+        this.camOffset.addScaledVector(fwd, 0.08 * lean);
+        this.camOffset.y -= 0.03 * lean;
+      }
+    } else if (this.riseT >= 0) {
+      // ---- Up off the floor, the gun still on the doorway
+      this.updateRise();
+    } else {
+      // ---- Knocked down, then on the floor
+      this.updateFloorCam(t, dt);
+      if (t >= T_FLIFT) this.whipCamera();
+      else this.lookToFloorGun(t);
+    }
+
+    // ---- The gun: off the desk into the hold; held through the walk; lowered at the door; gone out of his hand
+    if (t < T_KICK) {
+      w.stow = t < T_REACH ? 1 : t > T_HANDLE0 ? 0.22 * smooth((t - T_HANDLE0) / 0.4) : 0;
+      w.gunHidden = t < T_GRAB;
+      w.reachFromLow = t < T_GRAB;
+      w.reach = t < T_GRAB ? track([[T_REACH, 0], [T_GRAB, 1]], t) : track([[T_LIFT, 1], [T_DRAW1, 0]], t);
+      w.handClose = track([[T_GRAB - 0.12, 0], [T_GRAB + 0.1, 1]], t);
+      // Both hands on it across the floor; the left one comes off for the handle
+      w.hideSupportHand = t < T_DRAW1 - 0.25 || t > T_HANDLE0;
+    } else if (t < T_FREACH) {
+      w.stow = 1;
+      w.gunHidden = true;
+      w.reach = 0;
+      w.reachFromLow = false;
+    } else {
+      // Off the floor: the open hand in from the right, closing round it, and up onto him
+      w.stow = 0;
+      w.gunHidden = t < T_FGRAB;
+      w.reachFromLow = t < T_FGRAB;
+      w.reach = t < T_FGRAB ? track([[T_FREACH, 0], [T_FGRAB, 1]], t) : track([[T_FLIFT, 1], [T_WHIP - 0.03, 0]], t);
+      w.handClose = track([[T_FGRAB - 0.12, 0], [T_FGRAB + 0.1, 1]], t);
+      // One hand: it's a snap shot, the other one never gets there
+      w.hideSupportHand = this.qte !== 'done';
+    }
+
+    // Reaching low for it (the desk, the floor): the shoulder dropped, so the upper arm leaves the frame at the bottom corner
+    const onFloor = t >= T_FREACH && t < T_WHIP;
+    const low = t >= T_REACH && t < T_DRAW1 ? (t < T_GRAB ? 1 : w.reach) : onFloor ? (t < T_FGRAB ? 1 : w.reach) : 0;
+    // (further down and out on the floor, where he's reaching down past his own chest)
+    const dropTo = onFloor ? new THREE.Vector3(0.3, -0.6, 0.16) : new THREE.Vector3(0.25, -0.5, 0.14);
+    w.shoulderR = low > 0.001 ? new THREE.Vector3(0.172, -0.22, 0.08).lerp(dropTo, low) : null;
+
+    // ---- His left hand, out to the closet's handle
+    const hk = t < T_KICK ? smooth((t - T_HANDLE0) / (T_HANDLE1 - T_HANDLE0)) : 0;
+    this.closetHands.visible = hk > 0;
+    if (hk > 0) {
+      const cam = p.camera;
+      cam.updateMatrixWorld(true);
+      const e = cam.matrixWorld.elements;
+      const eye = new THREE.Vector3(e[12], e[13], e[14]);
+      const fwd = new THREE.Vector3(-e[8], 0, -e[10]).normalize();
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      // Out of frame, low on the left, to over the lever, fingers round it
+      const from = eye.clone().addScaledVector(right, -0.3).addScaledVector(fwd, 0.22).add(new THREE.Vector3(0, -0.62, 0));
+      const h = this.level.closetHandle;
+      const on = h.clone().add(new THREE.Vector3(-0.075, 0.035, 0.07));
+      const wrist = from.lerp(on, hk);
+      const along = new THREE.Vector3(0.75, -0.25, -0.6).normalize();
+      const press = t > T_HANDLE1 ? Math.min(1, (t - T_HANDLE1) / 0.3) * 0.02 : 0;
+      wrist.y -= press;
+      this.closetHands.hand('l', { wrist, along, palm: new THREE.Vector3(0.1, -1, 0.15).normalize(), shape: mixShape(HAND_OPEN, HAND_HOOK, smooth((hk - 0.7) / 0.3)), lean: 0.3 });
+      this.closetHands.hand('r', null);
+    }
+  }
+
+  /** The way he's facing along the walk over, `u` of the way: ahead along it, squared up to the door at the end. */
+  private walkYaw(u: number): number {
+    const a = WALK.getPointAt(Math.min(1, u));
+    const b = WALK.getPointAt(Math.min(1, u + 0.12));
+    if (u > 0.97 || a.distanceTo(b) < 0.05) return 0;
+    const along = Math.atan2(-(b.x - a.x), -(b.z - a.z));
+    // Eyes on the closet door more and more as he gets close
+    const atDoor = lookAngles(a, new THREE.Vector3(3.2, 0, -3))[0];
+    const k = smooth((u - 0.45) / 0.45);
+    return along + (wrapTo(along, atDoor) - along) * k;
+  }
+
+  /**
+   * Hit by the door and down: thrown back and to the left, the room going
+   * over as he goes, onto his back. Then propped on an elbow: up at the
+   * agent in the doorway, round at her when the shot goes, and down to the
+   * pistol on the carpet.
+   */
+  private updateFloorCam(t: number, dt: number): void {
+    const p = this.player;
+    const v = Math.min(1, (t - T_KICK) / (T_DOWN - T_KICK));
+    // Where he goes: flung back off the door, landing on his back
+    const fl = 1 - Math.pow(1 - smooth(v * 1.15), 2);
+    const pos = new THREE.Vector3().lerpVectors(DOOR_STAND, FLOOR_AT, fl);
+    // The eye: holds a moment, then drops fast
+    let y = STAND_EYE + (FLOOR_EYE - STAND_EYE) * Math.pow(Math.min(1, v * 1.05), 1.6);
+    // Propped up onto his elbow for the gun
+    const prop = smooth((t - T_LOOKGUN) / 0.6);
+    y += 0.1 * prop;
+    const toGun = GUN_REST.clone().sub(FLOOR_AT).setY(0).normalize();
+    pos.addScaledVector(toGun, 0.14 * prop);
+    p.position.set(pos.x, 0, pos.z);
+    this.camEye = new THREE.Vector3(pos.x, y, pos.z);
+    // The landing jolt
+    if (t > T_DOWN && t < T_DOWN + 0.25) this.camEye.y -= Math.sin(((t - T_DOWN) / 0.25) * Math.PI) * 0.05;
+
+    if (t < T_DOWN) {
+      // Going over: the ceiling, the roll, the turn off the door
+      const ceil = Math.sin(v * Math.PI) * 0.9;
+      p.yaw = this.hitYaw + (wrapTo(this.hitYaw, this.hitYaw + 0.55) - this.hitYaw) * smooth(v);
+      p.pitch = this.hitPitch + (0.5 - this.hitPitch) * smooth(v) + ceil * 0.6;
+      this.camRoll = Math.sin(v * Math.PI * 0.85) * 0.32;
+      return;
+    }
+    this.camRoll = 0.12 * (1 - prop);
+    // What he's looking at, eased onto
+    let target: THREE.Vector3;
+    if (t < T_EXEC + 0.05) target = this.agent.headWorld(new THREE.Vector3()).add(new THREE.Vector3(0, -0.15, 0));
+    else if (t < T_LOOKGUN) target = this.coworker.alive ? this.coworker.headWorld(new THREE.Vector3()) : this.coworker.corpseBase().setY(0.35);
+    else return; // the floor gun: the reach and the whip have the look from here
+    const [ty, tp] = lookAngles(this.camEye, target);
+    const rate = t > T_EXEC && t < T_EXEC + 0.5 ? 11 : 5;
+    const k = Math.min(1, dt * rate);
+    p.yaw += (wrapTo(p.yaw, ty) - p.yaw) * k;
+    p.pitch += (tp - p.pitch) * k;
+  }
+
+  /**
+   * The agent's down: Ravi gets up off the carpet — a hand to the floor, up
+   * onto a knee, standing — the pistol staying on the closet doorway.
+   */
+  private updateRise(): void {
+    const p = this.player;
+    this.riseT += this.realDt;
+    const u = Math.min(1, this.riseT / RISE_TIME);
+    const toGun = GUN_REST.clone().sub(FLOOR_AT).setY(0).normalize();
+    const from = FLOOR_AT.clone().addScaledVector(toGun, 0.14).setY(FLOOR_EYE + 0.1);
+    // Onto a knee first (about half height), then all the way up
+    const knee = smooth(u / 0.45);
+    const stand = smooth((u - 0.5) / 0.5);
+    const y = from.y + (1.0 - from.y) * knee + (STAND_EYE - 1.0) * stand;
+    const at = from.clone().lerp(FLOOR_AT, smooth(u));
+    p.position.set(at.x, 0, at.z);
+    this.camEye = new THREE.Vector3(at.x, y, at.z);
+    this.camRoll = Math.sin(u * Math.PI) * -0.07;
+    // Eyes on the doorway he went back through
+    const [ty, tp] = lookAngles(this.camEye, new THREE.Vector3(3.2, 0.9, -3.3));
+    const k = Math.min(1, this.realDt * 4);
+    p.yaw += (wrapTo(p.yaw, ty) - p.yaw) * k;
+    p.pitch += (tp - p.pitch) * k;
+    if (this.riseT === this.realDt) this.ctx.audio.effortGrunt(0.6);
+    if (u >= 1) {
+      this.camEye = null;
+      this.riseT = -1;
+      this.beginPlay();
+    }
+  }
+
+  /** Eyes down onto the pistol on the floor beside him, and the reach set up on it. */
+  private aimAtFloorGun(): void {
+    const dg = this.level.deskGun;
+    dg.updateWorldMatrix(true, true);
+    const lying = dg.children[0];
+    this.weapon.reachWorld = lying.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0.07, 0));
+    const eye = FLOOR_AT.clone().setY(FLOOR_EYE + 0.1).addScaledVector(GUN_REST.clone().sub(FLOOR_AT).setY(0).normalize(), 0.14);
+    const [y, p] = lookAngles(eye, dg.getWorldPosition(new THREE.Vector3()));
+    // Not right down on it: eyes a little left of it and up, so it's in the lower right of the
+    // frame and his arm comes up into view from under the bottom edge, shoulder and sleeve out of sight
+    this.gunYaw = wrapTo(this.player.yaw, y + 0.24);
+    this.gunPitch = p * 0.5;
+  }
+
+  /** The look on the floor, after the turn to her and the shot: down onto the pistol. */
+  private lookToFloorGun(t: number): void {
+    if (t < T_LOOKGUN || t > T_FLIFT) return;
+    const k = smooth((t - T_LOOKGUN) / 0.4);
+    const p = this.player;
+    p.yaw += (this.gunYaw - p.yaw) * k;
+    p.pitch += (this.gunPitch - p.pitch) * k;
+  }
+
+  /** The door coming in: off its hinges, onto him, and down flat; and the pistol out of his hand across the carpet. */
+  private kickDoor(): void {
+    const { audio } = this.ctx;
+    audio.doorBreach();
+    audio.effortGrunt(1.2);
+    this.doorDust();
+    this.level.closetSpill.visible = false;
+    this.hitYaw = this.player.yaw;
+    this.hitPitch = this.player.pitch;
+    this.closetHands.visible = false;
+    CameraFX.kick('shotgun');
+    // She jumps back, hands up
+    this.coworker.setHandsUp(true);
+    this.ctx.bus.emit(Events.Sound, { position: this.agent.position.clone(), radius: 26, kind: 'impact' });
+    this.level.deskGun.visible = true;
+  }
+
+  private updateDoorCut(t: number): void {
+    const d = this.level.doorPivot;
+    if (t < T_KICK) {
+      // A rattle on the handle when he takes it — he's in there, right behind it
+      if (t > T_HANDLE1) d.position.z = -3 + Math.sin(t * 70) * 0.002;
+      return;
+    }
+    const v = Math.min(1, (t - T_KICK) / 0.5);
+    // Over toward him and flat (lying, its middle 2.5cm up), slewing a little as it goes
+    const tip = 1 - Math.pow(1 - v, 1.5);
+    const settle = v >= 1 ? Math.exp(-(t - T_KICK - 0.5) * 9) * Math.sin((t - T_KICK - 0.5) * 30) * 0.05 : 0;
+    d.rotation.set((Math.PI / 2 - 0.02) * tip - settle, 0.12 * tip, 0.04 * tip);
+    d.position.set(3.2 + 0.05 * tip, 0.03 * tip + Math.sin(v * Math.PI) * 0.25, -3 + 0.18 * tip);
+    if (v >= 1 && !this.beats.has('doorDown')) {
+      this.beats.add('doorDown');
+      this.ctx.audio.bodyThud(1.5);
+      this.particles.dust(new THREE.Vector3(3.2, 0.05, -1.9), 1.6, 1.1);
+    }
+    // The pistol, out of his hand and away across the carpet
+    const g = this.level.deskGun;
+    const gu = Math.min(1, (t - T_KICK - 0.08) / 0.55);
+    if (gu > 0) {
+      const from = new THREE.Vector3(3.42, 1.15, -2.0);
+      g.position.lerpVectors(from, GUN_REST, gu);
+      g.position.y = from.y * (1 - gu) + Math.sin(gu * Math.PI) * 0.35 * (1 - gu * 0.4);
+      g.rotation.set(0, -0.42 + gu * 7.4, 0);
+      if (gu >= 1 && !this.beats.has('gunDown')) {
+        this.beats.add('gunDown');
+        g.position.copy(GUN_REST);
+        this.ctx.audio.pistolClatter(0.8);
+      }
+    }
+  }
+
+  /** Priya: typing, the sound, round in her chair, up, and in behind him; then the shot. */
+  private updatePriyaCut(t: number, dt: number): void {
+    const c = this.coworker;
+    const L = this.level;
+    if (!c.alive) return;
+    const chair = L.coworkerChair;
+    const closet = new THREE.Vector3(3.2, 1.3, -3);
+    if (t < T_HEAR) {
+      c.pose = typingPose(t, 1.7, 'desk');
+      return;
+    }
+    c.speaking = (t > T_HEAR && t < T_HEAR + 0.9) || (t > T_DRAW1 && t < T_DRAW1 + 0.65) || (t > T_HANDLE0 && t < T_HANDLE0 + 0.4);
+    if (t < T_UP) {
+      // Hands off the keys, round in her chair toward the noise
+      c.pose = { handR: new THREE.Vector3(0.15, 0.8, -0.38), handL: new THREE.Vector3(-0.15, 0.8, -0.38), curl: 0.4 };
+      c.setHeadLook(closet);
+      c.faceToward(closet, dt, 1.4);
+      chair.rotation.y = this.chairYaw + (c.yaw - L.coworkerSpawn.yaw);
+      return;
+    }
+    // Up: the chair rolls back out from under her
+    const back = smooth((t - T_UP) / 0.7);
+    chair.position.copy(this.chairFrom).add(new THREE.Vector3(0.1 * back, 0, -0.35 * back));
+    if (t < T_KICK) {
+      // Hands drawn in to her chest, worried; she watches the door, then him
+      c.pose = { handR: new THREE.Vector3(0.06, 1.3, -0.2), handL: new THREE.Vector3(-0.05, 1.25, -0.2), curl: 0.6 };
+      c.setHeadLook(t < T_PRIYA0 ? (t < T_DRAW1 ? this.player.position.clone().setY(1.6) : closet) : closet);
+    } else {
+      c.pose = null;
+      c.setHeadLook(this.agent.headWorld(new THREE.Vector3()));
+    }
+    // In behind him as he gets to the door
+    const from = L.coworkerSpawn.pos;
+    const mid = new THREE.Vector3(3.75, 0, 0.55);
+    const to = L.coworkerStandPos;
+    if (t >= T_PRIYA0 && t <= T_PRIYA1 + 0.1) {
+      const u = smooth((t - T_PRIYA0) / (T_PRIYA1 - T_PRIYA0));
+      const at = u < 0.5 ? from.clone().lerp(mid, u * 2) : mid.clone().lerp(to, (u - 0.5) * 2);
+      const ahead = u < 0.5 ? mid : to;
+      c.position.copy(at);
+      c.setWalk(u < 0.97 ? 0.55 : 0);
+      c.faceToward(u < 0.97 ? ahead : closet, dt, 5);
+    } else if (t > T_PRIYA1) {
+      c.setWalk(0);
+      c.faceToward(t < T_KICK ? closet : this.agent.position, dt, 4);
+      // Back a step from it when the door comes in
+      if (t > T_KICK) c.position.lerpVectors(to, to.clone().add(new THREE.Vector3(0, 0, 0.25)), smooth((t - T_KICK) / 0.4));
+    } else {
+      c.faceToward(t < T_DRAW1 ? this.player.position : closet, dt, 3);
+    }
   }
 
   // --------------------------------------------------------- the first shot
@@ -595,7 +1005,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     let dy = aimYaw - this.gunYaw;
     while (dy > Math.PI) dy -= Math.PI * 2;
     while (dy < -Math.PI) dy += Math.PI * 2;
-    const u = Math.min(1, (this.t - T_LIFT) / (T_WHIP - T_LIFT));
+    const u = Math.min(1, (this.t - T_FLIFT) / (T_WHIP - T_FLIFT));
     // Out-back: fast off the desk, a touch past him, back on
     const c1 = 1.1;
     const e = 1 + (c1 + 1) * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
@@ -681,13 +1091,14 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     if (this.qteT >= 1.75) {
       this.qte = 'done';
       this.slow.reset();
-      this.beginPlay();
+      // Up off the floor, then it's his
+      this.riseT = 0;
     }
   }
 
   /** How far he's leaning in over the desk for the pistol, 0..1. */
   private leanAmount(): number {
-    return track([[T_DRAW0 + 0.15, 0], [T_GRAB, 1], [T_LIFT, 1], [T_WHIP, 0]], this.t);
+    return track([[T_DRAW0 + 0.15, 0], [T_GRAB, 1], [T_LIFT, 1], [T_DRAW1, 0]], this.t);
   }
 
   /** Where his eye is when leaning `k` of the way in over the desk at the pistol. */
@@ -696,6 +1107,14 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     const gun = this.level.deskGun.getWorldPosition(new THREE.Vector3());
     const fwd = new THREE.Vector3(gun.x - eye.x, 0, gun.z - eye.z).normalize();
     return eye.addScaledVector(fwd, 0.24 * k).add(new THREE.Vector3(0, -0.24 * k, 0));
+  }
+
+  /** The cutscene's own eye (on the floor, getting up), or its bob and lean on the standing one, and the roll. */
+  private applyCutCam(): void {
+    const cam = this.player.camera;
+    if (this.camEye) cam.position.copy(this.camEye);
+    else cam.position.add(this.camOffset);
+    cam.rotation.z = this.camRoll;
   }
 
   /** The lean on top of the player's own camera placement (cutscene only). */
@@ -730,16 +1149,14 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
   }
 
   /**
-   * The door going in throws up the dust: a low roll of it across the floor
-   * through the doorway, and a sift of plaster off the frame above it.
+   * The door going in throws up the dust: a roll of it across the carpet out
+   * of the closet, and a sift of plaster off the frame above it.
    */
   private doorDust(): void {
-    const pivot = this.level.doorPivot.getWorldPosition(new THREE.Vector3());
-    // The middle of the opening, a step into the room (the leaf is 1.5 wide, hinged at the pivot)
-    const mouth = new THREE.Vector3(pivot.x + 0.75, 0, pivot.z + 0.35);
+    const mouth = new THREE.Vector3(3.2, 0, -2.6);
     this.particles.dust(mouth, 0.9, 0.55);
-    for (let i = 0; i < 4; i++) {
-      const at = new THREE.Vector3(pivot.x + 0.2 + i * 0.37, 2.18, pivot.z + 0.05);
+    for (let i = 0; i < 3; i++) {
+      const at = new THREE.Vector3(2.85 + i * 0.35, 2.2, -2.86);
       this.particles.bulletDust(at, new THREE.Vector3(0, -0.6, 1).normalize(), 0xd8d2c6);
     }
   }
@@ -749,6 +1166,11 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     if (this.phase !== 'cutscene') return;
     this.phase = 'play';
     this.t = T_END;
+    this.player.position.set(FLOOR_AT.x, 0, FLOOR_AT.z);
+    this.camEye = null;
+    this.camRoll = 0;
+    this.closetHands.visible = false;
+    this.dialogue.close();
     this.weapon.stow = 0;
     // A skip can land before the cutscene's reach track finished — without
     // this the pistol stays frozen in the "lying on the desk" pose, invisible.
@@ -790,31 +1212,47 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
   }
 
   private skipCutscene(): void {
-    if (this.phase !== 'cutscene') return;
+    if (this.phase !== 'cutscene' || this.t >= T_LOOKGUN) return;
+    const L = this.level;
     // Fast-forward the world into the state the cutscene would have left it:
-    // agent in position with his rifle up, and her already down.
-    this.agent.position.copy(this.level.agentFiringPos);
+    // the door down, him on the floor and the pistol out of reach, her shot,
+    // the agent on the door with his rifle on Ravi.
+    this.dialogue.close();
+    this.closetHands.visible = false;
+    L.closetSpill.visible = false;
+    L.doorPivot.rotation.set(Math.PI / 2 - 0.02, 0.12, 0.04);
+    L.doorPivot.position.set(3.25, 0.03, -2.82);
+    L.deskGun.visible = true;
+    L.deskGun.position.copy(GUN_REST);
+    L.deskGun.rotation.set(0, -0.42 + 7.4, 0);
+    this.agent.position.copy(L.agentFiringPos);
     this.agent.setWalk(0);
     this.agent.setAiming(true);
-    this.doorSwing = 1;
-    this.level.doorPivot.rotation.y = -2.0;
-    this.coworker.setSitting(false, true);
-    this.coworker.setHandsUp(true);
-    this.coworker.position.copy(this.level.coworkerStandPos);
-    this.level.deskGun.visible = false;
-    this.player.position.copy(GRAB_STAND);
-    this.weapon.gunHidden = false;
+    const c = this.coworker;
+    c.pose = null;
+    c.setSitting(false, true);
+    c.setHandsUp(true);
+    c.setScared();
+    c.position.copy(L.coworkerStandPos).add(new THREE.Vector3(0, 0, 0.25));
+    L.coworkerChair.position.copy(this.chairFrom).add(new THREE.Vector3(0.1, 0, -0.35));
+    this.player.position.set(FLOOR_AT.x, 0, FLOOR_AT.z);
     this.weapon.reachFromLow = false;
     this.weapon.handClose = 1;
-    this.weapon.hideSupportHand = false;
+    this.weapon.hideSupportHand = true;
+    for (const k of ['chirp', 'hear', 'radio1', 'radio2', 'up', 'grab', 'lift', 'behind', 'dont', 'handle', 'kick', 'down', 'doorDown', 'gunDown']) this.beats.add(k);
     if (!this.beats.has('exec')) {
       this.beats.add('exec');
+      c.faceToward(this.agent.position, 1, 0.9);
+      this.agent.faceToward(c.position, 1, 0.9);
+      this.agent.root.updateMatrixWorld(true);
       this.executeCoworker();
     }
-    // Straight to the moment the pistol comes off the desk: the first shot is never skipped
-    for (const k of ['knock', 'burst', 'halt', 'grab', 'notice']) this.beats.add(k);
     this.agent.faceToward(this.player.position, 1, 0.9);
-    if (this.t < T_GRAB) this.t = T_GRAB;
+    this.agent.setAimPitch(-0.42);
+    // Straight to him looking for the pistol: the first shot is never skipped
+    this.t = T_LOOKGUN;
+    this.player.yaw = lookAngles(FLOOR_AT.clone().setY(FLOOR_EYE), this.agent.headWorld(new THREE.Vector3()))[0];
+    this.player.pitch = 0.5;
   }
 
   // ---------------------------------------------------------------- input
@@ -827,14 +1265,14 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     if (this.phase === 'cutscene') {
       // The menu click that started the game is still propagating when this
       // scene mounts; ignore anything in the first moment.
-      if (this.t > 0.5) this.skipCutscene();
+      if (this.t > 0.5 && this.t < T_LOOKGUN) this.skipCutscene();
       return;
     }
     if (this.phase === 'dead') this.ctx.bus.emit(Events.RestartIntro);
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (this.phase === 'cutscene' && this.qte === 'off' && this.t < T_GRAB && (e.code === 'Space' || e.code === 'Enter')) {
+    if (this.phase === 'cutscene' && this.qte === 'off' && this.t < T_LOOKGUN && (e.code === 'Space' || e.code === 'Enter')) {
       e.preventDefault();
       this.skipCutscene();
       return;
@@ -846,6 +1284,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
 
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
+    this.realPistolProp();
 
     if (this.phase === 'terms' && this.terms) {
       this.updateTerms(dt);
@@ -860,9 +1299,12 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
       while (dYaw > Math.PI) dYaw -= Math.PI * 2;
       while (dYaw < -Math.PI) dYaw += Math.PI * 2;
       this.lastYaw = this.player.yaw;
-      const sway = this.t > T_LIFT && this.qte === 'off' ? THREE.MathUtils.clamp(-dYaw * 4200, -700, 700) : 0;
+      // Where the camera's eye is off his standing height (knocked down, getting up), and the walk's bob
+      this.applyCutCam();
+      this.closetHands.update();
+      const sway = this.t > T_FLIFT && this.qte === 'off' ? THREE.MathUtils.clamp(-dYaw * 4200, -700, 700) : 0;
       // Sights up on him from the whip on, at his own speed rather than the world's
-      const onHim = this.t > T_LIFT + 0.08;
+      const onHim = this.t > T_FLIFT + 0.08;
       this.weapon.aimLimit = this.qte === 'done' ? 1 : 0.62;
       this.weapon.update(this.qte === 'off' ? dt : this.realDt, this.player, sway, 0, onHim);
       // These have to run during the cutscene too, or the agent's rifle never

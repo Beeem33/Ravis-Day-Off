@@ -1517,8 +1517,9 @@ export class PrologueBuilder {
     keep.position.set(w / 2 - 0.15, 1.55, 0.027);
     pivot.add(keep);
     // Frame, a closer arm, and the signs either side
-    this.box(dx1 - dx0 + 0.12, 0.07, T + 0.04, (dx0 + dx1) / 2, 2.2, -CORR_Z, M.doorFrame);
-    for (const x of [dx0 - 0.03, dx1 + 0.03]) this.box(0.06, 2.2, T + 0.04, x, 0, -CORR_Z, M.doorFrame);
+    // (3 mm proud of the wall's cut faces all round, or the two fight over the same plane)
+    this.box(dx1 - dx0 + 0.12, 0.073, T + 0.04, (dx0 + dx1) / 2, 2.197, -CORR_Z, M.doorFrame);
+    for (const x of [dx0 - 0.0285, dx1 + 0.0285]) this.box(0.063, 2.2, T + 0.04, x, 0, -CORR_Z, M.doorFrame);
     // The stops: a lip round the frame on the corridor side that the leaf shuts against, so
     // there's no daylight down the edges of it (it swings away from them, into the stairwell)
     this.doorStops(dx0, dx1, 0, 2.2, -CORR_Z + 0.025, 1, steel);
@@ -1546,8 +1547,8 @@ export class PrologueBuilder {
     const tg = wired.clone();
     tg.position.set(tw - 0.24, 1.5, 0);
     topPivot.add(tg);
-    this.box(tx1 - tx0 + 0.12, 0.07, T + 0.04, (tx0 + tx1) / 2, S.rise + 2.2, nz, M.doorFrame);
-    for (const x of [tx0 - 0.03, tx1 + 0.03]) this.box(0.06, 2.2, T + 0.04, x, S.rise, nz, M.doorFrame);
+    this.box(tx1 - tx0 + 0.12, 0.073, T + 0.04, (tx0 + tx1) / 2, S.rise + 2.197, nz, M.doorFrame);
+    for (const x of [tx0 - 0.0285, tx1 + 0.0285]) this.box(0.063, 2.2, T + 0.04, x, S.rise, nz, M.doorFrame);
     this.doorStops(tx0, tx1, S.rise, 2.2, nz + 0.025, 1, steel);
     // Daylight round the edge of it: the gallery's bright beyond
     const glow = new THREE.Mesh(new THREE.PlaneGeometry(tx1 - tx0, 2.2), new THREE.MeshBasicMaterial({ color: 0xf2efe6 }));

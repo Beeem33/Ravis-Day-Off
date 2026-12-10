@@ -867,9 +867,10 @@ export class BalconyBuilder {
 
     // The fire door itself: a steel leaf with wired glass, hinged at its west edge, swinging out over the carpet
     const w = FD.x1 - FD.x0 - 0.008;
-    this.box(0.08, FD.h, T + 0.04, FD.x0 - 0.04, 0, BACK_Z + T / 2, M.doorFrame);
-    this.box(0.08, FD.h, T + 0.04, FD.x1 + 0.04, 0, BACK_Z + T / 2, M.doorFrame);
-    this.box(FD.x1 - FD.x0 + 0.16, 0.08, T + 0.04, 0, FD.h, BACK_Z + T / 2, M.doorFrame);
+    // (3 mm proud of the wall's cut faces, so the two never fight over one plane)
+    this.box(0.083, FD.h, T + 0.04, FD.x0 - 0.0385, 0, BACK_Z + T / 2, M.doorFrame);
+    this.box(0.083, FD.h, T + 0.04, FD.x1 + 0.0385, 0, BACK_Z + T / 2, M.doorFrame);
+    this.box(FD.x1 - FD.x0 + 0.16, 0.083, T + 0.04, 0, FD.h - 0.003, BACK_Z + T / 2, M.doorFrame);
     // The stops it shuts against, on his side (it swings away from them, out over the carpet):
     // no gaps to see through round the edges of it
     for (const x of [FD.x0 + 0.02, FD.x1 - 0.02]) this.box(0.04, FD.h, 0.03, x, 0, BACK_Z + 0.09, M.doorFrame);

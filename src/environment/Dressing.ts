@@ -157,32 +157,74 @@ export function fireExtinguisher(): THREE.Group {
   const g = new THREE.Group();
   const red = new THREE.MeshLambertMaterial({ color: 0xb8201a });
   const black = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
+  // Hung off a backplate screwed to the wall, standing proud of a dado rail
+  // (3cm): the plate fills the gap, so the bottle sits on it, not in the air
+  const Z = 0.04 + 0.08;
   const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.5, 14), red);
-  bottle.position.set(0, 0.7, 0.1);
+  bottle.position.set(0, 0.7, Z);
   g.add(bottle);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.1), black);
-  head.position.set(0, 0.99, 0.1);
+  const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), red);
+  shoulder.scale.y = 0.45;
+  shoulder.position.set(0, 0.95, Z);
+  g.add(shoulder);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.1), black);
+  head.position.set(0, 1.01, Z);
   g.add(head);
-  const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.4, 6), black);
-  hose.position.set(0.08, 0.8, 0.13);
-  hose.rotation.z = 0.15;
+  const lever = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.13), black);
+  lever.position.set(0, 1.05, Z + 0.02);
+  lever.rotation.x = -0.18;
+  g.add(lever);
+  const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.42, 6), black);
+  hose.position.set(0.083, 0.8, Z + 0.025);
+  hose.rotation.z = 0.12;
   g.add(hose);
-  const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.06), black);
-  bracket.position.set(0, 0.85, 0.03);
-  g.add(bracket);
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.02, 0.06, 6), black);
+  nozzle.position.set(0.108, 0.57, Z + 0.025);
+  g.add(nozzle);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.3, 0.04), black);
+  plate.position.set(0, 0.82, 0.02);
+  g.add(plate);
+  // the strap round the bottle, and the hook it hangs off at the neck
+  const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.084, 0.03, 14, 1, true), black);
+  strap.position.set(0, 0.74, Z);
+  g.add(strap);
+  const hook = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.05), black);
+  hook.position.set(0, 0.93, 0.045);
+  g.add(hook);
+  // The sign over it, portrait, each line sized to fit its width
   const c = document.createElement('canvas');
   c.width = 128;
-  c.height = 128;
+  c.height = 176;
   const x = c.getContext('2d')!;
   x.fillStyle = '#b8201a';
-  x.fillRect(0, 0, 128, 128);
+  x.fillRect(0, 0, 128, 176);
+  x.strokeStyle = '#fff';
+  x.lineWidth = 3;
+  x.strokeRect(6, 6, 116, 164);
   x.fillStyle = '#fff';
-  x.font = 'bold 22px Arial';
   x.textAlign = 'center';
-  x.fillText('FIRE', 64, 52);
-  x.fillText('EXTINGUISHER', 64, 84);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshLambertMaterial({ map: canvasTex(c) }));
-  sign.position.set(0, 1.25, 0.005);
+  x.textBaseline = 'middle';
+  const line = (s: string, y: number, px: number): void => {
+    x.font = `bold ${px}px Arial`;
+    const w = x.measureText(s).width;
+    if (w > 104) x.font = `bold ${Math.floor((px * 104) / w)}px Arial`;
+    x.fillText(s, 64, y);
+  };
+  // a little extinguisher pictogram
+  x.fillRect(54, 26, 20, 46);
+  x.beginPath();
+  x.arc(64, 26, 10, Math.PI, 0);
+  x.fill();
+  x.fillRect(60, 12, 8, 8);
+  x.fillRect(66, 14, 18, 4);
+  line('FIRE', 100, 24);
+  line('EXTINGUISHER', 130, 24);
+  line('CAUTION: PRESSURISED', 156, 12);
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.18, 0.2475),
+    new THREE.MeshLambertMaterial({ map: canvasTex(c), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  );
+  sign.position.set(0, 1.36, 0.004);
   g.add(sign);
   return g;
 }

@@ -688,7 +688,7 @@ export class BalconyBuilder {
     this.place(fireAlarm(), 7.5, 1.4, wallFace, Math.PI);
     this.place(fireAlarm(), 22.7, 1.4, wallFace, Math.PI);
     this.place(hoseReel(), 21.2, 0.9, wallFace - 0.12, Math.PI);
-    this.place(fireExtinguisher(), 22.1, 0, wallFace - 0.15, Math.PI);
+    this.place(fireExtinguisher(), 22.1, 0, wallFace, Math.PI);
     const dir = wallBoard(directoryCanvas(), 0.5, 1.0, { lit: true });
     this.place(dir, 6.75, 1.55, wallFace - 0.01, Math.PI);
 
@@ -791,16 +791,33 @@ export class BalconyBuilder {
     const block = lam(0xd8d4c8);
     // The landing, and the flight he came up, dropping away behind him
     this.solid(ENTRY.x1 - ENTRY.x0, 0.4, LAND - BACK_Z - T, 0, -0.4, (BACK_Z + T + LAND) / 2, concrete);
-    const n = 7;
-    const run = (ENTRY.z1 - LAND) / n;
+    // The flight down to a half landing, and the door off it to the floor below
+    const FOOT = ENTRY.z1 - 1.0;
+    const n = 6;
+    const run = (FOOT - LAND) / n;
     const nosing = lam(0xd9b21c);
     for (let i = 0; i < n; i++) {
-      const top = -(i + 1) * (DROP / n);
+      // each tread's top is the next one's nosing: the step below starts where this one stops
+      const top = -i * (DROP / n);
       const z = LAND + (i + 0.5) * run;
-      this.box(ENTRY.x1 - ENTRY.x0, top + DROP, run, 0, -DROP, z, concrete);
-      this.box(ENTRY.x1 - ENTRY.x0 - 0.1, 0.012, 0.05, 0, top, z - run / 2 + 0.03, nosing);
+      this.box(ENTRY.x1 - ENTRY.x0, top + DROP - DROP / n, run, 0, -DROP, z, concrete);
+      this.box(ENTRY.x1 - ENTRY.x0 - 0.1, 0.006, 0.05, 0, top - DROP / n, z - run / 2 + 0.025, nosing);
     }
-    this.box(ENTRY.x1 - ENTRY.x0, 0.012, 0.05, 0, 0, LAND - 0.03, nosing);
+    this.box(ENTRY.x1 - ENTRY.x0, 0.006, 0.05, 0, 0, LAND - 0.025, nosing);
+    // the half landing at the foot of it
+    this.box(ENTRY.x1 - ENTRY.x0, 0.2, ENTRY.z1 - FOOT, 0, -DROP - 0.2, (FOOT + ENTRY.z1) / 2, concrete);
+    {
+      // A steel door in the east wall of it, shut: the floor below
+      const dz = (FOOT + ENTRY.z1) / 2;
+      const wx = ENTRY.x1;
+      const steel = lam(0x6d747b);
+      this.box(0.04, 2.05, 0.9, wx - 0.02, -DROP, dz, steel);
+      this.box(0.07, 0.07, 1.06, wx - 0.035, -DROP + 2.05, dz, M.doorFrame);
+      for (const s of [-1, 1]) this.box(0.07, 2.05, 0.08, wx - 0.035, -DROP, dz + s * 0.49, M.doorFrame);
+      this.box(0.05, 0.03, 0.16, wx - 0.065, -DROP + 1.0, dz + 0.3, M.steel);
+      this.box(0.03, 0.12, 0.05, wx - 0.055, -DROP + 0.94, dz + 0.36, M.steel);
+      this.place(doorSign('STAIRS B', 'Ground floor', 0.4, 0.14), wx - 0.045, -DROP + 1.6, dz, -Math.PI / 2);
+    }
     // Nobody's going back down: a rail across the head of the flight (and a wall he meets)
     this.block(ENTRY.x0, 0, LAND + 0.1, ENTRY.x1, 2.6, LAND + 0.2);
     // Block walls, painted, a green dado band; the wall at the bottom of the flight
@@ -810,14 +827,20 @@ export class BalconyBuilder {
     const band = lam(0x2f5d3a);
     for (const s of [-1, 1]) this.box(0.01, 0.12, LAND - BACK_Z - T, s * (ENTRY.x1 - 0.005), 0.9, (BACK_Z + T + LAND) / 2, band);
     this.plane(ENTRY.x1 - ENTRY.x0, ENTRY.z1 - BACK_Z, M.soffit, 0, 2.6, (BACK_Z + ENTRY.z1) / 2, Math.PI / 2);
-    // The handrails, down both walls and round across the head of the flight
-    const slope = Math.atan2(DROP, ENTRY.z1 - LAND);
-    const len = Math.hypot(DROP, ENTRY.z1 - LAND);
-    for (const x of [ENTRY.x0 + 0.06, ENTRY.x1 - 0.06]) {
-      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, len, 8), M.steel);
-      r.rotation.x = Math.PI / 2 - slope;
-      r.position.set(x, 0.92 - DROP / 2, (LAND + ENTRY.z1) / 2);
+    // The handrails, down both walls with the flight (falling away from him, as it does), on
+    // brackets off the wall, and round across the head of it
+    const slope = Math.atan2(DROP, FOOT - LAND);
+    const len = Math.hypot(DROP, FOOT - LAND);
+    for (const s of [-1, 1]) {
+      const x = s * (ENTRY.x1 - 0.07);
+      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, len + 0.3, 8), M.steel);
+      r.rotation.x = Math.PI / 2 + slope;
+      r.position.set(x, 0.92 - DROP / 2, (LAND + FOOT) / 2);
       this.props.add(r);
+      for (const f of [0.15, 0.85]) {
+        const bz = LAND + (FOOT - LAND) * f;
+        this.box(0.06, 0.02, 0.02, s * (ENTRY.x1 - 0.03), 0.92 - DROP * f - 0.03, bz, M.steel);
+      }
     }
     const across = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, ENTRY.x1 - ENTRY.x0 - 0.1, 8), M.steel);
     across.rotation.z = Math.PI / 2;
@@ -837,20 +860,24 @@ export class BalconyBuilder {
       g.textBaseline = 'middle';
       g.fillText('1', 128, 140);
     });
-    this.plane(0.9, 0.9, new THREE.MeshLambertMaterial({ map: tex(num), transparent: true }), ENTRY.x1 + 0.005, 1.7, 3.4, 0, -Math.PI / 2);
-    this.place(doorSign('STAIRS B', 'Gallery · Level 1', 0.62, 0.22), ENTRY.x0 - 0.005, 1.6, 3.3, Math.PI / 2);
-    this.place(fireExtinguisher(), ENTRY.x0 + 0.15, 0, 3.9, Math.PI / 2);
+    this.plane(0.9, 0.9, new THREE.MeshLambertMaterial({ map: tex(num), transparent: true }), ENTRY.x1 - 0.006, 1.7, 3.4, 0, -Math.PI / 2);
+    this.place(doorSign('STAIRS B', 'Gallery · Level 1', 0.62, 0.22), ENTRY.x0 + 0.006, 1.6, 3.3, Math.PI / 2);
+    this.place(fireExtinguisher(), ENTRY.x0, 0, 3.9, Math.PI / 2);
     this.exitSign(0, 2.42, BACK_Z + T + 0.04, 0);
 
     // The fire door itself: a steel leaf with wired glass, hinged at its west edge, swinging out over the carpet
-    const w = FD.x1 - FD.x0 - 0.04;
+    const w = FD.x1 - FD.x0 - 0.008;
     this.box(0.08, FD.h, T + 0.04, FD.x0 - 0.04, 0, BACK_Z + T / 2, M.doorFrame);
     this.box(0.08, FD.h, T + 0.04, FD.x1 + 0.04, 0, BACK_Z + T / 2, M.doorFrame);
     this.box(FD.x1 - FD.x0 + 0.16, 0.08, T + 0.04, 0, FD.h, BACK_Z + T / 2, M.doorFrame);
-    this.entryPivot.position.set(FD.x0 + 0.02, 0, BACK_Z + 0.05);
+    // The stops it shuts against, on his side (it swings away from them, out over the carpet):
+    // no gaps to see through round the edges of it
+    for (const x of [FD.x0 + 0.02, FD.x1 - 0.02]) this.box(0.04, FD.h, 0.03, x, 0, BACK_Z + 0.09, M.doorFrame);
+    this.box(FD.x1 - FD.x0, 0.06, 0.03, 0, FD.h - 0.06, BACK_Z + 0.09, M.doorFrame);
+    this.entryPivot.position.set(FD.x0 + 0.004, 0, BACK_Z + 0.05);
     this.group.add(this.entryPivot);
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, FD.h - 0.02, 0.05), lam(0x5f6e66));
-    leaf.position.set(w / 2, (FD.h - 0.02) / 2, 0);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, FD.h - 0.006, 0.05), lam(0x5f6e66));
+    leaf.position.set(w / 2, (FD.h - 0.006) / 2, 0);
     this.entryPivot.add(leaf);
     const wired = cv(64, 128, (g) => {
       g.fillStyle = '#c8d6d8';

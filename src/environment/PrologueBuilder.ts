@@ -544,6 +544,19 @@ export class PrologueBuilder {
     return m;
   }
 
+  /**
+   * The stop round a door opening (x0..x1, y0 up `h`, in a wall along X): a lip on the
+   * jambs and the head, on the `side` (+1/-1 in Z) of the leaf's face at `faceZ`, that
+   * overlaps the leaf's edges so the gaps round a shut door are never see-through.
+   */
+  private doorStops(x0: number, x1: number, y0: number, h: number, faceZ: number, side: number, mat: THREE.Material): void {
+    const z = faceZ + side * 0.015;
+    for (const x of [x0 + 0.02, x1 - 0.02]) this.box(0.04, h, 0.03, x, y0, z, mat);
+    this.box(x1 - x0, 0.06, 0.03, (x0 + x1) / 2, y0 + h - 0.06, z, mat);
+    // and a low steel threshold across the foot of it
+    this.box(x1 - x0, 0.015, 0.12, (x0 + x1) / 2, y0, faceZ - 0.025, this.M.steel);
+  }
+
   private place(o: THREE.Object3D, x: number, y: number, z: number, ry = 0, into: THREE.Object3D = this.props): THREE.Object3D {
     o.position.set(x, y, z);
     o.rotation.y = ry;
@@ -1438,7 +1451,7 @@ export class PrologueBuilder {
       l.position.set(x + (x < cx ? 0.4 : -0.4), y, z);
       this.group.add(l);
     }
-    this.place(fireExtinguisher(), S.x0 + 0.12, 0, -2.2, Math.PI / 2);
+    this.place(fireExtinguisher(), S.x0, 0, -2.2, Math.PI / 2);
     this.box(0.12, 0.7, 0.55, S.x1 - 0.06, S.rise + 0.9, -9.0, lam(0xb4281e));
     this.place(doorSign('FIRE POINT', 'Break glass · Call 999', 0.46, 0.16), S.x1 - 0.005, S.rise + 1.75, -9.0, -Math.PI / 2);
     // Exit signs: over the top door, and pointing up from the bottom
@@ -1473,11 +1486,11 @@ export class PrologueBuilder {
     const dx1 = S.doorX1;
     const steel = std(0x7d8a86, 0.55, 0.35);
     const pivot = new THREE.Group();
-    pivot.position.set(dx0 + 0.02, 0, -CORR_Z);
+    pivot.position.set(dx0 + 0.004, 0, -CORR_Z);
     this.group.add(pivot);
-    const w = dx1 - dx0 - 0.04;
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, 2.16, 0.05), steel);
-    leaf.position.set(w / 2, 1.08, 0);
+    const w = dx1 - dx0 - 0.008;
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, 2.194, 0.05), steel);
+    leaf.position.set(w / 2, 1.097, 0);
     leaf.userData.surface = 'metal';
     pivot.add(leaf);
     this.shootables.push(leaf);
@@ -1506,6 +1519,9 @@ export class PrologueBuilder {
     // Frame, a closer arm, and the signs either side
     this.box(dx1 - dx0 + 0.12, 0.07, T + 0.04, (dx0 + dx1) / 2, 2.2, -CORR_Z, M.doorFrame);
     for (const x of [dx0 - 0.03, dx1 + 0.03]) this.box(0.06, 2.2, T + 0.04, x, 0, -CORR_Z, M.doorFrame);
+    // The stops: a lip round the frame on the corridor side that the leaf shuts against, so
+    // there's no daylight down the edges of it (it swings away from them, into the stairwell)
+    this.doorStops(dx0, dx1, 0, 2.2, -CORR_Z + 0.025, 1, steel);
     this.box(0.4, 0.05, 0.06, dx0 + 0.3, 2.1, -CORR_Z - 0.14, M.darkSteel);
     this.place(doorSign('STAIRS B', 'Fire exit · Keep clear', 0.6, 0.2), dx1 + 0.48, 1.55, -CORR_Z + T / 2 + 0.012, 0);
     {
@@ -1518,11 +1534,11 @@ export class PrologueBuilder {
 
     // ---- The door at the top: the same, opening out onto the gallery
     const topPivot = new THREE.Group();
-    topPivot.position.set(tx0 + 0.02, S.rise, nz);
+    topPivot.position.set(tx0 + 0.004, S.rise, nz);
     this.group.add(topPivot);
-    const tw = tx1 - tx0 - 0.04;
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(tw, 2.16, 0.05), steel);
-    tl.position.set(tw / 2, 1.08, 0);
+    const tw = tx1 - tx0 - 0.008;
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(tw, 2.194, 0.05), steel);
+    tl.position.set(tw / 2, 1.097, 0);
     topPivot.add(tl);
     const tb = bar.clone();
     tb.position.set(tw / 2, 1.0, 0.06);
@@ -1532,6 +1548,7 @@ export class PrologueBuilder {
     topPivot.add(tg);
     this.box(tx1 - tx0 + 0.12, 0.07, T + 0.04, (tx0 + tx1) / 2, S.rise + 2.2, nz, M.doorFrame);
     for (const x of [tx0 - 0.03, tx1 + 0.03]) this.box(0.06, 2.2, T + 0.04, x, S.rise, nz, M.doorFrame);
+    this.doorStops(tx0, tx1, S.rise, 2.2, nz + 0.025, 1, steel);
     // Daylight round the edge of it: the gallery's bright beyond
     const glow = new THREE.Mesh(new THREE.PlaneGeometry(tx1 - tx0, 2.2), new THREE.MeshBasicMaterial({ color: 0xf2efe6 }));
     glow.position.set((tx0 + tx1) / 2, S.rise + 1.1, nz - T / 2 - 0.02);

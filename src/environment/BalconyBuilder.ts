@@ -46,6 +46,12 @@ export interface BalconyData {
   /** The one leaning on the rail, and the pane in front of him. */
   lookout: Post;
   kickPane: BreakableGlass;
+  /**
+   * The top rail over that pane, in two halves each hung off its post (x = -1 and x = 1,
+   * the rail's height): the kick tears them out of the middle and they're wrenched out
+   * over the drop. Each half runs from its post toward the other (+x for the first).
+   */
+  kickRail: THREE.Object3D[];
   /** Floor level down in the atrium. */
   lowerY: number;
   /** The door at the end of the gallery: its leaf (hinged), and where it is. */
@@ -344,6 +350,7 @@ export class BalconyBuilder {
   private fires: BalconyData['fires'] = [];
   private strobes: BalconyData['strobes'] = [];
   private kickPane!: BreakableGlass;
+  private kickRail: THREE.Object3D[] = [];
   private exitPivot = new THREE.Group();
   private entryPivot = new THREE.Group();
   private screenMat!: THREE.MeshBasicMaterial;
@@ -420,6 +427,7 @@ export class BalconyBuilder {
       playerSpawnYaw: 0,
       lookout: { pos: V(0.1, 0, -0.8), yaw: 0 },
       kickPane: this.kickPane,
+      kickRail: this.kickRail,
       lowerY: L,
       exitPivot: this.exitPivot,
       exitAt: V(GX1 - 0.3, 0, 0.2),
@@ -631,10 +639,32 @@ export class BalconyBuilder {
     this.box(0.05, H, 0.05, GX1 - 0.03, 0, RAIL_Z, M.steel);
     // The shoe the glass stands in, and the rail along the top
     this.box(GX1 - GX0, 0.08, 0.1, (GX0 + GX1) / 2, 0, RAIL_Z, M.darkSteel);
+    // (in three: either side of the kick pane, merged with the rest; over it, two halves
+    // on their own, hung off the posts, so the kick can tear them out)
     const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, GX1 - GX0, 10), M.steel);
     rail.rotation.z = Math.PI / 2;
     rail.position.set((GX0 + GX1) / 2, H + 0.02, RAIL_Z);
-    this.props.add(rail);
+    for (const [a, b] of [[GX0, -1], [1, GX1]]) {
+      const part = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, b - a, 10), M.steel);
+      part.rotation.z = Math.PI / 2;
+      part.position.set((a + b) / 2, H + 0.02, RAIL_Z);
+      this.props.add(part);
+    }
+    for (const s of [1, -1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(-s, H + 0.02, RAIL_Z);
+      const half = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.0, 10), M.steel);
+      half.rotation.z = Math.PI / 2;
+      half.position.x = s * 0.5;
+      pivot.add(half);
+      // the torn end: a ragged sleeve where the two halves were joined
+      const joint = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.06, 10), M.darkSteel);
+      joint.rotation.z = Math.PI / 2;
+      joint.position.x = s * 0.97;
+      pivot.add(joint);
+      this.group.add(pivot);
+      this.kickRail.push(pivot);
+    }
     // Ravi meets it full height: nobody vaults a balcony rail by accident
     this.guards.push({ box: new THREE.Box3(V(GX0, 0, RAIL_Z - 0.08), V(GX1, 2.6, RAIL_Z + 0.08)) });
 

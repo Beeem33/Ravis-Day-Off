@@ -118,6 +118,8 @@ export class BalconyScene extends CombatScene<BalconyData> {
   private lookout!: Enemy;
   /** The kick's fall: until he lands below. */
   private falling = false;
+  /** Seconds since the kick tore the top rail out (-1: it's whole). */
+  private railT = -1;
   private fallVoice: { set(distance: number): void; stop(): void } | null = null;
   private agents: Agent[] = [];
   private floor!: FloorPlanner;
@@ -601,6 +603,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.updateAgents(dt);
     if (this.chaosT >= 0) this.updateChaos(dt);
     this.poseLookout();
+    this.updateRail(dt);
     this.ambientT -= dt;
     if (this.ambientT <= 0) {
       // Gunfire from somewhere else in the building, now and then a scream
@@ -760,6 +763,15 @@ export class BalconyScene extends CombatScene<BalconyData> {
     // The pane in front of him goes as he hits it
     const pane = this.level.kickPane;
     if (!pane.broken) this.shatterPane(pane, V(e.position.x, 0.75, -1.4), fwd.clone());
+    // and the rail over it: his back goes into it, it tears apart at the joint in the middle
+    if (this.railT < 0) {
+      this.railT = 0;
+      const joint = V(0, 1.1, -1.4);
+      this.particles.sparks(joint, fwd.clone().setY(0.3), 14, this.level.lowerY);
+      this.particles.sparks(joint, V(-fwd.x, 0.6, -fwd.z), 6, 0);
+      audio.shutterRattle(0.18, true);
+      audio.ricochet(1);
+    }
     this.particles.glassShards(V(e.position.x, 0.8, -1.45), fwd.clone().setY(0.2).normalize(), this.level.lowerY);
     e.pose = null;
     this.killEnemy(e, chest, fwd.clone().multiplyScalar(0.55).setY(0.84), true, false, 'torso', 1.2, { wound: false });
@@ -773,6 +785,28 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.slow.target = 0.25;
     this.slow.rate = 8;
     this.ctx.bus.emit(Events.Sound, { position: e.position.clone(), radius: 30, kind: 'impact' });
+  }
+
+  /**
+   * The torn rail: each half wrenched out over the drop off its post and bent
+   * down, fast, then a shiver in the steel as it fetches up.
+   */
+  private updateRail(dt: number): void {
+    if (this.railT < 0) return;
+    const halves = this.level.kickRail;
+    this.railT += dt;
+    const t = this.railT;
+    const u = Math.min(1, t / 0.32);
+    const k = 1 - Math.pow(1 - u, 3);
+    const shiver = Math.sin(t * 38) * Math.exp(-t * 5) * 0.08 * u;
+    halves.forEach((h, i) => {
+      const s = i === 0 ? 1 : -1; // the first runs +x from its post
+      const swing = (i === 0 ? 1.0 : 0.82) * k + shiver;
+      const droop = (i === 0 ? 0.62 : 0.78) * k + shiver * 0.5;
+      // out over the atrium (-z) and bent down; the YXZ order keeps the swing about the post
+      h.rotation.set(0, s * swing, -s * droop, 'YXZ');
+    });
+    if (t > 2) this.railT = 2; // at rest: stop churning the shiver
   }
 
   /** On the stone below: and the whole floor looks up. */

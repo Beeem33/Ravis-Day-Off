@@ -45,10 +45,14 @@ const SHUTTER_X = 61;
 const LIFT_AT = V(60.42, 0, 0);
 const LIFT_TOP = 1.8;
 const LAND_X = 47.7;
+/** How far round its own axis the rolled can comes to rest (see rollCan). */
+const CAN_REST_ROLL = -0.873 + Math.PI * 2;
 const RUBBLE_X0 = 56.3;
 const RUBBLE_X1 = 64.8;
 /** Facing east, down the corridor. */
 const EAST = -Math.PI / 2;
+/** The shutter's middle when it lies flat on its face: half its thickness off the floor. */
+const SHUTTER_REST_Y = 0.06;
 
 type Stage =
   | 'floor' | 'corridor' | 'lift' | 'spotted' | 'missile' | 'flight' | 'lying' | 'down' | 'drinkQte' | 'drinking' | 'rising'
@@ -111,6 +115,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private lamps!: LightBudget;
   private weapon!: WeaponViewmodel;
   private drink!: DrinkViewmodel;
+  /** The rolled can's frame with its top along +Y. */
+  private canTilt: THREE.Object3D | null = null;
   private hands!: FloorHandsViewmodel;
   /** His hands on the shutter's bottom bar. */
   private barHands!: WorldHandsViewmodel;
@@ -1218,6 +1224,10 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const held = this.stage === 'lift' || ((this.stage === 'spotted' || this.stage === 'missile') && this.letGo < 0);
     const dropping = this.stage === 'missile' && this.letGo >= 0 && this.stageT - this.letGo < 0.2;
     if (!held && !dropping) {
+      if (this.stage === 'flight') {
+        this.updateFlailHands();
+        return;
+      }
       if (h.visible) h.visible = false;
       return;
     }
@@ -1251,6 +1261,54 @@ export class ReturnScene extends CombatScene<PrologueData> {
     h.update();
   }
 
+  /**
+   * Thrown down the corridor: the blast flings his arms up in front of him and
+   * they go loose, swaying, open-handed, low in the frame so the fire and the
+   * ceiling stay in view. Coming down, they go back and down out of the
+   * picture to break the fall. Shoulders under and behind the eyes, each one
+   * leaning only as far as keeps the arm from straightening, so the elbows
+   * always bend and the sleeves run off the bottom of the frame.
+   */
+  private updateFlailHands(): void {
+    const h = this.barHands;
+    if (!h.visible) h.visible = true;
+    const u = Math.min(1, this.stageT / 1.65);
+    const cam = this.player.camera;
+    cam.updateMatrixWorld(true);
+    const q = cam.getWorldQuaternion(new THREE.Quaternion());
+    const toWorld = (x: number, y: number, z: number): THREE.Vector3 => V(x, y, z).applyMatrix4(cam.matrixWorld);
+    const dirWorld = (x: number, y: number, z: number): THREE.Vector3 => V(x, y, z).normalize().applyQuaternion(q);
+    const ease = (x: number): number => x * x * (3 - 2 * x);
+    // Up off his sides into the picture, then (from 80% of the way) away down out of it
+    const up = ease(THREE.MathUtils.clamp(u / 0.16, 0, 1));
+    const down = ease(THREE.MathUtils.clamp((u - 0.8) / 0.2, 0, 1));
+    const t = this.stageT;
+    for (const side of ['l', 'r'] as const) {
+      const s = side === 'r' ? 1 : -1;
+      const ph = s > 0 ? 0 : 1.9;
+      // Loose: a slow sway of each, out of step with the other
+      const sx = Math.sin(t * 4.2 + ph) * 0.045;
+      const sy = Math.sin(t * 3.1 + ph * 1.4) * 0.04;
+      const sz = Math.sin(t * 2.6 + ph * 0.7) * 0.03;
+      const flail = V(s * (0.24 + sx), -0.2 + sy, -0.34 + sz);
+      const hang = V(s * 0.3, -0.62, -0.12);
+      const p = hang.clone().lerp(flail, up).lerp(V(s * 0.34, -0.66, 0.0), down);
+      const wrist = toWorld(p.x, p.y, p.z);
+      const sh = h.shoulderAt(side, 0);
+      // Loose at the wrist: the hand carries on from the forearm, tipped up a little and
+      // flopping as the arm sways, palm in and down, fingers trailing. Never bent back.
+      const fore = wrist.clone().sub(sh).normalize();
+      const camUp = dirWorld(0, 1, 0);
+      const inward = dirWorld(-s, 0, 0);
+      const along = fore.clone().addScaledVector(camUp, 0.3 + sy * 4).addScaledVector(inward, 0.12 + sx * 2).normalize();
+      const palm = inward.clone().multiplyScalar(0.7).addScaledVector(camUp, -0.7);
+      palm.addScaledVector(along, -palm.dot(along)).normalize();
+      const lean = THREE.MathUtils.clamp(wrist.distanceTo(sh) - 0.47, 0, 0.3);
+      h.hand(side, { wrist, along, palm, shape: HAND_OPEN, lean });
+    }
+    h.update();
+  }
+
   // ------------------------------------------------------------------ the blast
 
   private explode(): void {
@@ -1258,16 +1316,14 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const at = IMPACT.clone();
     if (this.missile) this.scene.remove(this.missile);
     this.missile = null;
-    this.particles.explosion(at, 4.2);
-    this.particles.explosion(at.clone().add(V(-1.5, -0.6, 0)), 3);
-    this.particles.sparks(at, V(-1, 0.2, 0), 40, 0);
-    this.particles.dust(at.clone().setY(0.4), 3, 2.5);
+    // In a corridor, against the steel: it goes off this side of it and comes down the corridor at him
+    this.particles.blast(at.clone().add(V(-0.3, 0, 0)), V(-1, 0, 0), 3, 0, 2.95);
     audio.explosion(0);
     audio.glassShatter(2);
     audio.wallCollapse();
     CameraFX.kick('shotgun');
     CameraFX.kick('shotgun');
-    this.flash = new THREE.PointLight(0xffb066, 90, 30, 1.3);
+    this.flash = new THREE.PointLight(0xffa060, 60, 22, 1.4);
     this.flash.position.copy(at).add(V(-3, -0.6, 0));
     this.scene.add(this.flash);
     // The corridor blackened where the shutter was
@@ -1280,9 +1336,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
     audio.hushSfx(true, 0.15);
     audio.wakeRing(6);
     this.whiteEl.style.transition = 'none';
-    this.whiteEl.style.opacity = '0.95';
+    this.whiteEl.style.opacity = '0.75';
     void this.whiteEl.offsetWidth;
-    this.whiteEl.style.transition = 'opacity 1.8s ease-out';
+    this.whiteEl.style.transition = 'opacity 0.7s ease-out';
     this.whiteEl.style.opacity = '0';
     this.rumble?.set(0.2);
     // The shutter's torn out of its channels and goes down the corridor ahead of him
@@ -1347,8 +1403,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     // The fire chasing him up the corridor, falling behind
     if (this.front > 0) {
       this.front -= this.realDt * 9;
-      if (Math.random() < 0.8) this.particles.fire(V(this.front, 1.5, (Math.random() - 0.5) * 2), 1.6, 1);
-      if (Math.random() < 0.4) this.particles.explosion(V(this.front + 0.5, 1.6, 0), 1.6);
+      if (Math.random() < 0.7) this.particles.fireRoll(V(this.front, 1.5, (Math.random() - 0.5) * 1.6), V(-1, 0, 0), 1.3, 0);
       this.front = Math.max(this.front, p.position.x + 2.2);
       if (u > 0.75) this.front = -1;
     }
@@ -1530,50 +1585,41 @@ export class ReturnScene extends CombatScene<PrologueData> {
   }
 
   /**
-   * The shutter, torn loose: down the corridor ahead of him (always a couple
-   * of metres further on than he is, so he never flies through it), tumbling,
-   * and slammed up against the north wall past the boxes before he comes down past it.
-   */
-  /**
-   * The shutter, blown out of its channels: flat against him the length of
-   * the corridor (it's what took the blast), then as he lands it goes on over
-   * him, skids, and fetches up on its edge against the wall.
-   */
-  /**
    * The shutter, torn out of its channels by the blast: it slams into him and
-   * is thrown after him a few metres, but it's far heavier than he is, so it
-   * drops out of the air fast, tipping over onto its face, and skids to a stop
-   * flat on the floor well short of where he lands. Low and behind him the
-   * whole way: nothing in front of his eyes but the corridor, the fire and the
-   * ceiling coming down.
+   * is thrown after him a good way down the corridor, but it's far heavier
+   * than he is, so it drops out of the air fast, tipping over onto its face,
+   * and skids to a stop flat on the floor, short of where he lands and clear
+   * of where the ceiling comes down. Low and behind him the whole way:
+   * nothing in front of his eyes but the corridor, the fire and the ceiling.
    */
   private updateShutter(dt: number): void {
     if (!this.shutterFlying) return;
     const s = this.level.shutter;
     const t = (this.shutterT += dt);
-    const FALL = 0.62; // in the air
-    const SKID = 0.5; // sliding to a stop on its face
-    const LIE_X = SHUTTER_X - 4.6;
+    const FALL = 0.7; // in the air
+    const SKID = 0.6; // sliding to a stop on its face
+    const HIT_X = SHUTTER_X - 4.5;
+    const LIE_X = SHUTTER_X - 6.2;
     if (t < FALL) {
       const u = t / FALL;
       // Out of the frame and down: most of its run in the first part, the drop accelerating
-      s.position.set(SHUTTER_X - 3.4 * (1 - Math.pow(1 - u, 1.8)), 1.35 + 0.35 * u - 1.6 * u * u, 0.15 * u);
+      s.position.set(SHUTTER_X - (SHUTTER_X - HIT_X) * (1 - Math.pow(1 - u, 1.8)), 1.35 + 0.3 * u - 1.6 * u * u, 0.15 * u);
       // Over backwards onto its face (top toward the blast), buckling as it goes
-      s.rotation.set(Math.sin(u * 11) * 0.1 * (1 - u), 0.18 * u, -(Math.PI / 2 - 0.06) * Math.pow(u, 1.3));
+      s.rotation.set(Math.sin(u * 11) * 0.1 * (1 - u), 0.18 * u, -(Math.PI / 2) * Math.pow(u, 1.3));
       return;
     }
     if (!this.shutterDown) {
       this.shutterDown = true;
       this.ctx.audio.shutterRattle(0.25, true);
       this.ctx.audio.bodyThud(this.player.position.distanceTo(s.position));
-      this.particles.dust(V(SHUTTER_X - 3.4, 0.1, 0.15), 2.2, 1.4);
+      this.particles.dust(V(HIT_X, 0.1, 0.15), 2.2, 1.4);
       CameraFX.kick('pistol');
     }
     const v = Math.min(1, (t - FALL) / SKID);
     const e = 1 - Math.pow(1 - v, 2);
-    const hit = SHUTTER_X - 3.4;
-    s.position.set(hit + (LIE_X - hit) * e, 0.09 + 0.12 * Math.sin(v * Math.PI) * (1 - v), 0.15 + 0.1 * e);
-    s.rotation.set(0.03 * (1 - v), 0.18 + 0.1 * e, -(Math.PI / 2 - 0.04));
+    // A last little bounce off its edge, then down dead flat
+    s.position.set(HIT_X + (LIE_X - HIT_X) * e, SHUTTER_REST_Y + 0.1 * Math.sin(v * Math.PI) * (1 - v), 0.15 + 0.1 * e);
+    s.rotation.set(0.03 * (1 - v), 0.18 + 0.1 * e, -(Math.PI / 2) - 0.05 * Math.sin(v * Math.PI) * (1 - v));
     if (v >= 1) this.shutterFlying = false;
   }
 
@@ -1599,7 +1645,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
       this.canT = Math.min(1, this.canT + this.realDt / 1.6);
       const k = 1 - Math.pow(1 - this.canT, 3);
       this.can.position.lerpVectors(this.canFrom, this.canAt, k);
-      if (this.canSpin) this.canSpin.rotation.x = k * 14;
+      // (two whole turns and then some: it comes to rest top to his left, rolled so his hand
+      // closes round it from above with the forearm coming back up to him)
+      if (this.canSpin) this.canSpin.rotation.x = k * (Math.PI * 4 + CAN_REST_ROLL);
       if (this.canT >= 1 && this.stage === 'down') {
         this.setStage('drinkQte');
         this.prompt.show(keyName(Controls.key('drink') ?? 'KeyG'), 'DRINK DEADBULL TO HEAL');
@@ -1684,6 +1732,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     spin.add(tilt);
     g.add(spin);
     this.canSpin = spin;
+    this.canTilt = tilt;
     this.canAt.copy(p).addScaledVector(fwd, 0.62).addScaledVector(right, 0.12).setY(0.042);
     this.canFrom.copy(this.canAt).addScaledVector(fwd, 6.5).addScaledVector(right, -0.4);
     g.position.copy(this.canFrom);
@@ -1712,8 +1761,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
       r.y += k * 0.5;
       if (k >= 1) this.hands.visible = false;
     }
-    const reachTo = this.reach >= 0 && this.can ? this.can.position.clone().setY(0.05) : null;
-    this.hands.update(l, r, this.player.yaw, reachTo, Math.max(0, Math.min(1, this.reach)));
+    const reachTo = this.reach >= 0 && this.can ? this.can.position.clone() : null;
+    const frame = reachTo && this.canTilt ? this.canTilt.getWorldQuaternion(new THREE.Quaternion()) : null;
+    this.hands.update(l, r, this.player.yaw, reachTo, Math.max(0, Math.min(1, this.reach)), frame);
   }
 
   private pickUp(): void {
@@ -1726,11 +1776,15 @@ export class ReturnScene extends CombatScene<PrologueData> {
     if (this.reach < 0) return;
     this.reach += this.realDt / 0.5;
     if (this.reach >= 1.05 && this.can) {
+      // In his fist where it lay: the drink picks it up from exactly there
+      const frame = this.canTilt!.getWorldQuaternion(new THREE.Quaternion());
+      const rim = this.can.position.clone().add(V(0, 1, 0).applyQuaternion(frame).multiplyScalar(0.115));
       this.scene.remove(this.can);
       this.can = null;
+      this.canTilt = null;
       this.reach = -1;
       this.hands.freeRight(true);
-      this.drink.start(true);
+      this.drink.startFrom(rim, frame, this.hands.rightShoulder);
       this.ctx.audio.scuff();
     }
   }
@@ -1853,7 +1907,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private updateWorld(dt: number): void {
     // The flash dies away
     if (this.flash) {
-      this.flash.intensity *= Math.max(0, 1 - this.realDt * 3);
+      this.flash.intensity *= Math.max(0, 1 - this.realDt * 6.5);
       if (this.flash.intensity < 0.3) {
         this.scene.remove(this.flash);
         this.flash = null;

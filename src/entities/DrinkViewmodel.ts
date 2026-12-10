@@ -171,6 +171,8 @@ export class DrinkViewmodel {
     if (this.active) return false;
     if (!free && !Supplies.tryDrink()) return false;
     this.active = true;
+    this.from = null;
+    this.arms.shoulder('r', null);
     this.t = 0;
     this.fired.clear();
     this.root.visible = true;
@@ -180,6 +182,31 @@ export class DrinkViewmodel {
     this.tab.position.set(0.014, 0.1155, 0);
     return true;
   }
+
+  /**
+   * Picked up off the floor: the can starts where it's lying (its rim and
+   * its frame, can-up along +Y, in the world) already in his hand, and comes
+   * up and over upright to the ready instead of in from below the frame.
+   * `shoulder`: where the arm that reached for it had its shoulder (world),
+   * eased back to the drink's own over the lift so the arm doesn't jump.
+   */
+  startFrom(rim: THREE.Vector3, frame: THREE.Quaternion, shoulder: THREE.Vector3 | null = null): boolean {
+    if (!this.start(true)) return false;
+    const cam = this.root.parent as THREE.Object3D;
+    cam.updateMatrixWorld(true);
+    const inv = cam.matrixWorld.clone().invert();
+    const camQ = cam.getWorldQuaternion(new THREE.Quaternion()).invert();
+    this.from = {
+      pos: rim.clone().applyMatrix4(inv),
+      q: camQ.clone().multiply(frame),
+      shoulder: shoulder ? shoulder.clone().applyMatrix4(inv) : null
+    };
+    return true;
+  }
+
+  /** The lift up off the floor, when it was picked up (see startFrom). */
+  private from: { pos: THREE.Vector3; q: THREE.Quaternion; shoulder: THREE.Vector3 | null } | null = null;
+  static readonly LEAD_T = 0.62;
 
   /** Hard stop — he was shot mid-swig. No 'done', no empty to throw. */
   abort(): void {
@@ -224,10 +251,34 @@ export class DrinkViewmodel {
   update(dt: number, player: FPSPlayer): void {
     if (!this.active) return;
     this.t += dt;
-    const t = this.t;
+    let t = this.t;
     const D = DrinkViewmodel;
     const ease = (x: number) => x * x * (3 - 2 * x);
     const c01 = (x: number) => Math.min(1, Math.max(0, x));
+    if (this.from) {
+      if (t < D.LEAD_T) {
+        // Up off the floor in his fist: rising, and rolling upright as it comes
+        const k = ease(c01(t / D.LEAD_T));
+        const lift = ease(c01(t / (D.LEAD_T * 0.55)));
+        const pos = this.from.pos.clone().lerp(this.posReady, k);
+        pos.y += Math.sin(k * Math.PI) * 0.06;
+        this.root.position.copy(pos);
+        const ready = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.06, 0, -0.16));
+        this.root.quaternion.copy(this.from.q).slerp(ready, ease(c01((t - D.LEAD_T * 0.12) / (D.LEAD_T * 0.88))));
+        if (this.from.shoulder) {
+          const sh = this.from.shoulder.clone().lerp(new THREE.Vector3(0.172, -0.22, 0.08), lift * k);
+          this.arms.shoulder('r', sh);
+        }
+        this.arms.update();
+        return;
+      }
+      if (this.from.shoulder) {
+        this.arms.shoulder('r', null);
+        this.from.shoulder = null;
+      }
+      // and on from the ready, as if it had come up from the hip
+      t = t - D.LEAD_T + D.CRACK_T;
+    }
 
     // Walking with a drink in your hand still bobs
     const { phase, amount } = player.bob;

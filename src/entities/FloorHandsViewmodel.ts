@@ -15,7 +15,7 @@ const FLAT: HandShape = { fingers: [[10, 8, 4], [8, 8, 4], [8, 8, 4], [10, 10, 6
 /** A palm flat on the floor: wrist back toward him, knuckles away, the forearm going up to the shoulder. */
 const PALM_R = grip([0, 0.03, 0.07], [0, 0, -1], [0, -1, 0], [0.3, 0.75, 0.6], FLAT);
 const PALM_L = grip([0, 0.03, 0.07], [0, 0, -1], [0, -1, 0], [-0.3, 0.75, 0.6], FLAT);
-/** Round a can standing on the floor (anchor at its middle, can up): the same hold the drink uses. */
+/** Round a can (anchor at its middle, in the can's own frame, can-up +Y): the same hold the drink uses. */
 const ROUND_R = grip([0.035, -0.02, 0.07], [0.45, 0.35, -0.82], [-0.7, 0, -0.45], [0.2, -0.45, 0.85], {
   fingers: [[45, 50, 25], [48, 50, 25], [52, 50, 25], [56, 50, 25]],
   thumb: [0.05, 0.1, 0.1]
@@ -57,7 +57,11 @@ export class FloorHandsViewmodel {
    * the right hand is reaching to instead (a can's middle, world), and how far
    * along the reach it is, 0..1.
    */
-  update(floorL: THREE.Vector3, floorR: THREE.Vector3, yaw: number, rightTo: THREE.Vector3 | null = null, reach = 0): void {
+  /** Where the right shoulder was put last frame (world): the drink takes the arm over from there. */
+  readonly rightShoulder = new THREE.Vector3();
+
+  /** `rightFrame`: the frame of the can being reached for (can-up +Y), which the hand turns to as it closes. */
+  update(floorL: THREE.Vector3, floorR: THREE.Vector3, yaw: number, rightTo: THREE.Vector3 | null = null, reach = 0, rightFrame: THREE.Quaternion | null = null): void {
     if (!this.shown) return;
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0));
     this.anchorL.position.copy(floorL);
@@ -70,6 +74,8 @@ export class FloorHandsViewmodel {
       p.y += Math.sin(k * Math.PI) * 0.12;
       this.anchorR.position.copy(p);
       this.anchorR.quaternion.copy(q);
+      // turning to the can as it closes on it, so it wraps round it the way it's lying
+      if (rightFrame) this.anchorR.quaternion.slerp(rightFrame, THREE.MathUtils.smoothstep(k, 0.45, 0.85));
       this.arms.set('r', this.anchorR, k > 0.6 ? ROUND_R : PALM_R);
     } else {
       this.anchorR.position.copy(floorR);
@@ -85,7 +91,8 @@ export class FloorHandsViewmodel {
     const sh = (s: number, lean: number): THREE.Vector3 =>
       eye.clone().addScaledVector(right, s * 0.19).addScaledVector(fwd, -0.2 + lean).add(new THREE.Vector3(0, -0.22, 0));
     this.arms.shoulder('l', sh(-1, 0), true);
-    this.arms.shoulder('r', sh(1, 0.14 * k), true);
+    this.rightShoulder.copy(sh(1, 0.14 * k));
+    this.arms.shoulder('r', this.rightShoulder, true);
     this.anchorL.updateMatrixWorld(true);
     this.anchorR.updateMatrixWorld(true);
     this.camera.updateMatrixWorld(true);

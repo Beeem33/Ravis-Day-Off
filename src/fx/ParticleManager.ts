@@ -253,6 +253,8 @@ interface Puff {
   angle: number;
   spin: number;
   seed: number;
+  /** 0..1: how far a fire card goes over to soot as it ages (0, it keeps its colour). */
+  cool: number;
 }
 
 const NO_FLOOR = -1e9;
@@ -429,7 +431,8 @@ class SmokePool {
         wind: 1,
         angle: 0,
         spin: 0,
-        seed: 0
+        seed: 0,
+        cool: 0
       });
     }
     // One unit card, drawn once per live puff
@@ -498,6 +501,7 @@ class SmokePool {
     p.angle = Math.random() * Math.PI * 2;
     p.spin = (Math.random() - 0.5) * 1.1;
     p.seed = Math.random();
+    p.cool = 0;
     return p;
   }
 
@@ -547,9 +551,17 @@ class SmokePool {
       par[i4 + 1] = alpha;
       par[i4 + 2] = p.angle;
       par[i4 + 3] = p.seed;
-      col[i3] = p.color.r;
-      col[i3 + 1] = p.color.g;
-      col[i3 + 2] = p.color.b;
+      if (p.cool > 0) {
+        // Fire going over to soot: bright at birth, brown, then near black
+        const k = smoothstep(0.06, 0.55, t) * p.cool;
+        col[i3] = p.color.r + (0.075 - p.color.r) * k;
+        col[i3 + 1] = p.color.g + (0.068 - p.color.g) * k;
+        col[i3 + 2] = p.color.b + (0.062 - p.color.b) * k;
+      } else {
+        col[i3] = p.color.r;
+        col[i3 + 1] = p.color.g;
+        col[i3 + 2] = p.color.b;
+      }
       n++;
     }
     this.geo.instanceCount = n;
@@ -1406,6 +1418,99 @@ export class ParticleManager {
     }
     this.dust(pos, r * 1.2, 1.2);
     this.sparks(pos, ParticleManager.UP, 22, pos.y > -0.5 ? Math.max(0, pos.y - 0.6) : 0);
+  }
+
+  /**
+   * A blast in a confined space, like a round going off against a door in a
+   * corridor: one short flash, a fireball that boils out along `dir` and
+   * goes over to thick soot inside a second, the smoke rolling on and
+   * hanging under the ceiling, a little grit and only a few sparks. Nothing
+   * like a firework: the glow is gone in a tenth of a second.
+   * `floorY` / `ceilY` keep it inside the room.
+   */
+  blast(pos: THREE.Vector3, dir: THREE.Vector3, radius = 3, floorY = 0, ceilY = 3): void {
+    const r = Math.max(0.8, radius);
+    const d = this.unit(dir).clone();
+    const col = ParticleManager.tmpC;
+    const vel = ParticleManager.tmpV;
+    const room = Math.max(0.6, ceilY - floorY);
+    // The flash: one card, gone almost at once
+    this.glow.spawn(pos, vel.set(0, 0, 0), 0.07, 1.6 * (r / 3), col.setRGB(1, 0.9, 0.7), 0, 0);
+    // The heart of it, glowing through the fireball: big, slow and brief
+    for (let i = 0; i < 7; i++) {
+      vel.set(d.x + (Math.random() - 0.5), d.y + (Math.random() - 0.5) * 0.6, d.z + (Math.random() - 0.5)).normalize().multiplyScalar(r * (0.5 + Math.random() * 0.9));
+      col.setRGB(1, 0.5 + Math.random() * 0.25, 0.14);
+      this.glow.spawn(pos, vel, 0.2 + Math.random() * 0.15, (0.9 + Math.random() * 0.5) * (r / 3), col, 0, 3.5);
+    }
+    // The soot it leaves, rolling on along the corridor and hanging. Spawned (and so drawn)
+    // before the fire, so the flame sits in front of its own smoke rather than under it
+    for (let i = 0; i < 22; i++) {
+      const p = this.smoke.spawn();
+      const sp = (0.2 + Math.random() * 0.8) * r * 0.75;
+      p.pos.set(pos.x + (Math.random() - 0.5) * 0.6 * r, pos.y + (Math.random() - 0.3) * 0.4 * room, pos.z + (Math.random() - 0.5) * 0.6 * r);
+      p.vel.set(d.x * sp + (Math.random() - 0.5) * r * 0.8, (Math.random() - 0.2) * 0.6, d.z * sp + (Math.random() - 0.5) * r * 0.8);
+      p.drag = 1.6;
+      p.lift = 0.08;
+      p.life = 3.2 + Math.random() * 2.4;
+      p.size0 = 0.6 * r;
+      p.size1 = (1.0 + Math.random() * 0.5) * Math.min(r, room);
+      p.alpha = 0.65 + Math.random() * 0.2;
+      p.fadeIn = 0.07;
+      const shade = 0.06 + Math.random() * 0.06;
+      p.color.setRGB(shade * 1.05, shade, shade * 0.95);
+      p.floorY = floorY;
+      p.wind = 0.2;
+    }
+    // The fireball: boiling out the way it was going, and over to soot as it goes
+    for (let i = 0; i < 18; i++) {
+      const p = this.smoke.spawn();
+      const sp = (0.5 + Math.random()) * r * 1.6;
+      p.pos.set(pos.x + (Math.random() - 0.5) * 0.4 * r, pos.y + (Math.random() - 0.5) * 0.3 * room, pos.z + (Math.random() - 0.5) * 0.4 * r);
+      p.vel.set(d.x * sp + (Math.random() - 0.5) * r * 1.4, d.y * sp + (Math.random() - 0.5) * r * 0.6, d.z * sp + (Math.random() - 0.5) * r * 1.4);
+      p.drag = 3.6;
+      p.lift = 0.5;
+      p.life = 0.5 + Math.random() * 0.4;
+      p.size0 = 0.35 * r;
+      p.size1 = (0.7 + Math.random() * 0.35) * Math.min(r, room);
+      p.alpha = 1;
+      p.fadeIn = 0.02;
+      const heat = Math.random();
+      // hot yellow at the heart, dull red at the edges
+      p.color.setRGB(1 - 0.12 * (1 - heat), 0.24 + 0.52 * heat, 0.03 + 0.24 * heat * heat);
+      p.cool = 1;
+      p.floorY = floorY;
+      p.wind = 0;
+      p.spin = (Math.random() - 0.5) * 2.4;
+    }
+    // Grit kicked along the floor under it, and a handful of sparks off the metal
+    this.dust(new THREE.Vector3(pos.x, floorY, pos.z), r * 0.5, 0.5);
+    this.sparks(pos, d, 9, floorY);
+  }
+
+  /**
+   * One gout of the fire front rolling up a corridor: a couple of cards of
+   * flame along `dir`, going over to soot. No glow, no sparks.
+   */
+  fireRoll(pos: THREE.Vector3, dir: THREE.Vector3, size = 1, floorY = 0): void {
+    const d = this.unit(dir).clone();
+    for (let i = 0; i < 2; i++) {
+      const p = this.smoke.spawn();
+      p.pos.set(pos.x + (Math.random() - 0.5) * 0.6 * size, pos.y + (Math.random() - 0.5) * 0.5 * size, pos.z + (Math.random() - 0.5) * 1.2 * size);
+      p.vel.set(d.x * (2 + Math.random() * 2) * size, d.y + (Math.random() - 0.4) * 0.6, d.z * 2 * size + (Math.random() - 0.5) * 0.8);
+      p.drag = 2.4;
+      p.lift = 0.4;
+      p.life = 0.6 + Math.random() * 0.4;
+      p.size0 = 0.5 * size;
+      p.size1 = (1.1 + Math.random() * 0.4) * size;
+      p.alpha = 0.9;
+      p.fadeIn = 0.04;
+      const heat = Math.random();
+      p.color.setRGB(1, 0.4 + 0.3 * heat, 0.08 + 0.15 * heat);
+      p.cool = 0.9;
+      p.floorY = floorY;
+      p.wind = 0;
+      p.spin = (Math.random() - 0.5) * 2;
+    }
   }
 
   /** Drop every live particle and tracer — used after the shader warm-up. */

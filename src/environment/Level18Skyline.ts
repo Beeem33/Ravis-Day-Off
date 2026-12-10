@@ -231,7 +231,9 @@ function cloudSea(): THREE.Mesh {
       uSun: { value: SUN.clone() },
       uHaze: { value: DAWN_HAZE.clone() },
       uDensity: { value: DAWN_DENSITY * 0.8 },
-      uTime: { value: 0 }
+      uTime: { value: 0 },
+      // How far open the hole round the roof's tower is (1: open; 0: closed over, nothing to see below)
+      uOpen: { value: 1 }
     },
     vertexShader: /* glsl */ `
       varying vec3 vW;
@@ -243,7 +245,7 @@ function cloudSea(): THREE.Mesh {
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uSun, uHaze;
-      uniform float uDensity, uTime;
+      uniform float uDensity, uTime, uOpen;
       varying vec3 vW;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
@@ -282,7 +284,8 @@ function cloudSea(): THREE.Mesh {
         col = mix(col, uHaze * 1.08, clamp(k, 0.0, 0.92));
         // Open round the roof's tower, the lip of it ragged
         float r = length(q - vec2(-110.0, 0.0)) + (fbm(q / 60.0) - 0.5) * 120.0;
-        float a = smoothstep(360.0, 470.0, r);
+        float o = max(uOpen, 0.001);
+        float a = smoothstep(360.0 * o - 110.0 * (1.0 - o), 470.0 * o, r);
         // Thinner into its billows' hollows at the lip
         a *= smoothstep(0.0, 0.35, h + a * 0.6 - 0.15);
         if (a < 0.01) discard;

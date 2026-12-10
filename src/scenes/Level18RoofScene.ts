@@ -13,7 +13,7 @@ import { Enemy } from '../entities/Enemy';
 import { armWithAK } from '../entities/AkModel';
 import { AlienBlaster } from '../entities/AlienBlaster';
 import { GrabTongue } from '../entities/GrabTongue';
-import { FirstPersonArms, grip, mixShape, type Grip, type HandShape } from '../entities/RaviVisual';
+import { FirstPersonArms, grip, mixShape, mixGrip, elbowToward, type Grip, type HandShape } from '../entities/RaviVisual';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { AlienReticle } from '../ui/AlienReticle';
@@ -96,6 +96,10 @@ const ARM_GRIP: Grip = grip([0.12, 0.02, -0.19], [-0.5, 0.87, 0], [-0.9, -0.45, 
  */
 const RUNG_SHAPE: HandShape = { fingers: [[88, 98, 62], [90, 100, 62], [92, 100, 62], [94, 98, 60]], thumb: [0.62, 0.9, 0.62] };
 const REACH_SHAPE: HandShape = { fingers: [[18, 14, 8], [16, 12, 8], [18, 12, 8], [22, 14, 8]], thumb: [0.2, 0.25, 0.2] };
+/** His free hand loose in the wind: open, the fingers a little apart. */
+const LOOSE_SHAPE: HandShape = { fingers: [[14, 16, 8], [12, 14, 8], [14, 16, 9], [18, 18, 10]], thumb: [0.05, 0.12, 0.1], spread: 7 };
+/** His right shoulder, camera space (as the arms put it). */
+const SHOULDER_R = new THREE.Vector3(0.172, -0.22, 0.08);
 const rungGrip = (sx: number, shape: HandShape): Grip =>
   grip([sx * 0.01, -0.055, 0.045], [0, 0.82, -0.57], [0, -0.25, -0.97], [sx * 0.25, -0.68, 0.69], shape);
 
@@ -178,6 +182,19 @@ export class Level18RoofScene extends CombatScene<RoofData> {
   private gruntAt = 2;
   private handL = new THREE.Object3D();
   private handR = new THREE.Object3D();
+  /** His look of his own on the ride (rad, off where the scene points him), and how long since he last moved it. */
+  private lookYaw = 0;
+  private lookPitch = 0;
+  private lookIdle = 0;
+  /** His free hand: how far it's on the grabber (1) or loose in the wind (0), what it wants, and for how long. */
+  private holdK = 1;
+  private holdWant = 1;
+  private holdFor = 2.2;
+  /** Where on the grabber it takes hold this time: along its neck (m) and round it (rad); eased to. */
+  private gripAlong = 0;
+  private gripRound = 0;
+  private gripAlongTo = 0;
+  private gripRoundTo = 0;
 
   // Sound
   private engine: { setThrust(k: number): void; setDistance(m: number): void; stop(): void } | null = null;
@@ -695,6 +712,11 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.tether0 = Math.max(12, far);
     this.tether = this.tether0;
     this.ride = 'tow';
+    this.lookYaw = 0;
+    this.lookPitch = 0;
+    this.holdK = 1;
+    this.holdWant = 1;
+    this.holdFor = 2.2;
     this.holdRoot.visible = true;
     this.wind?.set(0.9);
     for (const s of this.letterbox.querySelectorAll('span')) (s as HTMLElement).style.height = '';
@@ -783,6 +805,14 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.rideLook.copy(J.root.position).add(this.lookRel);
     cam.up.set(0, 1, 0);
     cam.lookAt(this.rideLook);
+    // His own look on top of it: the mouse turns his head (as far as a neck goes); left alone a while, it
+    // drifts back to her
+    this.freeLook(dt);
+    cam.rotateY(this.lookYaw);
+    cam.rotateX(this.lookPitch);
+    // (the cloud closing over the hole round the roof's tower once he's off it: nothing under him but cloud)
+    const sea = (this.sky.sea.material as THREE.ShaderMaterial).uniforms.uOpen;
+    if (sea) sea.value = 1 - smooth((r - 2.2) / 3.5);
     const roll = this.path.rollAt(ps);
     // (and hung off the end of it: his body leaning over with the swing, the horizon going with it)
     const lean = THREE.MathUtils.clamp(this.swayX * 0.014 + this.swayVX * 0.03, -0.22, 0.22) * swing;
@@ -797,7 +827,8 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     // (jerked about with his swing: he's only got it by the one arm and the hand on it)
     const jx = THREE.MathUtils.clamp(this.swayVX * 0.004, -0.03, 0.03) * swing;
     const jy = THREE.MathUtils.clamp(this.swayVY * 0.006, -0.025, 0.025) * swing;
-    this.grabArm.pose = { p: V(-0.22 + jx, -0.36 + jy, -0.46), r: new THREE.Euler(0.6 + jy * 2, 0.28, 0.2 + jx * 3) };
+    // (kept pointing back at her as he looks about)
+    this.grabArm.pose = { p: V(-0.22 + jx - this.lookYaw * 0.05, -0.36 + jy, -0.46), r: new THREE.Euler(0.6 + jy * 2 - this.lookPitch * 0.7, 0.28 - this.lookYaw * 0.75, 0.2 + jx * 3) };
     this.grabArm.tremor = 1;
     this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.35);
     this.grabArm.update(dt, p);
@@ -807,13 +838,7 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     T.len = T.from.distanceTo(T.tip);
     T.update(dt);
     cam.updateMatrixWorld(true);
-    // (his other hand on the grabber itself, in its frame)
-    const h = this.grabArm.hand;
-    this.holdAnchor.quaternion.copy(h.quaternion);
-    this.holdAnchor.position.copy(h.position);
-    this.holdArms.set('r', this.holdAnchor, ARM_GRIP);
-    this.holdArms.set('l', null);
-    this.holdArms.update();
+    this.updateFreeHand(dt, r, swing);
     this.updateScrapes(dt);
     // The roar of her, the wind tearing at him; light up under her, or her belly's a black wall over him
     this.level.hemi.intensity = THREE.MathUtils.lerp(0.75, 1.9, smooth(r / 1.2));
@@ -821,6 +846,88 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.engine?.setDistance(this.tether * 0.8 + 6);
     this.wind?.set(0.95);
     this.wind?.setRush(clamp01(this.jetV / 70));
+  }
+
+  /** The mouse on the ride: his head turned off the scene's look, within a neck's reach. */
+  private freeLook(dt: number): void {
+    const { input } = this.ctx;
+    const p = this.player;
+    if (!input.pointerLocked && input.mouseHeld) input.requestPointerLock();
+    const { dx, dy } = input.consumeMouseDelta();
+    const s = p.sensitivity * FPSPlayer.lookScale;
+    if (dx !== 0 || dy !== 0) this.lookIdle = 0;
+    else this.lookIdle += dt;
+    this.lookYaw = THREE.MathUtils.clamp(this.lookYaw - dx * s, -1.5, 1.5);
+    this.lookPitch = THREE.MathUtils.clamp(this.lookPitch - dy * s * (FPSPlayer.invertY ? -1 : 1), -0.9, 0.8);
+    if (this.lookIdle > 2.5) {
+      const k = Math.min(1, dt * 0.8);
+      this.lookYaw -= this.lookYaw * k;
+      this.lookPitch -= this.lookPitch * k;
+    }
+  }
+
+  /**
+   * His right hand on the ride: on the grabber, white-knuckled, through the
+   * yank, the scrapes, the reel and her hardest swings; in between it lets go
+   * now and then and is thrown about loose in the wind, and when it takes hold
+   * again it's somewhere else on it (further up or down its neck, round it a
+   * little), never glued to the one place.
+   */
+  private updateFreeHand(dt: number, r: number, swing: number): void {
+    const { input } = this.ctx;
+    const hard = r < 2.4 || this.scrapeW > 0.08 || this.tether < 25 || (this.ride === 'reel' && (input.rightHeld || input.mouseHeld)) || Math.abs(this.swayVX) > 11;
+    this.holdFor -= dt;
+    if (this.holdFor <= 0) {
+      this.holdWant = this.holdWant > 0.5 ? 0 : 1;
+      this.holdFor = this.holdWant ? 1.8 + Math.random() * 2.2 : 0.9 + Math.random() * 1.3;
+      // (the next grab, somewhere new on it)
+      if (!this.holdWant) {
+        this.gripAlongTo = -0.07 + Math.random() * 0.15;
+        this.gripRoundTo = -0.35 + Math.random() * 0.55;
+      }
+    }
+    const want = hard ? 1 : this.holdWant;
+    // Lets go quick; takes hold a touch slower, reaching for it
+    this.holdK = THREE.MathUtils.clamp(this.holdK + (want > 0.5 ? dt * 3.2 : -dt * 4.5), 0, 1);
+    const k = smooth(this.holdK);
+    // The grip's place eases over while the hand's off it (or creeps, a little, while it's on)
+    const ease = Math.min(1, dt * (this.holdK < 0.5 ? 6 : 0.6));
+    this.gripAlong += (this.gripAlongTo - this.gripAlong) * ease;
+    this.gripRound += (this.gripRoundTo - this.gripRound) * ease;
+    // On the grabber: its own grip, slid along its neck and turned round it, then into camera space
+    const h = this.grabArm.hand;
+    const spin = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), this.gripRound);
+    const q = h.quaternion.clone().multiply(spin);
+    const on: Grip = {
+      wrist: ARM_GRIP.wrist.clone().add(V(0, 0, this.gripAlong)).applyQuaternion(q).add(h.position),
+      along: ARM_GRIP.along.clone().applyQuaternion(q),
+      palm: ARM_GRIP.palm.clone().applyQuaternion(q),
+      toward: ARM_GRIP.toward.clone().applyQuaternion(q),
+      shape: ARM_GRIP.shape
+    };
+    // Off it: out to the right and a little up, swaying and knocked about by the wind and his swing,
+    // loose at the wrist (the hand carries on from the forearm, tipped up, palm in), never bent back
+    const t = this.T;
+    const sw = swing * 0.5;
+    const wrist = V(
+      0.27 + Math.sin(t * 3.1) * 0.045 + Math.sin(t * 7.3) * 0.012 + THREE.MathUtils.clamp(this.swayVX * 0.003, -0.04, 0.04) * sw,
+      -0.24 + Math.sin(t * 2.4 + 1) * 0.05 + Math.sin(t * 6.1) * 0.01 + THREE.MathUtils.clamp(this.swayVY * 0.004, -0.04, 0.04) * sw,
+      -0.32 + Math.sin(t * 1.9 + 2) * 0.035
+    );
+    const fore = wrist.clone().sub(SHOULDER_R).normalize();
+    const along = fore.clone().add(V(0.1 + Math.sin(t * 4.3) * 0.12, 0.35 + Math.sin(t * 3.7 + 1) * 0.2, 0)).normalize();
+    const palm = V(-0.7, -0.6, 0);
+    palm.addScaledVector(along, -palm.dot(along)).normalize();
+    const pole = V(0.6, -1, 0.2).normalize();
+    const off: Grip = { wrist, along, palm, toward: elbowToward(wrist, SHOULDER_R, pole), shape: LOOSE_SHAPE };
+    // (mid-reach, the hand opens wide for it)
+    const g = mixGrip(off, on, k);
+    if (k > 0.2 && k < 0.85) g.shape = mixShape(g.shape, LOOSE_SHAPE, Math.sin(((k - 0.2) / 0.65) * Math.PI) * 0.6);
+    this.holdAnchor.position.set(0, 0, 0);
+    this.holdAnchor.quaternion.identity();
+    this.holdArms.set('r', this.holdAnchor, g);
+    this.holdArms.set('l', null);
+    this.holdArms.update();
   }
 
   /** A wingtip along a tower's face: the glass going along it, sparks off it, the noise of it. */

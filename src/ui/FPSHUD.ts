@@ -215,9 +215,9 @@ export class FPSHUD {
   }
 
   /**
-   * A hit: the crosshair's four ticks show (or the pistol's grid spreads) for
+   * A hit: the crosshair's four ticks show (the pistol's dot goes red) for
    * a moment. A kill turns the whole reticle red — the AK's ring, the
-   * shotguns' ring and pinprick, the pistol's grid a lighter red — and isn't
+   * shotguns' ring and pinprick, the pistol's dot (which pops) — and isn't
    * cut short by a tick for a stray pellet straight after it.
    */
   private flashHit(lethal: boolean): void {

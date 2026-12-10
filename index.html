@@ -90,25 +90,15 @@
       position: absolute; left: 50%; top: 50%; width: 0; height: 0;
     }
     .crosshair span { position: absolute; background: #ffffff; box-shadow: 0 0 3px rgba(0,0,0,0.9); }
-    /* Plain white dot (the knife, empty hands) — the arms are kept in the markup but hidden */
-    .ch-t, .ch-b, .ch-l, .ch-r { display: none; }
-    /* ...till a hit or a kill shows them, a small crosshair round the dot */
+    /* Plain white dot (the pistol, the knife, empty hands): the arms are kept in the markup but
+       never shown. It goes red on a hit, and on a kill goes red and pops for a moment */
+    .crosshair .ch-t, .crosshair .ch-b, .crosshair .ch-l, .crosshair .ch-r { display: none !important; }
     .ch-t, .ch-b { width: 2px; height: 6px; left: -1px; }
     .ch-l, .ch-r { width: 6px; height: 2px; top: -1px; }
     .ch-t { top: -11px; } .ch-b { top: 5px; } .ch-l { left: -11px; } .ch-r { left: 5px; }
-    .crosshair.tick .ch-t, .crosshair.tick .ch-b, .crosshair.tick .ch-l, .crosshair.tick .ch-r,
-    .crosshair.kill .ch-t, .crosshair.kill .ch-b, .crosshair.kill .ch-l, .crosshair.kill .ch-r { display: block; }
-    /* The pistol's is a grid: four arms always up round the dot, that spread a touch on a hit */
-    body[data-gun="pistol"] .crosshair .ch-t, body[data-gun="pistol"] .crosshair .ch-b, body[data-gun="pistol"] .crosshair .ch-l, body[data-gun="pistol"] .crosshair .ch-r,
-    body[data-gun="gun"] .crosshair .ch-t, body[data-gun="gun"] .crosshair .ch-b, body[data-gun="gun"] .crosshair .ch-l, body[data-gun="gun"] .crosshair .ch-r { display: block; transition: transform 0.08s ease-out; }
-    body[data-gun="pistol"] .ch-t, body[data-gun="gun"] .ch-t, body[data-gun="pistol"] .ch-b, body[data-gun="gun"] .ch-b { height: 7px; }
-    body[data-gun="pistol"] .ch-l, body[data-gun="gun"] .ch-l, body[data-gun="pistol"] .ch-r, body[data-gun="gun"] .ch-r { width: 7px; }
-    body[data-gun="pistol"] .ch-t, body[data-gun="gun"] .ch-t { top: -12px; } body[data-gun="pistol"] .ch-l, body[data-gun="gun"] .ch-l { left: -12px; }
-    body[data-gun="pistol"] .ch-dot, body[data-gun="gun"] .ch-dot { width: 3px; height: 3px; left: -1.5px; top: -1.5px; }
-    body[data-gun="pistol"] .crosshair.tick .ch-t, body[data-gun="gun"] .crosshair.tick .ch-t { transform: translateY(-2px); }
-    body[data-gun="pistol"] .crosshair.tick .ch-b, body[data-gun="gun"] .crosshair.tick .ch-b { transform: translateY(2px); }
-    body[data-gun="pistol"] .crosshair.tick .ch-l, body[data-gun="gun"] .crosshair.tick .ch-l { transform: translateX(-2px); }
-    body[data-gun="pistol"] .crosshair.tick .ch-r, body[data-gun="gun"] .crosshair.tick .ch-r { transform: translateX(2px); }
+    .ch-dot { transition: transform 0.08s ease-out; }
+    .crosshair.tick .ch-dot { background: #ff4a4a; box-shadow: 0 0 4px #ff3131; }
+    .crosshair.kill .ch-dot { transform: scale(1.6); }
     body[data-gun="shotgun"] .crosshair .ch-t, body[data-gun="shotgun"] .crosshair .ch-b, body[data-gun="shotgun"] .crosshair .ch-l, body[data-gun="shotgun"] .crosshair .ch-r,
     body[data-gun="quad"] .crosshair .ch-t, body[data-gun="quad"] .crosshair .ch-b, body[data-gun="quad"] .crosshair .ch-l, body[data-gun="quad"] .crosshair .ch-r,
     body[data-gun="rifle"] .crosshair.kill .ch-t, body[data-gun="rifle"] .crosshair.kill .ch-b, body[data-gun="rifle"] .crosshair.kill .ch-l, body[data-gun="rifle"] .crosshair.kill .ch-r { display: none; }
@@ -123,10 +113,9 @@
     body[data-gun="shotgun"] .crosshair.kick .ch-ring, body[data-gun="quad"] .crosshair.kick .ch-ring { animation: ring-kick 0.34s cubic-bezier(.2,.7,.3,1); }
     @keyframes ring-kick { 0% { transform: scale(1.55); } 100% { transform: scale(1); } }
     /* A kill turns the whole reticle red for a moment: the AK's ring, the shotguns' ring and pinprick,
-       and the pistol's grid a lighter red */
+       and the pistol's dot */
     .crosshair.kill span { background: #ff3131; box-shadow: 0 0 5px #ff3131; }
     .crosshair.kill .ch-ring { background: transparent; border-color: #ff3131; box-shadow: 0 0 5px #ff3131, inset 0 0 3px rgba(255,49,49,0.6); opacity: 1; }
-    body[data-gun="pistol"] .crosshair.kill span, body[data-gun="gun"] .crosshair.kill span { background: #ff7b7b; box-shadow: 0 0 5px #ff5a5a; }
 
     .hud-topleft {
       position: absolute; left: 24px; top: 20px; color: #e8f4ec; font-size: 14px;

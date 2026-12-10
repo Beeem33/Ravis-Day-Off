@@ -1403,7 +1403,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
     // The fire chasing him up the corridor, falling behind
     if (this.front > 0) {
       this.front -= this.realDt * 9;
-      if (Math.random() < 0.7) this.particles.fireRoll(V(this.front, 1.5, (Math.random() - 0.5) * 1.6), V(-1, 0, 0), 1.3, 0);
+      if (Math.random() < 0.45) this.particles.fireRoll(V(this.front + 0.6, 1.5, (Math.random() - 0.5) * 1.6), V(-1, 0, 0), 1.05, 0);
+      // and the dust it drives ahead of it
+      if (Math.random() < 0.5) this.particles.dustPuff(V(this.front - 0.3, 0.4 + Math.random() * 1.8, (Math.random() - 0.5) * 1.4), V(-1, 0, 0), 1.1, 0);
       this.front = Math.max(this.front, p.position.x + 2.2);
       if (u > 0.75) this.front = -1;
     }

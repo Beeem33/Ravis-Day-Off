@@ -1444,7 +1444,7 @@ export class ParticleManager {
     }
     // The soot it leaves, rolling on along the corridor and hanging. Spawned (and so drawn)
     // before the fire, so the flame sits in front of its own smoke rather than under it
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 12; i++) {
       const p = this.smoke.spawn();
       const sp = (0.2 + Math.random() * 0.8) * r * 0.75;
       p.pos.set(pos.x + (Math.random() - 0.5) * 0.6 * r, pos.y + (Math.random() - 0.3) * 0.4 * room, pos.z + (Math.random() - 0.5) * 0.6 * r);
@@ -1461,17 +1461,36 @@ export class ParticleManager {
       p.floorY = floorY;
       p.wind = 0.2;
     }
-    // The fireball: boiling out the way it was going, and over to soot as it goes
-    for (let i = 0; i < 18; i++) {
+    // The dust it shakes out of everything: plaster, concrete and ceiling tile, a pale
+    // grey-brown cloud billowing down the corridor after the fire and hanging there
+    for (let i = 0; i < 20; i++) {
       const p = this.smoke.spawn();
-      const sp = (0.5 + Math.random()) * r * 1.6;
+      const sp = (0.25 + Math.random() * 0.9) * r * 0.85;
+      p.pos.set(pos.x + (Math.random() - 0.5) * 0.7 * r, floorY + Math.random() * room * 0.9, pos.z + (Math.random() - 0.5) * 0.7 * r);
+      p.vel.set(d.x * sp + (Math.random() - 0.5) * r * 0.9, (Math.random() - 0.35) * 0.7, d.z * sp + (Math.random() - 0.5) * r * 0.9);
+      p.drag = 1.4;
+      p.lift = 0.05;
+      p.life = 3 + Math.random() * 2.5;
+      p.size0 = 0.5 * r;
+      p.size1 = (1.0 + Math.random() * 0.6) * Math.min(r, room);
+      p.alpha = 0.5 + Math.random() * 0.25;
+      p.fadeIn = 0.08;
+      const v = 0.42 + Math.random() * 0.16;
+      p.color.setRGB(v * 1.06, v, v * 0.88);
+      p.floorY = floorY;
+      p.wind = 0.15;
+    }
+    // The fireball: boiling out the way it was going, and over to soot as it goes
+    for (let i = 0; i < 13; i++) {
+      const p = this.smoke.spawn();
+      const sp = (0.5 + Math.random()) * r * 1.15;
       p.pos.set(pos.x + (Math.random() - 0.5) * 0.4 * r, pos.y + (Math.random() - 0.5) * 0.3 * room, pos.z + (Math.random() - 0.5) * 0.4 * r);
       p.vel.set(d.x * sp + (Math.random() - 0.5) * r * 1.4, d.y * sp + (Math.random() - 0.5) * r * 0.6, d.z * sp + (Math.random() - 0.5) * r * 1.4);
       p.drag = 3.6;
       p.lift = 0.5;
       p.life = 0.5 + Math.random() * 0.4;
       p.size0 = 0.35 * r;
-      p.size1 = (0.7 + Math.random() * 0.35) * Math.min(r, room);
+      p.size1 = (0.6 + Math.random() * 0.3) * Math.min(r, room);
       p.alpha = 1;
       p.fadeIn = 0.02;
       const heat = Math.random();
@@ -1483,8 +1502,27 @@ export class ParticleManager {
       p.spin = (Math.random() - 0.5) * 2.4;
     }
     // Grit kicked along the floor under it, and a handful of sparks off the metal
-    this.dust(new THREE.Vector3(pos.x, floorY, pos.z), r * 0.5, 0.5);
+    this.dust(new THREE.Vector3(pos.x, floorY, pos.z), r * 0.6, 1.2);
     this.sparks(pos, d, 9, floorY);
+  }
+
+  /** One billow of pale building dust pushed along `dir` (no ring, no fire): the front of a blast in a corridor. */
+  dustPuff(pos: THREE.Vector3, dir: THREE.Vector3, size = 1, floorY = 0): void {
+    const d = this.unit(dir).clone();
+    const p = this.smoke.spawn();
+    p.pos.set(pos.x + (Math.random() - 0.5) * 0.5 * size, pos.y, pos.z + (Math.random() - 0.5) * 0.8 * size);
+    p.vel.set(d.x * (1.5 + Math.random() * 2) * size, (Math.random() - 0.4) * 0.5, d.z * 1.5 * size + (Math.random() - 0.5) * 0.8);
+    p.drag = 1.6;
+    p.lift = 0.05;
+    p.life = 2.2 + Math.random() * 1.6;
+    p.size0 = 0.6 * size;
+    p.size1 = (1.5 + Math.random() * 0.6) * size;
+    p.alpha = 0.45 + Math.random() * 0.2;
+    p.fadeIn = 0.1;
+    const v = 0.44 + Math.random() * 0.14;
+    p.color.setRGB(v * 1.06, v, v * 0.88);
+    p.floorY = floorY;
+    p.wind = 0.15;
   }
 
   /**

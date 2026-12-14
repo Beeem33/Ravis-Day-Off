@@ -2069,6 +2069,16 @@ export class Enemy {
     return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
   }
 
+  /**
+   * Which way his steps take him: radians off straight ahead, in his own
+   * frame — + to his right, π straight back. Back, the walk runs in reverse
+   * (a step back is a step forward played backwards); to the side, the legs
+   * swing out and in rather than to and fro. Whoever moves him moves him
+   * that way.
+   */
+  walkDir = 0;
+  private sideStepped = false;
+
   /** AI hooks. */
   setWalk(speed01: number): void {
     this.walkSpeed = speed01;
@@ -2756,7 +2766,7 @@ export class Enemy {
       const was = this.walkPhase;
       // A run is longer strides, not a frantic cadence: at the old 1.5× the feet
       // went round faster than the ground went by and it read as cartoon wheels
-      this.walkPhase += dt * 7.5 * (0.5 + this.walkSpeed) * this.cadence * (1 + 0.16 * this.runBlend);
+      this.walkPhase += (Math.cos(this.walkDir) < -0.05 ? -1 : 1) * dt * 7.5 * (0.5 + this.walkSpeed) * this.cadence * (1 + 0.16 * this.runBlend);
       // A foot comes down at the far end of its swing — the left when the
       // phase passes π/2 (its thigh furthest forward), the right at 3π/2 —
       // which is where the bob below has the body lowest, its weight landing.
@@ -2778,8 +2788,19 @@ export class Enemy {
     // up and forward; the leg only trails a little), which also sits the hips
     // under the forward lean instead of the legs swinging round behind it
     const drive = 0.16 * run;
-    this.legL.rotation.x = swing + drive;
-    this.legR.rotation.x = -swing + drive;
+    // Stepping off any way but ahead: to and fro as much as he's going ahead or back (backwards, the
+    // phase runs the other way), out and in as much as he's going sideways — the inward swing kept
+    // short, or the feet would cross
+    const walkC = Math.cos(this.walkDir);
+    const fro = this.walkDir === 0 ? 1 : Math.abs(walkC);
+    this.legL.rotation.x = swing * fro + drive;
+    this.legR.rotation.x = -swing * fro + drive;
+    if (this.walkDir !== 0 || this.sideStepped) {
+      this.sideStepped = this.walkDir !== 0;
+      const out = swing * Math.sin(this.walkDir) * (walkC < -0.05 ? -1 : 1) * 0.85;
+      this.legL.rotation.z = out > 0 ? out * 0.35 : out;
+      this.legR.rotation.z = -out < 0 ? -out * 0.35 : -out;
+    }
     // Knees bend BACKWARD (negative x — +x swings a limb forward) and only
     // while that leg is behind the body, heel coming up towards the seat.
     // Bending them forward on the front swing broke the leg the wrong way.
@@ -2794,7 +2815,7 @@ export class Enemy {
     // at the top of each step, which is what made the walk bounce wrongly.
     const bob = -Math.abs(Math.sin(this.walkPhase)) * (0.042 + 0.035 * run) * stride;
     const sway = Math.sin(this.walkPhase) * 0.018 * stride; // weight shifting side to side
-    const lean = (0.13 + 0.2 * run) * stride; // leaning into the walk, and further into a run
+    const lean = (0.13 + 0.2 * run) * stride * (this.walkDir === 0 ? 1 : Math.cos(this.walkDir)); // leaning into the walk, and further into a run
 
     // ---- Sitting: hips drop to seat height, thighs forward, shins back down
     this.sitBlend += (this.sitTarget - this.sitBlend) * Math.min(1, dt * 4.5);

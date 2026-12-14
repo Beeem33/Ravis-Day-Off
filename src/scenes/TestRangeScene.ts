@@ -22,6 +22,10 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { RangeTouchControls } from '../ui/RangeTouchControls';
 import { TOUCH } from '../core/Touch';
 import { RangeBlaster } from './RangeBlaster';
+import { RangeGore } from './RangeGore';
+import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
+import { ParenCrosshair } from '../ui/ParenCrosshair';
+import * as CANNON from 'cannon-es';
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
@@ -40,6 +44,24 @@ const FRONT = 12;
 const WALL_H = 7;
 
 type Gun = 'pistol' | 'shotgun' | 'rifle';
+
+/** Shotgun Prototype V2 (7): its tube, its pellets, its pattern and its punch. */
+const V2_TUBE = 8;
+const V2_PELLETS = 14;
+/** The pattern's radius (rad): at rest, and the extra a shot throws it out to. */
+const V2_SPREAD = 0.058;
+const V2_BLOOM = 0.03;
+/** Between shots, over and above the pump. */
+const V2_COOLDOWN = 0.12;
+/** A pellet's damage by where it lands, before range falls it off. */
+const V2_DAMAGE: Record<string, number> = { head: 60, torso: 22, arm: 16, leg: 16 };
+/** On armour it does more, not less: the plates don't stop it. */
+const V2_VS_ARMOUR = 2;
+/** Armoured dummies (U): their hit points, and what the other guns do to them (as in the HQ). */
+const ARMOURED_HP = 120;
+const GUN_DAMAGE: Record<string, number> = { torso: 25, arm: 18, leg: 18, head: 100 };
+const GUN_SCALE: Record<string, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45, uzi: 0.6 };
+const ARMOUR_LETS = { torso: 0.6, head: 0.5 };
 
 /**
  * The testing range, from the admin panel: a long concrete hall with
@@ -64,6 +86,22 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private launcherUp = false;
   /** The alien arms (6): the grabber on LMB, the acid on RMB. */
   private blaster!: RangeBlaster;
+  /** Shotgun Prototype V2 (7), the range's own: held like the launcher, outside the arsenal. */
+  private v2!: ShotgunV2Viewmodel;
+  private v2Up = false;
+  private v2Shells = V2_TUBE;
+  private v2Cd = 0;
+  /** 0..1: how far the last shots have thrown the pattern (and the brackets) open. */
+  private v2Bloom = 0;
+  private v2Ret!: ParenCrosshair;
+  /** While V2's pellets are in the air: who they hit, where. */
+  private v2Shot: { e: Enemy; part: string; point: THREE.Vector3; cut: string | null }[] | null = null;
+  private v2Corpse: { e: Enemy; point: THREE.Vector3; cut: string | null }[] = [];
+  private gore!: RangeGore;
+  /** U: new dummies come in plate carriers and helmets. */
+  private armourMode = false;
+  private hp = new Map<Enemy, number>();
+  private uziFiring = false;
   /** Phones: the range's own buttons over the game's. */
   private touch: RangeTouchControls | null = null;
   private enemies: Enemy[] = [];
@@ -239,7 +277,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.world = this.createPhysicsWorld(this.level.colliders);
 
     this.player = new FPSPlayer(V(0, 0, 7), 0, input, audio, bus);
-    this.ragdollOnDeath(() => (this.launcherUp || this.uzisOut || this.blasterOut ? null : this.arsenal.held.stow < 0.5 ? this.arsenal.active : null));
+    this.ragdollOnDeath(() => (this.launcherUp || this.v2Up || this.uzisOut || this.blasterOut ? null : this.arsenal.held.stow < 0.5 ? this.arsenal.active : null));
     this.scene.add(this.player.camera);
     this.particles = new ParticleManager(this.scene);
     this.flashPool = new MuzzleFlashPool(this.scene);
@@ -319,6 +357,30 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.grenades.onBounce = (at) => audio.grenadeBounce(at.distanceTo(this.player.position));
     this.grenades.warm().forEach((o) => this.scene.add(o));
 
+    // Shotgun Prototype V2 (7)
+    this.v2 = new ShotgunV2Viewmodel(this.player.camera);
+    this.v2.onPumpEvent = (e) => {
+      if (e === 'back') audio.pumpBack();
+      else if (e === 'eject') this.dropV2Shell();
+      else if (e === 'forward') audio.pumpForward();
+    };
+    this.v2.onReloadEvent = (e) => {
+      if (e === 'shellIn') {
+        audio.shellIn();
+        this.v2Shells = Math.min(V2_TUBE, this.v2Shells + 1);
+      }
+    };
+    this.gore = new RangeGore({
+      scene: this.scene,
+      world: () => this.world,
+      particles: () => this.particles,
+      decals: () => this.decals,
+      audio,
+      spatter: (point, dir, big) => this.spatter(point, dir, big),
+      floorAt: (p) => this.surfaceBelow(p, 6)?.point.y ?? 0,
+      addDebris: (m, b) => this.addDebris(m, b)
+    });
+
     // The alien arms (6)
     this.blaster = new RangeBlaster({
       scene: this.scene,
@@ -347,7 +409,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       this.help.classList.add('min');
       const a = this.arsenal;
       const inHand = (k: string): boolean =>
-        this.launcherUp ? k === 'rocket' : a.knifeWanted ? k === a.sideWant : k === a.wanted;
+        this.v2Up ? k === 'v2' : this.launcherUp ? k === 'rocket' : a.knifeWanted ? k === a.sideWant : k === a.wanted;
       this.touch = new RangeTouchControls(
         this.ctx.uiRoot,
         [
@@ -361,6 +423,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
               { label: 'ROCKET', code: 'Digit4', on: () => inHand('rocket') },
               { label: 'UZIS', code: 'Digit5', on: () => inHand('uzis') },
               { label: 'ALIEN', code: 'Digit6', on: () => inHand('blaster') },
+              { label: 'PROTO V2', code: 'Digit7', on: () => inHand('v2') },
               { label: 'QUAD ✚', code: 'KeyL', on: () => a.shotgun.isQuad }
             ]
           },
@@ -379,6 +442,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
             items: [
               { label: '+ DUMMY', code: 'KeyN', keep: true },
               { label: '+ ROW', code: 'KeyB', keep: true },
+              { label: 'ARMOUR', code: 'KeyU', keep: true, on: () => this.armourMode },
               { label: 'CLEAR', code: 'KeyK' },
               { label: 'RESET', code: 'KeyP' },
               { label: 'HELP', code: 'KeyI', on: () => !this.help.classList.contains('min') }
@@ -416,6 +480,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     delete document.body.dataset.gun;
     this.hud.destroy();
     this.reticle.remove();
+    this.v2Ret.destroy();
+    this.gore.reset();
     this.help.remove();
     this.rockets.dispose();
     this.blaster.dispose();
@@ -461,6 +527,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.ctx.uiRoot.appendChild(r);
     this.reticle = r;
     this.ring = r.querySelector('i')!;
+    this.v2Ret = new ParenCrosshair(this.ctx.uiRoot);
     const h = document.createElement('div');
     h.className = 'range-help';
     this.ctx.uiRoot.appendChild(h);
@@ -477,6 +544,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `<b>TESTING RANGE</b>\n<span class="rh-body">` +
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
+        `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
       return;
     }
@@ -487,6 +555,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
       `<b>1-3</b> pistol · shotgun · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
+      `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n\n` +
       `${count}</span>`;
@@ -503,6 +572,10 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     const to = (this.player?.position ?? V(0, 0, 7)).clone().sub(at);
     const yaw = Math.atan2(to.x, to.z);
     const e = new Enemy(at, yaw, this.dummyN++, { name: `DUMMY ${this.dummyN}` });
+    if (this.armourMode) {
+      e.wearArmour();
+      this.hp.set(e, ARMOURED_HP);
+    }
     this.scene.add(e.root);
     this.enemies.push(e);
     for (const part of e.parts) this.level.shootables.push(part);
@@ -526,6 +599,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   }
 
   private dropBody(e: Enemy): void {
+    this.gore.dropFor(e);
+    this.hp.delete(e);
     e.removeCorpse();
     const parts = new Set<THREE.Object3D>(e.parts);
     this.level.shootables = this.level.shootables.filter((o) => !parts.has(o));
@@ -536,6 +611,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (this.inTakedown || this.dropKick.engaged) return;
     this.blaster.reset();
     for (const e of [...this.enemies, ...this.corpses]) this.dropBody(e);
+    this.gore.reset();
     this.enemies = [];
     this.corpses = [];
     this.ctx.audio.uiBeep(false);
@@ -593,6 +669,236 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     bus.emit(Events.EnemyKilled, { name: enemy.name, remaining: 0, headshot, by: 'RAVI' });
     this.hud.setCounter('DUMMIES DOWN', this.kills);
     this.updateHelp();
+  }
+
+  /**
+   * A round into a living dummy. Plain ones go down to anything, as they
+   * always have here. An armoured one (U) has hit points, and plates over
+   * his chest and head that take some of each round — as in the HQ.
+   * Prototype V2's pellets are only counted here: the shot is settled once
+   * they've all landed (v2Settle).
+   */
+  protected absorbHit(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null, part: string): boolean {
+    if (shooter !== null) return false;
+    if (this.v2Shot) {
+      this.v2Shot.push({ e, part, point: point.clone(), cut: this.gore.cutAt(e, point, part) });
+      return true;
+    }
+    const hp = this.hp.get(e);
+    if (hp === undefined) return false;
+    const head = part === 'head';
+    const plated = head || part === 'torso';
+    const gun = this.uziFiring ? 'uzi' : this.arsenal.firing;
+    let dmg = (GUN_DAMAGE[part] ?? GUN_DAMAGE.torso) * (GUN_SCALE[gun] ?? 1);
+    if (plated) dmg *= head ? ARMOUR_LETS.head : ARMOUR_LETS.torso;
+    const left = hp - dmg;
+    this.hp.set(e, left);
+    if (left <= 0) return false;
+    this.armourHitFx(e, point, dir, plated);
+    return true;
+  }
+
+  private armourHitFx(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, plated: boolean): void {
+    const { audio, bus } = this.ctx;
+    if (plated) {
+      this.particles.concreteChips(point, dir.clone().negate(), 0x6e747c);
+      this.particles.electricSparks(point, 3);
+      audio.armourHit(point.distanceTo(this.player.position));
+    } else {
+      this.particles.bloodSpray(point, dir, false, -1);
+      audio.fleshHit();
+    }
+    bus.emit(Events.HitMarker, { lethal: false });
+    e.flinch(1);
+  }
+
+  // -------------------------------------------------------------- Prototype V2
+
+  /** The pattern's radius right now (rad): what the brackets frame and the pellets fill. */
+  private get v2Spread(): number {
+    const p = this.player;
+    const move = Math.min(1, p.currentSpeed / 6.6) * 0.008;
+    return (V2_SPREAD + V2_BLOOM * this.v2Bloom + move) * (1 - 0.3 * this.v2.aimBlend);
+  }
+
+  private fireV2(): void {
+    const { audio, bus } = this.ctx;
+    const p = this.player;
+    this.v2.fire();
+    this.v2Shells--;
+    this.v2Cd = V2_COOLDOWN;
+    audio.shotgunBlast();
+    audio.shotgunBlast();
+    bus.emit(Events.ShotFired, { gun: 'shotgun' });
+    const cam = p.camera;
+    cam.updateMatrixWorld(true);
+    const fwd = cam.getWorldDirection(V());
+    const right = V().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
+    const up = V().setFromMatrixColumn(cam.matrixWorld, 1).normalize();
+    const eye = p.eyePosition();
+    const muzzle = this.v2.muzzleWorld(V());
+    this.particles.barrelSmoke(muzzle, fwd);
+    this.particles.muzzleFlash(muzzle, fwd);
+    this.flashPool.flash(muzzle, 9);
+    const R = this.v2Spread;
+    this.v2Shot = [];
+    this.v2Corpse = [];
+    for (let i = 0; i < V2_PELLETS; i++) {
+      // Evenly over the disc the brackets frame: a ring of them and the rest scattered inside
+      const a = (i / V2_PELLETS) * Math.PI * 2 + Math.random() * 0.45;
+      const r = R * (i % 2 === 0 ? 0.78 + Math.random() * 0.22 : Math.sqrt(Math.random()) * 0.85);
+      const dir = fwd
+        .clone()
+        .addScaledVector(right, Math.tan(r) * Math.cos(a))
+        .addScaledVector(up, Math.tan(r) * Math.sin(a))
+        .normalize();
+      // A pellet into a body already down: noted, so it can take a limb off him too
+      this.raycaster.set(eye, dir);
+      this.raycaster.far = 40;
+      const first = this.raycaster.intersectObjects(this.level.shootables, false).find((h) => h.distance > 0.02);
+      const dead = first?.object.userData.enemy as Enemy | undefined;
+      if (first && dead && !dead.alive) {
+        const part = (first.object.userData.part as string) ?? 'torso';
+        this.v2Corpse.push({ e: dead, point: first.point.clone(), cut: this.gore.cutAt(dead, first.point, part) });
+      }
+      const end = this.castBullet(eye, dir, null);
+      if (i % 2 === 0) this.particles.tracer(muzzle, end);
+    }
+    this.v2Settle(eye, fwd);
+    // Felt: the camera thrown about hard, the view kicked up
+    CameraFX.kick('quad');
+    CameraFX.kick('quad');
+    this.shake = Math.max(this.shake, 0.95);
+    p.pitch += 0.014 + Math.random() * 0.006;
+    p.yaw += (Math.random() - 0.5) * 0.008;
+    this.v2Bloom = 1;
+  }
+
+  /** Every pellet has landed: who that killed, what came off, how far they went. */
+  private v2Settle(eye: THREE.Vector3, fwd: THREE.Vector3): void {
+    const hits = this.v2Shot ?? [];
+    this.v2Shot = null;
+    const anyHit = hits.length > 0 || this.v2Corpse.length > 0;
+    let anyKill = false;
+    const byEnemy = new Map<Enemy, typeof hits>();
+    for (const h of hits) {
+      const l = byEnemy.get(h.e) ?? [];
+      l.push(h);
+      byEnemy.set(h.e, l);
+    }
+    for (const [e, list] of byEnemy) {
+      if (!e.alive) continue;
+      const dist = e.position.distanceTo(eye);
+      const fall = THREE.MathUtils.clamp(1.3 - dist / 40, 0.5, 1);
+      const armoured = this.hp.has(e);
+      let dmg = 0;
+      for (const h of list) dmg += (V2_DAMAGE[h.part] ?? V2_DAMAGE.torso) * fall * (armoured ? V2_VS_ARMOUR : 1);
+      const hp = this.hp.get(e);
+      const dir = list.reduce((d, h) => d.add(h.point.clone().sub(eye).normalize()), V()).normalize();
+      const n = list.length;
+      if (hp === undefined || dmg >= hp) {
+        // Down, and thrown: the pellet that found the head if one did, else the one nearest his middle
+        const main = list.find((h) => h.part === 'head') ?? list.find((h) => h.part === 'torso') ?? list[0];
+        this.killEnemy(e, main.point, dir, true, main.part === 'head', main.part, 1.8 + 0.12 * n * fall);
+        const flat = V(dir.x, 0, dir.z).normalize();
+        const k = (2 + n * 0.45) * fall;
+        e.launch(V(flat.x * k, 1 + k * 0.25, flat.z * k));
+        e.unleash(0.8, 12);
+        anyKill = true;
+        // What came off him: a limb two pellets found, or one close in
+        const cuts = new Map<string, { n: number; point: THREE.Vector3 }>();
+        for (const h of list) {
+          if (!h.cut) continue;
+          const c = cuts.get(h.cut) ?? { n: 0, point: h.point };
+          c.n++;
+          cuts.set(h.cut, c);
+        }
+        for (const [cut, c] of cuts) {
+          if (c.n >= 2 || dist < 8) this.gore.sever(e, cut, c.point, dir, 0.8 + 0.2 * c.n * fall);
+        }
+        if (cuts.size === 0 && n >= 5 && dist < 10) {
+          // A torso full of it at close range: a mist and a big spray out of the back
+          this.particles.bloodMist(main.point, dir, true, this.surfaceBelow(main.point, 6)?.point.y ?? 0);
+          this.spatter(main.point.clone().addScaledVector(dir, 0.2), dir, true);
+        }
+      } else {
+        this.hp.set(e, hp - dmg);
+        const plated = list.some((h) => h.part === 'torso' || h.part === 'head');
+        this.armourHitFx(e, list[0].point, dir, plated);
+        if (list.some((h) => h.part !== 'torso' && h.part !== 'head')) this.spatter(list[0].point, dir, false);
+        // Shoved back a step by it
+        const flat = V(dir.x, 0, dir.z).normalize().multiplyScalar(Math.min(0.6, 0.05 * n * fall + 0.1));
+        const at = e.root.position.add(flat);
+        at.x = THREE.MathUtils.clamp(at.x, -HALF_W + 0.8, HALF_W - 0.8);
+        at.z = THREE.MathUtils.clamp(at.z, BACK + 0.8, FRONT - 0.8);
+        e.flinch(1);
+      }
+    }
+    // Bodies already down: a limb two pellets found comes off
+    const corpseCuts = new Map<string, { e: Enemy; n: number; point: THREE.Vector3 }>();
+    for (const h of this.v2Corpse) {
+      if (!h.cut) continue;
+      const key = `${h.e.name}|${h.cut}`;
+      const c = corpseCuts.get(key) ?? { e: h.e, n: 0, point: h.point };
+      c.n++;
+      corpseCuts.set(key, c);
+    }
+    for (const [key, c] of corpseCuts) {
+      const dist = c.point.distanceTo(eye);
+      if (c.n >= 2 || dist < 6) this.gore.sever(c.e, key.split('|')[1], c.point, fwd, 0.7);
+    }
+    this.v2Corpse = [];
+    if (anyKill) this.v2Ret.flash('kill');
+    else if (anyHit) this.v2Ret.flash('hit');
+  }
+
+  /** The spent hull out of the port, as the pump gun throws its own. */
+  private dropV2Shell(): void {
+    const { position, direction } = this.v2.ejectedShellPose();
+    const hull = new THREE.Group();
+    hull.add(new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.05, 8), new THREE.MeshStandardMaterial({ color: 0xb32222, roughness: 0.6 })));
+    const brass = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0115, 0.0115, 0.013, 8),
+      new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.35 })
+    );
+    brass.position.y = -0.028;
+    hull.add(brass);
+    hull.position.copy(position);
+    const body = new CANNON.Body({
+      mass: 0.04,
+      shape: new CANNON.Box(new CANNON.Vec3(0.011, 0.032, 0.011)),
+      position: new CANNON.Vec3(position.x, position.y, position.z),
+      linearDamping: 0.05,
+      collisionFilterGroup: 4,
+      collisionFilterMask: 1
+    });
+    const sp = 2.6 + Math.random() * 0.8;
+    body.velocity.set(direction.x * sp, direction.y * sp, direction.z * sp);
+    body.angularVelocity.set((Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20);
+    this.addDebris(hull, body);
+  }
+
+  private v2Reload(): void {
+    if (this.v2Shells < V2_TUBE && !this.v2.pumping && !this.player.sprinting && this.v2.startReload(V2_TUBE - this.v2Shells)) this.player.aiming = false;
+  }
+
+  /** The trigger and R, with V2 up. */
+  private updateV2Fire(dt: number, can: boolean): void {
+    const { input, audio } = this.ctx;
+    this.v2Cd -= dt;
+    const clicked = input.consumeClick();
+    if (!can) return;
+    if (clicked && this.v2.reloading && this.v2Shells > 0) this.v2.cancelReload();
+    else if (clicked && !this.v2.reloading && !this.v2.pumping && this.v2Cd <= 0 && !this.player.sprinting) {
+      if (this.v2Shells > 0) this.fireV2();
+      else {
+        audio.dryFire();
+        this.v2Reload();
+      }
+    }
+    if (input.wasPressed('KeyR')) this.v2Reload();
+    // Dry after the pump's come home: straight into the shells
+    if (this.v2Shells === 0 && !this.v2.pumping && !this.v2.reloading) this.v2Reload();
   }
 
   // -------------------------------------------------------------- explosions
@@ -758,7 +1064,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     dir.z += (Math.random() - 0.5) * sp * 2;
     dir.normalize();
     this.impactDust = true;
+    this.uziFiring = true;
     const end = this.castBullet(p.eyePosition(), dir, null);
+    this.uziFiring = false;
     this.impactDust = false;
     const muzzle = this.uzis.muzzleWorld(s);
     if (this.ammo[s] % 2 === 0) this.particles.tracer(muzzle, end, 0xffd9a0);
@@ -843,6 +1151,11 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         this.clearRange();
         this.updateHelp();
       }
+      if (input.wasPressed('KeyU')) {
+        this.armourMode = !this.armourMode;
+        audio.uiBeep(this.armourMode);
+        this.updateHelp();
+      }
       if (input.wasPressed('KeyL') && !a.reloading && !a.shotgun.isQuad) {
         // (one way, as in Level 13: P puts the range back, pump-action and all)
         a.shotgun.useQuad();
@@ -894,16 +1207,24 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.runKick(this.dropKick, dt);
     this.dropKick.update(dt);
 
-    // ---- The launcher (4), and back off it to a gun (1-3) or the Uzis (5)
+    // ---- The launcher (4) and Prototype V2 (7), and back off them to a gun (1-3), the Uzis (5) or the arms (6)
+    const handsBlocked = input.vendBlock || input.meleeBlock || input.weaponsBlocked;
     if (free && !this.inTakedown) {
       if (input.wasPressed('Digit4') && !this.launcherUp && !a.reloading && this.uzis.reloadT < 0) {
         this.launcherUp = true;
+        this.v2Up = false;
+        this.v2.cancelReload();
         a.showInventory();
       }
-      if (this.launcherUp) {
+      if (input.wasPressed('Digit7') && !handsBlocked && !this.v2Up && !a.reloading && this.uzis.reloadT < 0) {
+        this.v2Up = true;
+        this.launcherUp = false;
+      }
+      if (this.launcherUp || this.v2Up) {
         for (const [key, g] of [['Digit1', 'pistol'], ['Digit2', 'shotgun'], ['Digit3', 'rifle']] as [string, Gun][]) {
           if (input.wasPressed(key)) {
             this.launcherUp = false;
+            this.v2Up = false;
             a.knifeWanted = false;
             a.wanted = g;
           }
@@ -911,29 +1232,41 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         for (const [key, side] of [['Digit5', 'uzis'], ['Digit6', 'blaster']] as [string, 'uzis' | 'blaster'][]) {
           if (input.wasPressed(key)) {
             this.launcherUp = false;
+            this.v2Up = false;
             a.knifeWanted = true;
             a.sideWant = side;
           }
         }
         // (the wheel off it too: back to whatever was in his hands before)
-        if (input.consumeWheel()) this.launcherUp = false;
+        if (input.consumeWheel()) {
+          this.launcherUp = false;
+          this.v2Up = false;
+        }
       }
     }
-    const busy = this.drink.engaged || this.dropKick.engaged || this.inTakedown || this.nadeVm.busy || this.launcherUp;
+    // (put down mid-reload, it keeps the shells already in)
+    if (!this.v2Up && this.v2.reloading && this.v2.stow > 0.9) this.v2.cancelReload();
+    const busy = this.drink.engaged || this.dropKick.engaged || this.inTakedown || this.nadeVm.busy || this.launcherUp || this.v2Up;
     a.preUpdate(dt, input, { canSwitch: free && this.uzis.reloadT < 0, busy });
     const uzisOut = this.uzisOut;
     const blasterOut = this.blasterOut;
-    document.body.dataset.gun = uzisOut ? 'uzi' : blasterOut ? 'alien' : '';
-    const launcherWant = this.launcherUp && !this.nadeVm.busy && !this.drink.engaged && !this.dropKick.engaged && !this.inTakedown;
+    const v2Out = this.v2Up && this.v2.stow < 0.5;
+    document.body.dataset.gun = v2Out ? 'v2' : uzisOut ? 'uzi' : blasterOut ? 'alien' : '';
+    const handsFree = !this.nadeVm.busy && !this.drink.engaged && !this.dropKick.engaged && !this.inTakedown;
+    const launcherWant = this.launcherUp && handsFree;
+    const v2Want = this.v2Up && handsFree && !handsBlocked;
     const gunsDown = a.held.stow > 0.9 && (!a.knifeActive || a.knifeStow > 0.9);
-    if (launcherWant && gunsDown) this.launcher.stow = Math.max(0, this.launcher.stow - dt * 3.2);
+    if (v2Want && gunsDown && this.launcher.stow > 0.9) this.v2.stow = Math.max(0, this.v2.stow - dt * 4.5);
+    else if (!v2Want) this.v2.stow = Math.min(1, this.v2.stow + dt * 6);
+    if (launcherWant && gunsDown && this.v2.stow > 0.9) this.launcher.stow = Math.max(0, this.launcher.stow - dt * 3.2);
     else if (!launcherWant) this.launcher.stow = Math.min(1, this.launcher.stow + dt * 5);
     // Put away empty or mid-reload: it comes back loaded (rockets don't run out here)
     if (this.launcher.stow >= 1 && (this.launcher.loaded === 0 || this.launcher.reloading)) this.launcher.refill();
 
     const aiming = !busy && !uzisOut && !blasterOut && input.rightHeld && free && !a.reloading && !a.switching;
     const launcherAim = this.launcherUp && input.rightHeld && free && this.launcher.stow < 0.05 && !this.launcher.reloading;
-    p.aiming = aiming || launcherAim;
+    const v2Aim = this.v2Up && input.rightHeld && free && this.v2.stow < 0.05 && !this.v2.reloading && handsFree;
+    p.aiming = aiming || launcherAim || v2Aim;
     p.update(dt, this.level.colliders);
     this.dropKick.applyCamera(p);
     this.holdTakedown();
@@ -942,6 +1275,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     const canFire = free && !busy;
     a.updateViewmodels(dt, aiming);
     if (this.launcherUp && free && this.launcher.ready && input.consumeClick()) this.fireRocket();
+    if (this.v2Up) this.updateV2Fire(dt, free && handsFree && !handsBlocked && this.v2.stow < 0.1);
+    this.v2.update(dt, p, p.lastMouseDX, p.lastMouseDY, v2Aim);
+    this.v2Bloom = Math.max(0, this.v2Bloom - dt * 2.4);
     this.uzis.shown = uzisOut && a.knifeStow < 0.6 && !busy && p.alive;
     this.updateUzis(dt, canFire && uzisOut && a.knifeStow < 0.15);
     // The alien arms: on a phone FIRE is the grabber and the range's ACID button the acid (AIM is a toggle there)
@@ -949,28 +1285,35 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.blaster.update(dt, blasterOut && !busy && p.alive ? a.knifeStow : 1, canFire && blasterOut && a.knifeStow < 0.15, input.mouseHeld, acid);
     const speed = p.currentSpeed;
     this.uzis.update(dt, { dx: 0, dy: 0 }, this.t * (5 + speed * 1.4), speed);
-    if (!uzisOut && !a.knifeWanted && !this.launcherUp) {
+    if (!uzisOut && !a.knifeWanted && !this.launcherUp && !this.v2Up) {
       a.updateFire(dt, input, canFire, (r, m, re) => this.hud.setAmmo(r, m, re));
       if (!a.switching) this.hud.setAmmo(...a.ammoReadout());
     } else if (uzisOut) this.updateAmmoHud();
     this.launcher.update(dt, p, launcherAim);
     if (this.launcherUp) this.hud.setAmmo(this.launcher.loaded, 1, this.launcher.reloading, 'ROCKET · 1-3 GUNS');
+    if (this.v2Up) this.hud.setAmmo(this.v2Shells, V2_TUBE, this.v2.reloading, 'SHOTGUN PROTOTYPE V2');
     this.hud.setPressure(a.pressureArmed ? a.pressure : null);
     this.hud.setAmmoShown(!this.drink.engaged && !blasterOut);
     this.nadeVm.update(dt);
     this.grenades.update(dt);
     this.drink.update(dt, p);
     this.reticle.classList.toggle('on', uzisOut && this.uzis.raise > 0.5 && p.alive && !this.inTakedown);
+    // V2's brackets: the gap is the pattern, in pixels at this field of view
+    this.v2Ret.shown = v2Out && p.alive && !this.inTakedown && !handsBlocked;
+    if (v2Out) {
+      const half = (Math.tan(this.v2Spread) / Math.tan(THREE.MathUtils.degToRad(p.camera.fov) / 2)) * (window.innerHeight / 2);
+      this.v2Ret.update(dt, half, this.v2Bloom);
+    }
 
     // ---- The lens: the sights, the launcher's, the takedown's; and the shake
-    const zoom = this.launcherUp ? 14 * this.launcher.aimBlend : a.zoomFov;
+    const zoom = this.launcherUp ? 14 * this.launcher.aimBlend : this.v2Up ? 8 * this.v2.aimBlend : a.zoomFov;
     const targetFov = 74 - zoom - 10 * this.takedownCinema;
     this.hud.setCinematic(this.takedownCinema > 0.5, false);
     if (Math.abs(p.camera.fov - targetFov) > 0.01) {
       p.camera.fov = targetFov;
       p.camera.updateProjectionMatrix();
     }
-    this.hud.setAiming(this.launcherUp ? this.launcher.aimBlend > 0.5 : a.aimBlend > 0.5);
+    this.hud.setAiming(this.launcherUp ? this.launcher.aimBlend > 0.5 : this.v2Up ? false : a.aimBlend > 0.5);
     if (this.shake > 0) {
       p.camera.position.x += (Math.random() - 0.5) * this.shake * 0.06;
       p.camera.position.y += (Math.random() - 0.5) * this.shake * 0.06;
@@ -979,6 +1322,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
     // ---- The dummies and the world
     this.updateDummies(dt);
+    this.gore.update(dt);
     this.hud.setHealth(p.health, p.regenProgress);
     this.rockets.update(dt);
     this.updateDebris(dt);

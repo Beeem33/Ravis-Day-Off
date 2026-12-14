@@ -2225,6 +2225,15 @@ export class Enemy {
     // is the max bend angle (rad) between the two limbs, `twist` the max
     // roll around the limb's own axis.
     const joint = (a: string, b: string, pivot: THREE.Vector3, limit?: { angle: number; twist: number }) => {
+      // Dying from a pose bent past what a joint allows (a hand clutched to his
+      // chest, knees given way): that joint lets him stay as bent as he is,
+      // rather than the solver wrenching the arm straight as he falls
+      if (limit && this.ragdollKeepBends && posed.has(a) && posed.has(b)) {
+        const ya = Enemy._ikY.set(0, 1, 0).applyQuaternion(posed.get(a)!.q);
+        const yb = Enemy._ikZ.set(0, 1, 0).applyQuaternion(posed.get(b)!.q);
+        const bent = Math.acos(THREE.MathUtils.clamp(ya.dot(yb), -1, 1));
+        if (bent + 0.12 > limit.angle) limit = { angle: Math.min(2.6, bent + 0.12), twist: limit.twist };
+      }
       const A = this.ragdollByName.get(a)!;
       const B = this.ragdollByName.get(b)!;
       const pa = pivot.clone().sub(limbs[a].center);
@@ -2623,6 +2632,23 @@ export class Enemy {
    * by the ragdoll on the frame he died.
    */
   ragdollFromPose = false;
+  /** With ragdollFromPose: elbows and knees bent further than the joints allow keep their bend as he goes down. */
+  ragdollKeepBends = false;
+
+  /** Shot and dying on his feet: the jaw open with it, eyes screwed up, brows knotted. 0..1, how bad. */
+  setAgony(k: number): void {
+    this.setMood(0.12 + 0.4 * k, 0.55 - 0.25 * k, 0, 0.95);
+  }
+
+  /** The gun out of his hands while he's still on his feet, clattering away along dir. */
+  dropGun(world: CANNON.World, dir: THREE.Vector3): void {
+    this.dropRifle(world, dir);
+  }
+
+  /** A bullet hole in him while he's still standing (the model only): it rides the bone under it, and goes down with him. */
+  woundAlive(hitPoint: THREE.Vector3, bulletDir: THREE.Vector3): void {
+    if (this.hitman) this.addWound(hitPoint, bulletDir, null);
+  }
   private flinchT = 0;
   private flinchK = 0;
 
@@ -3346,7 +3372,7 @@ export class Enemy {
   private static readonly MAX_WOUNDS = 7;
   private static woundGeo = new THREE.PlaneGeometry(1, 1);
   /** Bullet hole + blood stuck to a limb at the hit point, riding with it. */
-  private addWound(hitPoint: THREE.Vector3, bulletDir: THREE.Vector3, body: CANNON.Body): void {
+  private addWound(hitPoint: THREE.Vector3, bulletDir: THREE.Vector3, body: CANNON.Body | null): void {
     // On the model, the hole rides the bone under the hitbox that was hit;
     // the rig's limb it would otherwise go on is a hand's width away
     const carrier = this.hitman

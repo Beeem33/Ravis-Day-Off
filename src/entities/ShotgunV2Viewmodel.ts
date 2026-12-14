@@ -7,10 +7,10 @@ import { GRIP_L, GRIP_R } from './ShotgunViewmodel';
 /**
  * Shotgun Prototype V2 — the testing range's own 12 gauge, and nowhere
  * else. It is the pump gun cut down and beefed up: the same modelled
- * shotgun squashed a fifth shorter and let out a sixth fatter, with a
- * vented heat shield, a muzzle brake, a side saddle of red shells, a thick
- * recoil pad and a hazard-striped prototype plate bolted on. Ravi holds it
- * tucked in closer, it kicks harder, and its pump goes in a blink.
+ * shotgun a fifth shorter and let out fatter all over (the pump gun's own
+ * round barrel and bead, only heavier), with a side saddle of red shells
+ * and a thick recoil pad. Ravi holds it tucked in
+ * closer, it kicks harder, and its pump goes in a blink.
  *
  * A copy of ShotgunViewmodel's workings rather than a subclass: the pump
  * gun (and the quad-barrel it turns into) are left exactly as they are.
@@ -139,8 +139,8 @@ export class ShotgunV2Viewmodel {
 
     this.buildBulk(at);
 
-    // The muzzle: out past the brake
-    this.muzzle.position.set(0, at(0, 0.042, 0).y, at(0, 0, -0.509).z - 0.05);
+    // The muzzle: on the bore, at the end of the barrel
+    this.muzzle.position.set(0, at(0, 0.042, 0).y, at(0, 0, -0.509).z);
     this.gun.add(this.muzzle);
     const flashTex = ShotgunV2Viewmodel.makeFlashTexture();
     this.flashSprite = new THREE.Sprite(
@@ -178,7 +178,6 @@ export class ShotgunV2Viewmodel {
   /** The prototype's add-ons, in gun-local metres. */
   private buildBulk(at: (x: number, y: number, z: number) => THREE.Vector3): void {
     const metal = new THREE.MeshStandardMaterial({ color: 0x2a2d32, metalness: 0.75, roughness: 0.42 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x111214, metalness: 0.4, roughness: 0.7 });
     const rubber = new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.95 });
     const red = new THREE.MeshStandardMaterial({ color: 0xb32222, roughness: 0.55 });
     const brass = new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.35 });
@@ -189,30 +188,7 @@ export class ShotgunV2Viewmodel {
       this.gun.add(b);
       return b;
     };
-    const barrelY = at(0, 0.042, 0).y;
-    const zFront = at(0, 0, -0.509).z;
     const zRecv = at(0, 0, 0.0).z;
-
-    // Heat shield over the barrel: a vented sleeve from the receiver to the brake
-    const shieldLen = zRecv - zFront - 0.06;
-    const shieldZ = (zRecv + zFront) / 2 - 0.03;
-    box(0.036, 0.014, shieldLen, metal, 0, barrelY + 0.018, shieldZ);
-    box(0.006, 0.02, shieldLen, metal, -0.02, barrelY + 0.01, shieldZ);
-    box(0.006, 0.02, shieldLen, metal, 0.02, barrelY + 0.01, shieldZ);
-    for (let i = 0; i < 6; i++) {
-      const z = zFront + 0.05 + (i / 5) * (shieldLen - 0.08);
-      box(0.012, 0.008, 0.022, dark, -0.0235, barrelY + 0.012, z);
-      box(0.024, 0.004, 0.018, dark, 0, barrelY + 0.026, z);
-    }
-    // A post on the shield to aim by
-    box(0.006, 0.01, 0.008, new THREE.MeshBasicMaterial({ color: 0xffd23a }), 0, barrelY + 0.03, zFront + 0.035);
-
-    // Muzzle brake: a fat block with ports out of either side
-    const brakeZ = zFront - 0.025;
-    box(0.05, 0.046, 0.055, metal, 0, barrelY - 0.002, brakeZ);
-    for (const s of [-1, 1]) {
-      for (let i = 0; i < 3; i++) box(0.004, 0.03, 0.009, dark, s * 0.0255, barrelY - 0.002, brakeZ - 0.018 + i * 0.018);
-    }
 
     // Side saddle on the receiver's left flank: four red shells, brass up
     // (low on the flank, its brass below the receiver's top, so it's out of the way down the sights)
@@ -231,37 +207,6 @@ export class ShotgunV2Viewmodel {
     // A thick recoil pad on the butt
     const buttZ = at(0, 0, 0.455).z;
     box(0.05, 0.14, 0.045, rubber, 0, at(0, -0.02, 0).y - 0.04, buttZ + 0.012);
-
-    // The prototype plate: hazard stripes and its name, on the stock's left face
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 64;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#d8b23a';
-    g.fillRect(0, 0, 256, 64);
-    g.fillStyle = '#111';
-    for (let x = -64; x < 256; x += 32) {
-      g.beginPath();
-      g.moveTo(x, 64);
-      g.lineTo(x + 16, 64);
-      g.lineTo(x + 32, 44);
-      g.lineTo(x + 16, 44);
-      g.fill();
-    }
-    g.font = 'bold 30px monospace';
-    g.textAlign = 'center';
-    g.fillText('PROTO V2', 128, 32);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.0275), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }));
-    plate.rotation.y = -Math.PI / 2;
-    plate.position.set(-0.031, at(0, 0.015, 0).y, zRecv + 0.14);
-    plate.frustumCulled = false;
-    this.gun.add(plate);
-    // And a stripe round the forend's front end
-    const band = box(0.052, 0.046, 0.012, new THREE.MeshStandardMaterial({ color: 0xd8b23a, roughness: 0.6 }), 0, 0, -0.045);
-    band.removeFromParent();
-    this.pump.add(band);
   }
 
   /** Bigger and brighter than the pump gun's star. */
@@ -279,7 +224,6 @@ export class ShotgunV2Viewmodel {
     g.fillStyle = haze;
     g.fillRect(0, 0, S, S);
     g.globalCompositeOperation = 'lighter';
-    // (the brake throws it out sideways: two long petals left and right)
     for (let i = 0; i < 9; i++) {
       const side = i < 2;
       const a = side ? i * Math.PI : (i / 7) * Math.PI * 2 + Math.random() * 0.5;
@@ -385,6 +329,15 @@ export class ShotgunV2Viewmodel {
     return [slide, pitch];
   }
 
+  /**
+   * The reload pose. It's held lower and closer than the pump gun, so the
+   * pump gun's roll left its loading port under the bottom of the screen:
+   * this brings it up and in, rolled over, so the hand thumbing shells in is
+   * in view. [pitch, yaw, roll] and [x, y, z] offsets on the gun.
+   */
+  private static readonly RL_ROT: [number, number, number] = [0.42, 0.3, -0.95];
+  private static readonly RL_POS: [number, number, number] = [-0.07, 0.09, -0.03];
+
   private updateReload(dt: number): [number, number, number, number, number, number] {
     if (!this.reloading) {
       this.supportHand.position.set(0, -0.012, 0.01);
@@ -392,6 +345,7 @@ export class ShotgunV2Viewmodel {
       return [0, 0, 0, 0, 0, 0];
     }
     this.reloadT += dt;
+    const V2 = ShotgunV2Viewmodel;
     const ease = (x: number): number => x * x * (3 - 2 * x);
     const c01 = (x: number): number => Math.min(1, Math.max(0, x));
     const S = ShotgunV2Viewmodel.SHELL_TIME;
@@ -412,14 +366,14 @@ export class ShotgunV2Viewmodel {
         this.reloading = false;
         this.onReloadEvent?.('done');
       }
-      return [0.35 * inBlend, 0.12 * inBlend, -0.55 * inBlend, 0.04 * inBlend, 0.02 * inBlend, 0.08 * inBlend];
+      return [...V2.RL_ROT.map((v) => v * inBlend), ...V2.RL_POS.map((v) => v * inBlend)] as [number, number, number, number, number, number];
     }
     const inBlend = ease(c01(this.reloadT / 0.14));
-    const rot: [number, number, number] = [0.35 * inBlend, 0.12 * inBlend, -0.55 * inBlend];
-    const pos: [number, number, number] = [0.04 * inBlend, 0.02 * inBlend, 0.08 * inBlend];
+    const rot = V2.RL_ROT.map((v) => v * inBlend) as [number, number, number];
+    const pos = V2.RL_POS.map((v) => v * inBlend) as [number, number, number];
     const k = c01((this.reloadT - idx * S) / S);
-    const below = new THREE.Vector3(-0.12, -0.3, 0.14);
-    const atPort = new THREE.Vector3(-0.015, -0.08, 0.19);
+    const below = new THREE.Vector3(-0.1, -0.2, 0.16);
+    const atPort = new THREE.Vector3(-0.01, -0.062, 0.19);
     if (k < 0.35) {
       const j = ease(k / 0.35);
       this.supportHand.position.lerpVectors(below, atPort, j);

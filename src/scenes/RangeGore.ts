@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Enemy } from '../entities/Enemy';
 import type { HitmanVisual } from '../entities/HitmanVisual';
 import type { ParticleManager } from '../fx/ParticleManager';
@@ -94,10 +95,12 @@ export class RangeGore {
   private pieces: Piece[] = [];
   private bleeds: Bleed[] = [];
   private cut = new Map<Enemy, Set<string>>();
+  /** Meat: a few lumpy shapes, and matte, textured flesh to cover them (made on first use). */
+  private static meatGeos: THREE.BufferGeometry[] = [];
+  private static meatMats: THREE.Material[] = [];
   private static stumpMat: THREE.Material | null = null;
   private static boneMat: THREE.Material | null = null;
-  private static chunkMats: THREE.Material[] = [];
-  private static sphere = new THREE.SphereGeometry(1, 12, 8);
+  private static boneGeo: THREE.BufferGeometry | null = null;
   private static MAX_PIECES = 30;
   private m = new THREE.Matrix4();
   private m2 = new THREE.Matrix4();
@@ -273,23 +276,123 @@ export class RangeGore {
     return from.lerp(to, 0.5 * n[1]);
   }
 
-  /** A wet red cap with a knob of bone in it, sized in world metres whatever the bone's scale. */
-  private stump(_on: THREE.Object3D, at: THREE.Vector3, r: number, boneScale: number): THREE.Object3D {
-    if (!RangeGore.stumpMat) {
-      RangeGore.stumpMat = new THREE.MeshStandardMaterial({ color: 0x5e0707, roughness: 0.28, metalness: 0.05, emissive: 0x1a0000 });
-      RangeGore.boneMat = new THREE.MeshStandardMaterial({ color: 0xe8dcc4, roughness: 0.55 });
+  /**
+   * Torn flesh: a red-brown ground with darker clots, paler streaks of
+   * muscle running one way, and flecks of yellowish fat. Also its own bump
+   * map, so the light picks the surface out rather than sliding off a ball.
+   */
+  private static meatTexture(): THREE.CanvasTexture {
+    const S = 128;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#5c0d0b';
+    g.fillRect(0, 0, S, S);
+    const blot = (n: number, col: () => string, r0: number, r1: number): void => {
+      for (let i = 0; i < n; i++) {
+        g.fillStyle = col();
+        g.beginPath();
+        g.ellipse(Math.random() * S, Math.random() * S, r0 + Math.random() * (r1 - r0), r0 + Math.random() * (r1 - r0), Math.random() * Math.PI, 0, Math.PI * 2);
+        g.fill();
+      }
+    };
+    blot(60, () => `rgba(${120 + Math.random() * 40},${18 + Math.random() * 14},${16 + Math.random() * 10},0.45)`, 4, 14);
+    blot(50, () => `rgba(${36 + Math.random() * 20},4,4,0.55)`, 2, 9);
+    // Grain of the muscle
+    g.lineCap = 'round';
+    for (let i = 0; i < 70; i++) {
+      const x = Math.random() * S;
+      const y = Math.random() * S;
+      g.strokeStyle = `rgba(${150 + Math.random() * 50},${40 + Math.random() * 30},${40 + Math.random() * 25},${0.25 + Math.random() * 0.3})`;
+      g.lineWidth = 0.8 + Math.random() * 1.6;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(x + 10 + Math.random() * 10, y + (Math.random() - 0.5) * 8, x + 22 + Math.random() * 18, y + (Math.random() - 0.5) * 10);
+      g.stroke();
     }
+    blot(26, () => `rgba(${205 + Math.random() * 30},${180 + Math.random() * 30},${120 + Math.random() * 30},0.75)`, 0.8, 2.6);
+    // Fine grit over the lot
+    const img = g.getImageData(0, 0, S, S);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const k = 0.82 + Math.random() * 0.3;
+      img.data[i] *= k;
+      img.data[i + 1] *= k;
+      img.data[i + 2] *= k;
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  }
+
+  /** A lump: a ball knocked out of shape — dents, a flattish torn face — with its corners left hard. */
+  private static lump(seed: number): THREE.BufferGeometry {
+    let geo: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 2);
+    geo.deleteAttribute('uv');
+    geo.deleteAttribute('normal');
+    geo = mergeVertices(geo);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const v = new THREE.Vector3();
+    const rnd = (n: number): number => {
+      const x = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const flat = new THREE.Vector3(rnd(1) - 0.5, rnd(2) - 0.5, rnd(3) - 0.5).normalize();
+    const uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      // Big dents and bulges, then grit
+      let r = 0.78 + 0.22 * Math.sin(v.x * 2.3 + seed) * Math.cos(v.y * 2.9 - seed * 0.7) + 0.16 * (rnd(i + 10) - 0.5);
+      // One side sheared off flat: where it tore
+      const d = v.dot(flat);
+      if (d > 0.35) r *= 0.35 / d + 0.08 * rnd(i + 99);
+      v.multiplyScalar(r);
+      pos.setXYZ(i, v.x, v.y, v.z);
+      uv[i * 2] = v.x * 0.45 + v.z * 0.25 + 0.5;
+      uv[i * 2 + 1] = v.y * 0.45 + 0.5;
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    const out = geo.toNonIndexed();
+    out.computeVertexNormals();
+    return out;
+  }
+
+  private static meat(): void {
+    if (RangeGore.meatGeos.length) return;
+    for (let i = 0; i < 5; i++) RangeGore.meatGeos.push(RangeGore.lump(i + 1));
+    const tex = RangeGore.meatTexture();
+    // Matte: wet flesh still isn't a snooker ball
+    RangeGore.meatMats = [0xffffff, 0xd8b0aa, 0xb08a86].map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, map: tex, bumpMap: tex, bumpScale: 2.2, roughness: 0.88, metalness: 0, flatShading: true })
+    );
+    RangeGore.stumpMat = new THREE.MeshStandardMaterial({ color: 0xe0b0aa, map: tex, bumpMap: tex, bumpScale: 2.6, roughness: 0.8, metalness: 0, flatShading: true });
+    RangeGore.boneMat = new THREE.MeshStandardMaterial({ color: 0xd9ceb4, roughness: 0.92, metalness: 0, flatShading: true });
+    RangeGore.boneGeo = RangeGore.lump(42);
+  }
+
+  /** A torn red end with a knob of bone in it, sized in world metres whatever the bone's scale. */
+  private stump(_on: THREE.Object3D, at: THREE.Vector3, r: number, boneScale: number): THREE.Object3D {
+    RangeGore.meat();
     const g = new THREE.Group();
     g.position.copy(at);
     const k = 1 / Math.max(1e-6, boneScale);
     g.scale.setScalar(k);
-    const cap = new THREE.Mesh(RangeGore.sphere, RangeGore.stumpMat);
-    cap.scale.set(r, r * 0.75, r);
+    const geos = RangeGore.meatGeos;
+    const cap = new THREE.Mesh(geos[Math.floor(Math.random() * geos.length)], RangeGore.stumpMat!);
+    cap.scale.set(r, r * 0.7, r);
+    cap.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
     cap.frustumCulled = false;
     g.add(cap);
-    const bone = new THREE.Mesh(RangeGore.sphere, RangeGore.boneMat!);
-    bone.scale.setScalar(r * 0.36);
-    bone.position.y = r * 0.5;
+    // A smaller ragged lump on it, for an uneven edge
+    const tag = new THREE.Mesh(geos[Math.floor(Math.random() * geos.length)], RangeGore.stumpMat!);
+    tag.scale.setScalar(r * 0.55);
+    tag.position.set((Math.random() - 0.5) * r * 0.8, r * 0.25, (Math.random() - 0.5) * r * 0.8);
+    tag.frustumCulled = false;
+    g.add(tag);
+    const bone = new THREE.Mesh(RangeGore.boneGeo!, RangeGore.boneMat!);
+    bone.scale.set(r * 0.3, r * 0.42, r * 0.3);
+    bone.position.y = r * 0.55;
     bone.frustumCulled = false;
     g.add(bone);
     return g;
@@ -297,20 +400,21 @@ export class RangeGore {
 
   /** A handful of meat thrown off with the limb. */
   private chunks(point: THREE.Vector3, dir: THREE.Vector3): void {
-    if (!RangeGore.chunkMats.length) {
-      RangeGore.chunkMats = [0x6e0b0b, 0x8a1212, 0x4a0606].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.35 }));
-    }
-    const n = 3 + Math.floor(Math.random() * 3);
+    RangeGore.meat();
+    const n = 4 + Math.floor(Math.random() * 4);
     for (let i = 0; i < n; i++) {
-      const s = 0.025 + Math.random() * 0.03;
-      const mesh = new THREE.Mesh(RangeGore.sphere, RangeGore.chunkMats[i % RangeGore.chunkMats.length]);
+      const s = 0.02 + Math.random() * 0.03;
+      const geos = RangeGore.meatGeos;
+      const mesh = new THREE.Mesh(geos[Math.floor(Math.random() * geos.length)], RangeGore.meatMats[i % RangeGore.meatMats.length]);
       mesh.scale.set(s * (0.8 + Math.random() * 0.6), s * (0.6 + Math.random() * 0.5), s);
       mesh.position.copy(point);
+      mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
       const body = new CANNON.Body({
         mass: 0.08,
-        shape: new CANNON.Sphere(s),
+        shape: new CANNON.Sphere(s * 0.8),
         position: new CANNON.Vec3(point.x, point.y, point.z),
         linearDamping: 0.1,
+        angularDamping: 0.4,
         collisionFilterGroup: 4,
         collisionFilterMask: 1
       });

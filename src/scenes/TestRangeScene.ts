@@ -418,7 +418,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
             label: 'WEAPONS',
             items: [
               { label: 'PISTOL', code: 'Digit1', on: () => inHand('pistol') },
-              { label: 'SHOTGUN', code: 'Digit2', on: () => inHand('shotgun') },
+              { label: 'SHOTGUN V1', code: 'Digit2', on: () => inHand('shotgun') },
               { label: 'AK-47', code: 'Digit3', on: () => inHand('rifle') },
               { label: 'ROCKET', code: 'Digit4', on: () => inHand('rocket') },
               { label: 'UZIS', code: 'Digit5', on: () => inHand('uzis') },
@@ -536,7 +536,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   }
 
   private updateHelp(): void {
-    const quad = this.arsenal.shotgun.isQuad ? 'QUAD-BARREL' : 'PUMP';
+    const quad = this.arsenal.shotgun.isQuad ? 'QUAD-BARREL (P puts V1 back)' : 'V1 PUMP';
     const count = `KILLS  ${this.kills}   STANDING  ${this.enemies.filter((e) => e.alive).length}`;
     if (TOUCH) {
       // (the buttons say what they do: this is just what isn't on them)
@@ -553,7 +553,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<span class="rh-body">` +
       `<b>N</b>  dummy at crosshair\n<b>B</b>  row of 5 at crosshair\n<b>K</b>  clear the range\n` +
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
-      `<b>1-3</b> pistol · shotgun · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
+      `<b>1-3</b> pistol · shotgun V1 · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
       `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
@@ -1251,7 +1251,12 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     const uzisOut = this.uzisOut;
     const blasterOut = this.blasterOut;
     const v2Out = this.v2Up && this.v2.stow < 0.5;
-    document.body.dataset.gun = v2Out ? 'v2' : uzisOut ? 'uzi' : blasterOut ? 'alien' : '';
+    // The crosshair's shape: the arsenal has just set its own (the pump gun's wide ring, the AK's small one, the
+    // pistol's dot); only what the range holds outside it changes that
+    if (v2Out) document.body.dataset.gun = 'v2';
+    else if (uzisOut) document.body.dataset.gun = 'uzi';
+    else if (blasterOut) document.body.dataset.gun = 'alien';
+    else if (this.launcherUp) document.body.dataset.gun = 'launcher';
     const handsFree = !this.nadeVm.busy && !this.drink.engaged && !this.dropKick.engaged && !this.inTakedown;
     const launcherWant = this.launcherUp && handsFree;
     const v2Want = this.v2Up && handsFree && !handsBlocked;

@@ -101,8 +101,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private gore!: RangeGore;
   /** U: new dummies come in plate carriers and helmets. */
   private armourMode = false;
-  /** Y: a killing round has him clutch it and stagger before he goes down. */
-  private slowDeaths = false;
+  /** Y: a killing round has him clutch it and stagger before he goes down. On from the start; Y turns it off. */
+  private slowDeaths = true;
   private deaths!: RangeDeaths;
   private hp = new Map<Enemy, number>();
   private uziFiring = false;

@@ -61,7 +61,7 @@ const ENTRY_KICK = [0, 3, 4, 6, 7, 8, 9];
  */
 const FIGHT_TRACK = 'audio/neon-overdrive.mp3';
 const FIGHT_FROM = 44;
-const FIGHT_LEVEL = 0.75;
+const FIGHT_LEVEL = 1.0;
 const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 'KEVIN', 'ARJUN', 'LEO', 'SAM'];
 
 type Stage = 'arrive' | 'guns' | 'kick' | 'brief' | 'hall' | 'b7' | 'end';

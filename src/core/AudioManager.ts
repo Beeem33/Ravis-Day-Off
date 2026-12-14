@@ -1431,15 +1431,38 @@ export class AudioManager {
     this.tone('sine', 520, 180, 0.5, 0.08);
   }
 
-  /** Two hands brought together hard enough to split the air: the crack, the boom and the rolling tail. */
-  thunderclap(): void {
-    this.noise(0.035, 'highpass', 2500, 0.9);
-    this.noise(0.08, 'bandpass', 1500, 0.7, true, 0.8);
-    this.tone('sine', 110, 28, 0.9, 0.9);
-    this.tone('triangle', 60, 24, 1.3, 0.5);
-    this.noise(1.6, 'lowpass', 180, 0.75);
-    this.noise(0.9, 'bandpass', 5200, 0.12, true, 1.5);
-    setTimeout(() => this.noise(1.2, 'lowpass', 120, 0.4), 140);
+  /**
+   * Two flat hands slammed together hard enough to shove the air: the slap of
+   * palm on palm, the thump of it in the chest, and the rush of air and dust
+   * going out ahead. No thunder: short, dry and gone.
+   */
+  dustClap(): void {
+    // The slap: a short, bright crack of skin on skin
+    this.noise(0.03, 'bandpass', 2200, 1.0, true, 1.2);
+    this.noise(0.06, 'highpass', 1200, 0.45);
+    // The thump
+    this.tone('sine', 140, 45, 0.28, 0.85);
+    this.tone('triangle', 75, 38, 0.4, 0.35);
+    // The air going out, falling in pitch as it goes, and the grit in it
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 0.8;
+    f.frequency.setValueAtTime(1400, t);
+    f.frequency.exponentialRampToValueAtTime(220, t + 0.6);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.5, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    src.connect(f).connect(g).connect(this.sfxBus);
+    src.start(t, Math.random());
+    src.stop(t + 0.75);
+    this.noise(0.5, 'lowpass', 260, 0.35);
+    this.noise(0.4, 'bandpass', 4200, 0.06, true, 0.7);
   }
 
   /** A fist going past: shorter and higher than legs. */

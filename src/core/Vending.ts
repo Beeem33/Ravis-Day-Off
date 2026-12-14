@@ -8,7 +8,7 @@ import { Supplies } from './Supplies';
 import { QuickMelee } from './QuickMelee';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
-import { FirstPersonArms, grip, HAND } from '../entities/RaviVisual';
+import { FirstPersonArms, grip, mixGrip, HAND, type HandShape } from '../entities/RaviVisual';
 // The Arsenal's magazines (pistol, shotgun tube, rifle), and the Uzis' (Levels 17 and 18)
 const MAG_SIZE = 10;
 const TUBE_SIZE = 6;
@@ -18,6 +18,7 @@ import { buildVendingMachine, VEND_W, VEND_D, type VendingMachine } from '../env
 import { canIcon, crushedDrink, drinkCan, drinkWrap, DRINK_NAMES, DRINK_TINT, type DrinkKind } from '../environment/DrinkCans';
 import type { Enemy } from '../entities/Enemy';
 import type { Collider } from '../environment/OfficeLevelBuilder';
+import type { ParticleManager } from '../fx/ParticleManager';
 
 /**
  * Credits, the drinks machines, and the two drinks they sell.
@@ -89,6 +90,10 @@ const AMPED_SPEED = 1.6;
 const CLAP_REACH = 11;
 const CLAP_CONE = Math.cos(THREE.MathUtils.degToRad(40));
 const CLAP_COOLDOWN = 0.75;
+/** How fast the clap's wave goes out (m/s): eleven metres in about a third of a second. */
+const WAVE_SPEED = 32;
+/** How long the rings of the wave last, seconds. */
+const RING_LIFE = 0.5;
 
 interface Host {
   scene?: THREE.Scene;
@@ -99,6 +104,7 @@ interface Host {
   killEnemy?: (e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, byPlayer: boolean, headshot: boolean, part?: string, impulse?: number, opts?: { wound?: boolean; keepWeapon?: boolean }) => void;
   wallBetween?: (a: THREE.Vector3, b: THREE.Vector3) => boolean;
   arsenal?: { ammo: number; shells: number; rifleAmmo: number };
+  particles?: ParticleManager;
   ammo?: number | { l: number; r: number };
 }
 
@@ -130,11 +136,11 @@ interface Tossed {
   t: number;
   bounced: boolean;
 }
-interface Fx {
-  obj: THREE.Object3D;
+/** A clap's wave going out: where it started, how long ago, and who it's still to reach (nearest first, `d` metres off). */
+interface Wave {
   t: number;
-  life: number;
-  kind: 'ring' | 'bolt' | 'flash';
+  eye: THREE.Vector3;
+  hits: { e: Enemy; d: number }[];
 }
 
 const kinds: DrinkKind[] = ['frenzy', 'amped'];
@@ -160,7 +166,7 @@ export class Vending {
   private static chips: Chip[] = [];
   private static falling: Falling[] = [];
   private static tossed: Tossed[] = [];
-  private static fx: Fx[] = [];
+  private static wave: Wave | null = null;
   private static near: Placed | null = null;
 
   // ---- The menu and the wheel
@@ -221,7 +227,8 @@ export class Vending {
     Vending.chips = [];
     Vending.falling = [];
     Vending.tossed = [];
-    Vending.fx = [];
+    Vending.wave = null;
+    if (Vending.rings) Vending.rings.air.visible = Vending.rings.floor.visible = false;
     Vending.near = null;
     Vending.closeMenu(true);
     Vending.closeWheel(true);
@@ -584,7 +591,7 @@ export class Vending {
               <div class="vm-shelf"></div>
               <img class="vm-can" src="${canIcon(k)}" alt="">
               <div class="vm-name">${DRINK_NAMES[k]}</div>
-              <div class="vm-eff">${k === 'frenzy' ? `Unlimited ammo &middot; ${FRENZY_T}s` : `Speed &middot; Thunderclap &middot; no guns &middot; ${AMPED_T}s`}</div>
+              <div class="vm-eff">${k === 'frenzy' ? `Unlimited ammo &middot; ${FRENZY_T}s` : `Speed &middot; Dust clap &middot; no guns &middot; ${AMPED_T}s`}</div>
               <div class="vm-foot">
                 <span class="vm-price"><i class="chip"></i>${COST}</span>
                 <span class="vm-own">CARRYING <b>${Vending.drinks[k]}</b></span>
@@ -845,6 +852,7 @@ export class Vending {
     if (on && (!Vending.hands || Vending.hands.camera !== p!.camera)) {
       Vending.hands?.dispose();
       Vending.hands = new AmpedHands(p!.camera);
+      Vending.warmClap(h);
     }
     const hands = Vending.hands;
     if (!hands) return;
@@ -858,30 +866,37 @@ export class Vending {
       c.t += dt;
       if (!c.struck && c.t >= AmpedHands.IMPACT) {
         c.struck = true;
-        Vending.thunderclap(h);
+        Vending.dustClap(h);
       }
       if (c.t >= AmpedHands.TOTAL) Vending.clap = null;
     }
-    hands.update(dt, Vending.clap ? Vending.clap.t : -1, Vending.amped);
+    hands.update(Vending.clap ? Vending.clap.t : -1);
   }
 
-  /** The clap: everyone in front of him, out to eleven metres, thrown off their feet. */
-  private static thunderclap(h: Host): void {
+  /**
+   * The clap: a shockwave of air and dust out ahead of him. Everyone in front
+   * of him, out to eleven metres, is thrown off their feet as the wave
+   * reaches them (not all on the one frame: the nearest first).
+   */
+  private static dustClap(h: Host): void {
     const p = h.player!;
-    Vending.audio?.thunderclap();
+    Vending.audio?.dustClap();
     CameraFX.kick('quad');
     const eye = p.eyePosition();
-    const fwd = p.forwardDir(new THREE.Vector3());
-    const flat = fwd.clone().setY(0).normalize();
-    // The wave itself
-    Vending.shockwave(h, eye.clone().addScaledVector(fwd, 0.7), fwd);
+    const fwd = p.forwardDir(new THREE.Vector3()).setY(0).normalize();
+    const from = Vending.hands ? Vending.hands.palms() : eye.clone().addScaledVector(fwd, 0.4).add(new THREE.Vector3(0, -0.3, 0));
+    const floorY = p.position.y;
+    // What it looks like: the ring of pushed air, the one along the floor, and the dust
+    Vending.shockwave(h, from, fwd, floorY);
+    h.particles?.clapWave(from, fwd, CLAP_REACH, floorY);
+    Vending.pressure();
     // Who it takes
     const found = new Set<Enemy>();
     h.scene!.traverse((o) => {
       const e = o.userData.enemy as Enemy | undefined;
       if (e) found.add(e);
     });
-    const hit: Enemy[] = [];
+    const hits: Wave['hits'] = [];
     for (const e of found) {
       if (!e.alive || e.beingExecuted || e.civilian || e.boss || !e.root.visible) continue;
       const to = e.position.clone().sub(p.position);
@@ -889,70 +904,124 @@ export class Vending {
       to.y = 0;
       const d = to.length();
       if (d > CLAP_REACH) continue;
-      if (d > 0.4 && to.normalize().dot(flat) < CLAP_CONE) continue;
+      if (d > 0.4 && to.normalize().dot(fwd) < CLAP_CONE) continue;
       const chest = e.position.clone().setY(e.position.y + 1.25);
       if (h.wallBetween?.call(h, eye, chest)) continue;
-      hit.push(e);
+      hits.push({ e, d });
     }
-    for (const e of hit) {
-      const at = e.position.clone().setY(e.position.y + 1.25);
-      const dir = at.clone().sub(eye).setY(0).normalize();
-      const d = e.position.distanceTo(p.position);
-      const k = THREE.MathUtils.clamp(1.25 - d / CLAP_REACH, 0.55, 1.15);
-      h.killEnemy!.call(h, e, at, dir.clone(), true, false, 'torso', 2.2, { wound: false });
-      e.launch(dir.clone().multiplyScalar(19 * k).setY(6.5 * k + 1.5));
-      Vending.bolt(h, eye.clone().addScaledVector(fwd, 0.5).add(new THREE.Vector3(0, -0.15, 0)), at);
-    }
-    // Arcs into the air where there was no one
-    for (let i = hit.length; i < 3; i++) {
-      const to = eye.clone().addScaledVector(fwd, 4 + Math.random() * 5).add(new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 3));
-      Vending.bolt(h, eye.clone().addScaledVector(fwd, 0.5).add(new THREE.Vector3(0, -0.15, 0)), to);
-    }
-    // The flash
-    Vending.flash();
+    hits.sort((a, b) => a.d - b.d);
+    Vending.wave = { t: 0, eye, hits };
   }
 
-  private static shockwave(h: Host, at: THREE.Vector3, fwd: THREE.Vector3): void {
+  /** The wave on its way out: each man it was going to take, taken as it gets to him. */
+  private static updateWave(dt: number, h: Host): void {
+    const w = Vending.wave;
+    if (!w) return;
+    w.t += dt;
+    const reached = w.t * WAVE_SPEED;
+    while (w.hits.length && w.hits[0].d <= reached) {
+      const { e, d } = w.hits.shift()!;
+      // Something else may have had him since the clap
+      if (!e.alive || e.beingExecuted || !e.root.visible) continue;
+      try {
+        const at = e.position.clone().setY(e.position.y + 1.25);
+        const dir = at.clone().sub(w.eye).setY(0).normalize();
+        const k = THREE.MathUtils.clamp(1.25 - d / CLAP_REACH, 0.55, 1.15);
+        h.killEnemy?.call(h, e, at, dir.clone(), true, false, 'torso', 2.2, { wound: false });
+        e.launch(dir.clone().multiplyScalar(17 * k).setY(6 * k + 1.5));
+        // The dust he's knocked out of, and kicks up going over
+        h.particles?.dust(e.position.clone(), 1.1, 0.45);
+      } catch (err) {
+        // One man the wave can't throw mustn't stop the game
+        console.error('clap', err);
+      }
+    }
+    if (!w.hits.length) Vending.wave = null;
+  }
+
+  /**
+   * The shockwave you can see: a ring of shoved air going out ahead of him
+   * from his hands, and one racing out along the floor. Two meshes made once
+   * and used for every clap (nothing built or compiled on the clap itself).
+   */
+  private static shockwave(h: Host, at: THREE.Vector3, fwd: THREE.Vector3, floorY: number): void {
+    const r = Vending.waveRings();
     const scene = h.scene!;
-    for (let i = 0; i < 3; i++) {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.82, 1, 48),
-        new THREE.MeshBasicMaterial({ color: i ? 0x9ff6ff : 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false })
-      );
-      ring.position.copy(at).addScaledVector(fwd, i * 0.6);
-      ring.lookAt(ring.position.clone().add(fwd));
-      ring.scale.setScalar(0.2);
-      ring.userData.delay = i * 0.05;
-      scene.add(ring);
-      Vending.fx.push({ obj: ring, t: 0, life: 0.5, kind: 'ring' });
+    for (const m of [r.air, r.floor]) {
+      if (m.parent !== scene) scene.add(m);
+      m.visible = true;
     }
+    r.air.position.copy(at).addScaledVector(fwd, 0.6);
+    r.air.lookAt(r.air.position.clone().add(fwd));
+    r.air.userData.from = r.air.position.clone();
+    r.air.userData.fwd = fwd.clone();
+    r.floor.position.set(at.x, floorY + 0.04, at.z);
+    r.floor.rotation.set(-Math.PI / 2, 0, 0);
+    r.age = 0;
   }
 
-  private static bolt(h: Host, from: THREE.Vector3, to: THREE.Vector3): void {
-    const pts: THREE.Vector3[] = [];
-    const n = 14;
-    const d = to.clone().sub(from);
-    const len = d.length();
-    const side = new THREE.Vector3().crossVectors(d, new THREE.Vector3(0, 1, 0)).normalize();
-    const up = new THREE.Vector3().crossVectors(side, d).normalize();
-    for (let i = 0; i <= n; i++) {
-      const t = i / n;
-      const j = i === 0 || i === n ? 0 : (Math.random() - 0.5) * len * 0.12;
-      const jj = i === 0 || i === n ? 0 : (Math.random() - 0.5) * len * 0.12;
-      pts.push(from.clone().addScaledVector(d, t).addScaledVector(side, j).addScaledVector(up, jj));
+  private static rings: { air: THREE.Mesh; floor: THREE.Mesh; age: number } | null = null;
+  private static waveRings(): NonNullable<typeof Vending.rings> {
+    if (Vending.rings) return Vending.rings;
+    // A soft band of dusty air, thickest at its leading edge and broken up, clear in the middle
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const g = c.getContext('2d')!;
+    const img = g.createImageData(256, 256);
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        const dx = (x - 127.5) / 127.5;
+        const dy = (y - 127.5) / 127.5;
+        const r = Math.hypot(dx, dy);
+        const a = Math.atan2(dy, dx);
+        const lump = 0.75 + 0.25 * Math.sin(a * 7 + Math.sin(a * 3) * 2) * Math.sin(a * 13 + 1.7);
+        const band = r < 0.55 || r > 1 ? 0 : Math.pow(Math.sin(((r - 0.55) / 0.45) * Math.PI * 0.5), 2.2) * Math.pow(1 - (r - 0.55) / 0.45, 0.35);
+        const i = (y * 256 + x) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+        img.data[i + 3] = Math.round(255 * Math.min(1, band * lump * 1.3));
+      }
     }
-    const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.1), n * 3, 0.012, 4, false);
-    const core = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-    const glowGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.1), n * 3, 0.05, 6, false);
-    const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ color: 0x27e3ff, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    g.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = (): THREE.MeshBasicMaterial =>
+      new THREE.MeshBasicMaterial({ map: tex, color: 0xd8cdb8, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    const geo = new THREE.PlaneGeometry(2, 2);
+    const air = new THREE.Mesh(geo, mat());
+    const floor = new THREE.Mesh(geo, mat());
+    for (const m of [air, floor]) {
+      m.frustumCulled = false;
+      m.renderOrder = 2;
+      m.visible = false;
+    }
+    Vending.rings = { air, floor, age: 1e9 };
+    return Vending.rings;
+  }
+
+  /**
+   * Compile the clap's ring material now (it's a plain textured one, but the
+   * first draw of a new material can still cost a frame), so the first clap
+   * doesn't. Called when his hands come up, while there's nothing to hitch.
+   */
+  private static warmClap(h: Host): void {
+    const engine = Vending.engine;
+    const cam = h.player?.camera;
+    if (!engine || !cam || !h.scene) return;
+    const r = Vending.waveRings();
     const g = new THREE.Group();
-    g.add(glow, core);
-    g.traverse((o) => (o.frustumCulled = false));
-    h.scene!.add(g);
-    Vending.fx.push({ obj: g, t: 0, life: 0.22, kind: 'bolt' });
+    g.add(r.air);
+    try {
+      r.air.visible = true;
+      engine.renderer.compile(g, cam, h.scene);
+    } catch {
+      // Only a warm-up
+    }
+    r.air.visible = false;
+    g.remove(r.air);
   }
 
-  private static flash(): void {
+  /** The air hitting him back: a quick dusty haze at the edges of his view, no flash. */
+  private static pressure(): void {
     const root = Vending.engine?.uiRoot ?? document.body;
     const el = document.createElement('div');
     el.className = 'vend-flash';
@@ -961,35 +1030,26 @@ export class Vending {
   }
 
   private static updateFx(dt: number, h: Host): void {
-    void h;
-    for (let i = Vending.fx.length - 1; i >= 0; i--) {
-      const f = Vending.fx[i];
-      f.t += dt;
-      const delay = (f.obj.userData.delay as number) || 0;
-      const t = Math.max(0, f.t - delay);
-      const k = t / f.life;
-      if (f.kind === 'ring') {
-        f.obj.scale.setScalar(0.2 + (1 - Math.pow(1 - Math.min(1, k), 3)) * 6);
-        ((f.obj as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.85 * Math.max(0, 1 - k);
-      } else if (f.kind === 'bolt') {
-        f.obj.visible = Math.floor(t / 0.035) % 3 !== 2;
-        f.obj.traverse((o) => {
-          const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
-          if (m) m.opacity = (m.color.r > 0.9 && m.color.g > 0.9 ? 1 : 0.45) * Math.max(0, 1 - k);
-        });
-      }
-      if (k >= 1) {
-        f.obj.removeFromParent();
-        f.obj.traverse((o) => {
-          const m = o as THREE.Mesh;
-          if (m.isMesh) {
-            m.geometry.dispose();
-            (m.material as THREE.Material).dispose();
-          }
-        });
-        Vending.fx.splice(i, 1);
-      }
+    Vending.updateWave(dt, h);
+    const r = Vending.rings;
+    if (!r || !r.air.visible) return;
+    r.age += dt;
+    const k = r.age / RING_LIFE;
+    if (k >= 1 || r.air.parent !== h.scene) {
+      r.air.visible = false;
+      r.floor.visible = false;
+      return;
     }
+    const out = 1 - Math.pow(1 - k, 3);
+    // The air ring: out ahead and wider as it goes, thinning to nothing
+    const from = r.air.userData.from as THREE.Vector3;
+    const fwd = r.air.userData.fwd as THREE.Vector3;
+    r.air.position.copy(from).addScaledVector(fwd, out * CLAP_REACH * 0.55);
+    r.air.scale.setScalar(0.25 + out * 3.2);
+    (r.air.material as THREE.MeshBasicMaterial).opacity = 0.55 * Math.pow(1 - k, 1.4) * Math.min(1, r.age / 0.03);
+    // The floor ring: out to the reach
+    r.floor.scale.setScalar(0.4 + out * CLAP_REACH);
+    (r.floor.material as THREE.MeshBasicMaterial).opacity = 0.42 * Math.pow(1 - k, 1.2) * Math.min(1, r.age / 0.03);
   }
 
   // ------------------------------------------------------------------ chips
@@ -1161,131 +1221,91 @@ export class Vending {
 }
 
 /**
- * His hands while he's Amped: low and open either side, crackling, and the
- * clap — apart, then together hard, palm to palm, in front of his face.
+ * His hands while he's Amped: low and open either side, and the clap —
+ * apart, then slammed together flat, palm to palm, fingers out in front of
+ * his chest, pushed forward a little as the wave goes.
  */
 class AmpedHands {
-  static readonly WIND = 0.09;
-  static readonly IMPACT = 0.16;
-  static readonly HOLD = 0.24;
-  static readonly TOTAL = 0.46;
+  static readonly WIND = 0.1;
+  static readonly IMPACT = 0.17;
+  static readonly HOLD = 0.3;
+  static readonly TOTAL = 0.52;
   readonly root = new THREE.Group();
   private l = new THREE.Group();
   private r = new THREE.Group();
   private arms: FirstPersonArms;
-  private arcs: THREE.Mesh[] = [];
-  private arcT = 0;
-  private arcMat = new THREE.MeshBasicMaterial({ color: 0x9ff6ff, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
-  private glows: THREE.Sprite[] = [];
+  // Open hands either side, fingers forward and a little up, palms toward each other
+  private restL = grip([0, 0, 0], [0, 0.35, -1], [1, 0, 0], [-0.35, -0.55, 1], HAND.open);
+  private restR = grip([0, 0, 0], [0, 0.35, -1], [-1, 0, 0], [0.35, -0.55, 1], HAND.open);
+  // The clap: dead flat, fingers together and straight out ahead, heels of the hands touching
+  private clapL = grip([0, 0, 0], [0.18, 0.45, -1], [0.906, 0.423, 0], [-0.3, -0.45, 1], FLAT);
+  private clapR = grip([0, 0, 0], [-0.18, 0.45, -1], [-0.906, 0.423, 0], [0.3, -0.45, 1], FLAT);
 
   constructor(readonly camera: THREE.Camera) {
     camera.add(this.root);
     this.root.add(this.l, this.r);
-    // Open hands, fingers forward and a little up, palms toward each other
-    const gl = grip([0, 0, 0], [0, 0.35, -1], [1, 0, 0], [-0.35, -0.55, 1], HAND.open);
-    const gr = grip([0, 0, 0], [0, 0.35, -1], [-1, 0, 0], [0.35, -0.55, 1], HAND.open);
-    this.arms = new FirstPersonArms(this.root, camera).set('l', this.l, gl).set('r', this.r, gr);
-    // A glow in each palm
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const g = c.getContext('2d')!;
-    const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    rg.addColorStop(0, 'rgba(255,255,255,1)');
-    rg.addColorStop(0.25, 'rgba(120,240,255,0.8)');
-    rg.addColorStop(1, 'rgba(40,200,255,0)');
-    g.fillStyle = rg;
-    g.fillRect(0, 0, 64, 64);
-    const tex = new THREE.CanvasTexture(c);
-    for (const hnd of [this.l, this.r]) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-      s.scale.setScalar(0.09);
-      s.position.set(0, 0.01, -0.06);
-      hnd.add(s);
-      this.glows.push(s);
-    }
+    this.arms = new FirstPersonArms(this.root, camera).set('l', this.l, this.restL).set('r', this.r, this.restR);
     this.root.traverse((o) => (o.frustumCulled = false));
     this.root.visible = false;
   }
 
-  /** `clap` is the clap's time (or −1 when there isn't one), `left` the seconds of Amped left. */
-  update(dt: number, clap: number, left: number): void {
-    const restL = new THREE.Vector3(-0.27, -0.33, -0.42);
-    const restR = new THREE.Vector3(0.27, -0.33, -0.42);
-    const wideL = new THREE.Vector3(-0.36, -0.12, -0.4);
-    const wideR = new THREE.Vector3(0.36, -0.12, -0.4);
-    const hitL = new THREE.Vector3(-0.028, -0.07, -0.47);
-    const hitR = new THREE.Vector3(0.028, -0.07, -0.47);
+  /** Where the palms meet, in the world: the wave starts there. */
+  palms(out = new THREE.Vector3()): THREE.Vector3 {
+    this.root.updateWorldMatrix(true, false);
+    return out.copy(HIT).setX(0).add(new THREE.Vector3(0, 0.05, -0.08)).applyMatrix4(this.root.matrixWorld);
+  }
+
+  /** `clap` is the clap's time (or −1 when there isn't one). */
+  update(clap: number): void {
     const s = (x: number): number => {
       const k = Math.min(1, Math.max(0, x));
       return k * k * (3 - 2 * k);
     };
-    let pl = restL.clone();
-    let pr = restR.clone();
-    // The idle: a slow float and a twitch of current
+    const pl = REST.clone().setX(-REST.x);
+    const pr = REST.clone();
+    // The idle: a slow float
     const t = performance.now() / 1000;
     pl.y += Math.sin(t * 2.1) * 0.008;
     pr.y += Math.sin(t * 2.1 + 1.3) * 0.008;
-    let roll = 0;
+    // How far into the clap's pose the hands are (0 open, 1 flat together)
+    let flat = 0;
     if (clap >= 0) {
       const A = AmpedHands;
+      const wideL = WIDE.clone().setX(-WIDE.x);
+      const hitL = HIT.clone().setX(-HIT.x);
       if (clap < A.WIND) {
+        // Drawn back and apart
         const k = s(clap / A.WIND);
-        pl = restL.clone().lerp(wideL, k);
-        pr = restR.clone().lerp(wideR, k);
+        pl.lerp(wideL, k);
+        pr.lerp(WIDE, k);
+        flat = k;
       } else if (clap < A.IMPACT) {
+        // Slammed together, faster all the way in
         const x = (clap - A.WIND) / (A.IMPACT - A.WIND);
-        pl = wideL.clone().lerp(hitL, x * x);
-        pr = wideR.clone().lerp(hitR, x * x);
+        pl.copy(wideL).lerp(hitL, x * x);
+        pr.copy(WIDE).lerp(HIT, x * x);
+        flat = 1;
       } else if (clap < A.HOLD) {
-        pl = hitL.clone();
-        pr = hitR.clone();
-        roll = Math.sin(((clap - A.IMPACT) / (A.HOLD - A.IMPACT)) * Math.PI) * 0.01;
-        pl.z -= roll;
-        pr.z -= roll;
+        // Pressed flat together and shoved out after the wave, then eased back
+        const x = (clap - A.IMPACT) / (A.HOLD - A.IMPACT);
+        const push = Math.sin(Math.min(1, x * 1.6) * Math.PI * 0.5) * (1 - 0.4 * x) * 0.06;
+        pl.copy(hitL);
+        pr.copy(HIT);
+        pl.z -= push;
+        pr.z -= push;
+        pl.y += push * 0.25;
+        pr.y += push * 0.25;
+        flat = 1;
       } else {
         const k = s((clap - A.HOLD) / (A.TOTAL - A.HOLD));
-        pl = hitL.clone().lerp(restL, k);
-        pr = hitR.clone().lerp(restR, k);
+        pl.copy(hitL).lerp(REST.clone().setX(-REST.x), k);
+        pr.copy(HIT).lerp(REST, k);
+        flat = 1 - k;
       }
     }
     this.l.position.copy(pl);
     this.r.position.copy(pr);
-    this.l.rotation.set(0, 0, 0);
-    this.r.rotation.set(0, 0, 0);
-    // The palms' glow: brighter as they close, a burst on the clap
-    const near = clap >= 0 ? Math.max(0, 1 - Math.abs(clap - AmpedHands.IMPACT) / 0.12) : 0;
-    for (const g of this.glows) {
-      g.scale.setScalar(0.07 + near * 0.22 + Math.random() * 0.015);
-      (g.material as THREE.SpriteMaterial).opacity = (left < 3 ? 0.5 : 0.85) + near * 0.15;
-    }
-    // Current jumping between his fingers: new arcs every few frames
-    this.arcT -= dt;
-    if (this.arcT <= 0) {
-      this.arcT = 0.05 + Math.random() * 0.05;
-      for (const a of this.arcs) {
-        a.removeFromParent();
-        a.geometry.dispose();
-      }
-      this.arcs = [];
-      const n = clap >= 0 && clap < AmpedHands.HOLD ? 3 : 1 + (Math.random() < 0.5 ? 1 : 0);
-      for (let i = 0; i < n; i++) {
-        const hand = Math.random() < 0.5 ? this.l : this.r;
-        const from = hand.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.05, 0.02 + Math.random() * 0.03, -0.05 - Math.random() * 0.05));
-        const to = (clap >= 0 && clap < AmpedHands.HOLD ? (hand === this.l ? this.r : this.l).position.clone() : from.clone()).add(
-          new THREE.Vector3((Math.random() - 0.5) * 0.09, (Math.random() - 0.5) * 0.07, (Math.random() - 0.5) * 0.07)
-        );
-        const pts: THREE.Vector3[] = [];
-        for (let j = 0; j <= 6; j++) {
-          const p = from.clone().lerp(to, j / 6);
-          if (j && j < 6) p.add(new THREE.Vector3((Math.random() - 0.5) * 0.025, (Math.random() - 0.5) * 0.025, (Math.random() - 0.5) * 0.025));
-          pts.push(p);
-        }
-        const arc = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.0018, 3, false), this.arcMat);
-        arc.frustumCulled = false;
-        this.root.add(arc);
-        this.arcs.push(arc);
-      }
-    }
+    this.arms.set('l', this.l, mixGrip(this.restL, this.clapL, flat)).set('r', this.r, mixGrip(this.restR, this.clapR, flat));
     this.root.updateMatrixWorld(true);
     this.arms.update();
   }
@@ -1294,6 +1314,13 @@ class AmpedHands {
     this.root.removeFromParent();
   }
 }
+
+/** A hand held dead flat: fingers straight and together, the thumb laid along the side. */
+const FLAT: HandShape = { fingers: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], thumb: [0, 0.05, 0.05], spread: 0 };
+/** The right wrist (camera space) at rest, drawn back for the clap, and on the clap; the left mirrors it. */
+const REST = new THREE.Vector3(0.27, -0.33, -0.42);
+const WIDE = new THREE.Vector3(0.33, -0.2, -0.36);
+const HIT = new THREE.Vector3(0.046, -0.12, -0.35);
 
 const CSS = `
 .hud-credits{position:absolute;right:24px;bottom:128px;display:flex;align-items:center;gap:12px;color:#e8f4ec;font-size:12px;letter-spacing:2px;text-shadow:0 1px 3px rgba(0,0,0,.9)}
@@ -1380,6 +1407,6 @@ const CSS = `
 .vend-tint.amped{background:radial-gradient(ellipse 75% 70% at center,transparent 52%,rgba(40,220,255,.12) 82%,rgba(60,235,255,.26) 100%);animation:vt-flick .18s steps(3,jump-none) infinite}
 @keyframes vt-pulse{50%{filter:brightness(1.5)}}
 @keyframes vt-flick{33%{filter:brightness(1.25)}66%{filter:brightness(.85)}}
-.vend-flash{position:fixed;inset:0;z-index:61;pointer-events:none;background:radial-gradient(circle at center,rgba(220,250,255,.55),rgba(80,210,255,.18) 60%,transparent);animation:vf .45s ease-out forwards}
-@keyframes vf{from{opacity:1}to{opacity:0}}
+.vend-flash{position:fixed;inset:0;z-index:61;pointer-events:none;background:radial-gradient(ellipse 80% 75% at center,transparent 45%,rgba(196,184,160,.22) 78%,rgba(160,146,120,.42) 100%);animation:vf .45s ease-out forwards}
+@keyframes vf{from{opacity:1;transform:scale(1.04)}to{opacity:0;transform:none}}
 `;

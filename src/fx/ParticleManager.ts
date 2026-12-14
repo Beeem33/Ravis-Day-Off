@@ -1526,6 +1526,97 @@ export class ParticleManager {
   }
 
   /**
+   * A clap's shockwave in dust: a wall of it shoved out ahead from `pos` (the
+   * hands) along `dir` (flat), spreading over a cone of `cone` radians either
+   * side and dragging to a stop around `reach` metres; a skirt of it ripped up
+   * off the floor (`floorY`) in the same fan; and a cloud billowing where the
+   * hands met. Building-dust grey, nothing hot. One call per clap.
+   */
+  clapWave(pos: THREE.Vector3, dir: THREE.Vector3, reach: number, floorY: number, cone = 0.7): void {
+    const d = this.unit(dir);
+    const fx = d.x;
+    const fz = d.z;
+    const tint = (p: Puff, light = 1): void => {
+      const v = (0.5 + Math.random() * 0.16) * light;
+      p.color.setRGB(v * 1.05, v, v * 0.9);
+    };
+    // A direction `a` radians round from straight ahead
+    const aim = (a: number): [number, number] => {
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      return [fx * c - fz * s, fx * s + fz * c];
+    };
+
+    // The wall of air, at chest height: a fan of puffs, each with the speed
+    // that brings it to rest (drag D: it coasts v/D) somewhere out toward the reach
+    const DRAG = 3.4;
+    const wall = 28;
+    const height = pos.y - floorY;
+    for (let i = 0; i < wall; i++) {
+      const a = ((i + Math.random()) / wall - 0.5) * 2 * cone;
+      const [x, z] = aim(a);
+      const sp = reach * (0.45 + Math.random() * 0.5) * DRAG;
+      const p = this.smoke.spawn();
+      p.pos.set(pos.x + x * 0.9, pos.y + (Math.random() - 0.5) * 0.5, pos.z + z * 0.9);
+      p.vel.set(x * sp, (Math.random() - 0.5) * 1.2, z * sp);
+      p.drag = DRAG;
+      p.lift = 0.05;
+      p.life = 1.1 + Math.random() * 0.9;
+      p.size0 = 0.45 + Math.random() * 0.3;
+      p.size1 = 2.1 + Math.random() * 1.1;
+      p.alpha = 0.3 + Math.random() * 0.14;
+      p.fadeIn = 0.04;
+      tint(p, 1.1);
+      p.floorY = floorY;
+      p.wind = 0.2;
+      p.spin = (Math.random() - 0.5) * 2.4;
+    }
+
+    // The floor: dust torn up off it in the same fan, low and rolling, and
+    // lingering after the wall has thinned
+    const skirt = 32;
+    for (let i = 0; i < skirt; i++) {
+      const a = ((i + Math.random()) / skirt - 0.5) * 2 * (cone + 0.15);
+      const [x, z] = aim(a);
+      const start = 0.8 + Math.random() * 1.2;
+      const sp = (reach * (0.4 + Math.random() * 0.6) - start) * DRAG * 0.9;
+      const p = this.smoke.spawn();
+      p.pos.set(pos.x + x * start, floorY + 0.15 + Math.random() * 0.2, pos.z + z * start);
+      p.vel.set(x * sp, 0.6 + Math.random() * 1.3, z * sp);
+      p.drag = DRAG * 0.9;
+      p.lift = 0.2;
+      p.life = 1.8 + Math.random() * 1.4;
+      p.size0 = 0.5 + Math.random() * 0.3;
+      p.size1 = 2.2 + Math.random() * 1.3;
+      p.alpha = 0.4 + Math.random() * 0.16;
+      p.fadeIn = 0.06;
+      tint(p);
+      p.floorY = floorY;
+      p.wind = 0.4;
+    }
+
+    // Where the hands met: a slower cloud rolling out just in front of him
+    // (far enough out that it isn't a grey wall across the lens)
+    for (let i = 0; i < 7; i++) {
+      const [x, z] = aim((Math.random() - 0.5) * 1.1);
+      const out = 1.1 + Math.random() * 0.8;
+      const p = this.smoke.spawn();
+      p.pos.set(pos.x + x * out, pos.y - Math.random() * Math.min(0.6, height * 0.4), pos.z + z * out);
+      p.vel.set(x * (1.5 + Math.random() * 2), (Math.random() - 0.3) * 0.6, z * (1.5 + Math.random() * 2));
+      p.drag = 1.8;
+      p.lift = 0.1;
+      p.life = 1.4 + Math.random() * 0.8;
+      p.size0 = 0.4;
+      p.size1 = 1.3 + Math.random() * 0.6;
+      p.alpha = 0.22 + Math.random() * 0.1;
+      p.fadeIn = 0.05;
+      tint(p, 1.15);
+      p.floorY = floorY;
+      p.wind = 0.3;
+    }
+  }
+
+  /**
    * One gout of the fire front rolling up a corridor: a couple of cards of
    * flame along `dir`, going over to soot. No glow, no sparks.
    */

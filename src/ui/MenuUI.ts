@@ -67,6 +67,11 @@ export class MenuUI {
           </div>
         </div>
         <div class="divider"></div>
+        <button class="menu-item level-pick" data-act="range">
+          <span class="lvl-n">⌖</span> TESTING RANGE
+          <span class="lvl-blurb">Stand-still dummies, every weapon and ability, nothing runs out.</span>
+        </button>
+        <div class="divider"></div>
         ${LEVELS.map(
           (l) => `<button class="menu-item level-pick" data-act="level" data-level="${l.id}">
             <span class="lvl-n">${l.n}</span> ${l.name}
@@ -183,6 +188,9 @@ export class MenuUI {
           // Playing a floor back from the admin list: its cologne is there to take (and spray) again
           Colognes.replay = true;
           this.bus.emit(Events.SelectLevel, { level: btn.dataset.level as LevelId });
+        } else if (act === 'range') {
+          this.audio.uiBeep(true);
+          this.bus.emit(Events.TestRange);
         } else if (act === 'blood') {
           this.audio.uiBeep(true);
           BloodStyle.mode = btn.dataset.mode === 'mist' ? 'mist' : 'particles';

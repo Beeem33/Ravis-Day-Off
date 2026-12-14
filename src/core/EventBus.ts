@@ -146,6 +146,8 @@ export const Events = {
   Level20Complete: 'level20-complete',
   /** {level: LevelId} — jump straight to a level from the menu's test page. */
   SelectLevel: 'select-level',
+  /** The admin panel's testing range: dummies, every weapon, nothing running out. Also its reset. */
+  TestRange: 'test-range',
   /** {lethal: boolean} */
   HitMarker: 'hit-marker',
   /** {gun: 'pistol'|'shotgun'|'rifle'} — Ravi pulled the trigger (the crosshair kicks). */

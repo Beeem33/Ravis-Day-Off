@@ -65,7 +65,13 @@ function armPlates(rig: RaviRig, M: SuitMats): void {
       g.quaternion.copy(along(`lowerarm_${sd}`, `hand_${sd}`, back));
       g.scale.set(0.86, 1, 0.86);
       g.position.copy(new THREE.Vector3(0, len * 0.04, 0).applyQuaternion(g.quaternion));
-      lower.add(g);
+      // On the forearm's middle twist bone (see RaviVisual's TWIST_N), so it
+      // turns with the forearm as the hand does, not stuck at the elbow's roll
+      const mid = rig.bones.get(`lowerarm_twist2_${sd}`);
+      if (mid) {
+        g.position.sub(mid.position);
+        mid.add(g);
+      } else lower.add(g);
       const elbow = P.elbow();
       // (its own +Z runs down the forearm)
       const qe = along(`lowerarm_${sd}`, `hand_${sd}`, back).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)));

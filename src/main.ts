@@ -46,6 +46,7 @@ import { CameraFX } from './core/CameraFX';
 import { Supplies } from './core/Supplies';
 import { QuickMelee } from './core/QuickMelee';
 import { Vending } from './core/Vending';
+import { TestRangeScene } from './scenes/TestRangeScene';
 
 // cannon-es's trimesh octree visits every node on every query; prune it (see cannonPatches)
 patchCannon();
@@ -305,6 +306,14 @@ bus.on<{ level: LevelId }>(Events.SelectLevel, ({ level }) => {
   Vending.newRun();
   const { scene, title } = make();
   engine.setScene(scene, title);
+});
+
+// The admin panel's testing range (and P in it, to put it back as it was)
+bus.on(Events.TestRange, () => {
+  audio.stopMenuMusic();
+  Supplies.newRun();
+  Vending.newRun();
+  engine.setScene(new TestRangeScene(ctx), 'TESTING RANGE');
 });
 
 // Dev builds only: a handle for poking at the game from the console

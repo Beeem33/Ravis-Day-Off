@@ -108,6 +108,25 @@ function twistAngle(q: THREE.Quaternion, axis: THREE.Vector3): number {
   return 2 * Math.atan2(d, q.w);
 }
 
+/** The twist of `q` about unit `axis`, as a rotation (the rest of `q` is the swing). */
+function twistQ(q: THREE.Quaternion, axis: THREE.Vector3, out = new THREE.Quaternion()): THREE.Quaternion {
+  const d = q.x * axis.x + q.y * axis.y + q.z * axis.z;
+  out.set(axis.x * d, axis.y * d, axis.z * d, q.w);
+  return out.length() < 1e-9 ? out.identity() : out.normalize();
+}
+
+/**
+ * How many twist bones run down each forearm. The model has none: its
+ * forearm is one rigid bone from elbow to wrist, so a hand turned over could
+ * only be turned at the elbow (the skin there pinched to a thread) or at the
+ * wrist (the same at the wrist). These are added on load, the forearm's skin
+ * shared out along them, and RaviRig.apply() turns each a little more than
+ * the last, so the turn is spread down the whole forearm as it is in a real
+ * one: the elbow only ever bends, and the wrist is never wrung.
+ */
+const TWIST_N = 4;
+const twistBone = (side: Side, i: number): string => `lowerarm_twist${i}_${side}`;
+
 // ------------------------------------------------------------------ the model
 export class RaviVisual {
   private static rest = new Map<string, RestBone>();
@@ -179,6 +198,23 @@ export class RaviVisual {
     RaviVisual.bindMatrix.copy((skinned as THREE.SkinnedMesh).bindMatrix);
     RaviVisual.joints = skel.bones.map((b) => b.name);
     RaviVisual.inverses = skel.boneInverses.map((m) => m.clone());
+    // The forearm twist bones (see TWIST_N): each a child of the forearm, a
+    // step further down it, the last at the wrist; bound where the forearm is
+    for (const sd of ['l', 'r'] as Side[]) {
+      const la = skel.bones.find((b) => b.name === `lowerarm_${sd}`);
+      const hand = skel.bones.find((b) => b.name === `hand_${sd}`);
+      if (!la || !hand) continue;
+      const inv = skel.boneInverses[skel.bones.indexOf(la)];
+      for (let i = 1; i <= TWIST_N; i++) {
+        const b = new THREE.Bone();
+        b.name = twistBone(sd, i);
+        b.position.copy(hand.position).multiplyScalar(i / TWIST_N);
+        la.add(b);
+        RaviVisual.joints.push(b.name);
+        RaviVisual.inverses.push(new THREE.Matrix4().makeTranslation(-b.position.x, -b.position.y, -b.position.z).multiply(inv));
+      }
+    }
+    scene.updateMatrixWorld(true);
 
     const p = new THREE.Vector3();
     const q = new THREE.Quaternion();
@@ -198,6 +234,12 @@ export class RaviVisual {
       for (const c of b.children) walk(c, b.name);
     };
     walk(skel.bones.find((b) => !(b.parent as THREE.Bone)?.isBone)!, null);
+    const seen = new Set<THREE.BufferGeometry>();
+    for (const m of meshes) {
+      if (seen.has(m.geometry)) continue;
+      seen.add(m.geometry);
+      RaviVisual.shareForearms(m.geometry);
+    }
 
     const at = (n: string) => RaviVisual.rest.get(n)!.modelP;
     const axes = (sd: Side) => {
@@ -222,6 +264,66 @@ export class RaviVisual {
       }
       RaviVisual.prims.push({ geo: m.geometry, mat, cut: new Map(), masks: new Map() });
     }
+  }
+
+  /**
+   * Share each forearm's skin out along its twist bones: a vertex a fraction
+   * f of the way from elbow to wrist has its forearm weight split between the
+   * two twist bones either side of f (the forearm bone itself is the one at
+   * the elbow), so as the bones turn by more toward the wrist the skin turns
+   * smoothly with them.
+   */
+  private static shareForearms(geo: THREE.BufferGeometry): void {
+    const ji = geo.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
+    const jw = geo.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+    const pos = geo.getAttribute('position');
+    if (!ji || !jw || !pos) return;
+    const v = new THREE.Vector3();
+    const idx = [0, 0, 0, 0];
+    const w = [0, 0, 0, 0];
+    for (const sd of ['l', 'r'] as Side[]) {
+      const la = RaviVisual.joints.indexOf(`lowerarm_${sd}`);
+      const chain = [la];
+      for (let i = 1; i <= TWIST_N; i++) chain.push(RaviVisual.joints.indexOf(twistBone(sd, i)));
+      if (la < 0 || chain.some((j) => j < 0)) continue;
+      const elbow = RaviVisual.rest.get(`lowerarm_${sd}`)!.modelP;
+      const wrist = RaviVisual.rest.get(`hand_${sd}`)!.modelP;
+      const dir = wrist.clone().sub(elbow);
+      const len = dir.length();
+      dir.divideScalar(len);
+      for (let n = 0; n < ji.count; n++) {
+        let s = -1;
+        for (let c = 0; c < 4; c++) {
+          idx[c] = ji.getComponent(n, c);
+          w[c] = jw.getComponent(n, c);
+          if (idx[c] === la && w[c] > 0) s = c;
+        }
+        if (s < 0) continue;
+        const f = THREE.MathUtils.clamp(v.fromBufferAttribute(pos, n).applyMatrix4(RaviVisual.bindMatrix).sub(elbow).dot(dir) / len, 0, 1);
+        const seg = f * TWIST_N;
+        const k = Math.min(TWIST_N - 1, Math.floor(seg));
+        const fr = seg - k;
+        const lw = w[s];
+        idx[s] = chain[k];
+        w[s] = lw * (1 - fr);
+        if (fr > 1e-4) {
+          // The next bone along takes the rest: into an empty slot, or the weakest one if it's weaker
+          let to = -1;
+          for (let c = 0; c < 4; c++) if (c !== s && (to < 0 || w[c] < w[to])) to = c;
+          if (w[to] < lw * fr) {
+            idx[to] = chain[k + 1];
+            w[to] = lw * fr;
+          } else w[s] = lw;
+        }
+        const sum = w[0] + w[1] + w[2] + w[3];
+        for (let c = 0; c < 4; c++) {
+          ji.setComponent(n, c, idx[c]);
+          jw.setComponent(n, c, sum > 0 ? w[c] / sum : w[c]);
+        }
+      }
+    }
+    ji.needsUpdate = true;
+    jw.needsUpdate = true;
   }
 
   private static plain(src: THREE.MeshStandardMaterial): THREE.Material {
@@ -436,6 +538,8 @@ export class RaviRig {
   private ent = new Map<string, ['abs' | 'rel', THREE.Quaternion]>();
   private shift = new Map<string, THREE.Vector3>();
   private tot = new Map<string, THREE.Quaternion>();
+  /** Each forearm's last twist (radians), so it turns on smoothly rather than flipping round the short way. */
+  private twistPrev: Record<Side, number> = { l: 0, r: 0 };
 
   constructor(parts: Parts) {
     for (const name of RaviVisual.boneOrder) {
@@ -675,6 +779,13 @@ export class RaviRig {
       const e = this.ent.get(name);
       const t = !e ? pt : e[0] === 'abs' ? e[1] : pt.clone().multiply(e[1]);
       this.tot.set(name, t);
+    }
+    this.untwist('l');
+    this.untwist('r');
+    for (const name of RaviVisual.boneOrder) {
+      const r = RaviVisual.restBone(name);
+      const pt = r.parent ? this.tot.get(r.parent)! : I;
+      const t = this.tot.get(name)!;
       const b = this.bones.get(name)!;
       // local = Wrest_p⁻¹ · T_p⁻¹ · T · Wrest
       const wp = r.parent ? RaviVisual.restBone(r.parent).modelQ : I;
@@ -691,6 +802,39 @@ export class RaviRig {
         const pq = _q.copy(pt).multiply(wp).invert();
         b.position.add(_v.copy(d).applyQuaternion(pq));
       }
+    }
+  }
+
+  /**
+   * However an arm was posed, take the turn out of the elbow (it only bends:
+   * the forearm keeps its direction, and its roll is the upper arm's) and
+   * share the whole turn between elbow and hand down the forearm's twist
+   * bones. The hand ends up exactly where it was put; only the skin between
+   * changes, turning a little at a time instead of all at the elbow or the
+   * wrist.
+   */
+  private untwist(sd: Side): void {
+    const ua = this.tot.get(`upperarm_${sd}`);
+    const fa = this.tot.get(`lowerarm_${sd}`);
+    const h = this.tot.get(`hand_${sd}`);
+    if (!ua || !fa || !h || !this.bones.has(twistBone(sd, TWIST_N))) return;
+    const axis = RaviRig.dir(`lowerarm_${sd}`);
+    // The elbow's own turn, about the forearm, and the forearm without it
+    const elbow = ua.clone().invert().multiply(fa);
+    const off = twistQ(elbow, axis).invert();
+    const fore = fa.clone().multiply(off);
+    // What the hand is turned from that, about the same axis: kept going the
+    // way it was going (no flip as it passes half a turn), within a turn and a quarter
+    let tau = twistAngle(fore.clone().invert().multiply(h), axis);
+    const prev = this.twistPrev[sd];
+    while (tau - prev > Math.PI) tau -= Math.PI * 2;
+    while (tau - prev < -Math.PI) tau += Math.PI * 2;
+    if (tau > Math.PI * 1.25) tau -= Math.PI * 2;
+    if (tau < -Math.PI * 1.25) tau += Math.PI * 2;
+    this.twistPrev[sd] = tau;
+    this.tot.set(`lowerarm_${sd}`, fore);
+    for (let i = 1; i <= TWIST_N; i++) {
+      this.tot.set(twistBone(sd, i), fore.clone().multiply(new THREE.Quaternion().setFromAxisAngle(axis, (tau * i) / TWIST_N)));
     }
   }
 }

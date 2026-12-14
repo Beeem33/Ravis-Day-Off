@@ -23,6 +23,7 @@ import { RangeTouchControls } from '../ui/RangeTouchControls';
 import { TOUCH } from '../core/Touch';
 import { RangeBlaster } from './RangeBlaster';
 import { RangeGore } from './RangeGore';
+import { RangeDeaths } from './RangeDeaths';
 import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
 import { ParenCrosshair } from '../ui/ParenCrosshair';
 import * as CANNON from 'cannon-es';
@@ -100,6 +101,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private gore!: RangeGore;
   /** U: new dummies come in plate carriers and helmets. */
   private armourMode = false;
+  /** Y: a killing round has him clutch it and stagger before he goes down. */
+  private slowDeaths = false;
+  private deaths!: RangeDeaths;
   private hp = new Map<Enemy, number>();
   private uziFiring = false;
   /** Phones: the range's own buttons over the game's. */
@@ -381,6 +385,16 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       addDebris: (m, b) => this.addDebris(m, b)
     });
 
+    this.deaths = new RangeDeaths({
+      world: this.world,
+      halfW: HALF_W,
+      back: BACK,
+      front: FRONT,
+      owned: (e) => this.blaster.owns(e),
+      fall: (e, at, dir, part, impulse) => e.die(at, dir, this.world, part, impulse, { wound: false }),
+      groan: (k) => audio.groan(k)
+    });
+
     // The alien arms (6)
     this.blaster = new RangeBlaster({
       scene: this.scene,
@@ -443,6 +457,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
               { label: '+ DUMMY', code: 'KeyN', keep: true },
               { label: '+ ROW', code: 'KeyB', keep: true },
               { label: 'ARMOUR', code: 'KeyU', keep: true, on: () => this.armourMode },
+              { label: 'SLOW DEATH', code: 'KeyY', keep: true, on: () => this.slowDeaths },
               { label: 'CLEAR', code: 'KeyK' },
               { label: 'RESET', code: 'KeyP' },
               { label: 'HELP', code: 'KeyI', on: () => !this.help.classList.contains('min') }
@@ -545,6 +560,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
+        `SLOW DEATH: shot, they clutch it and stagger (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
       return;
     }
@@ -556,6 +572,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>1-3</b> pistol · shotgun · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
       `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
+      `<b>Y</b>  slow deaths: clutch the wound, stagger, drop (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n\n` +
       `${count}</span>`;
@@ -610,6 +627,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private clearRange(): void {
     if (this.inTakedown || this.dropKick.engaged) return;
     this.blaster.reset();
+    this.deaths.reset();
     for (const e of [...this.enemies, ...this.corpses]) this.dropBody(e);
     this.gore.reset();
     this.enemies = [];
@@ -619,12 +637,12 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
   /** The dummies nothing else has hold of: the knife's and the boot's to take. */
   private free(): Enemy[] {
-    return this.enemies.filter((e) => !this.blaster.owns(e));
+    return this.enemies.filter((e) => !this.blaster.owns(e) && !this.deaths.has(e));
   }
 
   private updateDummies(dt: number): void {
     for (const e of this.enemies) {
-      if (e.alive && !e.beingExecuted && !this.blaster.owns(e)) e.faceToward(this.player.position, dt, 3);
+      if (e.alive && !e.beingExecuted && !this.blaster.owns(e) && !this.deaths.has(e)) e.faceToward(this.player.position, dt, 3);
       e.update(dt);
     }
     // The dead moved on to the corpse list; settled ones get their pool
@@ -656,7 +674,23 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   ): void {
     if (!enemy.alive) return;
     const { audio, bus } = this.ctx;
-    enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
+    // Already dying on his feet: this finishes him where he is
+    if (this.deaths.has(enemy)) {
+      this.deaths.forget(enemy);
+      enemy.ragdollFromPose = true;
+      enemy.ragdollKeepBends = true;
+      enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
+      if (opts.wound !== false) {
+        audio.fleshHit();
+        this.spatter(point, dir, true);
+      }
+      if (byPlayer) bus.emit(Events.HitMarker, { lethal: true });
+      return;
+    }
+    // Slow deaths: a round (nothing heavier, nothing the arms have hold of) and he walks a little way with it
+    const slow =
+      this.slowDeaths && opts.wound !== false && !headshot && impulseScale <= 1.3 && !this.v2Shot && !this.blaster.owns(enemy) && this.deaths.start(enemy, point, dir, hitPart);
+    if (!slow) enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
     if (opts.wound !== false) {
       audio.fleshHit();
       this.spatter(point, dir, true);
@@ -1156,6 +1190,11 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         audio.uiBeep(this.armourMode);
         this.updateHelp();
       }
+      if (input.wasPressed('KeyY')) {
+        this.slowDeaths = !this.slowDeaths;
+        audio.uiBeep(this.slowDeaths);
+        this.updateHelp();
+      }
       if (input.wasPressed('KeyL') && !a.reloading && !a.shotgun.isQuad) {
         // (one way, as in Level 13: P puts the range back, pump-action and all)
         a.shotgun.useQuad();
@@ -1321,6 +1360,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     }
 
     // ---- The dummies and the world
+    this.deaths.update(dt);
     this.updateDummies(dt);
     this.gore.update(dt);
     this.hud.setHealth(p.health, p.regenProgress);

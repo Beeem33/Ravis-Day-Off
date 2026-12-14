@@ -731,6 +731,16 @@ export class Vending {
 
   // ------------------------------------------------------------------ drinking
 
+  /** A drink straight from a button (the testing range's touch tray): as if it had been picked off the wheel. */
+  static quickDrink(k: DrinkKind): void {
+    const h = Vending.host;
+    const input = Vending.input;
+    const p = h?.player;
+    if (!h || !input || !p || !Vending.usable(h) || !p.alive || p.cinematic || !input.pointerLocked) return;
+    if (Vending.menu || Vending.wheel || Vending.drinking || Vending.clap || QuickMelee.busy) return;
+    Vending.drink(k, h);
+  }
+
   private static drink(k: DrinkKind, h: Host): void {
     const p = h.player;
     if (!p || Vending.drinking) return;

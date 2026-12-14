@@ -19,6 +19,9 @@ import { LauncherViewmodel } from '../entities/LauncherViewmodel';
 import { Rockets } from '../entities/Rockets';
 import { Enemy } from '../entities/Enemy';
 import { FPSHUD } from '../ui/FPSHUD';
+import { RangeTouchControls } from '../ui/RangeTouchControls';
+import { TOUCH } from '../core/Touch';
+import { RangeBlaster } from './RangeBlaster';
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
@@ -59,6 +62,10 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private launcher!: LauncherViewmodel;
   private rockets!: Rockets;
   private launcherUp = false;
+  /** The alien arms (6): the grabber on LMB, the acid on RMB. */
+  private blaster!: RangeBlaster;
+  /** Phones: the range's own buttons over the game's. */
+  private touch: RangeTouchControls | null = null;
   private enemies: Enemy[] = [];
   private corpses: Enemy[] = [];
   private pooled = new Set<Enemy>();
@@ -232,7 +239,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.world = this.createPhysicsWorld(this.level.colliders);
 
     this.player = new FPSPlayer(V(0, 0, 7), 0, input, audio, bus);
-    this.ragdollOnDeath(() => (this.launcherUp || this.uzisOut ? null : this.arsenal.held.stow < 0.5 ? this.arsenal.active : null));
+    this.ragdollOnDeath(() => (this.launcherUp || this.uzisOut || this.blasterOut ? null : this.arsenal.held.stow < 0.5 ? this.arsenal.active : null));
     this.scene.add(this.player.camera);
     this.particles = new ParticleManager(this.scene);
     this.flashPool = new MuzzleFlashPool(this.scene);
@@ -256,6 +263,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       'rifle'
     );
     this.arsenal.hasUzis = true;
+    this.arsenal.hasBlaster = true;
     this.arsenal.grenades = Arsenal.MAX_GRENADES;
 
     // Deadbull (G)
@@ -272,7 +280,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.dropKick.onEvent = (e) => {
       if (e === 'launch') audio.kickWhoosh();
       else if (e === 'impact') {
-        const victim = this.kickVictim?.alive ? this.kickVictim : this.kickTargetFrom(this.enemies);
+        const victim = this.kickVictim?.alive ? this.kickVictim : this.kickTargetFrom(this.free());
         this.kickVictim = null;
         if (!victim) return;
         this.dropKick.hit = true;
@@ -311,11 +319,77 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.grenades.onBounce = (at) => audio.grenadeBounce(at.distanceTo(this.player.position));
     this.grenades.warm().forEach((o) => this.scene.add(o));
 
+    // The alien arms (6)
+    this.blaster = new RangeBlaster({
+      scene: this.scene,
+      player: this.player,
+      audio,
+      particles: this.particles,
+      decals: this.decals,
+      uiRoot: this.ctx.uiRoot,
+      shootables: () => this.level.shootables,
+      dummies: () => this.enemies,
+      kill: (e, point, dir, impulse, opts) => this.killEnemy(e, point, dir, true, false, 'torso', impulse, opts),
+      spatter: (point, dir, big) => this.spatter(point, dir, big),
+      surfaceBelow: (from, range) => this.surfaceBelow(from, range),
+      hitMarker: () => bus.emit(Events.HitMarker, { lethal: false }),
+      shake: (k) => (this.shake = Math.max(this.shake, k)),
+      flash: (at, k) => this.flashPool.flash(at, k)
+    });
+
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
     this.hud.show();
     this.hud.setGrenades(this.arsenal.grenades);
     this.hud.setCounter('DUMMIES DOWN', 0);
     this.buildUi();
+    if (TOUCH) {
+      // The help starts folded on a phone (RANGE → HELP opens it): the screen's busy enough
+      this.help.classList.add('min');
+      const a = this.arsenal;
+      const inHand = (k: string): boolean =>
+        this.launcherUp ? k === 'rocket' : a.knifeWanted ? k === a.sideWant : k === a.wanted;
+      this.touch = new RangeTouchControls(
+        this.ctx.uiRoot,
+        [
+          {
+            id: 'weapons',
+            label: 'WEAPONS',
+            items: [
+              { label: 'PISTOL', code: 'Digit1', on: () => inHand('pistol') },
+              { label: 'SHOTGUN', code: 'Digit2', on: () => inHand('shotgun') },
+              { label: 'AK-47', code: 'Digit3', on: () => inHand('rifle') },
+              { label: 'ROCKET', code: 'Digit4', on: () => inHand('rocket') },
+              { label: 'UZIS', code: 'Digit5', on: () => inHand('uzis') },
+              { label: 'ALIEN', code: 'Digit6', on: () => inHand('blaster') },
+              { label: 'QUAD ✚', code: 'KeyL', on: () => a.shotgun.isQuad }
+            ]
+          },
+          {
+            id: 'drinks',
+            label: 'DRINKS',
+            items: [
+              { label: 'FRENZY', act: () => Vending.quickDrink('frenzy') },
+              { label: 'AMPED', act: () => Vending.quickDrink('amped') },
+              { label: 'DEADBULL', code: 'KeyG' }
+            ]
+          },
+          {
+            id: 'range',
+            label: 'RANGE',
+            items: [
+              { label: '+ DUMMY', code: 'KeyN', keep: true },
+              { label: '+ ROW', code: 'KeyB', keep: true },
+              { label: 'CLEAR', code: 'KeyK' },
+              { label: 'RESET', code: 'KeyP' },
+              { label: 'HELP', code: 'KeyI', on: () => !this.help.classList.contains('min') }
+            ]
+          }
+        ],
+        () => !this.ctx.engine.paused && !this.ctx.engine.loading && this.ctx.input.pointerLocked && this.player.alive && !this.player.cinematic,
+        () => this.blasterOut && !this.launcherUp,
+        () => this.help.classList.add('min')
+      );
+    }
 
     // A first lot to shoot at: a row at 15 m and three further back
     for (let i = 0; i < 5; i++) this.spawnDummy(V(-6 + i * 3, 0, -11));
@@ -344,6 +418,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.reticle.remove();
     this.help.remove();
     this.rockets.dispose();
+    this.blaster.dispose();
+    this.touch?.destroy();
     this.grenades.clear();
     this.ctx.input.exitPointerLock();
     this.scene.traverse((o) => {
@@ -373,6 +449,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
           font:12px/1.55 ui-monospace,Menlo,Consolas,monospace;color:#e9e4d6;background:rgba(10,11,14,.62);
           border:1px solid rgba(216,178,58,.5);border-radius:6px;padding:10px 14px;letter-spacing:.04em;white-space:pre}
         .range-help b{color:#d8b23a;font-weight:700}
+        body[data-gun="alien"] .crosshair{display:none}
+        body.touch .range-help{top:10px;right:auto;left:calc(150px + env(safe-area-inset-left));max-width:min(340px, calc(100vw - 470px));white-space:pre-wrap;font-size:10px;line-height:1.35;padding:6px 10px}
         @media (max-height:620px){.range-help{font-size:10px;line-height:1.3;padding:6px 10px}}
         .range-help.min .rh-body{display:none}`;
       document.head.appendChild(s);
@@ -392,17 +470,28 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
   private updateHelp(): void {
     const quad = this.arsenal.shotgun.isQuad ? 'QUAD-BARREL' : 'PUMP';
+    const count = `KILLS  ${this.kills}   STANDING  ${this.enemies.filter((e) => e.alive).length}`;
+    if (TOUCH) {
+      // (the buttons say what they do: this is just what isn't on them)
+      this.help.innerHTML =
+        `<b>TESTING RANGE</b>\n<span class="rh-body">` +
+        `WEAPONS · DRINKS · RANGE: trays on the left\n` +
+        `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
+        `Shotgun now: ${quad}\n\n${count}</span>`;
+      return;
+    }
     this.help.innerHTML =
       `<b>TESTING RANGE</b>   [I] hide\n` +
       `<span class="rh-body">` +
       `<b>N</b>  dummy at crosshair\n<b>B</b>  row of 5 at crosshair\n<b>K</b>  clear the range\n` +
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
       `<b>1-3</b> pistol · shotgun · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
+      `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n\n` +
-      `KILLS  ${this.kills}   STANDING  ${this.enemies.filter((e) => e.alive).length}` +
-      `</span>`;
+      `${count}</span>`;
   }
+
 
   // -------------------------------------------------------------- dummies
 
@@ -445,15 +534,21 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
   private clearRange(): void {
     if (this.inTakedown || this.dropKick.engaged) return;
+    this.blaster.reset();
     for (const e of [...this.enemies, ...this.corpses]) this.dropBody(e);
     this.enemies = [];
     this.corpses = [];
     this.ctx.audio.uiBeep(false);
   }
 
+  /** The dummies nothing else has hold of: the knife's and the boot's to take. */
+  private free(): Enemy[] {
+    return this.enemies.filter((e) => !this.blaster.owns(e));
+  }
+
   private updateDummies(dt: number): void {
     for (const e of this.enemies) {
-      if (e.alive && !e.beingExecuted) e.faceToward(this.player.position, dt, 3);
+      if (e.alive && !e.beingExecuted && !this.blaster.owns(e)) e.faceToward(this.player.position, dt, 3);
       e.update(dt);
     }
     // The dead moved on to the corpse list; settled ones get their pool
@@ -578,6 +673,10 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
   // -------------------------------------------------------------- the Uzis
 
+  private get blasterOut(): boolean {
+    return !this.launcherUp && this.arsenal.knifeActive && this.arsenal.side === 'blaster';
+  }
+
   private get uzisOut(): boolean {
     return !this.launcherUp && this.arsenal.knifeActive && this.arsenal.side === 'uzis';
   }
@@ -609,7 +708,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       this.reload();
       reloading = true;
     }
-    const want: Record<UziSide, boolean> = { l: canFire && input.mouseHeld, r: canFire && input.rightHeld };
+    // (a phone has one FIRE button, and AIM is a toggle there: FIRE is both guns)
+    const want: Record<UziSide, boolean> = { l: canFire && input.mouseHeld, r: canFire && (TOUCH ? input.mouseHeld : input.rightHeld) };
     this.uzis.triggers.l = want.l;
     this.uzis.triggers.r = want.r;
     if (!reloading && (want.l || want.r) && this.ammo.l <= 0 && this.ammo.r <= 0) {
@@ -764,7 +864,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
     // ---- The knife takedown (F)
     const busyHands = this.drink.engaged || this.dropKick.engaged || this.nadeVm.busy;
-    this.stepTakedown(dt, this.enemies, free && !a.reloading && this.uzis.reloadT < 0 && !busyHands && !this.launcherUp, (on) => this.hud.setTakedownHint(on));
+    this.stepTakedown(dt, this.free(), free && !a.reloading && this.uzis.reloadT < 0 && !busyHands && !this.launcherUp, (on) => this.hud.setTakedownHint(on));
 
     // ---- A grenade (T)
     if (input.wasPressed('KeyT') && free && !this.inTakedown && !busyHands && !a.reloading && this.uzis.reloadT < 0) {
@@ -781,7 +881,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       if (this.dropKick.start()) {
         p.cinematic = true;
         p.aiming = false;
-        this.kickVictim = this.kickTargetFrom(this.enemies);
+        this.kickVictim = this.kickTargetFrom(this.free());
         this.beginKickRun(this.kickVictim);
       }
     }
@@ -808,10 +908,12 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
             a.wanted = g;
           }
         }
-        if (input.wasPressed('Digit5')) {
-          this.launcherUp = false;
-          a.knifeWanted = true;
-          a.sideWant = 'uzis';
+        for (const [key, side] of [['Digit5', 'uzis'], ['Digit6', 'blaster']] as [string, 'uzis' | 'blaster'][]) {
+          if (input.wasPressed(key)) {
+            this.launcherUp = false;
+            a.knifeWanted = true;
+            a.sideWant = side;
+          }
         }
         // (the wheel off it too: back to whatever was in his hands before)
         if (input.consumeWheel()) this.launcherUp = false;
@@ -820,7 +922,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     const busy = this.drink.engaged || this.dropKick.engaged || this.inTakedown || this.nadeVm.busy || this.launcherUp;
     a.preUpdate(dt, input, { canSwitch: free && this.uzis.reloadT < 0, busy });
     const uzisOut = this.uzisOut;
-    document.body.dataset.gun = uzisOut ? 'uzi' : '';
+    const blasterOut = this.blasterOut;
+    document.body.dataset.gun = uzisOut ? 'uzi' : blasterOut ? 'alien' : '';
     const launcherWant = this.launcherUp && !this.nadeVm.busy && !this.drink.engaged && !this.dropKick.engaged && !this.inTakedown;
     const gunsDown = a.held.stow > 0.9 && (!a.knifeActive || a.knifeStow > 0.9);
     if (launcherWant && gunsDown) this.launcher.stow = Math.max(0, this.launcher.stow - dt * 3.2);
@@ -828,7 +931,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     // Put away empty or mid-reload: it comes back loaded (rockets don't run out here)
     if (this.launcher.stow >= 1 && (this.launcher.loaded === 0 || this.launcher.reloading)) this.launcher.refill();
 
-    const aiming = !busy && !uzisOut && input.rightHeld && free && !a.reloading && !a.switching;
+    const aiming = !busy && !uzisOut && !blasterOut && input.rightHeld && free && !a.reloading && !a.switching;
     const launcherAim = this.launcherUp && input.rightHeld && free && this.launcher.stow < 0.05 && !this.launcher.reloading;
     p.aiming = aiming || launcherAim;
     p.update(dt, this.level.colliders);
@@ -841,6 +944,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (this.launcherUp && free && this.launcher.ready && input.consumeClick()) this.fireRocket();
     this.uzis.shown = uzisOut && a.knifeStow < 0.6 && !busy && p.alive;
     this.updateUzis(dt, canFire && uzisOut && a.knifeStow < 0.15);
+    // The alien arms: on a phone FIRE is the grabber and the range's ACID button the acid (AIM is a toggle there)
+    const acid = TOUCH ? !!this.touch?.acid : input.rightHeld;
+    this.blaster.update(dt, blasterOut && !busy && p.alive ? a.knifeStow : 1, canFire && blasterOut && a.knifeStow < 0.15, input.mouseHeld, acid);
     const speed = p.currentSpeed;
     this.uzis.update(dt, { dx: 0, dy: 0 }, this.t * (5 + speed * 1.4), speed);
     if (!uzisOut && !a.knifeWanted && !this.launcherUp) {
@@ -850,7 +956,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.launcher.update(dt, p, launcherAim);
     if (this.launcherUp) this.hud.setAmmo(this.launcher.loaded, 1, this.launcher.reloading, 'ROCKET · 1-3 GUNS');
     this.hud.setPressure(a.pressureArmed ? a.pressure : null);
-    this.hud.setAmmoShown(!this.drink.engaged);
+    this.hud.setAmmoShown(!this.drink.engaged && !blasterOut);
     this.nadeVm.update(dt);
     this.grenades.update(dt);
     this.drink.update(dt, p);

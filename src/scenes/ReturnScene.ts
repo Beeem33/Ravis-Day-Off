@@ -52,7 +52,15 @@ const RUBBLE_X1 = 64.8;
 /** Facing east, down the corridor. */
 const EAST = -Math.PI / 2;
 /** The shutter's middle when it lies flat on its face: half its thickness off the floor. */
-const SHUTTER_REST_Y = 0.06;
+/**
+ * How deep the round dents the shutter, and how it lies with the dent: on
+ * the bulge under it and its bottom bar, the far end propped up off the
+ * floor (tan TILT = depth / the dent's 1.25 m from the bottom edge), its
+ * middle that much higher.
+ */
+const DENT_DEPTH = 0.2;
+const SHUTTER_TILT = Math.atan(DENT_DEPTH / 1.25);
+const SHUTTER_DENT_Y = 0.06 * Math.cos(SHUTTER_TILT) + 1.35 * Math.sin(SHUTTER_TILT) + 0.005;
 
 type Stage =
   | 'floor' | 'corridor' | 'lift' | 'spotted' | 'missile' | 'flight' | 'lying' | 'down' | 'drinkQte' | 'drinking' | 'rising'
@@ -175,6 +183,17 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private shutterDown = false;
   private paneHit = false;
   private flash: THREE.PointLight | null = null;
+  /**
+   * The sequence's own lights — the round's tail, then the blast's flash, and
+   * the two fires in the rubble — made with the level and never added or
+   * taken away after: the number of lights is part of every material's
+   * program, so one turning up mid-sequence recompiled the lot (two frames
+   * of a stall as the gun went off, two more as the fires caught).
+   * Unused, they sit dark under the floor.
+   */
+  private fxLights: THREE.PointLight[] = [];
+  /** The scorch marks' texture, drawn once. */
+  private scorchTex: THREE.CanvasTexture | null = null;
   private front = -1;
   private blastT = -1;
 
@@ -238,6 +257,13 @@ export class ReturnScene extends CombatScene<PrologueData> {
       else if (p.x > 14 && p.x < 44) this.floorLamps.push(l);
     });
     this.lamps = new LightBudget(this.scene, 12);
+    this.prepShutter();
+    for (let i = 0; i < 3; i++) {
+      const l = new THREE.PointLight(0xffffff, 0, 1, 2);
+      l.position.set(0, -80, 0);
+      this.scene.add(l);
+      this.fxLights.push(l);
+    }
     this.lamps.adopt(this.level.group, () => 0);
     this.lamps.adopt(this.intro.group, () => 0);
     // The office's door out, on its hinge: he's just come through it
@@ -1070,9 +1096,11 @@ export class ReturnScene extends CombatScene<PrologueData> {
     tail.position.x = 0.5;
     tail.scale.set(2.2, 1, 1);
     g.add(tail);
-    const light = new THREE.PointLight(0xffb060, 14, 12, 1.6);
-    light.position.x = 0.6;
-    g.add(light);
+    const light = this.fxLights[0];
+    light.color.setHex(0xffb060);
+    light.intensity = 14;
+    light.distance = 12;
+    light.decay = 1.6;
     g.position.copy(m);
     g.scale.setScalar(1.5);
     g.quaternion.setFromUnitVectors(V(-1, 0, 0), dir);
@@ -1098,6 +1126,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
     g.position.lerpVectors(this.missileFrom, this.missileEnd, k);
     const dir = this.missileEnd.clone().sub(this.missileFrom).normalize();
     this.particles.rocketTrail(g.position.clone().addScaledVector(dir, -0.5), dir, 0.35);
+    // Its light rides its tail (0.6 behind its middle, at its 1.5 scale)
+    this.fxLights[0].position.copy(g.position).addScaledVector(dir, -0.9);
     this.easeLook(g.position, 6);
     // Through the glass front
     if (!this.paneHit && g.position.x < 96.2 && prev.x >= 96.2) {
@@ -1323,9 +1353,13 @@ export class ReturnScene extends CombatScene<PrologueData> {
     audio.wallCollapse();
     CameraFX.kick('shotgun');
     CameraFX.kick('shotgun');
-    this.flash = new THREE.PointLight(0xffa060, 60, 22, 1.4);
+    // (the round's own light, turned into the flash)
+    this.flash = this.fxLights[0];
+    this.flash.color.setHex(0xffa060);
+    this.flash.intensity = 60;
+    this.flash.distance = 22;
+    this.flash.decay = 1.4;
     this.flash.position.copy(at).add(V(-3, -0.6, 0));
-    this.scene.add(this.flash);
     // The corridor blackened where the shutter was
     this.scorch(V(61.6, 0.01, 0), 3.2, 'floor');
     this.scorch(V(61.8, 1.5, -1.48), 2.4, 'north');
@@ -1341,6 +1375,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.whiteEl.style.transition = 'opacity 0.7s ease-out';
     this.whiteEl.style.opacity = '0';
     this.rumble?.set(0.2);
+    // The round's left its mark in the middle of the shutter
+    this.dentShutter();
     // The shutter's torn out of its channels and goes down the corridor ahead of him
     this.level.shutterCollider.box.makeEmpty();
     this.shutterFlying = true;
@@ -1352,9 +1388,11 @@ export class ReturnScene extends CombatScene<PrologueData> {
     sh.position.set(SHUTTER_X, 1.35, 0);
     sh.rotation.set(0, 0, 0);
     // Ceiling tiles come down the length of it
+    const tileGeo = new THREE.BoxGeometry(0.6, 0.02, 0.6);
+    const tileMat = new THREE.MeshLambertMaterial({ color: 0xd8d6d0 });
     for (let i = 0; i < 12; i++) {
       const x = 58 + Math.random() * 15;
-      const tile = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.02, 0.6), new THREE.MeshLambertMaterial({ color: 0xd8d6d0 }));
+      const tile = new THREE.Mesh(tileGeo, tileMat);
       tile.position.set(x, 2.9, (Math.random() - 0.5) * 2.4);
       const body = new CANNON.Body({ mass: 0.6, shape: new CANNON.Box(new CANNON.Vec3(0.3, 0.01, 0.3)), position: new CANNON.Vec3(tile.position.x, tile.position.y, tile.position.z) });
       body.velocity.set(-6 - Math.random() * 6, 0, 0);
@@ -1368,8 +1406,72 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.beginFlight();
   }
 
+  /**
+   * The blast went off on his side of the shutter, right in the middle of
+   * it: the steel's punched in there, a deep round dent in its face (bulging
+   * out the far side), the slats crumpled round it and blackened. Done to the
+   * curtain itself, finer-cut so it can bend: the dent goes with it down the
+   * corridor, and it lands on its face with this side up, dent and all.
+   */
+  private dentShutter(): void {
+    const curtain = this.curtain;
+    if (!curtain) return;
+    const geo = curtain.geometry as THREE.BoxGeometry;
+    const depth = geo.parameters.depth;
+    this.level.shutter.updateMatrixWorld(true);
+    // Where it hit, in the curtain's own frame (the round came in through the middle)
+    const hit = curtain.worldToLocal(IMPACT.clone());
+    hit.z = THREE.MathUtils.clamp(hit.z, -depth / 2 + 0.5, depth / 2 - 0.5);
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const col = geo.getAttribute('color') as THREE.BufferAttribute;
+    const DEPTH = DENT_DEPTH;
+    const R = 0.5;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const r = Math.hypot(y - hit.y, z - hit.z);
+      // A round-bottomed crater, a crumpled rim of ridges round it, nothing past that
+      const bowl = Math.exp(-(r * r) / (2 * R * R * 0.45));
+      const ridge = Math.sin(Math.atan2(y - hit.y, z - hit.z) * 7 + r * 9) * 0.03 * Math.exp(-((r - R) * (r - R)) / 0.05);
+      // Pushed away from his side (+x): both faces, so the steel keeps its thickness
+      pos.setX(i, pos.getX(i) + DEPTH * bowl + ridge);
+      // Sooted where it went off, worst in the middle
+      const v = 1 - THREE.MathUtils.clamp(Math.exp(-(r * r) / (2 * 0.55 * 0.55)) * 1.1, 0, 0.88);
+      col.setXYZ(i, v, v * 0.97, v * 0.94);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+  }
+
+  /**
+   * The shutter's curtain, cut fine enough to dent and carrying (white)
+   * vertex colours for the soot, from the start: changing either the shape
+   * of its material's program or the buffers' layout at the moment of the
+   * blast would cost a stall right then.
+   */
+  private curtain: THREE.Mesh | null = null;
+  private prepShutter(): void {
+    for (const c of this.level.shutter.children) {
+      const g = (c as THREE.Mesh).geometry as THREE.BoxGeometry | undefined;
+      if (g?.type === 'BoxGeometry' && g.parameters.width === 0.06 && g.parameters.height > 1.5) this.curtain = c as THREE.Mesh;
+    }
+    const curtain = this.curtain;
+    if (!curtain) return;
+    const old = curtain.geometry as THREE.BoxGeometry;
+    const { width, height, depth } = old.parameters;
+    const geo = new THREE.BoxGeometry(width, height, depth, 1, 40, 40);
+    const n = geo.getAttribute('position').count;
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+    curtain.geometry = geo;
+    old.dispose();
+    (curtain.material as THREE.MeshStandardMaterial).vertexColors = true;
+  }
+
   private scorch(at: THREE.Vector3, size: number, face: 'floor' | 'north' | 'south'): void {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: scorchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
+    this.scorchTex ??= scorchTexture();
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: this.scorchTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
     if (face === 'floor') m.rotation.x = -Math.PI / 2;
     else if (face === 'south') m.rotation.y = Math.PI;
     m.position.copy(at);
@@ -1404,8 +1506,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
     if (this.front > 0) {
       this.front -= this.realDt * 9;
       if (Math.random() < 0.45) this.particles.fireRoll(V(this.front + 0.6, 1.5, (Math.random() - 0.5) * 1.6), V(-1, 0, 0), 1.05, 0);
-      // and the dust it drives ahead of it
-      if (Math.random() < 0.5) this.particles.dustPuff(V(this.front - 0.3, 0.4 + Math.random() * 1.8, (Math.random() - 0.5) * 1.4), V(-1, 0, 0), 1.1, 0);
       this.front = Math.max(this.front, p.position.x + 2.2);
       if (u > 0.75) this.front = -1;
     }
@@ -1422,7 +1522,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
     audio.backLanding();
     audio.groan(1);
     CameraFX.kick('shotgun');
-    this.particles.dust(V(LAND_X, 0.1, 0.1), 1.2, 1.4);
     this.slow.target = 1;
     this.slow.rate = 3;
     this.player.pitch = 1.1;
@@ -1487,7 +1586,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
       this.scene.add(c);
       if (i < 3) this.sparkAt.push(V(x, 3 - len, c.position.z));
     }
-    const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 2.4, 14, 1, true), new THREE.MeshStandardMaterial({ color: 0xb9bec4, metalness: 0.8, roughness: 0.35, side: THREE.DoubleSide }));
+    const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 2.4, 14, 1, false), new THREE.MeshStandardMaterial({ color: 0xb9bec4, metalness: 0.8, roughness: 0.35 }));
     // The pieces: what falls, and where it ends up. A mound that fills the corridor, wall to wall, floor to ceiling.
     const add = (o: THREE.Object3D, to: THREE.Vector3, rot: THREE.Euler, delay: number, heavy = true): void => {
       const from = V(to.x + (Math.random() - 0.5) * 0.6, 2.95 + Math.random() * 0.4, to.z * 0.6);
@@ -1536,12 +1635,15 @@ export class ReturnScene extends CombatScene<PrologueData> {
     }
     // Fires in it, once it's down
     this.later(1.4, () => {
-      for (const [x, z] of [[RUBBLE_X0 + 0.6, -0.9], [RUBBLE_X0 + 1.4, 1.0]]) {
-        const l = new THREE.PointLight(0xff8a3a, 3, 7, 1.6);
+      [[RUBBLE_X0 + 0.6, -0.9], [RUBBLE_X0 + 1.4, 1.0]].forEach(([x, z], i) => {
+        const l = this.fxLights[1 + i];
+        l.color.setHex(0xff8a3a);
+        l.intensity = 3;
+        l.distance = 7;
+        l.decay = 1.6;
         l.position.set(x - 0.6, 0.9, z);
-        this.scene.add(l);
         this.rubbleFires.push({ at: V(x, 0.45, z), light: l });
-      }
+      });
     });
     // He can't go that way now
     this.rubbleCollider = { box: new THREE.Box3(V(RUBBLE_X0 - 0.2, 0, -1.7), V(RUBBLE_X1, 3, 1.7)) };
@@ -1576,8 +1678,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
       audio.bodyThud(4);
       CameraFX.kick('shotgun');
     }
-    // The dust rolls down toward him and fills the corridor
-    if (this.collapsing < 3.5 && Math.random() < dt * 14) this.particles.dust(V(RUBBLE_X0 - 1 - this.collapsing * 1.6 * Math.random(), 0.5 + Math.random() * 1.5, (Math.random() - 0.5) * 2.4), 1.3, 0.8);
+    // (the dust stays where it came down, at the shutter: none of it rolls on up the corridor at him)
     // The last lamps by it flicker and go
     for (const l of this.corrLamps) {
       if (l.position.x > 66) continue;
@@ -1605,9 +1706,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
     if (t < FALL) {
       const u = t / FALL;
       // Out of the frame and down: most of its run in the first part, the drop accelerating
-      s.position.set(SHUTTER_X - (SHUTTER_X - HIT_X) * (1 - Math.pow(1 - u, 1.8)), 1.35 + 0.3 * u - 1.6 * u * u, 0.15 * u);
-      // Over backwards onto its face (top toward the blast), buckling as it goes
-      s.rotation.set(Math.sin(u * 11) * 0.1 * (1 - u), 0.18 * u, -(Math.PI / 2) * Math.pow(u, 1.3));
+      s.position.set(SHUTTER_X - (SHUTTER_X - HIT_X) * (1 - Math.pow(1 - u, 1.8)), 1.35 + 0.3 * u - (1.65 - SHUTTER_DENT_Y) * u * u, 0.15 * u);
+      // Over backwards onto its face (top toward the blast), buckling as it goes; landing on the dent's bulge
+      s.rotation.set(Math.sin(u * 11) * 0.1 * (1 - u), 0.18 * u, -(Math.PI / 2) * Math.pow(u, 1.3) + SHUTTER_TILT * Math.pow(u, 4));
       return;
     }
     if (!this.shutterDown) {
@@ -1620,8 +1721,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const v = Math.min(1, (t - FALL) / SKID);
     const e = 1 - Math.pow(1 - v, 2);
     // A last little bounce off its edge, then down dead flat
-    s.position.set(HIT_X + (LIE_X - HIT_X) * e, SHUTTER_REST_Y + 0.1 * Math.sin(v * Math.PI) * (1 - v), 0.15 + 0.1 * e);
-    s.rotation.set(0.03 * (1 - v), 0.18 + 0.1 * e, -(Math.PI / 2) - 0.05 * Math.sin(v * Math.PI) * (1 - v));
+    s.position.set(HIT_X + (LIE_X - HIT_X) * e, SHUTTER_DENT_Y + 0.1 * Math.sin(v * Math.PI) * (1 - v), 0.15 + 0.1 * e);
+    s.rotation.set(0.03 * (1 - v), 0.18 + 0.1 * e, -(Math.PI / 2) + SHUTTER_TILT - 0.05 * Math.sin(v * Math.PI) * (1 - v));
     if (v >= 1) this.shutterFlying = false;
   }
 
@@ -1911,7 +2012,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
     if (this.flash) {
       this.flash.intensity *= Math.max(0, 1 - this.realDt * 6.5);
       if (this.flash.intensity < 0.3) {
-        this.scene.remove(this.flash);
+        this.flash.intensity = 0;
+        this.flash.position.set(0, -80, 0);
         this.flash = null;
       }
     }

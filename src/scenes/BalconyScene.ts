@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Controls, keyName } from '../core/Controls';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
@@ -738,7 +739,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.slow.rate = 7;
     this.heartT = 0.4;
     this.ctx.audio.timeSlow();
-    this.prompt.show('Q', 'DROP KICK');
+    this.prompt.show(keyName(Controls.key('kick') ?? 'KeyQ'), 'DROP KICK');
   }
 
   private kick(): void {

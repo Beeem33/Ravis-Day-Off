@@ -89,6 +89,8 @@ export class QuickMelee {
     const p = h.player;
     if (!p || !p.camera || typeof h.killEnemy !== 'function' || !h.scene) return false;
     if ((sceneObj.constructor as { noQuickMelee?: boolean }).noQuickMelee) return false;
+    // A scene throwing its own quick melee just now (the range's MELEE V2) has H to itself
+    if ((sceneObj as { ownQuickMelee?: boolean }).ownQuickMelee) return false;
     return p.alive && !p.cinematic;
   }
 

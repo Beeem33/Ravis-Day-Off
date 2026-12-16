@@ -6,11 +6,15 @@ import {
   Collider, Waypoint, EnemySpawn, noiseCanvas, ceilingTileCanvas, spreadsheetCanvas, makeTex
 } from './OfficeLevelBuilder';
 import {
-  officeChair, trashCan, sodaCan, paperStack, scatteredPaper, fileCabinet, book, spilledCoffee,
-  chipsBox, snack, printer, vent, fireAlarm, breakTable, vendingMachine, swatTruck, rubblePile,
+  trashCan, sodaCan, paperStack, scatteredPaper, fileCabinet, book, spilledCoffee,
+  chipsBox, snack, vent, fireAlarm, breakTable, vendingMachine, swatTruck, rubblePile,
   wallArt, microwave, kitchenSink, wallCupboards, coffeeTable, flowerPot, deskPhone
 } from './OfficeProps';
 import { mergeStatic } from './mergeStatic';
+import {
+  Kit, std, taskChair, workDesk, flatMonitor, keyboardSet, towerCase, mug, waterCoolerDetailed, coffeeMachine, mfp,
+  sideboard, doorLeaf
+} from './WorkstationProps';
 
 export interface Level3Data {
   group: THREE.Group;
@@ -170,7 +174,8 @@ export class Level3Builder {
         { pos: new THREE.Vector3(1.0, 0, 0.42), yaw: Math.PI },
         { pos: new THREE.Vector3(-9.4, 0, -10.18), yaw: Math.PI }
       ],
-      coolerWorker: { pos: new THREE.Vector3(-5.6, 0, OFF_Z1 - 1.35), yaw: 0 },
+      // Stood at the taps, facing them: side-on to the door Ravi comes in by
+      coolerWorker: { pos: new THREE.Vector3(-5.6, 0, OFF_Z1 - 1.06), yaw: Math.PI },
       wanderers: [
         { pos: new THREE.Vector3(-6.5, 0, -2.2), yaw: -Math.PI / 2 },
         { pos: new THREE.Vector3(3.5, 0, -3.4), yaw: Math.PI }
@@ -269,6 +274,21 @@ export class Level3Builder {
     this.solid(x1 - x0, 0.3, z1 - z0, (x0 + x1) / 2, y, (z0 + z1) / 2, mat, { surface: 'concrete' });
   }
 
+  /** A piece of furniture you can walk into and shoot: its parts are targets, its box a collider. */
+  private unit(g: THREE.Group, x: number, z: number, w: number, h: number, d: number, yaw = 0, surface = 'wood'): void {
+    g.position.set(x, 0, z);
+    g.rotation.y = yaw;
+    this.group.add(g);
+    for (const m of g.children) {
+      m.userData.surface = surface;
+      this.shootables.push(m);
+    }
+    const swap = Math.abs(Math.sin(yaw)) > 0.5;
+    const hw = (swap ? d : w) / 2;
+    const hd = (swap ? w : d) / 2;
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(x - hw, 0, z - hd), new THREE.Vector3(x + hw, h, z + hd)) });
+  }
+
   /** Decorative group: placed, but no collider and not shot at. */
   private place(g: THREE.Object3D, x: number, y: number, z: number, yaw = 0): THREE.Object3D {
     g.position.set(x, y, z);
@@ -295,24 +315,11 @@ export class Level3Builder {
   }
 
   /** Monitor: solid shell, glowing face, neck and base. `y` is panel centre. */
-  private screen(w: number, h: number, x: number, y: number, z: number, yaw: number): void {
-    const g = new THREE.Group();
+  private screen(w: number, h: number, x: number, y: number, z: number, yaw: number, stand = 0.235): void {
+    const g = flatMonitor(this.screenMat, w, h, stand);
     g.position.set(x, y, z);
     g.rotation.y = yaw;
     this.group.add(g);
-    const shell = new THREE.Mesh(new THREE.BoxGeometry(w + 0.045, h + 0.045, 0.042), this.plasticMat);
-    shell.position.z = -0.022;
-    g.add(shell);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.screenMat);
-    face.position.z = 0.0015;
-    g.add(face);
-    const bottom = -h / 2;
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.05), this.darkMetalMat);
-    neck.position.set(0, bottom - 0.0225, -0.02);
-    g.add(neck);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.014, 0.13), this.darkMetalMat);
-    base.position.set(0, bottom - 0.048, -0.02);
-    g.add(base);
   }
 
   // --------------------------------------------------------------- corridor
@@ -329,11 +336,12 @@ export class Level3Builder {
     this.solid(T, WALL_H - 2.35, DOOR_HW * 2, HALL_X0, 2.35, 0, this.wallMat, { collide: false });
     const back = this.solid(0.09, 2.3, DOOR_HW * 2 - 0.08, HALL_X0 + 0.1, 0, 0, this.deskMat, { surface: 'wood', occlude: false });
     back.userData.surface = 'wood';
+    back.visible = false;
+    this.place(doorLeaf(DOOR_HW * 2 - 0.08, 2.3, 0x8f7a5e, 1), HALL_X0 + 0.1, 0, 0);
     for (const dz of [-DOOR_HW, DOOR_HW]) {
       this.solid(0.28, 2.35, 0.1, HALL_X0 + 0.05, 0, dz, this.darkMetalMat, { surface: 'metal', collide: false });
     }
     this.solid(0.28, 0.1, DOOR_HW * 2, HALL_X0 + 0.05, 2.35, 0, this.darkMetalMat, { surface: 'metal', collide: false });
-    this.solid(0.06, 0.26, 0.06, HALL_X0 + 0.17, 1.0, DOOR_HW - 0.3, this.darkMetalMat, { surface: 'metal', occlude: false, collide: false });
 
 
     // Skirting details so eighteen metres of corridor isn't a blank tube
@@ -486,11 +494,11 @@ export class Level3Builder {
       this.solid(0.3, 2.25, 0.1, OFF_X1, 0, z, this.darkMetalMat, { surface: 'metal', collide: false });
     }
     this.solid(0.3, 0.1, w, OFF_X1, 2.25, cz, this.darkMetalMat, { surface: 'metal', collide: false });
+    // (the solid leaf is the collider and the target; what's drawn is the panelled door)
     const leaf = this.solid(0.1, 2.2, w - 0.06, OFF_X1 - 0.14, 0, cz, this.deskMat, { surface: 'wood' });
     leaf.userData.surface = 'wood';
-    this.solid(0.07, 0.26, 0.07, OFF_X1 - 0.24, 1.0, cz - w / 2 + 0.3, this.darkMetalMat, {
-      surface: 'metal', occlude: false, collide: false
-    });
+    leaf.visible = false;
+    this.place(doorLeaf(w - 0.06, 2.2, 0x8f7a5e, -1), OFF_X1 - 0.14, 0, cz);
 
     this.exitPanel = new THREE.MeshStandardMaterial({
       color: 0x2a0a0a,
@@ -519,9 +527,8 @@ export class Level3Builder {
       surface: 'wood', occlude: false, collide: false
     });
     leaf.userData.surface = 'wood';
-    this.solid(0.06, 0.26, 0.06, OFF_X0 + 1.9, 1.0, DOOR_HW + 0.02, this.darkMetalMat, {
-      surface: 'metal', occlude: false, collide: false
-    });
+    leaf.visible = false;
+    this.place(doorLeaf(2.0, 2.3, 0x8f7a5e, 1), OFF_X0 + 1.05, 0, DOOR_HW + 0.12, Math.PI / 2);
   }
 
   // ------------------------------------------------------------------ desks
@@ -533,20 +540,13 @@ export class Level3Builder {
     g.rotation.y = yaw;
     this.group.add(g);
 
-    // Desk top (local: runs along X, occupant on the −Z side)
-    const top = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.06, 0.85), this.deskMat);
-    top.position.set(0, 0.69, 0);
-    top.userData.surface = 'wood';
-    g.add(top);
-    this.shootables.push(top);
-    for (const [lx, lz] of [[-0.88, -0.36], [0.88, -0.36], [-0.88, 0.36], [0.88, 0.36]] as const) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.66, 0.06), this.darkMetalMat);
-      leg.position.set(lx, 0.33, lz);
-      g.add(leg);
+    // The desk on its frame (local: runs along X, occupant on the −Z side)
+    const desk = workDesk(1.9, 0.85, 0.72);
+    for (const m of desk.children) {
+      m.userData.surface = 'wood';
+      this.shootables.push(m);
     }
-    const modesty = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.4, 0.03), this.deskMat);
-    modesty.position.set(0, 0.42, 0.4);
-    g.add(modesty);
+    g.add(desk);
     // World-space collider (yaw is a quarter turn or none)
     const swap = Math.abs(Math.sin(yaw)) > 0.5;
     const hw = (swap ? 0.85 : 1.9) / 2;
@@ -559,17 +559,33 @@ export class Level3Builder {
     const mz = z + Math.cos(yaw) * 0.26;
     const mx = x - Math.sin(yaw) * 0.26;
     this.screen(0.56, 0.36, mx, 0.72 + 0.055 + 0.18, mz, Math.PI - yaw);
-    // Keyboard, mouse, tower
-    const kb = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.022, 0.15), this.plasticMat);
-    kb.position.set(-0.02, 0.735, -0.24);
-    kb.rotation.y = (Math.random() - 0.5) * 0.2;
+    // Keyboard, mouse on its mat, the tower under the desk turned to the sitter
+    const kb = keyboardSet();
+    kb.position.set(-0.04, 0.72, -0.27);
+    kb.rotation.y = (Math.random() - 0.5) * 0.12;
     g.add(kb);
-    const mouse = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.028, 0.095), this.plasticMat);
-    mouse.position.set(0.36, 0.738, -0.22);
-    g.add(mouse);
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.44, 0.46), this.darkMetalMat);
-    tower.position.set(-0.78, 0.22, 0.2);
+    const tower = towerCase();
+    tower.position.set(-0.58, 0, 0.13);
+    tower.rotation.y = Math.PI / 2;
     g.add(tower);
+    // A mug, a pen pot with pens in it, sticky notes on the desk and the bezel
+    if (Math.random() < 0.65) {
+      const cup = mug([0x2f6f9e, 0xb4463c, 0x3f8a55, 0xe8e4da, 0x222428][Math.floor(Math.random() * 5)]);
+      cup.position.set(0.66 + Math.random() * 0.12, 0.72, -0.31);
+      cup.rotation.y = Math.random() * Math.PI * 2;
+      g.add(cup);
+    }
+    {
+      const k = new Kit();
+      k.cyl(0.034, 0.03, 0.1, std(0x1b1c1f, 0.5), 0.78, 0.77, 0.28, 0, 0, 0, 12);
+      [0x1a3a9a, 0xb01a14, 0x141518, 0xe8e8e0].forEach((c, i) =>
+        k.cyl(0.004, 0.004, 0.14, std(c, 0.4), 0.78 + Math.cos(i * 1.6) * 0.012, 0.83, 0.28 + Math.sin(i * 1.6) * 0.012, Math.cos(i * 1.6) * 0.2, 0, Math.sin(i * 1.6) * 0.2, 6)
+      );
+      const note = std([0xf0e04a, 0xf28fb0, 0x8fd0f2][Math.floor(Math.random() * 3)], 0.9);
+      k.box(0.075, 0.02, 0.075, note, -0.42, 0.73, -0.22, 0, 0.3, 0);
+      k.box(0.06, 0.06, 0.002, note, 0.25, 1.09, 0.243, 0, 0, 0.15);
+      k.build(g);
+    }
 
     // Desk clutter — paper, a can, a snack, sometimes a mug
     const pap = paperStack(4 + Math.floor(Math.random() * 4));
@@ -583,7 +599,7 @@ export class Level3Builder {
     g.add(phone);
     if (Math.random() < 0.7) {
       const can = sodaCan();
-      can.position.set(-0.5 + Math.random() * 0.3, 0.72, -0.16);
+      can.position.set(-0.5 + Math.random() * 0.3, 0.72, -0.06);
       g.add(can);
     }
     if (Math.random() < 0.75) {
@@ -604,7 +620,7 @@ export class Level3Builder {
     }
 
     // Chair, tucked in
-    const chair = officeChair();
+    const chair = taskChair();
     chair.position.set(x - Math.sin(yaw) * -0.78, 0, z + Math.cos(yaw) * -0.78);
     chair.rotation.y = yaw + Math.PI;
     this.group.add(chair);
@@ -649,18 +665,15 @@ export class Level3Builder {
     }
     // Counter run along the south wall: units below, cupboards above
     const counterZ = OFF_Z1 - 0.42;
-    this.solid(5.2, 0.9, 0.62, 9.6, 0, counterZ, this.deskMat, { surface: 'wood' });
-    const top = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.04, 0.68), this.darkMetalMat);
-    top.position.set(9.6, 0.92, counterZ);
-    this.group.add(top);
-    // Cupboard doors along the front of the units
-    for (let i = 0; i < 6; i++) {
-      const d = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.72, 0.03), this.deskMat);
-      d.position.set(7.2 + i * 0.86, 0.5, counterZ - 0.33);
-      this.group.add(d);
-      const h = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.11, 0.012), this.darkMetalMat);
-      h.position.set(7.55 + i * 0.86, 0.72, counterZ - 0.36);
-      this.group.add(h);
+    this.unit(sideboard(5.2, 0.9, 0.62, 0x8f7a5e, 6), 9.6, counterZ, 5.2, 0.9, 0.62);
+    // The worktop over them, its front edge rounded down, an upstand against the wall
+    {
+      const k = new Kit();
+      const worktop = std(0x3b3f45, 0.45, 0.1);
+      k.box(5.3, 0.04, 0.68, worktop, 9.6, 0.92, counterZ);
+      k.round(5.3, 0.05, 0.04, 0.018, worktop, 9.6, 0.915, counterZ - 0.33);
+      k.box(5.3, 0.1, 0.02, worktop, 9.6, 0.99, counterZ + 0.33);
+      k.build(this.group);
     }
     this.place(wallCupboards(2.4), 8.4, 1.86, counterZ + 0.14, 0);
     this.place(wallCupboards(1.6), 11.2, 1.86, counterZ + 0.14, 0);
@@ -670,9 +683,7 @@ export class Level3Builder {
     this.place(kitchenSink(), 8.2, 0.94, counterZ, Math.PI);
     // Counter is against the SOUTH wall, so everything on it faces NORTH
     this.place(microwave(), 11.2, 0.94, counterZ - 0.02, 0);
-    const coffee = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.32), this.plasticMat);
-    coffee.position.set(11.95, 1.15, counterZ);
-    this.group.add(coffee);
+    this.place(coffeeMachine(), 11.95, 0.94, counterZ + 0.02, Math.PI);
 
     // Dirty plates and mugs stacked beside the sink
     const plateMat = new THREE.MeshLambertMaterial({ color: 0xe8e6de });
@@ -683,9 +694,7 @@ export class Level3Builder {
       this.group.add(pl);
     }
     for (const [mx, mc] of [[9.7, 0x2f6f9e], [9.95, 0xb4463c], [10.2, 0x3f8a55]] as const) {
-      const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.1, 12), new THREE.MeshLambertMaterial({ color: mc }));
-      mug.position.set(mx, 0.99, counterZ + 0.08);
-      this.group.add(mug);
+      this.place(mug(mc), mx, 0.94, counterZ + 0.08, Math.random() * Math.PI * 2);
     }
     // Snacks left out on the counter
     for (const [sx, k] of [[10.0, 'cakes'], [10.3, 'nutbar'], [10.6, 'jerky']] as const) {
@@ -706,11 +715,11 @@ export class Level3Builder {
     this.waterCooler(-5.6, OFF_Z1 - 0.55);
 
     // Printers, backs to the wall, controls facing the room
-    this.place(printer(), -13.0, 0, OFF_Z0 + 0.75, Math.PI);
+    this.place(mfp(), -13.0, 0, OFF_Z0 + 0.75, Math.PI);
     this.colliders.push({
       box: new THREE.Box3(new THREE.Vector3(-13.4, 0, OFF_Z0 + 0.4), new THREE.Vector3(-12.6, 1.2, OFF_Z0 + 1.15))
     });
-    this.place(printer(), 11.4, 0, OFF_Z0 + 0.75, Math.PI);
+    this.place(mfp(), 11.4, 0, OFF_Z0 + 0.75, Math.PI);
     this.colliders.push({
       box: new THREE.Box3(new THREE.Vector3(11.0, 0, OFF_Z0 + 0.4), new THREE.Vector3(11.8, 1.2, OFF_Z0 + 1.15))
     });
@@ -808,11 +817,11 @@ export class Level3Builder {
    */
   private buildSouthSide(): void {
     // Copy bay against the south wall
-    this.place(printer(), -8.0, 0, OFF_Z1 - 0.7, 0);
+    this.place(mfp(), -8.0, 0, OFF_Z1 - 0.7, 0);
     this.colliders.push({
       box: new THREE.Box3(new THREE.Vector3(-8.4, 0, OFF_Z1 - 1.1), new THREE.Vector3(-7.6, 1.2, OFF_Z1 - 0.3))
     });
-    this.solid(2.2, 0.92, 0.6, -11.2, 0, OFF_Z1 - 0.5, this.deskMat, { surface: 'wood' });
+    this.unit(sideboard(2.2, 0.92, 0.6, 0x8f7a5e, 4), -11.2, OFF_Z1 - 0.5, 2.2, 0.92, 0.6);
     const rm = paperStack(9);
     rm.position.set(-11.2, 0.92, OFF_Z1 - 0.5);
     this.group.add(rm);
@@ -826,7 +835,7 @@ export class Level3Builder {
     this.place(wallCupboards(2.0), -13.8, 1.85, OFF_Z1 - T / 2 - 0.18, Math.PI);
     // A couple of low units breaking up the floor
     for (const [ux, uz] of [[-3.2, OFF_Z1 - 0.6], [1.0, OFF_Z1 - 0.6]] as const) {
-      this.solid(1.6, 0.78, 0.5, ux, 0, uz, this.deskMat, { surface: 'wood' });
+      this.unit(sideboard(1.6, 0.78, 0.5, 0x8f7a5e, 2), ux, uz, 1.6, 0.78, 0.5);
       const b = book(Math.random() < 0.5 ? 'persuade' : 'comic');
       b.position.set(ux + 0.3, 0.78, uz);
       b.rotation.y = Math.random() * Math.PI;
@@ -836,23 +845,15 @@ export class Level3Builder {
 
   /** Cooler against the south wall, taps and bottle facing into the room. */
   private waterCooler(x: number, z: number): void {
-    this.solid(0.42, 1.02, 0.42, x, 0, z, this.coolerMat, { surface: 'metal', occlude: false });
-    const g = new THREE.Group();
+    // Taps to the room (north): the prop's front is +Z
+    const g = waterCoolerDetailed();
+    g.position.set(x, 0, z);
+    g.rotation.y = Math.PI;
     this.group.add(g);
-    for (const [dx, col] of [[-0.08, 0x2f6f9e], [0.08, 0xb4463c]] as const) {
-      const tap = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.05), new THREE.MeshLambertMaterial({ color: col }));
-      tap.position.set(x + dx, 0.78, z - 0.22);
-      g.add(tap);
+    for (const m of g.children) {
+      m.userData.surface = 'metal';
+      this.shootables.push(m);
     }
-    const bottle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.2, 0.46, 14),
-      new THREE.MeshLambertMaterial({ color: 0x7fc4e8, transparent: true, opacity: 0.72 })
-    );
-    bottle.position.set(x, 1.28, z);
-    g.add(bottle);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 0.14, 12), this.coolerMat);
-    neck.position.set(x, 1.02, z);
-    g.add(neck);
     this.colliders.push({
       box: new THREE.Box3(new THREE.Vector3(x - 0.21, 0, z - 0.21), new THREE.Vector3(x + 0.21, 1.51, z + 0.21))
     });
@@ -950,6 +951,7 @@ export class Level3Builder {
 
   private buildLighting(): void {
     const g = this.group;
+    const lampLens = std(0xf2f2ea, 0.6, 0, { emissive: 0xfff6e0, emissiveIntensity: 1.4 });
     g.add(new THREE.AmbientLight(0x4a4436, 0.95));
     g.add(new THREE.HemisphereLight(0xa39a86, 0x2a2620, 0.6));
 
@@ -957,15 +959,21 @@ export class Level3Builder {
       const l = new THREE.PointLight(0xfff2dc, intensity, dist, 1.6);
       l.position.set(x, ceil - 0.35, z);
       g.add(l);
-      const fix = new THREE.Mesh(
-        new THREE.BoxGeometry(1.3, 0.07, 0.3),
-        new THREE.MeshStandardMaterial({ color: 0x999999, emissive: 0xfff6e0, emissiveIntensity: 1.4 })
-      );
-      fix.position.set(x, ceil - 0.23, z);
-      g.add(fix);
-      const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.16), this.darkMetalMat);
-      canopy.position.set(x, ceil - 0.09, z);
-      g.add(canopy);
+      // A suspended batten: the steel body, its end caps, two lit diffusers
+      // either side of a centre louvre, hung on a pair of wires
+      const k = new Kit();
+      const body = std(0xd8dad6, 0.5, 0.2);
+      const y = ceil - 0.23;
+      k.round(1.34, 0.07, 0.32, 0.015, body, x, y + 0.01, z);
+      for (const s of [-1, 1]) {
+        k.add(new THREE.PlaneGeometry(1.22, 0.11), lampLens, x, y - 0.0255, z + s * 0.075, Math.PI / 2);
+        k.box(1.24, 0.012, 0.008, body, x, y - 0.03, z + s * 0.135);
+        k.box(0.004, 0.24, 0.004, this.darkMetalMat, x + s * 0.5, ceil - 0.1, z);
+        k.box(0.06, 0.012, 0.06, this.darkMetalMat, x + s * 0.5, ceil - 0.006, z);
+      }
+      k.box(1.24, 0.03, 0.02, body, x, y - 0.035, z);
+      for (let i = 0; i < 9; i++) k.box(0.004, 0.026, 0.3, body, x - 0.6 + i * 0.15, y - 0.032, z);
+      k.build(g);
     };
 
 
@@ -1070,7 +1078,7 @@ export class Level3Builder {
     // The stand-up corner: a whiteboard on legs, chairs pulled round it
     this.whiteboard(-15.0, -9.6);
     for (const [cx, cz, yaw] of [[-13.4, -8.8, -1.9], [-13.1, -10.0, -1.4], [-13.6, -11.1, -0.9]] as const) {
-      const c = officeChair();
+      const c = taskChair(0x3a3340);
       c.position.set(cx, 0, cz);
       c.rotation.y = yaw;
       this.group.add(c);

@@ -58,6 +58,17 @@ export class DialogueBox {
     return this.active ? (this.lines[this.index]?.speaker ?? null) : null;
   }
 
+  /** Which line is up (0-based), or −1 when the box is shut. */
+  get line(): number {
+    return this.active ? this.index : -1;
+  }
+
+  /** How far the current line has typed out, 0..1. */
+  get progress(): number {
+    const line = this.lines[this.index];
+    return !this.active || !line ? 0 : Math.min(1, this.shown / Math.max(1, line.text.length));
+  }
+
   /** True while the current line is still typing out: the speaker is mid-sentence. */
   get typing(): boolean {
     return this.active && !this.lineComplete;

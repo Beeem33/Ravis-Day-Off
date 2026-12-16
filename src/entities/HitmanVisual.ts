@@ -86,7 +86,16 @@ export interface HitmanLook {
   skin: number;
   tie: number;
   outfit?: Outfit;
+  /** Staff only: the shirt he came in (the floor isn't in uniform). */
+  shirt?: number;
 }
+
+/**
+ * What the floor wears to work: the same spread the call centre in Level 0
+ * and 1 has, so every office in the game looks like people dressed
+ * themselves that morning. A scene can still pick one with restyleCrew.
+ */
+const STAFF_SHIRTS = [0x2f4a6b, 0xe8e6df, 0x6b2f3a, 0x3b5a3a, 0x5b5f66, 0x8a6a4a, 0x1f2a44, 0xb8c4d0, 0x4a3b5e, 0xd9c7a0, 0x7a8f6a, 0x9c5b3c];
 
 /** The rig's pelvis, at rest, in its root's frame. */
 const PELVIS_REST = new THREE.Vector3(0, 0.96, 0);
@@ -658,7 +667,14 @@ export class HitmanVisual {
     }
     if (outfit === 'staff') {
       // Only what fits under a cap
-      return { hair: STAFF_STYLES[(i * 3 + 1) % STAFF_STYLES.length], skin: SKIN_TONES[tone], hairColor, tie: 0, outfit };
+      return {
+        hair: STAFF_STYLES[(i * 3 + 1) % STAFF_STYLES.length],
+        skin: SKIN_TONES[tone],
+        hairColor,
+        tie: 0,
+        outfit,
+        shirt: STAFF_SHIRTS[(i * 5 + 4) % STAFF_SHIRTS.length]
+      };
     }
     if (outfit === 'security') {
       // Under a peaked cap, the same; the airport's team (and the highway patrol) are white men
@@ -1425,7 +1441,7 @@ export class HitmanVisual {
   private restyle(look: HitmanLook, outfit: 'staff' | 'boss'): void {
     const H = HitmanVisual;
     const staff = outfit === 'staff';
-    const shirtMat = H.outfitMat('staff:shirt', () => new THREE.MeshStandardMaterial({ name: 'HM_StaffShirt', color: 0xeeebe3, roughness: 0.85 }));
+    const shirtMat = H.crewShirtMat(look.shirt ?? 0xeeebe3);
     const trouserMat = H.outfitMat('staff:trousers', () => new THREE.MeshStandardMaterial({ name: 'HM_Chinos', color: 0x2f4a7a, roughness: 0.9 }));
     let face: THREE.SkinnedMesh | null = null;
     let suit: THREE.SkinnedMesh | null = null;
@@ -3112,6 +3128,11 @@ export class HitmanVisual {
     });
   }
 
+  /** One cotton shirt per colour, shared by everyone wearing it (so a baked crowd merges). */
+  private static crewShirtMat(colour: number): THREE.Material {
+    return HitmanVisual.outfitMat(`crew:shirt:${colour}`, () => new THREE.MeshStandardMaterial({ name: 'HM_StaffShirt', color: colour, roughness: 0.85 }));
+  }
+
   restyleCrew(o: { cap?: boolean; shirt?: number; glasses?: boolean }): void {
     const H = HitmanVisual;
     if (o.cap === false) {
@@ -3119,7 +3140,7 @@ export class HitmanVisual {
       if (cap) cap.visible = false;
     }
     if (o.shirt !== undefined) {
-      const shirt = H.outfitMat(`crew:shirt:${o.shirt}`, () => new THREE.MeshStandardMaterial({ name: 'HM_StaffShirt', color: o.shirt, roughness: 0.85 }));
+      const shirt = H.crewShirtMat(o.shirt);
       this.model.traverse((x) => {
         const m = x as THREE.Mesh;
         if (!m.isMesh) return;

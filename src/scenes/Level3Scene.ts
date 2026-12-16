@@ -19,6 +19,8 @@ import { EnemyAI } from '../entities/EnemyAI';
 import { CivilianAI } from '../entities/CivilianAI';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
+import { Level3Life } from './Level3Life';
+import { PrologueScene } from './PrologueScene';
 
 /** How close to the office door the player has to get to start the scene. */
 const TRIGGER_X = -15.2;
@@ -62,6 +64,10 @@ export class Level3Scene extends CombatScene<Level3Data> {
   private dialogue!: DialogueBox;
 
   private staff: Enemy[] = [];
+  /** The floor's held poses before (and after) the raid. */
+  private life!: Level3Life;
+  /** Ducking from the impact, and how long until they run. */
+  private flinching = new Map<Enemy, number>();
   private staffAI = new Map<Enemy, CivilianAI>();
   private greeter!: Enemy;
   private gunner: Enemy | null = null;
@@ -198,18 +204,28 @@ export class Level3Scene extends CombatScene<Level3Data> {
       'pistol'
     );
 
-    // ---- Staff, going about their day. None of them know yet.
+    // ---- Staff, going about their day. None of them know yet. In their own
+    // clothes, like the call floor: no caps, whatever shirt they came in.
+    this.life = new Level3Life(audio);
     this.level.deskWorkers.forEach((s, i) => {
       const e = new Enemy(s.pos, s.yaw, i + 2, { name: `STAFF ${i + 1}`, civilian: true });
+      e.restyleCrew({ cap: false, glasses: i % 3 === 1 });
+      e.wear(PrologueScene.wornHeadset());
       e.setSitting(true, true);
       this.addStaff(e);
+      this.life.desk(e, i % 3 === 2, i * 1.7 + 0.4);
     });
     const cw = this.level.coolerWorker;
     const atCooler = new Enemy(cw.pos, cw.yaw, 9, { name: 'STAFF', civilian: true });
+    atCooler.restyleCrew({ cap: false });
+    atCooler.holdProp(Level3Scene.paperCup(), 0.02);
     this.addStaff(atCooler);
+    this.life.cooler(atCooler, cw.yaw);
     // A few more crossing the floor on errands, so the place looks staffed
     this.level.wanderers.forEach((w, i) => {
       const e = new Enemy(w.pos, w.yaw, i + 11, { name: 'STAFF', civilian: true });
+      e.restyleCrew({ cap: false, glasses: i === 1 });
+      e.holdProp(Level3Scene.binder([0x1d3f7a, 0x8a2a22][i % 2]), 0.03);
       this.addStaff(e);
       const ai = new CivilianAI(e, this.level.waypoints, this.level.colliders, bus);
       ai.calmDown(); // strolling, not fleeing — nothing has happened yet
@@ -218,7 +234,9 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
     // The one who comes over for a chat
     this.greeter = new Enemy(this.level.greeterStart, 0, 4, { name: 'DEV', civilian: true });
+    this.greeter.restyleCrew({ cap: false, glasses: true });
     this.addStaff(this.greeter);
+    this.life.greeter(this.greeter);
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
     this.hud.show();
@@ -240,6 +258,33 @@ export class Level3Scene extends CombatScene<Level3Data> {
     document.addEventListener('keydown', this.keyHandler);
     input.requestPointerLock();
     this.setObjective('FIND THE REST OF THE OPERATION');
+  }
+
+  /** A paper cup from the cooler, for a hand: its axis along +X (the thumb), open that end. */
+  private static paperCup(): THREE.Mesh {
+    const cup = new THREE.Mesh(
+      new THREE.LatheGeometry([new THREE.Vector2(0, 0), new THREE.Vector2(0.024, 0), new THREE.Vector2(0.034, 0.085), new THREE.Vector2(0.031, 0.085), new THREE.Vector2(0.021, 0.006), new THREE.Vector2(0, 0.006)], 14)
+        .translate(0, -0.04, 0)
+        .rotateZ(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0xf2f1ea, roughness: 0.85, side: THREE.DoubleSide })
+    );
+    return cup;
+  }
+
+  /** A ring binder carried at his side. */
+  private static binder(color: number): THREE.Group {
+    const g = new THREE.Group();
+    const cover = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.24), cover);
+    b.position.set(0, -0.1, 0);
+    g.add(b);
+    const pages = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.29, 0.228), new THREE.MeshStandardMaterial({ color: 0xeeece4, roughness: 0.9 }));
+    pages.position.set(0, -0.1, 0.008);
+    g.add(pages);
+    const label = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.12, 0.03), new THREE.MeshStandardMaterial({ color: 0xf2f2ec, roughness: 0.8 }));
+    label.position.set(0, -0.08, -0.11);
+    g.add(label);
+    return g;
   }
 
   private addStaff(e: Enemy): void {
@@ -308,16 +353,27 @@ export class Level3Scene extends CombatScene<Level3Data> {
   }
 
   private greeterWalk = -1; // −1 = not started, else 0..1 along the approach
+  private greeterSpeed = 0;
 
   private updateTalk(dt: number): void {
     // Amble over to Ravi
     if (this.greeterWalk >= 0 && this.greeterWalk < 1) {
-      this.greeterWalk = Math.min(1, this.greeterWalk + dt * 0.42);
-      const e = this.greeterWalk * this.greeterWalk * (3 - 2 * this.greeterWalk);
-      this.greeter.position.lerpVectors(this.level.greeterStart, this.level.greeterTalkPos, e);
-      this.greeter.setWalk(0.55);
+      // At a walk, his feet keeping pace with the floor: up to speed over
+      // the first steps, slowing over the last metre, the stride with it
+      const from = this.level.greeterStart;
+      const to = this.level.greeterTalkPos;
+      const len = from.distanceTo(to);
+      const left = (1 - this.greeterWalk) * len;
+      const want = Math.min(1.35, 0.45 + left * 0.9);
+      this.greeterSpeed += (want - this.greeterSpeed) * Math.min(1, dt * 3);
+      this.greeterWalk = Math.min(1, this.greeterWalk + (this.greeterSpeed * dt) / len);
+      this.greeter.position.lerpVectors(from, to, this.greeterWalk);
+      this.greeter.setWalk(this.greeterSpeed * 0.3);
       this.greeter.faceToward(this.player.position, dt, 4);
+      // Eyes on Ravi the whole way over
+      this.greeter.setHeadLook(this.player.eyePosition());
       if (this.greeterWalk >= 1) {
+        this.greeter.setHeadLook(null);
         this.greeter.setWalk(0);
         this.dialogue.play(
           [
@@ -340,6 +396,8 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.phase = 'crash';
     this.t = 0;
     this.ctx.audio.truckEngine(1);
+    // Every head on the floor comes round to the north wall
+    this.life.hear(new THREE.Vector3(this.level.truckTo.x, 1.4, this.level.breachZ));
   }
 
   private beat(key: string, at: number, fn: () => void): void {
@@ -379,8 +437,14 @@ export class Level3Scene extends CombatScene<Level3Data> {
       L.breachBarrier.visible = true;
       for (const c of L.breachColliders) L.colliders.push(c);
       this.burstMasonry(34, 1.0);
-      // They start reacting to the wall coming in, not to the truck stopping
-      for (const e of this.staff) this.panic(e);
+      // They start reacting to the wall coming in, not to the truck stopping:
+      // a duck, each in their own time, and then they run, or drop, or cover up
+      for (const e of this.staff) {
+        if (!e.alive) continue;
+        this.life.flinch(e, !e.standing);
+        e.setWalk(0);
+        this.flinching.set(e, 0.3 + Math.random() * 0.65);
+      }
       this.setObjective('');
     }
 
@@ -501,6 +565,9 @@ export class Level3Scene extends CombatScene<Level3Data> {
   /** Panic, from whatever they were doing. Blends run so it isn't a snap. */
   private panic(e: Enemy): void {
     if (!e.alive) return;
+    this.life.release(e);
+    this.flinching.delete(e);
+    e.pose = null;
     e.setSitting(false);
     const roll = Math.random();
     if (roll < 0.58) {
@@ -558,6 +625,8 @@ export class Level3Scene extends CombatScene<Level3Data> {
         }
         e.setWalk(0);
         this.staring.add(e);
+        // and what they do with their hands while they stare
+        this.life.aftermath(e);
       } else if (ai) {
         ai.calmDown();
       } else {
@@ -624,10 +693,10 @@ export class Level3Scene extends CombatScene<Level3Data> {
         const chest = victim.position.clone().add(new THREE.Vector3(0, 1.15, 0));
         const dir = chest.clone().sub(muzzle).normalize();
         this.particles.tracer(muzzle, chest, 0xffe0b0);
+        this.staffDown(victim);
         victim.die(chest, dir, this.world, 'torso');
         this.ctx.audio.fleshHit();
         this.spatter(chest, dir, true);
-        this.staffDown(victim);
         this.nextStaffKill = 3.5 + Math.random() * 3;
       } else {
         const stray = (victim ? victim.position : this.player.position)
@@ -656,10 +725,13 @@ export class Level3Scene extends CombatScene<Level3Data> {
       // walk — this is a stack coming off a step, not a stroll — and their
       // AI comes online at the halfway point rather than at the end, so
       // they are already working the room before they have finished moving.
-      const u = Math.min(1, d.t / 0.8);
+      const dur = Math.max(0.8, d.from.distanceTo(d.to) / 5.2);
+      const u = Math.min(1, d.t / dur);
       const k = u * u * (3 - 2 * u);
       d.e.position.lerpVectors(d.from, d.to, k);
-      d.e.setWalk(1);
+      // At a run off the step, rifle up, slowing into the mark
+      d.e.setWalk(u < 0.85 ? 1 : 0.5);
+      d.e.setRun(u < 0.75);
       d.e.faceToward(d.to, dt, 9);
       if (u >= 0.55 && !d.armed) {
         d.armed = true;
@@ -667,6 +739,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
       }
       if (u >= 1) {
         d.e.setWalk(0);
+        d.e.setRun(false);
         this.deploying.splice(i, 1);
       }
     }
@@ -738,10 +811,10 @@ export class Level3Scene extends CombatScene<Level3Data> {
     const chest = victim.position.clone().add(new THREE.Vector3(0, 1.15, 0));
     const dir = chest.clone().sub(muzzle).normalize();
     this.particles.tracer(muzzle, chest, 0xffe0b0);
+    this.staffDown(victim);
     victim.die(chest, dir, this.world, 'torso');
     audio.fleshHit();
     this.spatter(chest, dir, true);
-    this.staffDown(victim);
   }
 
   /** How many of the call floor are still on their feet. */
@@ -753,6 +826,9 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
   /** Take a member of staff out of every pose set and drop their AI. */
   private staffDown(victim: Enemy): void {
+    this.life.release(victim);
+    this.flinching.delete(victim);
+    victim.pose = null;
     this.begging.delete(victim);
     this.covering.delete(victim);
     this.staring.delete(victim);
@@ -1056,13 +1132,21 @@ export class Level3Scene extends CombatScene<Level3Data> {
       }
     }
 
+    // What they're all doing with their hands
+    this.life.update(dt, this.player.position, { line: this.dialogue.line, progress: this.dialogue.progress, typing: this.dialogue.typing });
+    // Ducked from the impact: up and away once their nerve comes back
+    for (const [e, left] of this.flinching) {
+      if (left - dt > 0) this.flinching.set(e, left - dt);
+      else this.panic(e);
+    }
+
     // Everyone on the floor
     let attacking = false;
     for (const e of this.staff) {
       e.update(dt);
       // A rooted pose has no walk cycle — running an AI over it slides the
-      // whole body across the floor without moving a leg.
-      if (e.alive && !e.rooted) this.staffAI.get(e)?.update(dt);
+      // whole body across the floor without moving a leg. Nor does a duck.
+      if (e.alive && !e.rooted && !this.flinching.has(e)) this.staffAI.get(e)?.update(dt);
       else this.poolCorpse(e);
     }
     this.gunner?.update(dt);
@@ -1132,6 +1216,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     opts: { wound?: boolean; keepWeapon?: boolean } = {}
   ): void {
     const { audio, bus } = this.ctx;
+    if (enemy.civilian) this.staffDown(enemy);
     enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
     if (opts.wound !== false) audio.fleshHit(); // a boot is not a bullet
     // A kick leaves no wound, so there is nothing to throw on the walls

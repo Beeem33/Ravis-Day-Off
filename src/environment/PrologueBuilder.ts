@@ -5,6 +5,8 @@ import { officeChair, trashCan, paperStack, fileCabinet, flowerPot, printer, wal
 import { blindWindow, wallBoard, wallClock, fireExtinguisher, rug } from './Dressing';
 import { cardboardBox, wetFloorSign, mopBucket, mop, janitorCart, headset, stickyNotes, penCup, ecMug, doorSign } from './Level13Props';
 import { mergeStatic, foldRig } from './mergeStatic';
+import { marketStall, bunting, streetLamp, bench, streetBin, streetTree, bikeRack, newsKiosk, car, shopfront, type Goods } from './MarketProps';
+import type { StreetLayout } from './StreetLife';
 
 /**
  * The prologue: the way in to work, east of the office the story opens in.
@@ -72,6 +74,8 @@ export interface PrologueData {
   /** Where a chat by the cooler, the printer queue and the team lead's beat are. */
   cooler: THREE.Vector3;
   copier: THREE.Vector3;
+  /** Outside: where the market's stalls and benches are, for the people on the street (StreetLife). */
+  street: StreetLayout;
   /** The doors at either end of the corridor (the double doors stand open). */
   floorDoorX: number;
   /** The fire stairs off the corridor's north side, up to the first floor. */
@@ -486,6 +490,8 @@ export class PrologueBuilder {
     plantPot: std(0x2b2b2b, 0.6)
   };
 
+  private street: StreetLayout = { x0: LOBBY.x1, stalls: [], seats: [] };
+
   build(): PrologueData {
     this.group.add(this.props);
     this.buildLobby();
@@ -514,6 +520,7 @@ export class PrologueBuilder {
       palletX1: 52.6,
       cooler: new THREE.Vector3(30.2, 0, -8.9),
       copier: new THREE.Vector3(35.5, 0, 9.1),
+      street: this.street,
       floorDoorX: CORR.x0,
       stairs: this.stairs,
       shutter: this.shutter,
@@ -1008,34 +1015,33 @@ export class PrologueBuilder {
         g.fillStyle = `rgba(${Math.random() < 0.5 ? '70,70,70' : '200,200,190'},0.2)`;
         g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
       }
-    }), 12, 40) });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(14, 80), pave);
+    }), 12, 80) });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(14, 160), pave);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(x0 + 7, -0.01, 0);
     this.group.add(ground);
-    this.solid(14, 0.3, 80, x0 + 7, -0.31, 0, pave, { collide: false });
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 120), lam(0x3c3d40));
+    this.solid(14, 0.3, 160, x0 + 7, -0.31, 0, pave, { collide: false });
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 170), lam(0x3c3d40));
     road.rotation.x = -Math.PI / 2;
     road.position.set(x0 + 21, -0.12, 0);
     this.group.add(road);
-    for (let z = -60; z < 60; z += 6) this.box(0.15, 0.005, 3, x0 + 21, -0.115, z, lam(0xe8e4d6));
-    this.box(0.3, 0.12, 120, x0 + 14.05, -0.12, 0, lam(0x8b8780));
-    // Bollards and a bin along the kerb; a tree or two
+    for (let z = -84; z < 84; z += 6) if (Math.abs(z) > 4) this.box(0.15, 0.005, 3, x0 + 21, -0.115, z, lam(0xe8e4d6));
+    // Edge lines along both kerbs
+    for (const ex of [x0 + 14.35, x0 + 27.65]) this.box(0.1, 0.005, 170, ex, -0.116, 0, lam(0xd8d4c6));
+    this.box(0.3, 0.12, 170, x0 + 14.05, -0.12, 0, lam(0x8b8780));
+    // Bollards along the front
     for (let z = -8; z <= 8; z += 2.2) {
       const b = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.9, 12), this.M.darkSteel);
       b.position.set(x0 + 3.2, 0.45, z);
       this.props.add(b);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), this.M.darkSteel);
+      cap.position.set(x0 + 3.2, 0.9, z);
+      this.props.add(cap);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.103, 0.103, 0.05, 12), lam(0xc8c4b8));
+      band.position.set(x0 + 3.2, 0.74, z);
+      this.props.add(band);
     }
-    for (const z of [-14, 13]) {
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 3.2, 8), lam(0x4b3a2a));
-      trunk.position.set(x0 + 9, 1.6, z);
-      this.props.add(trunk);
-      for (let i = 0; i < 5; i++) {
-        const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.3 + (i % 2) * 0.4, 1), lam([0x5a7d3a, 0x4d6f33, 0x67894a][i % 3]));
-        crown.position.set(x0 + 9 + Math.sin(i * 2.1) * 0.9, 3.8 + (i % 3) * 0.6, z + Math.cos(i * 2.1) * 0.9);
-        this.props.add(crown);
-      }
-    }
+    this.buildMarket(x0);
     // The block across the road: brick, rows of windows, shopfronts at the bottom
     const facade = tex(cv(256, 256, (g) => {
       g.fillStyle = '#8c6a55';
@@ -1056,25 +1062,74 @@ export class PrologueBuilder {
           g.fillStyle = '#e8e2d6';
           g.fillRect(x * 64 + 31, y * 64 + 15, 2, 36);
         }
-    }), 6, 4);
-    const block = new THREE.Mesh(new THREE.PlaneGeometry(90, 26), new THREE.MeshLambertMaterial({ map: facade }));
+    }), 11, 4);
+    const block = new THREE.Mesh(new THREE.PlaneGeometry(165, 26), new THREE.MeshLambertMaterial({ map: facade }));
     block.rotation.y = -Math.PI / 2;
     block.position.set(x0 + 32, 13, 0);
     this.group.add(block);
-    const shops = new THREE.Mesh(new THREE.PlaneGeometry(90, 3.4), new THREE.MeshLambertMaterial({ map: tex(cv(512, 64, (g) => {
-      const cols = ['#2d4a3b', '#7a2a24', '#22344f', '#e0c15a', '#3b3b3b', '#5e3f6b'];
-      for (let i = 0; i < 8; i++) {
-        g.fillStyle = cols[i % cols.length];
-        g.fillRect(i * 64, 0, 64, 18);
-        g.fillStyle = '#9fb6c2';
-        g.fillRect(i * 64 + 4, 22, 56, 42);
-        g.fillStyle = 'rgba(30,30,30,0.5)';
-        g.fillRect(i * 64 + 26, 26, 12, 38);
+    // Its shopfronts, a dozen of them, and the pavement in front
+    for (let i = 0; i < 20; i++) this.place(shopfront(i, 7.5), x0 + 31.6, 0, -75 + 3.75 + i * 7.5, -Math.PI / 2);
+    const far = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 170), pave);
+    far.rotation.x = -Math.PI / 2;
+    far.position.set(x0 + 30.2, -0.005, 0);
+    this.group.add(far);
+    this.box(0.3, 0.12, 170, x0 + 27.95, -0.12, 0, lam(0x8b8780));
+  }
+
+  /**
+   * The morning market on the pavement out front: two rows of stalls either
+   * side of the way in from the doors, facing the glass, bunting strung along
+   * and across; trees, lamps, benches and bins along the kerb; a news kiosk,
+   * bikes in a rack; a zebra crossing, cars parked across the road.
+   */
+  private buildMarket(x0: number): void {
+    const goods: Goods[] = ['fruit', 'flowers', 'bread', 'tea', 'spice', 'veg', 'fabric', 'fruit'];
+    const zs = [-15, -11.8, -8.6, -5.4, 5.4, 8.6, 11.8, 15];
+    zs.forEach((z, i) => {
+      this.place(marketStall(goods[i], i + 1), x0 + 7.6, 0, z, -Math.PI / 2);
+      this.street.stalls.push({ front: new THREE.Vector3(x0 + 5.85, 0, z), back: new THREE.Vector3(x0 + 7.95, 0, z) });
+    });
+    // Bunting along the awnings' fronts, across the way in, and out to the lamps
+    const by = 2.36;
+    for (const s of [-1, 1]) {
+      this.props.add(bunting(new THREE.Vector3(x0 + 6.25, by, s * 3.95), new THREE.Vector3(x0 + 6.25, by, s * 16.4), 0.25, s > 0 ? 1 : 3));
+      this.props.add(bunting(new THREE.Vector3(x0 + 6.25, by, s * 16.4), new THREE.Vector3(x0 + 13.4, 4.1, s * 16), 0.45, 2));
+    }
+    this.props.add(bunting(new THREE.Vector3(x0 + 6.25, by + 0.2, -3.95), new THREE.Vector3(x0 + 6.25, by + 0.2, 3.95), 0.4, 4));
+    this.props.add(bunting(new THREE.Vector3(x0 + 13.4, 4.1, -16), new THREE.Vector3(x0 + 13.4, 4.1, 0), 0.6, 5));
+    this.props.add(bunting(new THREE.Vector3(x0 + 13.4, 4.1, 0), new THREE.Vector3(x0 + 13.4, 4.1, 16), 0.6, 0));
+    // A stack of crates and a sack trolley behind the row, the vans' business
+    for (const z of [-17.6, 17.6]) {
+      for (let k = 0; k < 3; k++) this.box(0.55, 0.32, 0.4, x0 + 8.2, k * 0.32, z + (k % 2) * 0.05, lam(k % 2 ? 0x9a744a : 0xa8804e), k * 0.1);
+    }
+    // Along the kerb: trees in grates, lamps, benches with bins beside them, a kiosk, the bikes
+    for (const z of [-34, -22, -10, 10, 22, 34]) this.place(streetTree(Math.abs(z) + (z < 0 ? 1 : 0)), x0 + 12.6, 0, z, z * 0.3);
+    for (const z of [-32, -16, 0, 16, 32]) this.place(streetLamp(), x0 + 13.4, 0, z, Math.PI / 2);
+    for (const z of [-6, 6]) {
+      this.place(bench(), x0 + 12.35, 0, z, -Math.PI / 2);
+      this.street.seats.push({ at: new THREE.Vector3(x0 + 12.35, 0, z + (z < 0 ? 0.35 : -0.35)), yaw: Math.PI / 2 });
+      this.place(streetBin(), x0 + 12.45, 0, z + (z < 0 ? -1.4 : 1.4));
+    }
+    this.place(newsKiosk(), x0 + 12.8, 0, -27, -Math.PI / 2);
+    this.place(bikeRack(), x0 + 12.7, 0, 27.5, Math.PI / 2);
+    // The crossing over to the shops: stripes, and a lit globe on a striped pole each side
+    for (let x = x0 + 14.5; x < x0 + 27.6; x += 1.0) this.box(0.5, 0.006, 3, x, -0.118, 0, lam(0xeeeae0));
+    for (const [x, z] of [[x0 + 13.6, -2], [x0 + 28.3, 2]]) {
+      for (let k = 0; k < 6; k++) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.45, 8), lam(k % 2 ? 0x1a1a1a : 0xeeeae0));
+        band.position.set(x, 0.225 + k * 0.45, z);
+        this.props.add(band);
       }
-    }), 1, 1) }));
-    shops.rotation.y = -Math.PI / 2;
-    shops.position.set(x0 + 31.95, 1.7, 0);
-    this.group.add(shops);
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10), new THREE.MeshBasicMaterial({ color: 0xf0a030 }));
+      globe.position.set(x, 2.9, z);
+      this.props.add(globe);
+    }
+    // Parked across the road, and one this side, down past the stalls
+    const parked: [number, number, number, number][] = [
+      [x0 + 26.8, -36, 0x8a2a2a, Math.PI], [x0 + 26.8, -24, 0xe8e6df, Math.PI], [x0 + 26.8, 21, 0x2a3b5a, Math.PI],
+      [x0 + 26.8, 33, 0x5a6a5a, Math.PI], [x0 + 15.2, -30, 0xd8a03a, 0], [x0 + 15.2, 26, 0x3a3d40, 0]
+    ];
+    for (const [x, z, c, ry] of parked) this.place(car(c), x, -0.12, z, ry);
   }
 
   // -------------------------------------------------------------------- back corridor

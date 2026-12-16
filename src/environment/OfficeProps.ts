@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pottedPlant } from './Foliage';
 
 /**
  * OfficeProps — shared set-dressing built from primitives, used by both
@@ -1449,86 +1450,12 @@ export function wallArt(
 }
 
 /**
- * Potted plant. `kind` picks the silhouette: a tall rubber-plant on a
- * stem for corners, a low bushy fern for desks and counters, and a
- * half-dead one for the corners nobody waters. Radius is roughly
- * 0.24m for 'tall' and 0.2m otherwise, so callers can size colliders.
+ * Potted plant (see Foliage.pottedPlant): a tall rubber plant, a bushy
+ * peace-lily in flower, or a half-dead one. Radius is roughly 0.24m for
+ * 'tall' and 0.2m otherwise, so callers can size colliders.
  */
 export function flowerPot(kind: 'tall' | 'bushy' | 'dying' = 'bushy'): THREE.Group {
-  const g = new THREE.Group();
-  const dying = kind === 'dying';
-  const potR = kind === 'tall' ? 0.17 : 0.145;
-  const potH = kind === 'tall' ? 0.3 : 0.24;
-  const clay = lam(dying ? 0x8a5a44 : 0xa8624a);
-
-  // Tapered pot with a rim lip, and soil sunk just below it
-  const pot = new THREE.Mesh(new THREE.CylinderGeometry(potR, potR * 0.72, potH, 14), clay);
-  pot.position.y = potH / 2;
-  g.add(pot);
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(potR * 1.07, potR * 1.07, 0.03, 14), clay);
-  rim.position.y = potH - 0.012;
-  g.add(rim);
-  const soil = new THREE.Mesh(new THREE.CylinderGeometry(potR * 0.95, potR * 0.95, 0.02, 12), lam(0x2e241b));
-  soil.position.y = potH - 0.022;
-  g.add(soil);
-
-  const leafMat = lam(dying ? 0x6d6a33 : kind === 'tall' ? 0x2f6b34 : 0x3d7f3a);
-  const base = potH - 0.02;
-
-  if (kind === 'tall') {
-    // Woody stem with leaves paired off it, drooping a little further out
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.026, 0.72, 8), lam(0x4a3a26));
-    stem.position.y = base + 0.36;
-    g.add(stem);
-    for (let i = 0; i < 7; i++) {
-      const t = i / 6;
-      const yaw = i * 2.4;
-      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.015, 0.12), leafMat);
-      leaf.position.set(Math.sin(yaw) * 0.12, base + 0.22 + t * 0.52, Math.cos(yaw) * 0.12);
-      leaf.rotation.y = -yaw;
-      leaf.rotation.z = -0.42 + t * 0.16;
-      g.add(leaf);
-    }
-  } else {
-    // Fronds fanning out of the soil, each a flattened box tipped outward
-    const n = dying ? 6 : 9;
-    for (let i = 0; i < n; i++) {
-      const yaw = (i / n) * Math.PI * 2 + (i % 2) * 0.3;
-      const len = (dying ? 0.2 : 0.3) + (i % 3) * 0.035;
-      const tilt = dying ? 1.15 : 0.62;
-      const frond = new THREE.Mesh(new THREE.BoxGeometry(len, 0.012, 0.08), leafMat);
-      frond.position.set(
-        Math.sin(yaw) * len * 0.42,
-        base + Math.cos(tilt) * len * 0.42 + 0.03,
-        Math.cos(yaw) * len * 0.42
-      );
-      frond.rotation.y = -yaw + Math.PI / 2;
-      frond.rotation.x = dying ? tilt : -tilt;
-      g.add(frond);
-    }
-    if (!dying) {
-      // A few flower heads sitting up out of the foliage
-      for (let i = 0; i < 4; i++) {
-        const yaw = i * 1.7;
-        const head = new THREE.Mesh(
-          new THREE.SphereGeometry(0.032, 7, 5),
-          lam([0xd9556b, 0xe0a03c, 0xd9556b, 0xc8659e][i])
-        );
-        head.position.set(Math.sin(yaw) * 0.075, base + 0.15 + (i % 2) * 0.045, Math.cos(yaw) * 0.075);
-        g.add(head);
-      }
-    } else {
-      // Shed leaves collecting on the soil
-      for (let i = 0; i < 4; i++) {
-        const yaw = i * 1.9;
-        const dead = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.008, 0.04), lam(0x6b5228));
-        dead.position.set(Math.sin(yaw) * 0.07, base + 0.005, Math.cos(yaw) * 0.07);
-        dead.rotation.y = yaw;
-        g.add(dead);
-      }
-    }
-  }
-  return g;
+  return pottedPlant(kind);
 }
 
 /**

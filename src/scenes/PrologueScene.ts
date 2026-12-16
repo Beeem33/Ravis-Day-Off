@@ -11,6 +11,7 @@ import { Enemy } from '../entities/Enemy';
 import { DialogueBox, type DialogueLine } from '../ui/DialogueBox';
 import { LightBudget } from '../fx/LightBudget';
 import { flatTopMullet } from './OfficePhotos';
+import { StreetLife } from '../environment/StreetLife';
 
 /**
  * The prologue: Ravi's walk in to work, the morning it all happens.
@@ -197,6 +198,8 @@ export class PrologueScene extends CombatScene<PrologueData> {
   private lamps!: LightBudget;
   private maheer!: Enemy;
   private people: Person[] = [];
+  /** Out through the glass: the market's people and the traffic. */
+  private street!: StreetLife;
   private dialogue!: DialogueBox;
   private room: { set(k: number): void; stop(): void } | null = null;
   /** The man at the desk by the office door, losing it at whoever's on his line; and him, on loop. */
@@ -249,6 +252,8 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.level = new PrologueBuilder().build();
     this.intro = new IntroOfficeBuilder().build();
     this.scene.add(this.level.group, this.intro.group);
+    this.street = new StreetLife(this.level.street);
+    this.scene.add(this.street.group);
     this.colliders = [...this.level.colliders, ...this.intro.colliders];
     // The side door in the office is shut this morning
     this.colliders.push({ box: new THREE.Box3(V(2.45, 0, -3.15), V(3.95, 2.25, -2.85)) });
@@ -296,6 +301,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.dialogue.destroy();
     this.ui.remove();
     this.lamps.dispose();
+    this.street.dispose();
     this.ctx.input.exitPointerLock();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -999,6 +1005,9 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.updateMaheer(dt);
     this.maheer.update(dt);
     this.updatePeople(dt);
+    // The street's only seen from the lobby and the corridor up to it
+    this.street.setVisible(this.ravi.x > 44);
+    this.street.update(dt);
     this.updateWorld(dt);
     if (!this.leaving) this.updateTips(dt);
     this.dialogue.update(dt);

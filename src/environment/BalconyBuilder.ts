@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Collider } from './OfficeLevelBuilder';
 import { ceilingTileCanvas } from './OfficeLevelBuilder';
 import { BreakableGlass } from './BreakableGlass';
@@ -776,11 +777,15 @@ export class BalconyBuilder {
 
   private bench(x: number, z: number): void {
     const M = this.M;
-    this.box(1.6, 0.06, 0.42, x, 0.42, z, M.wood);
-    this.box(1.6, 0.06, 0.06, x, 0.8, z + 0.19, M.wood);
-    for (const dx of [-0.7, 0.7]) {
-      this.box(0.05, 0.42, 0.38, x + dx, 0, z, M.darkSteel);
-      this.box(0.05, 0.4, 0.05, x + dx, 0.45, z + 0.19, M.darkSteel);
+    // Five slats on the seat, three up the back, cast ends with armrests
+    for (let i = 0; i < 5; i++) this.box(1.6, 0.035, 0.075, x, 0.42, z - 0.17 + i * 0.085, M.wood);
+    for (let i = 0; i < 3; i++) this.box(1.6, 0.075, 0.03, x, 0.6 + i * 0.1, z + 0.2 + i * 0.012, M.wood);
+    for (const dx of [-0.72, 0.72]) {
+      this.box(0.05, 0.42, 0.05, x + dx, 0, z - 0.16, M.darkSteel);
+      this.box(0.05, 0.86, 0.05, x + dx, 0, z + 0.19, M.darkSteel);
+      this.box(0.05, 0.04, 0.4, x + dx, 0.38, z, M.darkSteel);
+      this.box(0.06, 0.03, 0.42, x + dx, 0.66, z - 0.01, M.darkSteel);
+      this.box(0.04, 0.24, 0.04, x + dx, 0.42, z - 0.17, M.darkSteel);
     }
   }
 
@@ -1089,8 +1094,50 @@ export class BalconyBuilder {
       const head = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.08, 10), M.black);
       head.position.set(0.24, 0.22, dz);
       machine.add(head);
+      // The portafilter locked in, its handle out to the front
+      const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.04, 12), M.steel);
+      basket.position.set(0.28, 0.16, dz);
+      machine.add(basket);
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.16, 8), M.black);
+      handle.rotation.z = Math.PI / 2 - 0.2;
+      handle.position.set(0.38, 0.14, dz);
+      machine.add(handle);
+    }
+    // The drip tray and its grille, the steam wand, the pressure gauge, a stack of cups warming on top
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.03, 0.62), M.steel);
+    tray.position.set(0.3, 0.015, 0);
+    machine.add(tray);
+    for (let k = 0; k < 8; k++) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.005, 0.01), M.black);
+      bar.position.set(0.3, 0.032, -0.27 + k * 0.077);
+      machine.add(bar);
+    }
+    const wand = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.22, 6), M.steel);
+    wand.position.set(0.28, 0.22, 0.31);
+    wand.rotation.x = 0.25;
+    machine.add(wand);
+    const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.015, 14), lam(0xf2f0e8));
+    gauge.rotation.z = Math.PI / 2;
+    gauge.position.set(0.255, 0.38, 0);
+    machine.add(gauge);
+    for (let k = 0; k < 6; k++) {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.028, 0.06, 10), lam(0xf4f2ec));
+      cup.position.set(-0.05 + (k % 3) * 0.08, 0.54 + Math.floor(k / 3) * 0.06, -0.2 + (k % 2) * 0.08);
+      machine.add(cup);
     }
     this.place(machine, cx, L + 1.1, -6.2);
+    // The grinder beside it: a hopper of beans on its motor
+    const grinder = new THREE.Group();
+    const gb = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.3, 0.2), M.black);
+    gb.position.y = 0.15;
+    grinder.add(gb);
+    const hop = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.05, 0.2, 14), M.shard);
+    hop.position.y = 0.4;
+    grinder.add(hop);
+    const beans = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.05, 0.12, 14), lam(0x3a2414));
+    beans.position.y = 0.36;
+    grinder.add(beans);
+    this.place(grinder, cx, L + 1.1, -5.55);
     // The pastry case, shot through: the frame, and glass on the floor in front
     this.box(0.7, 0.5, 1.4, cx, L + 1.1, -10.4, M.darkSteel).scale.set(1, 0.1, 1);
     this.box(0.04, 0.5, 1.4, cx + 0.33, L + 1.15, -10.4, M.shard);
@@ -1114,15 +1161,36 @@ export class BalconyBuilder {
   private cafeTable(x: number, z: number, knocked: boolean): void {
     const M = this.M;
     const g = new THREE.Group();
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 22), M.tableTop);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 28), M.tableTop);
     top.position.y = 0.74;
     g.add(top);
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.72, 8), M.darkSteel);
-    stem.position.y = 0.37;
+    // A brushed steel band round the edge of the top, its bracket underneath
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.012, 6, 32), M.steel);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.74;
+    g.add(band);
+    const spider = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.1, 0.03, 12), M.darkSteel);
+    spider.position.y = 0.705;
+    g.add(spider);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.68, 10), M.darkSteel);
+    stem.position.y = 0.36;
     g.add(stem);
-    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.03, 16), M.darkSteel);
-    foot.position.y = 0.015;
-    g.add(foot);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.06, 12), M.darkSteel);
+    collar.position.y = 0.06;
+    g.add(collar);
+    // A cross foot, levellers on its ends
+    for (const a of [0, Math.PI / 2]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.035, 0.05), M.darkSteel);
+      arm.position.y = 0.03;
+      arm.rotation.y = a + 0.4;
+      g.add(arm);
+    }
+    for (let k = 0; k < 4; k++) {
+      const a = 0.4 + (k * Math.PI) / 2;
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.014, 10), M.black);
+      pad.position.set(Math.cos(a) * 0.27, 0.007, -Math.sin(a) * 0.27);
+      g.add(pad);
+    }
     if (knocked) {
       // Over on its side, the top rolled a step away from where it stood
       // (the top's rim and the foot's both on the floor: the stem rises toward the bigger top)
@@ -1141,6 +1209,21 @@ export class BalconyBuilder {
       this.block(x - 0.42, L, z - 0.42, x + 0.42, L + 0.76, z + 0.42);
       if (this.rand() < 0.7) this.place(ecMug(true), x + 0.12, L + 0.76, z - 0.05);
       if (this.rand() < 0.5) this.place(paperStack(3, 0.08), x - 0.15, L + 0.76, z + 0.1, this.rand() * 3);
+      // The napkin box and the sugar, in the middle
+      const nb = new THREE.Group();
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.08), M.steel);
+      box.position.y = 0.045;
+      nb.add(box);
+      const nap = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.02, 0.06), lam(0xf4f2ec));
+      nap.position.y = 0.095;
+      nb.add(nap);
+      const sugar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.1, 12), M.shard);
+      sugar.position.set(0.11, 0.05, 0);
+      nb.add(sugar);
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.032, 0.03, 12), M.steel);
+      lid.position.set(0.11, 0.115, 0);
+      nb.add(lid);
+      this.place(nb, x - 0.05, L + 0.76, z - 0.15, this.rand() * 3);
     }
     for (const a of [0.5, 0.5 + Math.PI]) {
       const ch = this.cafeChair();
@@ -1158,21 +1241,57 @@ export class BalconyBuilder {
     }
   }
 
+  /**
+   * A bistro chair: a round seat with a rolled rim, bentwood legs splayed a
+   * little and tied by a ring, the back a bent hoop with spindles in it.
+   * Seat at 0.45, its back towards −z.
+   */
   private cafeChair(): THREE.Group {
     const M = this.M;
     const g = new THREE.Group();
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.42), M.wood);
+    const wood = M.wood;
+    const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.205, 0.04, 20), wood);
     seat.position.y = 0.45;
     g.add(seat);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.03), M.wood);
-    back.position.set(0, 0.66, -0.2);
-    back.rotation.x = -0.12;
-    g.add(back);
-    for (const [dx, dz] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.45, 0.03), M.darkSteel);
-      leg.position.set(dx, 0.225, dz);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.212, 0.014, 6, 24), wood);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.435;
+    g.add(rim);
+    // Cane weave on the seat: a slightly sunk disc, lighter
+    const cane = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.004, 20), lam(0xc8a46a));
+    cane.position.y = 0.471;
+    g.add(cane);
+    // Four legs, splayed, and the ring between them
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.012, 0.46, 8), wood);
+      leg.position.set(dx * 0.15, 0.225, dz * 0.15);
+      leg.rotation.set(-dz * 0.08, 0, dx * 0.08);
       g.add(leg);
     }
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.01, 6, 20), wood);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.17;
+    g.add(ring);
+    // The back: two uprights rising from the back legs into a bent hoop, three spindles
+    for (const dx of [-1, 1]) {
+      const up = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.44, 8), wood);
+      up.position.set(dx * 0.16, 0.66, -0.19);
+      up.rotation.x = -0.12;
+      g.add(up);
+    }
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.016, 6, 16, Math.PI), wood);
+    hoop.position.set(0, 0.86, -0.215);
+    hoop.rotation.x = -0.12;
+    g.add(hoop);
+    for (const dx of [-0.06, 0, 0.06]) {
+      const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.3, 6), wood);
+      sp.position.set(dx, 0.7 + (dx === 0 ? 0.04 : 0), -0.2);
+      sp.rotation.x = -0.12;
+      g.add(sp);
+    }
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.02), wood);
+    rail.position.set(0, 0.55, -0.195);
+    g.add(rail);
     return g;
   }
 
@@ -1357,6 +1476,15 @@ export class BalconyBuilder {
     const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.3, 16, 1, true), lam(0xefe6d2));
     shade.position.y = 1.55;
     lamp.add(shade);
+    const lbase = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.03, 18), M.darkSteel);
+    lbase.position.y = 0.015;
+    lamp.add(lbase);
+    for (const y of [1.41, 1.69]) {
+      const trim = new THREE.Mesh(new THREE.TorusGeometry(y < 1.5 ? 0.24 : 0.16, 0.006, 4, 20), M.darkSteel);
+      trim.rotation.x = Math.PI / 2;
+      trim.position.y = y;
+      lamp.add(trim);
+    }
     lamp.rotation.set(0, 0.4, Math.PI / 2 - 0.04);
     lamp.position.set(px - 4.0, L + 0.2, pz + 2.4);
     this.props.add(lamp);
@@ -1398,34 +1526,44 @@ export class BalconyBuilder {
     }
     // Two seat cushions, a little apart, rounded off by a bevel strip
     for (const s of [-1, 1]) {
-      const c = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.66), cushion);
-      c.position.set(s * 0.39, 0.39, 0.06);
+      const c = new THREE.Mesh(new RoundedBoxGeometry(0.78, 0.17, 0.72, 3, 0.06), cushion);
+      c.position.set(s * 0.39, 0.4, 0.06);
       g.add(c);
-      const lip = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.76, 10), cushion);
-      lip.rotation.z = Math.PI / 2;
-      lip.position.set(s * 0.39, 0.39, 0.39);
-      g.add(lip);
-      // and the back cushions, leant back a little
-      const bc = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.44, 0.16), cushion);
-      bc.position.set(s * 0.39, 0.66, -0.24);
+      // and the back cushions, plump, leant back a little
+      const bc = new THREE.Mesh(new RoundedBoxGeometry(0.78, 0.46, 0.2, 3, 0.08), cushion);
+      bc.position.set(s * 0.39, 0.68, -0.22);
       bc.rotation.x = -0.14;
       g.add(bc);
+      // Piping round the seat cushion's front edge
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.72, 6), seam);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.set(s * 0.39, 0.485, 0.41);
+      g.add(pipe);
     }
-    const back = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.56, 0.16), mat);
+    // Two throw pillows tucked into the corners
+    for (const s of [-1, 1]) {
+      const pil = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.38, 0.12, 3, 0.06), std(s > 0 ? 0xd8c8a0 : 0x8a4a3a, 0.95));
+      pil.position.set(s * 0.68, 0.66, -0.06);
+      pil.rotation.set(-0.3, s * -0.5, s * 0.15);
+      g.add(pil);
+    }
+    const back = new THREE.Mesh(new RoundedBoxGeometry(1.9, 0.58, 0.18, 2, 0.05), mat);
     back.position.set(0, 0.6, -0.36);
     g.add(back);
-    const seamLine = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.141, 0.66), seam);
-    seamLine.position.set(0, 0.39, 0.06);
-    g.add(seamLine);
     // Rolled arms
     for (const s of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.3, 0.84), mat);
+      const arm = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.32, 0.86, 2, 0.04), mat);
       arm.position.set(s * 0.95, 0.43, 0);
       g.add(arm);
-      const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.84, 12), mat);
+      const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.84, 16), mat);
       roll.rotation.x = Math.PI / 2;
       roll.position.set(s * 0.95, 0.6, 0);
       g.add(roll);
+      // The roll's end: a pleated button face
+      const face = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.012, 16), seam);
+      face.rotation.x = Math.PI / 2;
+      face.position.set(s * 0.95, 0.6, 0.425);
+      g.add(face);
     }
     this.place(g, x, L, z, ry);
     this.block(x - 1, L, z - 0.6, x + 1, L + 0.6, z + 0.6);

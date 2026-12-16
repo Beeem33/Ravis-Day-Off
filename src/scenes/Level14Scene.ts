@@ -769,10 +769,9 @@ export class Level14Scene extends CombatScene<Level14Data> {
   }
 
   private giveQuad(): void {
-    this.arsenal.shotgun.useQuad();
-    this.arsenal.give('shotgun');
-    this.arsenal.equip('shotgun', 0);
-    this.arsenal.shells = 6;
+    this.arsenal.give('quad');
+    this.arsenal.equip('quad', 0);
+    this.arsenal.quadShells = 6;
     this.hud.setAmmo(...this.arsenal.ammoReadout());
   }
 
@@ -1906,7 +1905,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     p.pitch = 0;
     p.cinematic = false;
     this.cinema(false);
-    this.arsenal.equip('shotgun', 0.8);
+    this.arsenal.equip('quad', 0.8);
     this.setObjective('GET OUT');
     this.ctx.input.requestPointerLock();
   }

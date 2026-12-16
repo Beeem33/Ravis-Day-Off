@@ -11,7 +11,8 @@ import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { FirstPersonArms, grip, mixGrip, HAND, type HandShape } from '../entities/RaviVisual';
 // The Arsenal's magazines (pistol, shotgun tube, rifle), and the Uzis' (Levels 17 and 18)
 const MAG_SIZE = 10;
-const TUBE_SIZE = 6;
+const TUBE_SIZE = 8;
+const QUAD_TUBE = 6;
 const RIFLE_MAG = 30;
 const UZI_MAG = 50;
 import { buildVendingMachine, VEND_W, VEND_D, type VendingMachine } from '../environment/VendingMachine';
@@ -104,7 +105,7 @@ interface Host {
   checkpoint?: number;
   killEnemy?: (e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, byPlayer: boolean, headshot: boolean, part?: string, impulse?: number, opts?: { wound?: boolean; keepWeapon?: boolean }) => void;
   wallBetween?: (a: THREE.Vector3, b: THREE.Vector3) => boolean;
-  arsenal?: { ammo: number; shells: number; rifleAmmo: number };
+  arsenal?: { ammo: number; shells: number; quadShells: number; rifleAmmo: number };
   particles?: ParticleManager;
   ammo?: number | { l: number; r: number };
 }
@@ -798,6 +799,7 @@ export class Vending {
     if (a) {
       a.ammo = MAG_SIZE;
       a.shells = TUBE_SIZE;
+      a.quadShells = QUAD_TUBE;
       a.rifleAmmo = RIFLE_MAG;
     }
     if (typeof h.ammo === 'number') h.ammo = MAG_SIZE;

@@ -85,8 +85,8 @@ interface Bleed {
 }
 
 /**
- * Shotgun Prototype V2's gore, the range's only: a limb shot off a dead
- * dummy. Its ragdoll joint is broken so the limb flies on its own body; on
+ * Shotgun V2's gore, in every level and the range: a limb shot off a
+ * dead man. Its ragdoll joint is broken so the limb flies on its own body; on
  * the skinned model the limb is shrunk away to nothing at the joint (a
  * wet stump capped over it, pumping blood for a moment), and a copy of the
  * man with everything BUT that limb shrunk away rides the loose body.
@@ -101,7 +101,7 @@ export class RangeGore {
   private static stumpMat: THREE.Material | null = null;
   private static boneMat: THREE.Material | null = null;
   private static boneGeo: THREE.BufferGeometry | null = null;
-  private static MAX_PIECES = 30;
+  private static MAX_PIECES = 16;
   private m = new THREE.Matrix4();
   private m2 = new THREE.Matrix4();
   private v = new THREE.Vector3();
@@ -178,9 +178,13 @@ export class RangeGore {
     const { audio } = this.host;
     const particles = this.host.particles();
     const floor = this.host.floorAt(point);
-    this.host.spatter(point, dir, true);
-    particles.bloodMist(point, dir, true, floor);
-    particles.bloodSpray(point, dir.clone().negate().setY(0.5).normalize(), true, floor);
+    // (a lighter burst than the kill's own: two limbs off one man was four big clouds at once, a
+    // screenful of red from close in, and the cost of it on the frame)
+    this.host.spatter(point, dir, false);
+    particles.bloodMist(point, dir, false, floor);
+    // (on along the shot and up, away from whoever fired it: thrown back at him, or across, from
+    // close in it was a screenful of it)
+    particles.bloodSpray(point, dir.clone().setY(Math.max(0.35, dir.y + 0.45)).normalize(), false, floor);
     this.host.decals().place('pool', new THREE.Vector3(point.x, floor + 0.012, point.z), new THREE.Vector3(0, 1, 0), 0.9 + Math.random() * 0.6);
     audio.gooSplat(0);
     audio.neckCrack();
@@ -398,19 +402,32 @@ export class RangeGore {
     return g;
   }
 
-  /** A handful of meat thrown off with the limb. */
+  /**
+   * One of everything the gore draws (the meat's three, the stump's, the
+   * bone's), in a group for a scene's warm-up to draw once and throw away:
+   * the first limb shot off then compiles nothing.
+   */
+  static samples(): THREE.Group {
+    RangeGore.meat();
+    const g = new THREE.Group();
+    for (const m of [...RangeGore.meatMats, RangeGore.stumpMat!]) g.add(new THREE.Mesh(RangeGore.meatGeos[0], m));
+    g.add(new THREE.Mesh(RangeGore.boneGeo!, RangeGore.boneMat!));
+    return g;
+  }
+
+  /** A lump or two of meat thrown off with the limb: big ones, and few (each is a body in the physics). */
   private chunks(point: THREE.Vector3, dir: THREE.Vector3): void {
     RangeGore.meat();
-    const n = 4 + Math.floor(Math.random() * 4);
+    const n = Math.random() < 0.5 ? 1 : 2;
     for (let i = 0; i < n; i++) {
-      const s = 0.02 + Math.random() * 0.03;
+      const s = 0.05 + Math.random() * 0.035;
       const geos = RangeGore.meatGeos;
       const mesh = new THREE.Mesh(geos[Math.floor(Math.random() * geos.length)], RangeGore.meatMats[i % RangeGore.meatMats.length]);
       mesh.scale.set(s * (0.8 + Math.random() * 0.6), s * (0.6 + Math.random() * 0.5), s);
       mesh.position.copy(point);
       mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
       const body = new CANNON.Body({
-        mass: 0.08,
+        mass: 0.25,
         shape: new CANNON.Sphere(s * 0.8),
         position: new CANNON.Vec3(point.x, point.y, point.z),
         linearDamping: 0.1,

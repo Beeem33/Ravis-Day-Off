@@ -99,7 +99,6 @@
     .ch-dot { transition: transform 0.08s ease-out; }
     .crosshair.tick .ch-dot { background: #ff4a4a; box-shadow: 0 0 4px #ff3131; }
     .crosshair.kill .ch-dot { transform: scale(1.6); }
-    body[data-gun="shotgun"] .crosshair .ch-t, body[data-gun="shotgun"] .crosshair .ch-b, body[data-gun="shotgun"] .crosshair .ch-l, body[data-gun="shotgun"] .crosshair .ch-r,
     body[data-gun="quad"] .crosshair .ch-t, body[data-gun="quad"] .crosshair .ch-b, body[data-gun="quad"] .crosshair .ch-l, body[data-gun="quad"] .crosshair .ch-r,
     body[data-gun="rifle"] .crosshair.kill .ch-t, body[data-gun="rifle"] .crosshair.kill .ch-b, body[data-gun="rifle"] .crosshair.kill .ch-l, body[data-gun="rifle"] .crosshair.kill .ch-r { display: none; }
     .ch-dot { width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%; }
@@ -107,11 +106,25 @@
     .crosshair .ch-ring { display: none; background: transparent; border-radius: 50%; border: 1.6px solid #fff; box-shadow: 0 0 3px rgba(0,0,0,0.9), inset 0 0 2px rgba(0,0,0,0.7); }
     body[data-gun="rifle"] .ch-ring { display: block; width: 13px; height: 13px; left: -8.1px; top: -8.1px; }
     body[data-gun="rifle"] .ch-dot { display: none; }
-    body[data-gun="shotgun"] .ch-ring, body[data-gun="quad"] .ch-ring { display: block; width: 52px; height: 52px; left: -26.6px; top: -26.6px; border-width: 1.1px; opacity: 0.9; }
-    body[data-gun="shotgun"] .ch-dot, body[data-gun="quad"] .ch-dot { width: 2px; height: 2px; left: -1px; top: -1px; }
+    body[data-gun="quad"] .ch-ring { display: block; width: 52px; height: 52px; left: -26.6px; top: -26.6px; border-width: 1.1px; opacity: 0.9; }
+    body[data-gun="quad"] .ch-dot { width: 2px; height: 2px; left: -1px; top: -1px; }
     /* The shotgun's ring blooms out on a shot and settles back */
-    body[data-gun="shotgun"] .crosshair.kick .ch-ring, body[data-gun="quad"] .crosshair.kick .ch-ring { animation: ring-kick 0.34s cubic-bezier(.2,.7,.3,1); }
+    body[data-gun="quad"] .crosshair.kick .ch-ring { animation: ring-kick 0.34s cubic-bezier(.2,.7,.3,1); }
     @keyframes ring-kick { 0% { transform: scale(1.55); } 100% { transform: scale(1); } }
+    /* Shotgun V2: two brackets, ( and ), the pellets' pattern between them (the arsenal sets the
+       gap and their size on the body as it opens and settles); a hit lights them yellow, a kill red */
+    .crosshair .ch-pl, .crosshair .ch-pr {
+      display: none; background: transparent; box-shadow: none; box-sizing: border-box; border-radius: 50%;
+      border: 0 solid rgba(255,255,255,0.95); filter: drop-shadow(0 0 1.5px rgba(0,0,0,0.95));
+      width: var(--sg-w, 22px); height: var(--sg-h, 40px); top: calc(var(--sg-h, 40px) / -2);
+      transition: border-color 0.05s;
+    }
+    .crosshair .ch-pl { left: calc(-1 * var(--sg-gap, 20px) - var(--sg-w, 22px) / 2); border-left-width: var(--sg-b, 4px); }
+    .crosshair .ch-pr { left: calc(var(--sg-gap, 20px) - var(--sg-w, 22px) / 2); border-right-width: var(--sg-b, 4px); }
+    body[data-gun="shotgun"] .ch-pl, body[data-gun="shotgun"] .ch-pr { display: block; }
+    body[data-gun="shotgun"] .ch-dot { display: none; }
+    .crosshair.tick .ch-pl, .crosshair.tick .ch-pr { background: transparent; border-color: #ffd23a; filter: drop-shadow(0 0 5px rgba(255,210,58,0.9)); }
+    .crosshair.kill .ch-pl, .crosshair.kill .ch-pr, .crosshair.hit .ch-pl, .crosshair.hit .ch-pr { background: transparent; box-shadow: none; border-color: #ff2b2b; filter: drop-shadow(0 0 7px rgba(255,43,43,0.95)); }
     /* A kill turns the whole reticle red for a moment: the AK's ring, the shotguns' ring and pinprick,
        and the pistol's dot */
     .crosshair.kill span { background: #ff3131; box-shadow: 0 0 5px #ff3131; }

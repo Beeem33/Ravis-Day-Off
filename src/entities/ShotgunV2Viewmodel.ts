@@ -5,8 +5,8 @@ import { FirstPersonArms } from './RaviVisual';
 import { GRIP_L, GRIP_R } from './ShotgunViewmodel';
 
 /**
- * Shotgun Prototype V2 — the testing range's own 12 gauge, and nowhere
- * else. It is the pump gun cut down and beefed up: the same modelled
+ * Shotgun Prototype V2 — Ravi's shotgun, in every level from the one
+ * Sanjay hands it over in (the Arsenal's slot 2), and the range's. It is the pump gun cut down and beefed up: the same modelled
  * shotgun a fifth shorter and let out fatter all over (the pump gun's own
  * round barrel and bead, only heavier), with a side saddle of red shells
  * and a thick recoil pad. Ravi holds it tucked in
@@ -90,7 +90,14 @@ export class ShotgunV2Viewmodel {
     this.shellsToLoad = Math.min(this.shellsToLoad, this.shellsDone + 1);
   }
 
-  constructor(camera: THREE.PerspectiveCamera) {
+  /** Both hands busy elsewhere (an emote): the pump hand goes, as on the other guns. */
+  hideSupportHand = false;
+
+  /**
+   * `light`: a muzzle light to share rather than make (the arsenal's, which
+   * the quad-barrel's flash uses too): one light fewer in every shader.
+   */
+  constructor(camera: THREE.PerspectiveCamera, light?: THREE.PointLight) {
     camera.add(this.root);
     this.root.position.copy(this.basePos);
     this.root.add(this.gun);
@@ -153,8 +160,8 @@ export class ShotgunV2Viewmodel {
     this.flashHalo.position.z = -0.03;
     this.flashHalo.visible = false;
     this.muzzle.add(this.flashHalo);
-    this.flashLight = new THREE.PointLight(0xffb45e, 0, 7, 1.8);
-    camera.add(this.flashLight);
+    this.flashLight = light ?? new THREE.PointLight(0xffb45e, 0, 7, 1.8);
+    if (!light) camera.add(this.flashLight);
     this.flashCam = camera;
 
     withShotgun((glb) => {
@@ -284,6 +291,7 @@ export class ShotgunV2Viewmodel {
     this.flashSprite.scale.setScalar(size);
     this.flashHalo.scale.setScalar(size * 1.6);
     this.flashLight.intensity = 13;
+    this.flashLight.distance = 7;
     this.root.updateMatrixWorld(true);
     this.flashCam.worldToLocal(this.muzzle.getWorldPosition(this.flashLight.position));
     this.pumpT = 0;
@@ -448,6 +456,7 @@ export class ShotgunV2Viewmodel {
       this.root.rotation.x -= s * 1.1;
     }
     this.root.visible = this.stow < 0.995;
+    this.supportHand.visible = !this.hideSupportHand;
     this.arms.update();
 
     if (this.flashTimer > 0) {

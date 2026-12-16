@@ -1720,13 +1720,12 @@ export class Level13Scene extends CombatScene<Level13Data> {
 
   private giveQuad(): void {
     const a = this.arsenal;
-    a.shotgun.useQuad();
-    a.give('shotgun');
+    a.give('quad');
     a.knifeWanted = false;
     a.knifeActive = false;
     a.knifeStow = 1;
-    a.equip('shotgun', 0);
-    a.shells = 6;
+    a.equip('quad', 0);
+    a.quadShells = 6;
     a.pressureOn = true;
     a.pressure = Arsenal.PRESSURE_MAX;
     Level13Scene.quadTaken = true;

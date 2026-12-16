@@ -22,6 +22,8 @@ export interface GameScene {
    * before the player can see the first one come up.
    */
   readonly warmFrames?: number;
+  /** After update(), every frame: what every combat level shares (the shotgun's gore, men staggering off a wound). */
+  afterUpdate?(dt: number): void;
 }
 
 /**
@@ -200,6 +202,9 @@ export class GameEngine {
       return;
     }
     this.scene?.exit();
+    // The crosshair's shape is the gun in hand's, and a new level says what that is: nothing
+    // of the last one's (its shotgun, its Uzis) is left to show on a level that sets none
+    delete document.body.dataset.gun;
     this.scene = this.pendingScene;
     this.pendingScene = null;
     this.scene.enter();
@@ -246,6 +251,7 @@ export class GameEngine {
         QuickMelee.preUpdate(this.scene);
         Vending.preUpdate(this.scene);
         this.scene.update(dt * this.timeScale, this.elapsed);
+        this.scene.afterUpdate?.(dt * this.timeScale);
         Colognes.update(dt * this.timeScale);
         Supplies.update(dt * this.timeScale, this.scene);
         QuickMelee.update(dt * this.timeScale, this.scene);

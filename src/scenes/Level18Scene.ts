@@ -524,8 +524,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
         addDebris: (m, b) => this.addDebris(m, b),
         dropMagazine: (p) => this.dropMagazine(p)
       },
-      // (no shotgun: the pressure shotgun was destroyed coming through the receiver in Level 17)
-      loadoutFor('hq').filter((g) => g !== 'shotgun'),
+      // (the quad-barrel was destroyed coming through the receiver in Level 17; the shotgun came through)
+      loadoutFor('hq'),
       'rifle'
     );
     const a = this.arsenal;
@@ -2788,7 +2788,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
     } else if (uzisOut) this.updateAmmoHud();
     this.hud.setAmmoShown(!blasterOut && !this.drink.engaged);
     this.hud.setAiming(a.aimBlend > 0.5 || this.alienOn);
-    document.body.dataset.gun = uzisOut ? 'uzi' : 'gun';
+    // (the arsenal set the gun's own crosshair in preUpdate: only the Uzis, held outside it, change that)
+    if (uzisOut) document.body.dataset.gun = 'uzi';
     this.nadeVm.update(dt);
     this.updateGrenades(dt);
     this.reticle.classList.toggle('on', uzisOut && this.uzis.raise > 0.5 && p.alive && !this.inTakedown);

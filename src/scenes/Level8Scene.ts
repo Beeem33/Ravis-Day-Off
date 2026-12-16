@@ -40,7 +40,7 @@ const AK_DAMAGE: Record<string, number> = { head: 55, torso: 22, arm: 14, leg: 1
  * close is worth six AK rounds — but only up close. From range the AK stays
  * the tool for this fight.
  */
-const GUN_DAMAGE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.75 };
+const GUN_DAMAGE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.75, quad: 0.75 };
 /**
  * Rounds lose their bite with range — full within 14 m, half at 27, a tenth
  * past 38 — which is the whole shape of the fight: he can only be hurt by

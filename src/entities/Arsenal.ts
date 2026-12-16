@@ -8,10 +8,17 @@ import type { ParticleManager } from '../fx/ParticleManager';
 import type { FPSPlayer } from './FPSPlayer';
 import { WeaponViewmodel } from './WeaponViewmodel';
 import { ShotgunViewmodel } from './ShotgunViewmodel';
+import { ShotgunV2Viewmodel } from './ShotgunV2Viewmodel';
 import { RifleViewmodel } from './RifleViewmodel';
 import { showInventory, type InventoryItem } from '../ui/InventoryUI';
+import { Volley, type PelletHit, type VolleySettle } from '../scenes/Volley';
 
-export type Gun = 'pistol' | 'shotgun' | 'rifle';
+/**
+ * 'shotgun' is Shotgun V2, the pump gun Sanjay hands him (it replaced the
+ * old one everywhere); 'quad' the Collective's quad-barrel out of the lab
+ * crate, which shares its slot (2 goes back and forth between the two).
+ */
+export type Gun = 'pistol' | 'shotgun' | 'rifle' | 'quad';
 
 /**
  * What Ravi is carrying when a level starts. He keeps everything he picks up:
@@ -38,19 +45,21 @@ export function loadoutFor(level: LevelId): Gun[] {
 // Pistol: semi-auto, ten in the mag
 const FIRE_COOLDOWN = 0.17;
 export const MAG_SIZE = 10;
-// Shotgun: pump pacing sets the fire rate; the tube holds six
+// Shotgun V2: a quick pump sets the pace; eight in the tube, fourteen pellets a shell
+export const TUBE_SIZE = 8;
+const V2_PELLETS = 14;
+const V2_COOLDOWN = 0.12;
+/** V2's pattern (rad): its radius, how much a shot opens it for a moment, and how far the sights close it. */
+const V2_SPREAD = 0.058;
+const V2_BLOOM = 0.03;
+// The quad-barrel: pump pacing sets the fire rate; the tube holds six
 const SHOTGUN_COOLDOWN = 0.85;
-export const TUBE_SIZE = 6;
+export const QUAD_TUBE = 6;
 const PELLETS = 8;
 // AK-47: full auto at ~600 rpm, 30-round magazine
 const RIFLE_COOLDOWN = 0.1;
 export const RIFLE_MAG = 30;
 
-const SLOT_KEYS: [string, Gun][] = [
-  ['Digit1', 'pistol'],
-  ['Digit2', 'shotgun'],
-  ['Digit3', 'rifle']
-];
 
 /** What the arsenal needs from the scene it is in. */
 export interface ArsenalHost {
@@ -76,17 +85,28 @@ export interface ArsenalHost {
  * Per frame, in order: preUpdate() before the scene works out aiming,
  * updateViewmodels() after player.update(), then updateFire().
  */
+type GunVm = WeaponViewmodel | ShotgunViewmodel | ShotgunV2Viewmodel | RifleViewmodel;
+
 export class Arsenal {
   readonly pistol: WeaponViewmodel;
+  /** The quad-barrel's viewmodel (the old pump gun's frame, which it is built on: see useQuad). */
   readonly shotgun: ShotgunViewmodel;
+  /** Shotgun V2: the shotgun. */
+  readonly proto: ShotgunV2Viewmodel;
   readonly rifle: RifleViewmodel;
   private owned = new Set<Gun>();
   /** In hand, and what 1/2/3 last asked for. */
   active: Gun;
   wanted: Gun;
   ammo = MAG_SIZE;
+  /** Shotgun V2's tube. */
   shells = TUBE_SIZE;
+  quadShells = QUAD_TUBE;
   rifleAmmo = RIFLE_MAG;
+  /** Which of slot 2's two he last had (2 brings it back; 2 again, the other). */
+  private twoPick: 'shotgun' | 'quad' = 'shotgun';
+  /** V2's pattern thrown open by a shot, settling back (0..1). */
+  private bloom = 0;
   /** The gun the round being cast right now came out of. */
   firing: Gun = 'pistol';
   private cooldown = 0;
@@ -127,7 +147,7 @@ export class Arsenal {
 
   /** Right mouse is the pressure shot, not the sights: the quad-barrel's in hand and charged up. */
   get pressureArmed(): boolean {
-    return this.pressureOn && !this.knifeWanted && !this.knifeActive && this.active === 'shotgun' && this.shotgun.isQuad;
+    return this.pressureOn && !this.knifeWanted && !this.knifeActive && this.active === 'quad' && this.shotgun.isQuad;
   }
 
   /** Stow speeds: how fast the gun goes down, and comes back up. */
@@ -149,10 +169,22 @@ export class Arsenal {
     this.shotgun = new ShotgunViewmodel(cam);
     this.shotgun.onPumpEvent = (e) => {
       if (e === 'back') audio.pumpBack();
-      else if (e === 'eject') this.dropShell();
+      else if (e === 'eject') this.dropShell(this.shotgun);
       else if (e === 'forward') audio.pumpForward();
     };
     this.shotgun.onReloadEvent = (e) => {
+      if (e === 'shellIn') {
+        audio.shellIn();
+        this.quadShells = Math.min(QUAD_TUBE, this.quadShells + 1);
+      }
+    };
+    this.proto = new ShotgunV2Viewmodel(cam, this.shotgun.flashLight);
+    this.proto.onPumpEvent = (e) => {
+      if (e === 'back') audio.pumpBack();
+      else if (e === 'eject') this.dropShell(this.proto);
+      else if (e === 'forward') audio.pumpForward();
+    };
+    this.proto.onReloadEvent = (e) => {
       if (e === 'shellIn') {
         audio.shellIn();
         this.shells = Math.min(TUBE_SIZE, this.shells + 1);
@@ -169,6 +201,7 @@ export class Arsenal {
       else if (e === 'done') this.rifleAmmo = RIFLE_MAG;
     };
     for (const g of owned) this.owned.add(g);
+    if (this.owned.has('quad')) this.shotgun.useQuad();
     this.active = active ?? (this.owned.has('rifle') ? 'rifle' : this.owned.has('shotgun') ? 'shotgun' : 'pistol');
     this.wanted = this.active;
     for (const v of this.all) v.stow = 1;
@@ -201,29 +234,39 @@ export class Arsenal {
 
   /** Pick one up. `equip` puts it straight in his hands, with no swing. */
   give(g: Gun, equip = false): void {
+    if (g === 'quad') {
+      this.shotgun.useQuad();
+      this.twoPick = 'quad';
+    }
     this.owned.add(g);
     if (equip) this.equip(g);
   }
 
   /** Straight into his hands, everything else stowed (cutscenes, hand-overs). */
   equip(g: Gun, stow = 0): void {
+    if (g === 'shotgun' || g === 'quad') this.twoPick = g;
     this.active = g;
     this.wanted = g;
     for (const v of this.all) v.stow = 1;
     this.held.stow = stow;
   }
 
-  vm(g: Gun): WeaponViewmodel | ShotgunViewmodel | RifleViewmodel {
-    return g === 'pistol' ? this.pistol : g === 'shotgun' ? this.shotgun : this.rifle;
+  vm(g: Gun): GunVm {
+    return g === 'pistol' ? this.pistol : g === 'shotgun' ? this.proto : g === 'quad' ? this.shotgun : this.rifle;
   }
 
-  get all(): (WeaponViewmodel | ShotgunViewmodel | RifleViewmodel)[] {
-    return [this.pistol, this.shotgun, this.rifle];
+  get all(): GunVm[] {
+    return [this.pistol, this.proto, this.shotgun, this.rifle];
   }
 
   /** The viewmodel in hand. */
-  get held(): WeaponViewmodel | ShotgunViewmodel | RifleViewmodel {
+  get held(): GunVm {
     return this.vm(this.active);
+  }
+
+  /** What the gun in hand is, for a dropped-gun prop or the like: the quad-barrel is a shotgun. */
+  get kind(): 'pistol' | 'shotgun' | 'rifle' {
+    return this.active === 'quad' ? 'shotgun' : this.active;
   }
 
   get reloading(): boolean {
@@ -258,15 +301,16 @@ export class Arsenal {
   inventory(): { items: InventoryItem[]; active: number } {
     const items: InventoryItem[] = [];
     if (this.owned.has('pistol')) items.push({ key: 1, icon: 'pistol', name: 'PISTOL' });
-    if (this.owned.has('shotgun')) items.push(this.shotgun.isQuad ? { key: 2, icon: 'quad', name: 'QUAD-BARREL' } : { key: 2, icon: 'shotgun', name: 'SHOTGUN' });
+    if (this.owned.has('shotgun')) items.push({ key: 2, icon: 'shotgun', name: 'SHOTGUN V2' });
+    if (this.owned.has('quad')) items.push({ key: 2, icon: 'quad', name: 'QUAD-BARREL' });
     if (this.owned.has('rifle')) items.push({ key: 3, icon: 'rifle', name: 'AK-47' });
     if (this.hasKnife) items.push({ key: 4, icon: 'knife', name: 'KARAMBIT' });
     // (both: the Uzis on 5, the blaster on 6)
     if (this.hasUzis) items.push({ key: 5, icon: 'uzi', name: 'DUAL UZIS' });
     if (this.hasBlaster) items.push({ key: this.hasUzis ? 6 : 5, icon: 'blaster', name: 'ALIEN BLASTER' });
     const sideKey = this.sideWant === 'knife' ? 4 : this.sideWant === 'blaster' && this.hasUzis ? 6 : 5;
-    const want = this.knifeWanted ? sideKey : this.wanted === 'pistol' ? 1 : this.wanted === 'shotgun' ? 2 : 3;
-    return { items, active: items.findIndex((i) => i.key === want) };
+    if (!this.knifeWanted) return { items, active: items.findIndex((i) => i.icon === this.wanted) };
+    return { items, active: items.findIndex((i) => i.key === sideKey) };
   }
 
   /** The panel on the left: what's in which slot, and the grenades. */
@@ -279,20 +323,45 @@ export class Arsenal {
     if (key === 4 || key === 5 || key === 6) {
       this.knifeWanted = true;
       this.sideWant = key === 4 ? 'knife' : key === 6 ? 'blaster' : this.hasUzis ? 'uzis' : 'blaster';
+    } else if (key === 2) {
+      // Slot 2 holds the shotgun and the quad-barrel, where he has both: the one he had last,
+      // and 2 again with one of them already up (or coming up) for the other
+      const both = this.owned.has('shotgun') && this.owned.has('quad');
+      const up = !this.knifeWanted && (this.wanted === 'shotgun' || this.wanted === 'quad') ? this.wanted : null;
+      let g: 'shotgun' | 'quad' = this.owned.has(this.twoPick) ? this.twoPick : this.owned.has('shotgun') ? 'shotgun' : 'quad';
+      if (both && up) g = up === 'shotgun' ? 'quad' : 'shotgun';
+      this.knifeWanted = false;
+      this.wanted = g;
+      this.twoPick = g;
     } else {
       this.knifeWanted = false;
-      this.wanted = key === 1 ? 'pistol' : key === 2 ? 'shotgun' : 'rifle';
+      this.wanted = key === 1 ? 'pistol' : 'rifle';
     }
+  }
+
+  /** One of the inventory's items picked (the wheel): exactly that one, slot 2's two told apart. */
+  private selectItem(item: InventoryItem): void {
+    if (item.icon === 'shotgun' || item.icon === 'quad') {
+      this.knifeWanted = false;
+      this.wanted = item.icon;
+      this.twoPick = item.icon;
+    } else this.select(item.key);
   }
 
   /** The strongest of the three sights' blends, for the HUD. */
   get aimBlend(): number {
-    return Math.max(this.pistol.aimBlend, this.shotgun.aimBlend, this.rifle.aimBlend);
+    return Math.max(this.pistol.aimBlend, this.shotgun.aimBlend, this.proto.aimBlend, this.rifle.aimBlend);
   }
 
   /** How far the sights pull the lens in (degrees off the hip FOV). */
   get zoomFov(): number {
-    return 22 * this.pistol.aimBlend + 12 * this.shotgun.aimBlend + 20 * this.rifle.aimBlend;
+    return 22 * this.pistol.aimBlend + 12 * this.shotgun.aimBlend + 8 * this.proto.aimBlend + 20 * this.rifle.aimBlend;
+  }
+
+  /** V2's pattern right now (rad): what its brackets frame and its pellets fill. */
+  get v2Spread(): number {
+    const move = Math.min(1, this.host.player.currentSpeed / 6.6) * 0.008;
+    return (V2_SPREAD + V2_BLOOM * this.bloom + move) * (1 - 0.3 * this.proto.aimBlend);
   }
 
   set hideSupportHand(on: boolean) {
@@ -309,8 +378,10 @@ export class Arsenal {
    */
   preUpdate(dt: number, input: InputManager, o: { canSwitch: boolean; busy: boolean; hold?: boolean }): void {
     // What's in his hands, for the crosshair (its shape is the stylesheet's: a dot, a small ring, a wide one)
-    const gun = this.knifeActive ? (this.side === 'uzis' ? 'uzi' : 'knife') : this.active === 'shotgun' && this.shotgun.isQuad ? 'quad' : this.active;
+    const gun = this.knifeActive ? (this.side === 'uzis' ? 'uzi' : 'knife') : this.active;
     if (document.body.dataset.gun !== gun) document.body.dataset.gun = gun;
+    this.bloom = Math.max(0, this.bloom - dt * 2.4);
+    if (gun === 'shotgun') this.placeBrackets();
     if (o.hold) return;
     const held = this.held;
     // The canister refills whatever he's doing
@@ -324,11 +395,17 @@ export class Arsenal {
     const wheel = input.consumeWheel();
     if (o.canSwitch && !o.busy && !held.reloading) {
       let picked = false;
-      for (const [key, g] of SLOT_KEYS) {
-        if (this.owned.has(g) && input.wasPressed(key)) {
-          this.select(g === 'pistol' ? 1 : g === 'shotgun' ? 2 : 3);
-          picked = true;
-        }
+      if (this.owned.has('pistol') && input.wasPressed('Digit1')) {
+        this.select(1);
+        picked = true;
+      }
+      if ((this.owned.has('shotgun') || this.owned.has('quad')) && input.wasPressed('Digit2')) {
+        this.select(2);
+        picked = true;
+      }
+      if (this.owned.has('rifle') && input.wasPressed('Digit3')) {
+        this.select(3);
+        picked = true;
       }
       if (this.hasKnife && input.wasPressed('Digit4')) {
         this.select(4);
@@ -347,7 +424,7 @@ export class Arsenal {
         const { items, active } = this.inventory();
         if (items.length > 1) {
           const n = items.length;
-          this.select(items[(((active + Math.sign(wheel)) % n) + n) % n].key);
+          this.selectItem(items[(((active + Math.sign(wheel)) % n) + n) % n]);
           picked = true;
         }
       }
@@ -392,7 +469,7 @@ export class Arsenal {
   /** After player.update(): every viewmodel follows the camera; only the one in hand aims. */
   updateViewmodels(dt: number, aiming: boolean): void {
     const p = this.host.player;
-    for (const g of ['pistol', 'shotgun', 'rifle'] as Gun[]) {
+    for (const g of ['pistol', 'shotgun', 'quad', 'rifle'] as Gun[]) {
       const v = this.vm(g);
       // (one put away and already out of sight stays as it is: nothing to pose, its arm and all)
       if (v.stow >= 0.995 && !v.root.visible && !v.reloading) continue;
@@ -416,7 +493,8 @@ export class Arsenal {
       !p.sprinting &&
       !this.held.reloading &&
       !this.switching &&
-      (this.active !== 'shotgun' || !this.shotgun.pumping);
+      (this.active !== 'quad' || !this.shotgun.pumping) &&
+      (this.active !== 'shotgun' || !this.proto.pumping);
     const right = input.consumeRightClick();
     // The knife's out: the click is the scene's (its tricks), not a trigger's
     if (this.knifeWanted || this.knifeActive) return null;
@@ -429,9 +507,11 @@ export class Arsenal {
     }
     const clicked = input.consumeClick();
     let fired: Gun | null = null;
-    if (clicked && canFire && this.active === 'shotgun' && this.shotgun.reloading && this.shells > 0) {
+    if (clicked && canFire && this.active === 'quad' && this.shotgun.reloading && this.quadShells > 0) {
       // Interrupt the shell loop to get back in the fight
       this.shotgun.cancelReload();
+    } else if (clicked && canFire && this.active === 'shotgun' && this.proto.reloading && this.shells > 0) {
+      this.proto.cancelReload();
     } else if (this.active === 'rifle') {
       // Hold the trigger: it keeps cycling until the mag runs dry
       if (input.mouseHeld && ready) {
@@ -456,11 +536,21 @@ export class Arsenal {
           audio.dryFire();
           this.reload();
         }
-      } else if (this.shells > 0) {
+      } else if (this.active === 'shotgun') {
+        if (this.shells > 0) {
+          this.cooldown = V2_COOLDOWN;
+          this.shells--;
+          this.shootV2();
+          fired = 'shotgun';
+        } else {
+          audio.dryFire();
+          this.reload();
+        }
+      } else if (this.quadShells > 0) {
         this.cooldown = SHOTGUN_COOLDOWN;
-        this.shells--;
+        this.quadShells--;
         this.shootShotgun();
-        fired = 'shotgun';
+        fired = 'quad';
       } else {
         audio.dryFire();
         this.reload();
@@ -468,15 +558,22 @@ export class Arsenal {
     }
     // Manual reload on R (only if there's room)
     if (canFire && input.wasPressed('KeyR') && !this.switching) this.reload();
+    // V2 run dry: straight into the shells once the pump's home
+    if (canFire && this.active === 'shotgun' && this.shells === 0 && !this.proto.pumping && !this.proto.reloading && !this.switching) this.reload();
     setAmmo?.(...this.ammoReadout());
-    if (fired) CameraFX.kick(fired === 'shotgun' ? (this.shotgun.isQuad ? 'quad' : 'shotgun') : fired);
+    if (fired === 'shotgun') {
+      // Felt: the camera thrown about hard, the view kicked up
+      CameraFX.kick('quad');
+      CameraFX.kick('quad');
+    } else if (fired) CameraFX.kick(fired);
     return fired;
   }
 
   /** Rounds in hand, the size of a full load, and whether it is being reloaded. */
   ammoReadout(): [number, number, boolean] {
     if (this.active === 'pistol') return [this.ammo, MAG_SIZE, this.pistol.reloading];
-    if (this.active === 'shotgun') return [this.shells, TUBE_SIZE, this.shotgun.reloading];
+    if (this.active === 'shotgun') return [this.shells, TUBE_SIZE, this.proto.reloading];
+    if (this.active === 'quad') return [this.quadShells, QUAD_TUBE, this.shotgun.reloading];
     return [this.rifleAmmo, RIFLE_MAG, this.rifle.reloading];
   }
 
@@ -487,7 +584,9 @@ export class Arsenal {
     let started = false;
     if (this.active === 'pistol') started = this.ammo < MAG_SIZE && this.pistol.startReload();
     else if (this.active === 'shotgun')
-      started = this.shells < TUBE_SIZE && !this.shotgun.pumping && this.shotgun.startReload(TUBE_SIZE - this.shells);
+      started = this.shells < TUBE_SIZE && !this.proto.pumping && this.proto.startReload(TUBE_SIZE - this.shells);
+    else if (this.active === 'quad')
+      started = this.quadShells < QUAD_TUBE && !this.shotgun.pumping && this.shotgun.startReload(QUAD_TUBE - this.quadShells);
     else started = this.rifleAmmo < RIFLE_MAG && this.rifle.startReload();
     if (started) p.aiming = false;
   }
@@ -496,6 +595,7 @@ export class Arsenal {
   refill(): void {
     this.ammo = MAG_SIZE;
     this.shells = TUBE_SIZE;
+    this.quadShells = QUAD_TUBE;
     this.rifleAmmo = RIFLE_MAG;
   }
 
@@ -547,6 +647,78 @@ export class Arsenal {
     }
   }
 
+  /**
+   * Shotgun V2: fourteen pellets spread evenly over the disc its brackets
+   * frame. Each goes through the scene's own castBullet; the Volley notes
+   * who they found, and once they're all down the scene throws the dead and
+   * takes off whatever was shot off them (CombatScene.settleVolley).
+   */
+  private shootV2(): void {
+    const { audio, bus, player, particles } = this.host;
+    this.proto.fire();
+    audio.shotgunBlast();
+    audio.shotgunBlast();
+    bus.emit(Events.ShotFired, { gun: 'shotgun' });
+    bus.emit(Events.Sound, { position: player.position.clone(), radius: 36, kind: 'gunshot' });
+    const cam = player.camera;
+    cam.updateMatrixWorld(true);
+    const fwd = cam.getWorldDirection(new THREE.Vector3());
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
+    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1).normalize();
+    const eye = player.eyePosition();
+    const muzzle = this.proto.muzzleWorld();
+    particles.barrelSmoke(muzzle, fwd);
+    particles.muzzleFlash(muzzle, fwd);
+    const R = this.v2Spread;
+    this.firing = 'shotgun';
+    Volley.hits = [];
+    Volley.settle = null;
+    try {
+      for (let i = 0; i < V2_PELLETS; i++) {
+        // A ring of them out at the brackets and the rest scattered inside
+        const a = (i / V2_PELLETS) * Math.PI * 2 + Math.random() * 0.45;
+        const r = R * (i % 2 === 0 ? 0.78 + Math.random() * 0.22 : Math.sqrt(Math.random()) * 0.85);
+        const dir = fwd
+          .clone()
+          .addScaledVector(right, Math.tan(r) * Math.cos(a))
+          .addScaledVector(up, Math.tan(r) * Math.sin(a))
+          .normalize();
+        const end = this.host.castBullet(eye, dir);
+        if (i % 2 === 0) particles.tracer(muzzle, end);
+      }
+    } finally {
+      const hits = Volley.hits as PelletHit[];
+      const settle = Volley.settle as VolleySettle | null;
+      Volley.hits = null;
+      Volley.settle = null;
+      if (hits.length && settle) settle(hits, eye, fwd);
+    }
+    player.pitch += 0.014 + Math.random() * 0.006;
+    player.yaw += (Math.random() - 0.5) * 0.008;
+    this.bloom = 1;
+  }
+
+  /**
+   * V2's sight: two brackets, ( and ), the pellets' disc between them in
+   * pixels at the lens's field of view, thrown wider by a shot (FPSHUD's
+   * crosshair draws them; the gap rides on three CSS variables).
+   */
+  private shownGap = -1;
+  private placeBrackets(): void {
+    const cam = this.host.player.camera;
+    const gap = (Math.tan(this.v2Spread) / Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)) * (window.innerHeight / 2);
+    const k = 1 + 0.18 * this.bloom;
+    const key = Math.round(gap * 2) + Math.round(k * 100) * 10000;
+    if (key === this.shownGap) return;
+    this.shownGap = key;
+    const h = Math.max(40, gap * 1.9) * k;
+    const st = document.body.style;
+    st.setProperty('--sg-gap', `${gap.toFixed(1)}px`);
+    st.setProperty('--sg-h', `${h.toFixed(1)}px`);
+    st.setProperty('--sg-w', `${(h * 0.55).toFixed(1)}px`);
+    st.setProperty('--sg-b', `${(4 * k).toFixed(2)}px`);
+  }
+
   /** All gas: nothing comes out of it but the bang, and he goes the other way. */
   private pressureShot(): void {
     const { audio, bus, player, particles } = this.host;
@@ -596,8 +768,8 @@ export class Arsenal {
   // ---------------------------------------------------------------- brass
 
   /** The pump flicks the spent hull out the port; it becomes a real object. */
-  private dropShell(): void {
-    const { position, direction } = this.shotgun.ejectedShellPose();
+  private dropShell(from: { ejectedShellPose(): { position: THREE.Vector3; direction: THREE.Vector3 } }): void {
+    const { position, direction } = from.ejectedShellPose();
     const hull = new THREE.Group();
     hull.add(new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.05, 8), Arsenal.hullMat()));
     const brass = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.0115, 0.013, 8), Arsenal.brassMat());

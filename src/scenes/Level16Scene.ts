@@ -548,8 +548,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
       'rifle'
     );
     const a = this.arsenal;
-    a.shotgun.useQuad();
-    a.shells = 6;
+    a.give('quad');
+    a.quadShells = 6;
     a.pressureOn = true;
     a.pressure = Arsenal.PRESSURE_MAX;
     a.hasKnife = true;
@@ -3570,7 +3570,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private dropGun(): void {
     const e = this.eating!;
     const p = this.player;
-    const kind = this.arsenal.active;
+    const kind = this.arsenal.kind;
     const prop = kind === 'pistol' ? pistolProp() : kind === 'shotgun' ? shotgunProp() : rifleProp();
     const cam = p.camera;
     const fwd = cam.getWorldDirection(new THREE.Vector3());

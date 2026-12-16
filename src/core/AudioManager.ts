@@ -147,6 +147,16 @@ const BOSS_HORN: readonly (readonly HornNote[])[] = [
   [[0, 61, 8], [8, 57, 8]] //                           A
 ];
 
+/** A voice playing from a sample file: see AudioManager.voiceLoop. */
+export interface VoicePlayer {
+  set(gain: number, pan?: number, lowpass?: number): void;
+  level(): number;
+  time(): number;
+  pause(): void;
+  resume(): void;
+  stop(): void;
+}
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -298,25 +308,49 @@ export class AudioManager {
    * One voice from a sample file, from the top (on loop, or once), at its own
    * pitch, on the effects bus through a compressor (so it can be turned right
    * up without breaking up): `set` how loud and where (−1 left .. 1 right) it
-   * is, eased so moving about doesn't zipper it; `level` how loud the clip
-   * itself is right now (0..1), for a mouth to move to; `time` how far into
-   * it it's got (−1 till it starts). Starts when the file arrives (unless
-   * stopped first).
+   * is, and how muffled (the highest frequency through, Hz: a wall between),
+   * eased so moving about doesn't zipper it; `level` how loud the clip itself
+   * is right now (0..1), for a mouth to move to; `time` how far into it it's
+   * got (−1 till it starts); `pause` holds it where it is and `resume` goes
+   * on from there. Starts when the file arrives (unless stopped first).
    */
-  voiceLoop(url: string, loop = true): { set(gain: number, pan?: number): void; level(): number; time(): number; stop(): void } {
+  voiceLoop(url: string, loop = true): VoicePlayer {
     const ctx = this.ctx;
     let src: AudioBufferSourceNode | null = null;
+    let buffer: AudioBuffer | null = null;
     let stopped = false;
+    let paused = false;
     let gainNow = 0;
     let panNow = 0;
+    let lpNow = 20000;
     const out = ctx?.createGain() ?? null;
     const pan = ctx?.createStereoPanner() ?? null;
     const meter = ctx?.createAnalyser() ?? null;
     const comp = ctx?.createDynamicsCompressor() ?? null;
+    const lp = ctx?.createBiquadFilter() ?? null;
     const buf = new Float32Array(1024);
+    // Clip time at startedAt (where it was started or resumed from)
     let startedAt = -1;
+    let offset = 0;
     let length = 0;
-    if (ctx && out && pan && meter && comp) {
+    const time = (): number => {
+      if (!ctx || startedAt < 0) return paused ? offset : -1;
+      if (paused) return offset;
+      const t = offset + ctx.currentTime - startedAt;
+      return loop ? t % length : t;
+    };
+    const play = (from: number): void => {
+      if (!ctx || !buffer || !meter || !lp) return;
+      src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = loop;
+      src.connect(meter);
+      src.connect(lp);
+      src.start(0, Math.min(from, buffer.duration));
+      startedAt = ctx.currentTime;
+      offset = from;
+    };
+    if (ctx && out && pan && meter && comp && lp) {
       out.gain.value = 0;
       meter.fftSize = 1024;
       comp.threshold.value = -20;
@@ -324,40 +358,51 @@ export class AudioManager {
       comp.ratio.value = 5;
       comp.attack.value = 0.004;
       comp.release.value = 0.2;
+      lp.type = 'lowpass';
+      lp.frequency.value = lpNow;
+      lp.Q.value = 0.5;
+      lp.connect(out);
       out.connect(comp).connect(pan).connect(this.sfxBus);
       void this.sample(url).then((b) => {
         if (!b || stopped) return;
-        src = ctx.createBufferSource();
-        src.buffer = b;
-        src.loop = loop;
-        src.connect(meter);
-        src.connect(out);
-        src.start();
-        startedAt = ctx.currentTime;
+        buffer = b;
         length = b.duration;
+        if (paused) startedAt = 0;
+        else play(0);
       });
     }
     return {
-      set: (g: number, p = 0) => {
-        if (!ctx || !out || !pan || stopped) return;
-        if (Math.abs(g - gainNow) < 0.002 && Math.abs(p - panNow) < 0.01) return;
+      set: (g: number, p = 0, lowpass = 20000) => {
+        if (!ctx || !out || !pan || !lp || stopped) return;
+        if (Math.abs(g - gainNow) < 0.002 && Math.abs(p - panNow) < 0.01 && Math.abs(lowpass - lpNow) < 20) return;
         gainNow = g;
         panNow = p;
+        lpNow = lowpass;
         out.gain.setTargetAtTime(g, ctx.currentTime, 0.08);
         pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, p)), ctx.currentTime, 0.08);
+        lp.frequency.setTargetAtTime(lowpass, ctx.currentTime, 0.15);
       },
-      time: () => {
-        if (!ctx || startedAt < 0) return -1;
-        const t = ctx.currentTime - startedAt;
-        return loop ? t % length : t;
-      },
+      time,
       level: () => {
-        if (!meter || !src) return 0;
-        if (!loop && ctx && ctx.currentTime - startedAt > length) return 0;
+        if (!meter || !src || paused) return 0;
+        if (!loop && time() > length) return 0;
         meter.getFloatTimeDomainData(buf);
         let sum = 0;
         for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
         return Math.min(1, Math.sqrt(sum / buf.length) * 4);
+      },
+      pause: () => {
+        if (paused || stopped) return;
+        offset = Math.max(0, time());
+        paused = true;
+        src?.stop();
+        src?.disconnect();
+        src = null;
+      },
+      resume: () => {
+        if (!paused || stopped) return;
+        paused = false;
+        if (buffer) play(offset);
       },
       stop: () => {
         if (stopped) return;

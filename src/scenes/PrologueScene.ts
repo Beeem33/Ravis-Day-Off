@@ -11,7 +11,8 @@ import { Enemy } from '../entities/Enemy';
 import { DialogueBox, type DialogueLine } from '../ui/DialogueBox';
 import { LightBudget } from '../fx/LightBudget';
 import { flatTopMullet } from './OfficePhotos';
-import { PrologueRager } from './PrologueRager';
+import { PrologueRager, RAGE_HOLD } from './PrologueRager';
+import type { VoicePlayer } from '../core/AudioManager';
 import { StreetLife } from '../environment/StreetLife';
 
 /**
@@ -206,7 +207,9 @@ export class PrologueScene extends CombatScene<PrologueData> {
   /** The man at the desk by the office door, losing it at whoever's on his line; and him, on loop. */
   private rager: Person | null = null;
   private ragerCtl: PrologueRager | null = null;
-  private rageVoice: { set(gain: number, pan?: number): void; level(): number; time(): number; stop(): void } | null = null;
+  private rageVoice: VoicePlayer | null = null;
+  /** Ravi's been onto the call floor: the man's clip goes on past its hold. */
+  private raviOnFloor = false;
   /** Seconds into his clip (kept to the clip itself once it's playing); below 0 till Ravi's on the floor. */
   private rageT = -1;
 
@@ -895,34 +898,53 @@ export class PrologueScene extends CombatScene<PrologueData> {
   }
 
   /**
-   * Him, on his line: from the moment Ravi's through the doors onto the floor, once through and
-   * done, louder the nearer he gets, from the side he's on; quieter again through the office wall.
-   * And the clock his rage runs to: the clip's own, once it's playing.
+   * The man by the office door's call: playing from the start of the level,
+   * faint through the walls till Ravi's out on the call floor, held in the
+   * quiet after his "Okay?" till Ravi is, and louder the nearer Ravi gets
+   * to him. And the clock his acting runs to: the clip's own.
    */
   private updateRageVoice(dt: number): void {
     const r = this.rager;
     if (!r) return;
     if (!this.rageVoice) {
-      if (this.ravi.x > this.level.floorDoorX + 0.5) return;
       this.rageVoice = this.ctx.audio.voiceLoop(RAGE_CLIP, false);
       this.rageT = 0;
-    } else {
-      const ct = this.rageVoice.time();
-      this.rageT = ct >= 0 ? ct : this.rageT + dt;
     }
+    const v = this.rageVoice;
+    const ct = v.time();
+    this.rageT = ct >= 0 ? ct : this.rageT;
+    if (!this.raviOnFloor && this.ravi.x < this.level.floorDoorX + 0.5) {
+      this.raviOnFloor = true;
+      v.resume();
+    }
+    if (!this.raviOnFloor && this.rageT >= RAGE_HOLD) v.pause();
     const head = r.e.position.clone().setY(1.25);
     const cam = this.player.camera;
     const eye = cam.getWorldPosition(new THREE.Vector3());
-    const d = eye.distanceTo(head);
-    const near = 1 - THREE.MathUtils.clamp((d - 1.5) / 28, 0, 1);
-    let g = 0.2 + 1.6 * Math.pow(near, 1.6);
-    // Through the office wall
-    if (this.ravi.x < 14) g *= 0.45;
+    let g: number;
+    let lp = 20000;
+    const past = this.ravi.x - this.level.floorDoorX;
+    if (past > 0) {
+      // Out in the corridor or the lobby: through the doors and the walls
+      g = 0.02 + 0.1 * THREE.MathUtils.clamp(1 - past / 40, 0, 1);
+      lp = 700 + 2500 * THREE.MathUtils.clamp(1 - past / 12, 0, 1);
+    } else {
+      const d = eye.distanceTo(head);
+      const near = 1 - THREE.MathUtils.clamp((d - 1.5) / 28, 0, 1);
+      g = 0.12 + 1.0 * Math.pow(near, 1.6);
+      // Through the office wall
+      if (this.ravi.x < 14) {
+        g *= 0.45;
+        lp = 2500;
+      }
+    }
     if (this.leaving) g *= 1 - this.fade;
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
     const to = head.sub(eye).setY(0).normalize();
-    this.rageVoice.set(g, to.dot(right) * 0.75);
+    v.set(g, to.dot(right) * 0.75, lp);
+    void dt;
   }
+
 
   // ---------------------------------------------------------------- update
 

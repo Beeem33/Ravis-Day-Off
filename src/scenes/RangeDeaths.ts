@@ -61,6 +61,10 @@ interface Dying {
   legs: Stretch[];
   /** The stride he's taking now, eased towards the stretch's. */
   w: number;
+  /** A level's: he's dead to it already (Enemy.staggering), and this puts him on the floor. */
+  deferred: boolean;
+  /** When he next looks ahead for a wall (levels only). */
+  nextLook: number;
   /** When he next makes a sound (seconds into his dying). */
   nextVoice: number;
 }
@@ -114,16 +118,19 @@ export class RangeDeaths {
   private static _w = new THREE.Vector3();
   private static _a = new THREE.Vector3();
   private static _b = new THREE.Vector3();
+  private static _c = new THREE.Vector3();
   private static _q = new THREE.Quaternion();
   private static _e = new THREE.Euler();
 
   constructor(
     private readonly o: {
       world: CANNON.World;
-      /** The hall's floor, x ±halfW and z from back to front: he stays in it. */
-      halfW: number;
-      back: number;
-      front: number;
+      /** The hall's floor, x ±halfW and z from back to front: he stays in it (the range). */
+      halfW?: number;
+      back?: number;
+      front?: number;
+      /** A level's walls instead: is there something in the way from a to b (or no floor at b)? */
+      blocked?: (a: THREE.Vector3, b: THREE.Vector3) => boolean;
       /** Something else has hold of him (the alien arms): he's theirs, not ours. */
       owned: (e: Enemy) => boolean;
       /** He's down: the ragdoll from here. */
@@ -286,8 +293,11 @@ export class RangeDeaths {
     if (speed > 0) {
       const fwd = RangeDeaths._w.set(-Math.sin(e.yaw), 0, -Math.cos(e.yaw));
       pos.addScaledVector(fwd, speed * dt);
-      pos.x = THREE.MathUtils.clamp(pos.x, -this.o.halfW + 0.6, this.o.halfW - 0.6);
-      pos.z = THREE.MathUtils.clamp(pos.z, this.o.back + 2.2, this.o.front - 2.2);
+      const { halfW, back, front } = this.o;
+      if (halfW !== undefined && back !== undefined && front !== undefined) {
+        pos.x = THREE.MathUtils.clamp(pos.x, -halfW + 0.6, halfW - 0.6);
+        pos.z = THREE.MathUtils.clamp(pos.z, back + 2.2, front - 2.2);
+      }
       // A smear of him left behind as he goes
       if (pos.distanceTo(c.bledAt) > 0.28) {
         c.bledAt.copy(pos);
@@ -316,7 +326,7 @@ export class RangeDeaths {
   }
 
   /** A killing round: begins his dying if it's the kind he can walk a little way with. False if it should drop him now. */
-  start(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string): boolean {
+  start(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string, deferred = false): boolean {
     if (this.dying.has(e) || part === 'head') return false;
     const box = this.boxAt(e, point, part);
     if (!box) return false;
@@ -367,6 +377,8 @@ export class RangeDeaths {
       knees,
       legs: [],
       w: 0,
+      deferred,
+      nextLook: 0,
       nextVoice: 0.6 + 0.6 * Math.random()
     };
     d.legs = this.plan(d, flat);
@@ -484,7 +496,13 @@ export class RangeDeaths {
     }
     for (const d of [...this.dying.values()]) {
       const e = d.e;
-      if (!e.alive || this.o.owned(e)) {
+      // (a level's: dead already as far as it knows, and on his feet till he drops; taken away meanwhile, he's gone)
+      if (d.deferred && (!e.staggering || !e.root.parent)) {
+        this.dying.delete(e);
+        if (e.staggering) e.abandonStagger();
+        continue;
+      }
+      if ((!d.deferred && !e.alive) || this.o.owned(e)) {
         this.forget(e);
         continue;
       }
@@ -527,9 +545,22 @@ export class RangeDeaths {
       // His steps round onto the stretch's line (quick into a lurch or a stumble), swaying off it;
       // turned off a wall rather than walking into it
       const head = RangeDeaths._b.copy(leg.heading).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.45 * wob);
-      const W = this.o.halfW - 1.6;
-      if ((pos.x > W && head.x > 0) || (pos.x < -W && head.x < 0)) head.x = -head.x;
-      if ((pos.z > this.o.front - 1.6 && head.z > 0) || (pos.z < this.o.back + 1.6 && head.z < 0)) head.z = -head.z;
+      const { halfW, back, front, blocked } = this.o;
+      if (halfW !== undefined && back !== undefined && front !== undefined) {
+        const W = halfW - 1.6;
+        if ((pos.x > W && head.x > 0) || (pos.x < -W && head.x < 0)) head.x = -head.x;
+        if ((pos.z > front - 1.6 && head.z > 0) || (pos.z < back + 1.6 && head.z < 0)) head.z = -head.z;
+      }
+      // (a level's walls, a desk, the edge of a drop: looked for a metre ahead, and turned from)
+      if (blocked && d.t >= d.nextLook) {
+        d.nextLook = d.t + 0.2;
+        if (blocked(pos, RangeDeaths._c.copy(pos).addScaledVector(head, 0.9))) {
+          leg.heading.negate();
+          head.negate();
+          d.travel.negate();
+          d.push.set(0, 0, 0);
+        }
+      }
       const rate = leg.kind === 'lurch' || leg.kind === 'stumble' || leg.kind === 'reel' ? 4 : 2.2;
       d.travel.lerp(head, Math.min(1, dt * rate)).setY(0).normalize();
       // And him turning, slowly, towards the way the stretch has him facing, weaving as he goes
@@ -547,8 +578,10 @@ export class RangeDeaths {
     // little less going sideways, where the steps are shorter
     const fwd = RangeDeaths._w.set(-Math.sin(e.yaw), 0, -Math.cos(e.yaw));
     pos.addScaledVector(d.travel, groundSpeed(w) * (0.75 + 0.25 * Math.abs(Math.cos(e.walkDir))) * dt);
-    pos.x = THREE.MathUtils.clamp(pos.x, -this.o.halfW + 0.6, this.o.halfW - 0.6);
-    pos.z = THREE.MathUtils.clamp(pos.z, this.o.back + 0.6, this.o.front - 0.6);
+    if (this.o.halfW !== undefined && this.o.back !== undefined && this.o.front !== undefined) {
+      pos.x = THREE.MathUtils.clamp(pos.x, -this.o.halfW + 0.6, this.o.halfW - 0.6);
+      pos.z = THREE.MathUtils.clamp(pos.z, this.o.back + 0.6, this.o.front - 0.6);
+    }
 
     // ---- His body: jolted back by it, then hunched over the hole, then folding
     // (worked out as how far forward he's bent; the rig's lean is the other way round)

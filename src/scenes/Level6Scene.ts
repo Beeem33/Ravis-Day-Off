@@ -474,6 +474,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     if (cutscene) {
       A.pistol.stow = 1;
       A.shotgun.stow = 1;
+      A.proto.stow = 1;
     }
     this.updateGun(dt);
     A.preUpdate(dt, input, {

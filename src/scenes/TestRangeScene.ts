@@ -30,6 +30,7 @@ import { RangeDeaths } from './RangeDeaths';
 import { RangeBlood } from './RangeBlood';
 import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
 import { ParenCrosshair } from '../ui/ParenCrosshair';
+import { Volley } from './Volley';
 import * as CANNON from 'cannon-es';
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -184,6 +185,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
   constructor(ctx: GameContext) {
     super(ctx);
+    // (the range's slow deaths are its own, on Y, for every round: not the levels' one in five)
+    this.staggerChance = 0;
   }
 
   /** Either drop kick under way. */
@@ -545,13 +548,13 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
             label: 'WEAPONS',
             items: [
               { label: 'PISTOL', code: 'Digit1', on: () => inHand('pistol') },
-              { label: 'SHOTGUN V1', code: 'Digit2', on: () => inHand('shotgun') },
+              { label: 'SHOTGUN V2', code: 'Digit2', on: () => inHand('shotgun') || inHand('quad') },
               { label: 'AK-47', code: 'Digit3', on: () => inHand('rifle') },
               { label: 'ROCKET', code: 'Digit4', on: () => inHand('rocket') },
               { label: 'UZIS', code: 'Digit5', on: () => inHand('uzis') },
               { label: 'ALIEN', code: 'Digit6', on: () => inHand('blaster') },
-              { label: 'PROTO V2', code: 'Digit7', on: () => inHand('v2') },
-              { label: 'QUAD ✚', code: 'KeyL', on: () => a.shotgun.isQuad }
+              { label: 'V2 (TEST)', code: 'Digit7', on: () => inHand('v2') },
+              { label: 'QUAD ✚', code: 'KeyL', on: () => a.owns('quad') }
             ]
           },
           {
@@ -666,7 +669,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   }
 
   private updateHelp(): void {
-    const quad = this.arsenal.shotgun.isQuad ? 'QUAD-BARREL (P puts V1 back)' : 'V1 PUMP';
+    const quad = this.arsenal.owns('quad') ? 'QUAD-BARREL on 2 as well (2 again swaps; P takes it back)' : 'SHOTGUN V2';
     const count = `KILLS  ${this.kills}   STANDING  ${this.enemies.filter((e) => e.alive).length}`;
     if (TOUCH) {
       // (the buttons say what they do: this is just what isn't on them)
@@ -686,7 +689,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<span class="rh-body">` +
       `<b>N</b>  dummy at crosshair\n<b>B</b>  row of 5 at crosshair\n<b>K</b>  clear the range\n` +
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
-      `<b>1-3</b> pistol · shotgun V1 · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
+      `<b>1-3</b> pistol · shotgun V2 (and the quad, L) · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
       `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
       `<b>Y</b>  slow deaths: 2 in 5 clutch the wound, stagger, drop; V2 leg off: crawl (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
@@ -817,6 +820,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       !headshot &&
       impulseScale <= 1.3 &&
       !this.v2Shot &&
+      !Volley.hits &&
       !this.blaster.owns(enemy) &&
       this.slowNext() &&
       this.deaths.start(enemy, point, dir, hitPart);
@@ -1470,9 +1474,10 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         audio.uiBeep(this.meleeV2Mode);
         this.updateHelp();
       }
-      if (input.wasPressed('KeyL') && !a.reloading && !a.shotgun.isQuad) {
-        // (one way, as in Level 13: P puts the range back, pump-action and all)
-        a.shotgun.useQuad();
+      if (input.wasPressed('KeyL') && !a.reloading && !a.owns('quad')) {
+        // (one way, as in Level 13: P puts the range back; it shares slot 2 with the shotgun)
+        a.give('quad');
+        a.wanted = 'quad';
         a.pressureOn = true;
         a.pressure = Arsenal.PRESSURE_MAX;
         audio.itemGet();

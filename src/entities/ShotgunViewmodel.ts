@@ -42,7 +42,8 @@ export class ShotgunViewmodel {
   private flashSprite: THREE.Sprite;
   /** Wider, dimmer second star, spun independently of the core. */
   private flashHalo!: THREE.Sprite;
-  private flashLight: THREE.PointLight;
+  /** (shared with Shotgun V2's flash: the two are never fired together) */
+  readonly flashLight: THREE.PointLight;
   private flashCam: THREE.Camera;
 
   /**
@@ -367,6 +368,7 @@ export class ShotgunViewmodel {
     this.flashSprite.scale.setScalar(size);
     this.flashHalo.scale.setScalar(size * 1.55);
     this.flashLight.intensity = 9;
+    this.flashLight.distance = 6;
     this.root.updateMatrixWorld(true);
     this.flashCam.worldToLocal(this.muzzle.getWorldPosition(this.flashLight.position));
     this.pumpT = 0;

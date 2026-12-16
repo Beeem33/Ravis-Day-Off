@@ -8,7 +8,8 @@ import { droppedAK } from './AkModel';
 import type { Gun } from './Arsenal';
 
 /** What he can have in his hand when he goes down: the Arsenal's three. */
-export type GunKind = Gun;
+/** The prop he drops: the quad-barrel goes down as a shotgun. */
+export type GunKind = Exclude<Gun, 'quad'>;
 
 /** What the death camera must not end up behind. */
 export interface CameraBlockers {
@@ -23,7 +24,7 @@ export interface RaviRagdollOptions {
   player: FPSPlayer;
   audio: AudioManager;
   /** Asked at the moment he dies: which gun is in his hand, if any. */
-  gunInHand: () => GunKind | null;
+  gunInHand: () => Gun | null;
   /** Asked every frame by the death camera. */
   blockers: () => CameraBlockers;
 }
@@ -753,7 +754,8 @@ export class RaviRagdoll implements DeathHandler {
   // ------------------------------------------------------------------ the gun
 
   private dropGun(push: THREE.Vector3, right: THREE.Vector3): void {
-    const kind = this.o.gunInHand();
+    const held = this.o.gunInHand();
+    const kind: GunKind | null = held === 'quad' ? 'shotgun' : held;
     if (!kind) return;
     const prop = this.props.get(kind);
     if (!prop) return;

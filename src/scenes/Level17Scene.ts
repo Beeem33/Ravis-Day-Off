@@ -433,8 +433,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
         addDebris: (m, b) => this.addDebris(m, b),
         dropMagazine: (p) => this.dropMagazine(p)
       },
-      // (no shotgun: the pressure shotgun didn't make it through the receiver)
-      loadoutFor('hq').filter((g) => g !== 'shotgun'),
+      // (the quad-barrel didn't make it through the receiver; the shotgun did)
+      loadoutFor('hq'),
       'rifle'
     );
     {

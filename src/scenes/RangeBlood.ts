@@ -110,7 +110,7 @@ export class RangeBlood {
     b.t += dt;
     const t = b.t;
     const sm = THREE.MathUtils.smoothstep;
-    if (!e.alive && b.down < 0) b.down = 0;
+    if (!e.breathing && b.down < 0) b.down = 0;
     else if (b.down >= 0) b.down += dt;
     const down = b.down;
 

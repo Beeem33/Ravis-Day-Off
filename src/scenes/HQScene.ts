@@ -61,7 +61,7 @@ const ARMOURED_HP = 70;
 /** The jetpack men: no plates (they'd never get off the ground), and one good burst brings them down. */
 const JET_HP = 40;
 const AK_DAMAGE: Record<string, number> = { torso: 25, arm: 18, leg: 18, head: 100 };
-const GUN_SCALE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45 };
+const GUN_SCALE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45, quad: 0.45 };
 const ARMOUR_LETS = { torso: 0.6, head: 0.5 };
 /** The crew's rounds hurt them less than Ravi's: they're there to help, not to win it for him. */
 const CREW_SCALE = 0.9;
@@ -2672,6 +2672,8 @@ export class HQScene extends CombatScene<HQData> {
     }
     const busy = this.drink.engaged || this.dropKick.engaged || this.inTakedown || this.nadeVm.busy || this.launcherUp || cut;
     this.arsenal.preUpdate(dt, input, { canSwitch: free, busy });
+    // (the launcher's sight is the plain dot, not whatever gun went away for it)
+    if (this.launcherUp && this.arsenal.held.stow > 0.5) document.body.dataset.gun = 'launcher';
     // The launcher up only once the gun's away, and out of the way for a grenade or a can
     const launcherWant = this.launcherUp && !this.nadeVm.busy && !this.drink.engaged && !this.dropKick.engaged && !this.inTakedown;
     if (!this.launcher.handoff) {

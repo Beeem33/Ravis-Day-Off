@@ -35,7 +35,7 @@ const AK_DAMAGE: Record<string, number> = { torso: 25, arm: 18, leg: 18, head: 1
  * and there are eight of them — murder up close, little at range. The AK
  * stays the gun for this floor.
  */
-const GUN_SCALE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45 };
+const GUN_SCALE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45, quad: 0.45 };
 /** How much of a round gets through a plate, or a helmet. */
 const ARMOUR_LETS = { torso: 0.6, head: 0.5 };
 

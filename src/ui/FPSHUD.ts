@@ -48,6 +48,7 @@ export class FPSHUD {
         <span class="ch-l"></span><span class="ch-r"></span>
         <span class="ch-dot"></span>
         <span class="ch-ring"></span>
+        <span class="ch-pl"></span><span class="ch-pr"></span>
       </div>
       <div class="hud-topleft">
         INTRUDERS REMAINING<br /><span class="big">${this.totalEnemies}</span>

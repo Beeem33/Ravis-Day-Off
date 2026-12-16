@@ -21,7 +21,7 @@ import { FPSHUD } from '../ui/FPSHUD';
 const AGENT_HP = 100;
 const ARMOURED_HP = 140;
 const AK_DAMAGE: Record<string, number> = { torso: 25, arm: 18, leg: 18, head: 100 };
-const GUN_SCALE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45 };
+const GUN_SCALE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45, quad: 0.45 };
 const ARMOUR_LETS = { torso: 0.6, head: 0.5 };
 
 /**

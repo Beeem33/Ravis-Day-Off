@@ -17,8 +17,40 @@ const AMERICAN_NAMES = [
 export class Enemy {
   readonly root = new THREE.Group();
   readonly name: string;
-  alive = true;
+  /** Not yet dead (a man on his feet with a round in him included: see staggering). */
+  private living = true;
+  /**
+   * Shot, and walking a little way with it before he drops (StaggerDeaths):
+   * dead to everyone else — `alive` is false, so no AI, no target, no count —
+   * but still on his feet and posed as a living man, till his legs go.
+   */
+  staggering = false;
+  /** Dead or alive as the level sees it: a man staggering with a fatal wound is dead. */
+  get alive(): boolean {
+    return this.living && !this.staggering;
+  }
+  set alive(v: boolean) {
+    this.living = v;
+  }
+  /** Still on his feet, whatever the level makes of him (a staggering man is). */
+  get breathing(): boolean {
+    return this.living;
+  }
+  /**
+   * The scene's say over a death, for the length of one killing round: true
+   * if it has taken this one over (he staggers first, and it calls die()
+   * again when he goes down). Set and cleared round each shot by CombatScene.
+   */
+  static deferDeath:
+    | ((e: Enemy, hitPoint: THREE.Vector3, bulletDir: THREE.Vector3, hitPart: string, impulseScale: number, opts: { wound?: boolean; keepWeapon?: boolean }) => boolean)
+    | null = null;
   settled = false;
+
+  /** A staggering man taken out of the level before he went down: dead, with no body to fall. */
+  abandonStagger(): void {
+    this.staggering = false;
+    this.living = false;
+  }
 
   /** Feet position in world space (alias of root.position while alive). */
   get position(): THREE.Vector3 {
@@ -2133,8 +2165,13 @@ export class Enemy {
     /** A fist, not a bullet: no hole. And a weapon that goes to his killer rather than the floor. */
     opts: { wound?: boolean; keepWeapon?: boolean; /** Not dead yet (thrown about, screaming): the face he had. */ liveFace?: boolean } = {}
   ): void {
-    if (!this.alive) return;
-    this.alive = false;
+    if (!this.living) return;
+    if (!this.staggering && Enemy.deferDeath?.(this, hitPoint, bulletDir, hitPart, impulseScale, opts)) {
+      this.staggering = true;
+      return;
+    }
+    this.staggering = false;
+    this.living = false;
     // (a one-in-five chance of a Deadbull where he fell)
     Supplies.enemyDied(this.root.position, this.civilian);
     // The lights go out behind the eyes
@@ -2408,7 +2445,7 @@ export class Enemy {
     this.animate(dt);
     // The model is posed off the rig once the rig is done for the frame,
     // takedown and cutscene poses included. Dead, updateDead does it.
-    if (this.alive && this.hitman) this.poseHitman(dt);
+    if (this.living && this.hitman) this.poseHitman(dt);
     // A footfall from the walk cycle, told once the whole of him is posed:
     // whoever is listening can ask where the foot is and get where it landed
     if (this.stepPending) {
@@ -2471,7 +2508,7 @@ export class Enemy {
       fore.localToWorld(g.at.set(0, -0.31, 0));
     };
 
-    if (!this.alive) {
+    if (!this.living) {
       curlR = curlL = 0.35; // gone slack
       const hold = Math.max(0, 1 - this.deadTimer / 0.35);
       if (hold > 0) {
@@ -2609,7 +2646,7 @@ export class Enemy {
       face = Math.max(face, r);
       eyes = Math.min(eyes, 1 - 0.6 * r);
     }
-    if (!this.alive) {
+    if (!this.living) {
       face = 0.3;
       eyes = 0.35;
       smile = 0;
@@ -2760,7 +2797,7 @@ export class Enemy {
   private animate(dt: number): void {
     if (this.flashTime > 0) this.flashTime -= dt;
 
-    if (!this.alive) {
+    if (!this.living) {
       this.updateDead(dt);
       return;
     }

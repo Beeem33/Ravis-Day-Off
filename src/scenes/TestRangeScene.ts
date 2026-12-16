@@ -124,6 +124,22 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private slowDeaths = true;
   private deaths!: RangeDeaths;
   private blood!: RangeBlood;
+  /**
+   * Which of the next legs shot off leave a man crawling: dealt from a
+   * shuffled five, two of them crawls, so it's two in five as it's played —
+   * not a coin that can come up crawl eight times running.
+   */
+  private crawlDeck: boolean[] = [];
+  private crawlNext(): boolean {
+    if (!this.crawlDeck.length) {
+      this.crawlDeck = [true, true, false, false, false];
+      for (let i = this.crawlDeck.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [this.crawlDeck[i], this.crawlDeck[j]] = [this.crawlDeck[j], this.crawlDeck[i]];
+      }
+    }
+    return this.crawlDeck.pop()!;
+  }
   private hp = new Map<Enemy, number>();
   private uziFiring = false;
   /** Phones: the range's own buttons over the game's. */
@@ -1045,7 +1061,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         // Down, and thrown: the pellet that found the head if one did, else the one nearest his middle
         const main = list.find((h) => h.part === 'head') ?? list.find((h) => h.part === 'torso') ?? list[0];
         // Slow deaths: a leg taken clean off him (and nothing in his head) — two in five, he's down on his face, crawling (else it's the end of him)
-        if (this.slowDeaths && Math.random() < 0.4 && !this.deaths.has(e) && !this.reacts.has(e) && !this.blaster.owns(e) && !list.some((h) => h.part === 'head')) {
+        if (this.slowDeaths && !this.deaths.has(e) && !this.reacts.has(e) && !this.blaster.owns(e) && !list.some((h) => h.part === 'head')) {
           const legs = new Map<string, { n: number; point: THREE.Vector3 }>();
           for (const h of list) {
             if (!h.cut || !h.cut.includes('Leg_')) continue;
@@ -1054,7 +1070,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
             legs.set(h.cut, c);
           }
           const off = [...legs].sort((a, b) => b[1].n - a[1].n).find(([, c]) => c.n >= 2 || dist < 8);
-          if (off && this.gore.severAlive(e, off[0], off[1].point, dir, 0.8 + 0.2 * off[1].n * fall) && this.deaths.crawl(e, dir)) {
+          if (off && this.crawlNext() && this.gore.severAlive(e, off[0], off[1].point, dir, 0.8 + 0.2 * off[1].n * fall) && this.deaths.crawl(e, dir)) {
             this.scoreKill(e, off[1].point, dir, true, false, true);
             anyKill = true;
             continue;

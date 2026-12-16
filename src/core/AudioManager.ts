@@ -295,13 +295,15 @@ export class AudioManager {
   }
 
   /**
-   * One voice from a sample file, from the top and on loop, at its own pitch,
-   * on the effects bus: `set` how loud and where (−1 left .. 1 right) it is,
-   * eased so moving about doesn't zipper it; `level` how loud the clip
-   * itself is right now (0..1), for a mouth to move to. Starts when the file
-   * arrives (unless stopped first).
+   * One voice from a sample file, from the top (on loop, or once), at its own
+   * pitch, on the effects bus through a compressor (so it can be turned right
+   * up without breaking up): `set` how loud and where (−1 left .. 1 right) it
+   * is, eased so moving about doesn't zipper it; `level` how loud the clip
+   * itself is right now (0..1), for a mouth to move to; `time` how far into
+   * it it's got (−1 till it starts). Starts when the file arrives (unless
+   * stopped first).
    */
-  voiceLoop(url: string): { set(gain: number, pan?: number): void; level(): number; stop(): void } {
+  voiceLoop(url: string, loop = true): { set(gain: number, pan?: number): void; level(): number; time(): number; stop(): void } {
     const ctx = this.ctx;
     let src: AudioBufferSourceNode | null = null;
     let stopped = false;
@@ -310,19 +312,29 @@ export class AudioManager {
     const out = ctx?.createGain() ?? null;
     const pan = ctx?.createStereoPanner() ?? null;
     const meter = ctx?.createAnalyser() ?? null;
+    const comp = ctx?.createDynamicsCompressor() ?? null;
     const buf = new Float32Array(1024);
-    if (ctx && out && pan && meter) {
+    let startedAt = -1;
+    let length = 0;
+    if (ctx && out && pan && meter && comp) {
       out.gain.value = 0;
       meter.fftSize = 1024;
-      out.connect(pan).connect(this.sfxBus);
+      comp.threshold.value = -20;
+      comp.knee.value = 8;
+      comp.ratio.value = 5;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.2;
+      out.connect(comp).connect(pan).connect(this.sfxBus);
       void this.sample(url).then((b) => {
         if (!b || stopped) return;
         src = ctx.createBufferSource();
         src.buffer = b;
-        src.loop = true;
+        src.loop = loop;
         src.connect(meter);
         src.connect(out);
         src.start();
+        startedAt = ctx.currentTime;
+        length = b.duration;
       });
     }
     return {
@@ -334,8 +346,14 @@ export class AudioManager {
         out.gain.setTargetAtTime(g, ctx.currentTime, 0.08);
         pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, p)), ctx.currentTime, 0.08);
       },
+      time: () => {
+        if (!ctx || startedAt < 0) return -1;
+        const t = ctx.currentTime - startedAt;
+        return loop ? t % length : t;
+      },
       level: () => {
         if (!meter || !src) return 0;
+        if (!loop && ctx && ctx.currentTime - startedAt > length) return 0;
         meter.getFloatTimeDomainData(buf);
         let sum = 0;
         for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
@@ -351,6 +369,31 @@ export class AudioManager {
         src?.stop(now + 0.2);
       }
     };
+  }
+
+  /**
+   * A stretch of a sample file, `from` to `to` seconds into it, once, on the
+   * effects bus at `gain` (a few milliseconds' fade at each end, so it
+   * doesn't click). Plays when the file's loaded (straight away after the
+   * first time).
+   */
+  sampleSlice(url: string, from: number, to: number, gain: number): void {
+    const ctx = this.ctx;
+    if (!ctx || gain <= 0.001) return;
+    void this.sample(url).then((buf) => {
+      if (!buf) return;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      const t = ctx.currentTime;
+      const len = Math.max(0.02, to - from);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.004);
+      g.gain.setValueAtTime(gain, t + len - 0.02);
+      g.gain.linearRampToValueAtTime(0, t + len);
+      src.connect(g).connect(this.sfxBus);
+      src.start(t, from, len);
+    });
   }
 
   /**

@@ -33,6 +33,22 @@ export interface Seat {
   chair?: THREE.Object3D;
 }
 
+/**
+ * The desk by the office door whose man loses it on a call: what's on it, each its own object
+ * (not folded into the floor's meshes) so it can jump when he hits the desk and go flying when he
+ * clears it; and the desk top's footprint. Each item's `userData.kind` says what it is.
+ */
+export interface RagerDesk {
+  items: THREE.Object3D[];
+  top: number;
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+/** Which desk that is (row, pod, place). */
+const RAGER_DESK = 'S0-2';
+
 export interface Gate {
   /** The two glass flaps, hinged at the cabinets: closed at scale 1 along their length. */
   flaps: THREE.Object3D[];
@@ -85,6 +101,7 @@ export interface PrologueData {
   shutterCollider: Collider;
   /** The lobby's glass front, pane by pane (z of each pane's middle in userData.z). */
   frontPanes: THREE.Mesh[];
+  ragerDesk: RagerDesk;
 }
 
 export interface Stairs {
@@ -453,6 +470,8 @@ export class PrologueBuilder {
   private shutter = new THREE.Group();
   private shutterCollider!: Collider;
   private frontPanes: THREE.Mesh[] = [];
+  private ragerGroup = new THREE.Group();
+  private ragerDesk: RagerDesk = { items: [], top: 0.745, x0: 0, x1: 0, z0: 0, z1: 0 };
 
   /** `aftermath`: the same floor later that morning, on the way back out (the delivery's been shoved aside). */
   constructor(private readonly aftermath = false) {}
@@ -494,6 +513,7 @@ export class PrologueBuilder {
 
   build(): PrologueData {
     this.group.add(this.props);
+    this.group.add(this.ragerGroup);
     this.buildLobby();
     this.buildStreet();
     this.buildCorridor();
@@ -502,6 +522,7 @@ export class PrologueBuilder {
     const gates = this.buildGates();
     this.buildLights();
     this.shootables = mergeStatic(this.group, [this.props], this.shootables, { cell: 16 });
+    this.ragerDesk.items = this.ragerGroup.children.slice();
     // The chairs people sit in swivel and roll, so they stay their own objects: each folded into a few meshes in its own frame
     for (const s of this.seats) if (s.chair) foldRig([s.chair]);
     return {
@@ -509,6 +530,7 @@ export class PrologueBuilder {
       colliders: this.colliders,
       shootables: this.shootables,
       glassPanes: [],
+      ragerDesk: this.ragerDesk,
       playerSpawn: new THREE.Vector3(92.6, 0, 0.4),
       playerSpawnYaw: Math.PI / 2,
       gates,
@@ -586,7 +608,7 @@ export class PrologueBuilder {
   }
 
   /** A monitor, lit: shell, face and stand; front toward +Z of `ry`. */
-  private monitor(x: number, y: number, z: number, ry: number, kind: ScreenKind, variant = 0, w = 0.54, h = 0.32): void {
+  private monitor(x: number, y: number, z: number, ry: number, kind: ScreenKind, variant = 0, w = 0.54, h = 0.32, into: THREE.Object3D = this.props): void {
     const g = new THREE.Group();
     const shell = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, h + 0.03, 0.035), this.M.black);
     shell.position.set(0, 0.16 + h / 2, 0);
@@ -600,7 +622,8 @@ export class PrologueBuilder {
     const foot = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.012, 0.14), this.M.darkSteel);
     foot.position.set(0, 0.006, -0.03);
     g.add(foot);
-    this.place(g, x, y, z, ry);
+    g.userData.kind = 'monitor';
+    this.place(g, x, y, z, ry, into);
   }
 
   // -------------------------------------------------------------------- lobby
@@ -1697,28 +1720,38 @@ export class PrologueBuilder {
           this.place(desk, x, 0, deskZ, deskYaw);
           const key = `${id}${gi}-${k}`;
           const occ = occupied.has(key);
+          // (his desk's things kept loose, each tagged with what it is)
+          const rager = key === RAGER_DESK;
+          const into = rager ? this.ragerGroup : this.props;
+          const tag = (o: THREE.Object3D, kind: string): void => {
+            if (rager) o.userData.kind = kind;
+          };
+          if (rager) Object.assign(this.ragerDesk, { x0: x - 0.7, x1: x + 0.7, z0: deskZ - 0.375, z1: deskZ + 0.375 });
           const fwd = userYaw === 0 ? -1 : 1; // the user's facing, in z
           // On the desk (desk top at 0.745): two screens or one, keyboard, mouse, phone, odds and ends
           const sz = deskZ + fwd * 0.17;
           const screenYaw = userYaw === 0 ? 0 : Math.PI;
           const kind = kinds[Math.floor(r() * kinds.length)];
           if (occ || r() < 0.5) {
-            this.monitor(x - 0.18, 0.745, sz, screenYaw + 0.12, kind, Math.floor(r() * 3));
-            if (r() < 0.6) this.monitor(x + 0.36, 0.745, sz + fwd * -0.04, screenYaw - 0.25, kinds[Math.floor(r() * kinds.length)], Math.floor(r() * 3));
+            this.monitor(x - 0.18, 0.745, sz, screenYaw + 0.12, kind, Math.floor(r() * 3), undefined, undefined, into);
+            if (r() < 0.6) this.monitor(x + 0.36, 0.745, sz + fwd * -0.04, screenYaw - 0.25, kinds[Math.floor(r() * kinds.length)], Math.floor(r() * 3), undefined, undefined, into);
           } else {
-            this.monitor(x, 0.745, sz, screenYaw, 'sheet', 0);
+            this.monitor(x, 0.745, sz, screenYaw, 'sheet', 0, undefined, undefined, into);
           }
           // Keyboard square in front of the chair near the front edge, the mouse to the right of it
           const rs = userYaw === 0 ? 1 : -1;
           const kb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.14), M.black);
           kb.position.set(x - rs * 0.02, 0.755, deskZ - fwd * 0.22);
-          this.props.add(kb);
+          into.add(kb);
+          tag(kb, 'keyboard');
           const mouse = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.025, 0.1), M.black);
           mouse.position.set(x + rs * 0.3, 0.757, deskZ - fwd * 0.2);
-          this.props.add(mouse);
+          into.add(mouse);
+          tag(mouse, 'mouse');
           if (r() < 0.75) {
             const ph = deskPhone();
-            this.place(ph, x - 0.55, 0.745, deskZ - fwd * 0.02, screenYaw + Math.PI + 0.4);
+            this.place(ph, x - 0.55, 0.745, deskZ - fwd * 0.02, screenYaw + Math.PI + 0.4, into);
+            tag(ph, 'phone');
             this.phones.push(new THREE.Vector3(x - 0.55, 0.8, deskZ));
           }
           if (!occ) {
@@ -1726,12 +1759,12 @@ export class PrologueBuilder {
             const hs = headset();
             this.place(hs, x + 0.05, 0.77, deskZ - fwd * 0.1, r() * 3);
           }
-          if (r() < 0.5) this.place(paperStack(4 + Math.floor(r() * 5)), x + 0.5, 0.745, deskZ - fwd * 0.05, r() * 6);
-          if (r() < 0.45) this.place(ecMug(r() < 0.5), x + 0.58, 0.745, deskZ - fwd * 0.22, r() * 6);
-          if (r() < 0.35) this.place(penCup(), x - 0.6, 0.745, deskZ + fwd * 0.2, 0);
-          if (r() < 0.3) this.place(flowerPot(r() < 0.5 ? 'bushy' : 'dying'), x + 0.58, 0.745, deskZ + fwd * 0.22, r() * 6);
+          if (r() < 0.5) tag(this.place(paperStack(4 + Math.floor(r() * 5)), x + 0.5, 0.745, deskZ - fwd * 0.05, r() * 6, into), 'papers');
+          if (r() < 0.45) tag(this.place(ecMug(r() < 0.5), x + 0.58, 0.745, deskZ - fwd * 0.22, r() * 6, into), 'mug');
+          if (r() < 0.35) tag(this.place(penCup(), x - 0.6, 0.745, deskZ + fwd * 0.2, 0, into), 'pens');
+          if (r() < 0.3) tag(this.place(flowerPot(r() < 0.5 ? 'bushy' : 'dying'), x + 0.58, 0.745, deskZ + fwd * 0.22, r() * 6, into), 'plant');
           if (r() < 0.6) this.place(pcTower(), x + 0.48, 0, deskZ + fwd * 0.05, screenYaw);
-          if (r() < 0.25) this.place(namePlate(['DESMOND', 'GARETH', 'ANIL', 'MEERA', 'JOE', 'TARIQ', 'NEHA', 'KIRAN'][Math.floor(r() * 8)]), x - 0.35, 0.745, deskZ - fwd * 0.3, screenYaw);
+          if (r() < 0.25) tag(this.place(namePlate(['DESMOND', 'GARETH', 'ANIL', 'MEERA', 'JOE', 'TARIQ', 'NEHA', 'KIRAN'][Math.floor(r() * 8)]), x - 0.35, 0.745, deskZ - fwd * 0.3, screenYaw, into), 'plate');
           // The chair: pulled out where someone's sat in it, pushed in where not
           const chair = officeChair(0.46, lam([0x2b2f36, 0x33302c, 0x2a3340][Math.floor(r() * 3)]));
           const cz = occ ? userZ : deskZ + (userZ - deskZ) * 0.62;

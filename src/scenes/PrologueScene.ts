@@ -11,6 +11,7 @@ import { Enemy } from '../entities/Enemy';
 import { DialogueBox, type DialogueLine } from '../ui/DialogueBox';
 import { LightBudget } from '../fx/LightBudget';
 import { flatTopMullet } from './OfficePhotos';
+import { PrologueRager } from './PrologueRager';
 import { StreetLife } from '../environment/StreetLife';
 
 /**
@@ -204,8 +205,10 @@ export class PrologueScene extends CombatScene<PrologueData> {
   private room: { set(k: number): void; stop(): void } | null = null;
   /** The man at the desk by the office door, losing it at whoever's on his line; and him, on loop. */
   private rager: Person | null = null;
-  private rageVoice: { set(gain: number, pan?: number): void; level(): number; stop(): void } | null = null;
-  private rageHit = 0;
+  private ragerCtl: PrologueRager | null = null;
+  private rageVoice: { set(gain: number, pan?: number): void; level(): number; time(): number; stop(): void } | null = null;
+  /** Seconds into his clip (kept to the clip itself once it's playing); below 0 till Ravi's on the floor. */
+  private rageT = -1;
 
   private nodes: Node[] = [];
   private node = 0;
@@ -377,10 +380,11 @@ export class PrologueScene extends CombatScene<PrologueData> {
         if (p.seat?.kind !== 'desk') continue;
         if (!best || p.seat.pos.distanceTo(RAGER_AT) < best.seat!.pos.distanceTo(RAGER_AT)) best = p;
       }
-      if (best) {
+      if (best?.seat) {
         best.job = 'rage';
         best.e.setRage(0.5);
         this.rager = best;
+        this.ragerCtl = new PrologueRager(best.e, best.seat.pos, best.seat.yaw, best.seat.chair, this.level.ragerDesk, this.ctx.audio);
       }
     }
     // Priya at her desk, in the office at the end
@@ -674,71 +678,10 @@ export class PrologueScene extends CombatScene<PrologueData> {
           };
           break;
         }
-        case 'rage': {
-          // Both fists up and down on the desk, a few at a time; then a finger jabbed at the screen,
-          // then hands to his head — and back at the desk
-          const C = 4.6;
-          const ct = (t + ph) % C;
-          let lift = 0;
-          const fwd = 0.05 * Math.sin(t * 7.3);
-          const pose: Pose = { curl: 1, lean: 0.18, shift: V(0, 0, -0.05) };
-          const P = 0.44;
-          const SLAMS = 5;
-          if (ct < SLAMS * P + 0.06) {
-            // The slams: up slowly, down hard, ~0.44 s apart
-            const u = (ct % P) / P;
-            lift = u < 0.72 ? Math.sin((u / 0.72) * Math.PI * 0.5) : 1 - (u - 0.72) / 0.28;
-            lift = Math.max(0, lift);
-            // Up past his head, and down on the desk top just past the keyboard
-            const y = 0.79 + 0.6 * lift;
-            const z = -0.47 + 0.15 * lift + fwd;
-            pose.handR = V(0.17, y, z);
-            pose.handL = V(-0.16, y + 0.03 * Math.sin(t * 9), z - 0.01);
-            pose.palmR = V(0, -1, 0.15);
-            pose.thumbR = V(-1, 0, 0);
-            pose.palmL = V(0, -1, 0.15);
-            pose.thumbL = V(1, 0, 0);
-            pose.lean = 0.2 + 0.12 * (1 - lift);
-            pose.head = new THREE.Euler(0.22 * (1 - lift) - 0.1, 0.12 * Math.sin(t * 5.1), 0.06 * Math.sin(t * 6.7));
-            // The moment they land: the end of each swing down
-            const k = Math.floor(ct / P);
-            const key = Math.floor((t + ph) / C) * 10 + k;
-            if (k >= 1 && this.rageHit !== key) {
-              this.rageHit = key;
-              this.ctx.audio.deskSlam(d, 0.8 + 0.3 * Math.random());
-            }
-          } else if (ct < 3.4) {
-            // Jabbing a finger at the screen, the other fist on the desk
-            const j = Math.abs(Math.sin((ct - SLAMS * P) * 9));
-            pose.handR = V(0.08, 1.14 + 0.03 * j, -0.5 - 0.08 * j);
-            pose.palmR = V(-1, 0, 0);
-            pose.thumbR = V(0, 1, 0);
-            pose.curl = 0.8;
-            pose.handL = V(-0.16, 0.82, -0.42);
-            pose.palmL = V(0, -1, 0);
-            pose.thumbL = V(1, 0, 0);
-            pose.lean = 0.3;
-            pose.head = new THREE.Euler(0.05 + 0.08 * j, 0.1 * Math.sin(t * 4), 0);
-          } else {
-            // Hands to his head, rocking back
-            const r = Math.sin((ct - 3.4) * 5);
-            pose.handR = V(0.15, 1.24, -0.06);
-            pose.handL = V(-0.15, 1.24, -0.06);
-            pose.palmR = V(-1, 0, 0.3);
-            pose.thumbR = V(0, 0, -1);
-            pose.palmL = V(1, 0, 0.3);
-            pose.thumbL = V(0, 0, -1);
-            pose.curl = 0.4;
-            pose.lean = -0.08 + 0.05 * r;
-            pose.shift = V(0, 0, 0.02);
-            pose.head = new THREE.Euler(-0.25 + 0.06 * r, 0.25 * Math.sin(t * 3.1), 0);
-          }
-          e.pose = pose;
-          // Mouth wide with the clip when it's loud, never shut
-          const lv = this.rageVoice?.level() ?? 0;
-          e.setRage(0.45 + 0.55 * Math.min(1, lv * 1.6));
+        case 'rage':
+          // (all his: PrologueRager, on his clip's clock)
+          this.ragerCtl?.update(dt, this.rageT, this.rageVoice?.level() ?? 0, this.player.camera.getWorldPosition(new THREE.Vector3()));
           break;
-        }
         case 'lean':
           break;
         case 'chat': {
@@ -948,28 +891,33 @@ export class PrologueScene extends CombatScene<PrologueData> {
     const x = this.ravi.x;
     const k = x > 74 ? 0.12 : x > 44 ? 0.3 : x > 14 ? 1 : 0.35;
     this.room?.set(k);
-    this.updateRageVoice();
+    this.updateRageVoice(dt);
   }
 
   /**
-   * Him, on his line: from the moment Ravi's through the doors onto the floor, louder the nearer
-   * he gets, from the side he's on; quieter again through the office wall.
+   * Him, on his line: from the moment Ravi's through the doors onto the floor, once through and
+   * done, louder the nearer he gets, from the side he's on; quieter again through the office wall.
+   * And the clock his rage runs to: the clip's own, once it's playing.
    */
-  private updateRageVoice(): void {
+  private updateRageVoice(dt: number): void {
     const r = this.rager;
     if (!r) return;
     if (!this.rageVoice) {
       if (this.ravi.x > this.level.floorDoorX + 0.5) return;
-      this.rageVoice = this.ctx.audio.voiceLoop(RAGE_CLIP);
+      this.rageVoice = this.ctx.audio.voiceLoop(RAGE_CLIP, false);
+      this.rageT = 0;
+    } else {
+      const ct = this.rageVoice.time();
+      this.rageT = ct >= 0 ? ct : this.rageT + dt;
     }
     const head = r.e.position.clone().setY(1.25);
     const cam = this.player.camera;
     const eye = cam.getWorldPosition(new THREE.Vector3());
     const d = eye.distanceTo(head);
-    const near = 1 - THREE.MathUtils.clamp((d - 1.5) / 27, 0, 1);
-    let g = 0.07 + 0.83 * near * near;
+    const near = 1 - THREE.MathUtils.clamp((d - 1.5) / 28, 0, 1);
+    let g = 0.2 + 1.6 * Math.pow(near, 1.6);
     // Through the office wall
-    if (this.ravi.x < 14) g *= 0.4;
+    if (this.ravi.x < 14) g *= 0.45;
     if (this.leaving) g *= 1 - this.fade;
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
     const to = head.sub(eye).setY(0).normalize();

@@ -2732,6 +2732,12 @@ export class Enemy {
     this.setMood(0.3, 0.95, 0, 0.95);
   }
 
+  /** Staff only: screaming with it — the mouth as far open as `open` (0..1), brows down hard. */
+  setRage(open: number): void {
+    if (!this.civilian) return;
+    this.setMood(open, 0.55, 0, 1);
+  }
+
   /** Staff only: mouth shut, eyes narrowed, set hard — getting ready for it. */
   setSerious(): void {
     if (!this.civilian) return;

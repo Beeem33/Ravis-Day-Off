@@ -88,8 +88,8 @@ export class BloodDecalSystem {
       this.max = opts.max;
       this.maxDrips = Math.min(this.maxDrips, Math.round(opts.max / 3));
     }
-    for (let i = 0; i < 4; i++) this.bloodMats.push(this.makeMaterial(this.drawSplatter(i * 7 + 1, false), 0.65));
-    for (let i = 0; i < 2; i++) this.poolMats.push(this.makeMaterial(this.drawSplatter(i * 13 + 3, true), 0.58));
+    for (let i = 0; i < 6; i++) this.bloodMats.push(this.makeMaterial(this.drawSplatter(i * 7 + 1, false), 0.65));
+    for (let i = 0; i < 4; i++) this.poolMats.push(this.makeMaterial(this.drawSplatter(i * 13 + 3, true), 0.58));
     this.holeMat = this.makeMaterial(this.drawBulletHole(), 0.9);
     this.dripMat = this.material(0.65, {
       color: this.orange ? 0xb0500a : this.alien ? 0x6a7a10 : 0x5a0a0c,
@@ -131,46 +131,158 @@ export class BloodDecalSystem {
     });
   }
 
-  /** Seeded-ish random splatter blob painting. */
+  /**
+   * One splat of blood, painted (seeded, so each texture's its own): a pool
+   * is one spread of it with a ragged, lobed edge; a splat is a drop that's
+   * hit and burst, its edge crenellated, thrown-off droplets round it that
+   * get smaller and longer the further they flew, a spine or two of it
+   * running out. Each shape is laid down once, solid, over a thinner film of
+   * it a little wider (so the edge is the colour blood is where it's thin,
+   * and overlaps never show as rings), in the dark red of real blood rather
+   * than paint.
+   */
   private drawSplatter(seed: number, pool: boolean): HTMLCanvasElement {
+    const N = 256;
     const c = document.createElement('canvas');
-    c.width = c.height = 128;
+    c.width = c.height = N;
     const g = c.getContext('2d')!;
-    let s = seed;
-    const rnd = () => {
-      s = (s * 16807) % 2147483647;
-      return (s % 1000) / 1000;
+    let s = seed * 2654435761;
+    const rnd = (): number => {
+      s = (s + 0x6d2b79f5) | 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    const cx = 64;
-    const cy = 64;
-    const blobs = pool ? 14 : 22;
-    for (let i = 0; i < blobs; i++) {
-      const ang = rnd() * Math.PI * 2;
-      const dist = pool ? rnd() * 26 : Math.pow(rnd(), 1.6) * 52;
-      const r = pool ? 12 + rnd() * 22 : 2 + rnd() * 11 * (1 - dist / 70);
-      const x = cx + Math.cos(ang) * dist;
-      const y = cy + Math.sin(ang) * dist;
-      const shade = 30 + rnd() * 60;
-      g.fillStyle = this.orange
-        ? `rgba(${170 + shade}, ${70 + shade * 0.8}, ${4 + rnd() * 12}, ${pool ? 0.85 : 0.55 + rnd() * 0.4})`
+    // Thick (k 0) to thin (k 1): the blood's own colour
+    const col = (k: number, a: number): string =>
+      this.orange
+        ? `rgba(${Math.round(150 + 55 * k)}, ${Math.round(58 + 40 * k)}, 8, ${a})`
         : this.alien
-        ? `rgba(${80 + shade * 0.8}, ${110 + shade}, ${10 + rnd() * 20}, ${pool ? 0.85 : 0.55 + rnd() * 0.4})`
-        : `rgba(${110 + shade}, ${6 + rnd() * 12}, ${8 + rnd() * 10}, ${pool ? 0.85 : 0.55 + rnd() * 0.4})`;
+          ? `rgba(${Math.round(66 + 40 * k)}, ${Math.round(92 + 50 * k)}, 10, ${a})`
+          : `rgba(${Math.round(70 + 62 * k)}, ${Math.round(3 + 9 * k)}, ${Math.round(5 + 8 * k)}, ${a})`;
+    // A blob round (x, y), radius r, its edge wobbled by a few slow waves and `crenel` of fine scalloping
+    type Blob = { x: number; y: number; r: number; waves: number[][]; crenel: number; cf: number; cp: number };
+    const blob = (x: number, y: number, r: number, wobble: number, crenel: number): Blob => {
+      const waves: number[][] = [];
+      for (let i = 0; i < 4; i++) waves.push([2 + Math.floor(rnd() * 5), (wobble * (0.4 + rnd())) / (i + 1), rnd() * Math.PI * 2]);
+      return { x, y, r, waves, crenel, cf: 14 + Math.floor(rnd() * 14), cp: rnd() * 6.28 };
+    };
+    const trace = (b: Blob, grow: number): void => {
       g.beginPath();
-      g.ellipse(x, y, r, r * (0.5 + rnd() * 0.7), ang, 0, Math.PI * 2);
-      g.fill();
-    }
-    if (!pool) {
-      for (let i = 0; i < 6; i++) {
-        const ang = rnd() * Math.PI * 2;
-        g.strokeStyle = this.orange ? `rgba(${200 + rnd() * 40}, ${90 + rnd() * 40}, 10, ${0.5 + rnd() * 0.3})` : this.alien ? `rgba(${100 + rnd() * 40}, ${140 + rnd() * 50}, 14, ${0.5 + rnd() * 0.3})` : `rgba(${120 + rnd() * 50}, 8, 10, ${0.5 + rnd() * 0.3})`;
-        g.lineWidth = 1 + rnd() * 2.5;
-        g.beginPath();
-        g.moveTo(cx, cy);
-        g.lineTo(cx + Math.cos(ang) * (30 + rnd() * 32), cy + Math.sin(ang) * (30 + rnd() * 32));
-        g.stroke();
+      for (let i = 0; i <= 120; i++) {
+        const a = (i / 120) * Math.PI * 2;
+        let k = 1;
+        for (const [f, amp, ph] of b.waves) k += amp * Math.sin(f * a + ph);
+        k += b.crenel * Math.abs(Math.sin(b.cf * a * 0.5 + b.cp));
+        const rr = Math.max(0.5, b.r * k + grow);
+        const x = b.x + Math.cos(a) * rr;
+        const y = b.y + Math.sin(a) * rr;
+        if (i === 0) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.closePath();
+    };
+    // A drop flung off: an elongated bead along the way it flew, with a tail of a smaller one behind
+    type Drop = { x: number; y: number; r: number; ang: number; len: number };
+    const dropPath = (d: Drop, grow: number): void => {
+      g.beginPath();
+      g.ellipse(d.x, d.y, d.r * d.len + grow, d.r + grow, d.ang, 0, Math.PI * 2);
+      if (d.len > 1.6) {
+        const tx = d.x - Math.cos(d.ang) * d.r * (d.len + 1.2);
+        const ty = d.y - Math.sin(d.ang) * d.r * (d.len + 1.2);
+        g.moveTo(tx + d.r * 0.45 + grow, ty);
+        g.ellipse(tx, ty, d.r * 0.45 + grow, d.r * 0.4 + grow, d.ang, 0, Math.PI * 2);
+      }
+    };
+    const cx = N / 2;
+    const cy = N / 2;
+    const blobs: Blob[] = [];
+    const drops: Drop[] = [];
+    if (pool) {
+      // One spread, lobed where it ran further one way than another
+      const R = 62 + rnd() * 14;
+      blobs.push(blob(cx, cy, R, 0.16, 0.012));
+      const lobes = 3 + Math.floor(rnd() * 4);
+      for (let i = 0; i < lobes; i++) {
+        const a = rnd() * Math.PI * 2;
+        const d = R * (0.45 + rnd() * 0.5);
+        blobs.push(blob(cx + Math.cos(a) * d, cy + Math.sin(a) * d, R * (0.3 + rnd() * 0.35), 0.22, 0.015));
+      }
+      // A few drops that landed apart from it
+      const n = 3 + Math.floor(rnd() * 6);
+      for (let i = 0; i < n; i++) {
+        const a = rnd() * Math.PI * 2;
+        const d = R * (1.25 + rnd() * 0.5);
+        drops.push({ x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d, r: 1.5 + rnd() * 3.5, ang: a, len: 1 + rnd() * 0.6 });
+      }
+    } else {
+      // The drop itself, burst on landing
+      const R = 22 + rnd() * 14;
+      blobs.push(blob(cx, cy, R, 0.1, 0.06 + rnd() * 0.05));
+      if (rnd() < 0.6) {
+        const a = rnd() * Math.PI * 2;
+        blobs.push(blob(cx + Math.cos(a) * R * 0.6, cy + Math.sin(a) * R * 0.6, R * (0.4 + rnd() * 0.3), 0.15, 0.05));
+      }
+      // Thrown off it: mostly toward a side or two (the way it was going), smaller and longer the further they went
+      const sides = 1 + Math.floor(rnd() * 3);
+      const dirs: number[] = [];
+      for (let i = 0; i < sides; i++) dirs.push(rnd() * Math.PI * 2);
+      const n = 14 + Math.floor(rnd() * 16);
+      for (let i = 0; i < n; i++) {
+        const a = rnd() < 0.75 ? dirs[Math.floor(rnd() * sides)] + (rnd() - 0.5) * 1.1 : rnd() * Math.PI * 2;
+        const f = Math.pow(rnd(), 0.8);
+        const d = R * 1.15 + f * (N * 0.46 - R * 1.15);
+        drops.push({ x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d, r: Math.max(0.9, (1 - f * 0.8) * (2 + rnd() * 4)), ang: a, len: 1 + f * (1 + rnd() * 2.2) });
+      }
+      // A spine or two running out of it: beads getting smaller
+      const spines = Math.floor(rnd() * 3);
+      for (let i = 0; i < spines; i++) {
+        const a = dirs[i % sides] + (rnd() - 0.5) * 0.5;
+        let d = R * 0.8;
+        let r = R * 0.28;
+        while (r > 1.2 && d < N * 0.45) {
+          drops.push({ x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d, r, ang: a, len: 1.3 });
+          d += r * 1.7;
+          r *= 0.78;
+        }
       }
     }
+    // The thin film round the edge of it all
+    g.fillStyle = col(1, 0.5);
+    for (const b of blobs) {
+      trace(b, 2.2);
+      g.fill();
+    }
+    for (const d of drops) {
+      dropPath(d, 0.8);
+      g.fill();
+    }
+    // And the blood itself, solid
+    g.fillStyle = col(0.12, 1);
+    for (const b of blobs) {
+      trace(b, 0);
+      g.fill();
+    }
+    for (const d of drops) {
+      dropPath(d, 0);
+      g.fill();
+    }
+    // Deeper where it's pooled thickest, toward the middle
+    g.globalCompositeOperation = 'source-atop';
+    const grad = g.createRadialGradient(cx, cy, 0, cx, cy, pool ? 80 : 34);
+    grad.addColorStop(0, 'rgba(25, 0, 2, 0.35)');
+    grad.addColorStop(1, 'rgba(25, 0, 2, 0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, N, N);
+    // The wet sheen across it (faint: the lights do the rest)
+    const sx = cx + (rnd() - 0.5) * 30;
+    const sy = cy + (rnd() - 0.5) * 30;
+    const sheen = g.createRadialGradient(sx, sy, 0, sx, sy, pool ? 50 : 16);
+    sheen.addColorStop(0, 'rgba(255, 190, 190, 0.07)');
+    sheen.addColorStop(1, 'rgba(255, 190, 190, 0)');
+    g.fillStyle = sheen;
+    g.fillRect(0, 0, N, N);
+    g.globalCompositeOperation = 'source-over';
     return c;
   }
 

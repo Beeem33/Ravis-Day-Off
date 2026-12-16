@@ -490,6 +490,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     });
     this.deaths = new RangeDeaths({
       world: this.world,
+      drunk: true,
+      limbsLinger: true,
       halfW: HALF_W,
       back: BACK,
       front: FRONT,
@@ -678,7 +680,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
-        `SLOW DEATH: shot, 2 in 5 clutch it and stagger; V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
+        `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
         `MELEE V2: knife cuts, a fall for each (${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
@@ -692,7 +694,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>1-3</b> pistol · shotgun V2 (and the quad, L) · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
       `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
-      `<b>Y</b>  slow deaths: 2 in 5 clutch the wound, stagger, drop; V2 leg off: crawl (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
+      `<b>Y</b>  slow deaths: 2 in 5 clutch the wound, stagger, drop (an arm or leg: every one, slower); V2 leg off: crawl (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n` +
       `<b>Z</b>  drop kick V2: full body, tuck and fire (now: ${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
@@ -813,7 +815,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       if (byPlayer) bus.emit(Events.HitMarker, { lethal: true });
       return;
     }
-    // Slow deaths: a round (nothing heavier, nothing the arms have hold of), and two in five he walks a little way with it
+    // Slow deaths: a round (nothing heavier, nothing the arms have hold of, not the knife), and two in five he walks a
+    // little way with it — every time, if it's only an arm or a leg it's gone into
+    const limb = hitPart === 'arm' || hitPart === 'leg';
     const slow =
       this.slowDeaths &&
       opts.wound !== false &&
@@ -822,7 +826,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       !this.v2Shot &&
       !Volley.hits &&
       !this.blaster.owns(enemy) &&
-      this.slowNext() &&
+      !enemy.beingExecuted &&
+      !this.inTakedown &&
+      (limb || this.slowNext()) &&
       this.deaths.start(enemy, point, dir, hitPart);
     if (!slow) enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
     this.scoreKill(enemy, point, dir, byPlayer, headshot, opts.wound !== false);

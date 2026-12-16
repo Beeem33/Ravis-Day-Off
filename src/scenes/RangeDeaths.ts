@@ -129,6 +129,10 @@ export class RangeDeaths {
       halfW?: number;
       back?: number;
       front?: number;
+      /** The range's: he staggers about like a drunk — weaving, falling one way and catching himself, head lolling. */
+      drunk?: boolean;
+      /** The range's: shot in an arm or a leg, he's a good while longer dying than from a hole in his middle. */
+      limbsLinger?: boolean;
       /** A level's walls instead: is there something in the way from a to b (or no floor at b)? */
       blocked?: (a: THREE.Vector3, b: THREE.Vector3) => boolean;
       /** Something else has hold of him (the alien arms): he's theirs, not ours. */
@@ -355,7 +359,14 @@ export class RangeDeaths {
     // How long he has: any time from under three seconds to six (two to four on a shot leg), his legs going at the end of it
     const knees = Math.random() < 0.6;
     const buckleT = knees ? 0.95 + 0.3 * Math.random() : 0.4;
-    const total = kind === 'leg' ? 2.2 + 1.8 * Math.random() : 2.8 + 3.2 * Math.random();
+    const total =
+      this.o.limbsLinger && kind === 'arm'
+        ? 7.5 + 3 * Math.random()
+        : this.o.limbsLinger && kind === 'leg'
+          ? 6.5 + 3 * Math.random()
+          : kind === 'leg'
+            ? 2.2 + 1.8 * Math.random()
+            : 2.8 + 3.2 * Math.random();
     const d: Dying = {
       e,
       kind,
@@ -521,6 +532,10 @@ export class RangeDeaths {
     const stag = THREE.MathUtils.clamp((t - hitT) / staggerT, 0, 1);
     const buck = THREE.MathUtils.clamp((t - hitT - staggerT) / buckleT, 0, 1);
     const wob = Math.sin(t * 2.3 + d.seed) * 0.6 + Math.sin(t * 3.7 + d.seed * 1.7) * 0.4;
+    // Drunk: a slow weave across his line, and which way he's falling off it (catching himself, and over the other way)
+    const drunk = this.o.drunk ? 1 - sm(buck, 0, 0.6) : 0;
+    const weave = drunk * (Math.sin(t * 1.3 + d.seed) * 0.75 + Math.sin(t * 0.55 + d.seed * 2.3) * 0.25);
+    const tip = drunk * Math.cos(t * 1.3 + d.seed);
 
     // ---- Where he goes: shoved back by the round, then lurching off, then nowhere
     const pos = e.position;
@@ -540,11 +555,12 @@ export class RangeDeaths {
     let want = 0;
     if ((t > hitT * 0.7 || (firstReel && t > 0.06)) && buck < 1 && leg) {
       // Uneven even within a stretch: a heavy step, then less of one
-      const uneven = 0.75 + 0.25 * Math.sin(t * 4.3 + d.seed);
+      // (drunk: in bursts — a run of quick steps, then hardly any)
+      const uneven = drunk > 0 ? 0.55 + 0.45 * Math.sin(t * 3.1 + d.seed) * Math.sin(t * 1.7 + d.seed * 0.7) + 0.2 : 0.75 + 0.25 * Math.sin(t * 4.3 + d.seed);
       want = leg.stride * uneven * (1 - 0.3 * stag) * (1 - sm(buck, 0, 0.6)) * (leg.kind === 'stumble' || leg.kind === 'reel' ? 0.7 + 0.6 * dip : 1);
       // His steps round onto the stretch's line (quick into a lurch or a stumble), swaying off it;
       // turned off a wall rather than walking into it
-      const head = RangeDeaths._b.copy(leg.heading).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.45 * wob);
+      const head = RangeDeaths._b.copy(leg.heading).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.45 * wob + 0.95 * weave);
       const { halfW, back, front, blocked } = this.o;
       if (halfW !== undefined && back !== undefined && front !== undefined) {
         const W = halfW - 1.6;
@@ -564,7 +580,7 @@ export class RangeDeaths {
       const rate = leg.kind === 'lurch' || leg.kind === 'stumble' || leg.kind === 'reel' ? 4 : 2.2;
       d.travel.lerp(head, Math.min(1, dt * rate)).setY(0).normalize();
       // And him turning, slowly, towards the way the stretch has him facing, weaving as he goes
-      const look = RangeDeaths._w.copy(leg.face).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.4 * wob).add(pos);
+      const look = RangeDeaths._w.copy(leg.face).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.4 * wob + 0.6 * weave).add(pos);
       e.faceToward(look, dt, leg.kind === 'reel' ? 4 : 2);
     }
     d.w += (want - d.w) * Math.min(1, dt * 5);
@@ -618,7 +634,7 @@ export class RangeDeaths {
     const crouch = d.knees && buck > 0 ? 0 : Math.max(d.kind === 'leg' ? 0.2 * sm(t, 0.05, 0.3) * (1 - sm(stag, 0, 0.15)) : 0, 0.22 * sm(buck, 0, 1));
     const stance = 0.55 * (1 - sm(t, hitT * 0.6, hitT * 1.1));
     // The hurt side turned away with it
-    const twist = -d.side * (0.32 * jolt + 0.12) + 0.06 * wob;
+    const twist = -d.side * (0.32 * jolt + 0.12) + 0.06 * wob + 0.14 * tip;
 
     // ---- His hands: on it, and the other one out for balance or over the first
     d.reach = Math.min(1, d.reach + dt / 0.22);
@@ -643,7 +659,7 @@ export class RangeDeaths {
     const thumb = V(0, 1, 0).addScaledVector(palm, -palm.y).normalize();
     // Shoulders rounded down over it, the head with them (none of that for a hole in his back: he arches)
     const hunch = d.kind === 'back' ? 0 : Math.max(0, lean) * k * (1 - 0.7 * reel);
-    const shift = V(0, -0.09 * hunch - 0.06 * dip, -0.13 * hunch - 0.06 * dip * Math.cos(e.walkDir));
+    const shift = V(0.045 * tip, -0.09 * hunch - 0.06 * dip, -0.13 * hunch - 0.06 * dip * Math.cos(e.walkDir));
     const pose: NonNullable<Enemy['pose']> = { lean: -lean, crouch, stance, twist, shift, curl: 0.45 };
     // Where a hand hangs at rest, for easing from
     const rest = (s: number): THREE.Vector3 => V(0.3 * s, 0.82, -0.05);
@@ -663,7 +679,7 @@ export class RangeDeaths {
       // A little out from his side for his balance, swinging with the stagger; letting go as his legs do
       const go = sm(buck, 0, 1);
       // (reeling, flung right out and forward, grabbing at the air)
-      const out = (0.32 + 0.16 * wob * (0.4 + stag)) * (1 - 0.6 * go) + 0.75 * reel;
+      const out = (0.32 + 0.16 * wob * (0.4 + stag)) * (1 - 0.6 * go) + 0.75 * reel + 0.35 * Math.max(0, tip * s);
       const q = RangeDeaths._q.setFromEuler(RangeDeaths._e.set(0.12 + 0.14 * Math.sin(t * 3.1 + d.seed) + 0.2 * go - 0.7 * reel, 0, out * s));
       if (s > 0) {
         pose.armR = q.clone();
@@ -717,7 +733,12 @@ export class RangeDeaths {
     // Head down at it (back on a throat or back wound), rolling as he goes (the rig's +x is the chin up)
     const nod = d.kind === 'throat' ? -0.15 : d.kind === 'back' ? -0.3 : 0.4;
     // (reeling, it's thrown back: the chin up and over)
-    pose.head = new THREE.Euler(-(nod * k * (1 - reel) + 0.15 * sm(buck, 0, 1)) + 0.35 * reel, 0.1 * wob, 0.12 * wob * stag);
+    // (drunk, it lolls: rolling about on his neck, dropping and coming back up)
+    pose.head = new THREE.Euler(
+      -(nod * k * (1 - reel) + 0.15 * sm(buck, 0, 1)) + 0.35 * reel + 0.14 * drunk * Math.sin(t * 1.1 + d.seed * 0.3),
+      0.1 * wob,
+      0.12 * wob * stag + drunk * (0.24 * Math.sin(t * 1.7 + d.seed) - 0.12 * tip)
+    );
     e.pose = pose;
     e.setAgony(0.75 + 0.25 * Math.abs(Math.sin(t * 1.7 + d.seed)));
 

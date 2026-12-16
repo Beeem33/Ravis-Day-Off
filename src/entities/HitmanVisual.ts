@@ -3603,7 +3603,7 @@ export class HitmanVisual {
               thick = max(thick, 1.0 - smoothstep(0.0, 0.7, l));
             }
             // Fresh at the edges, near black where it's soaked through
-            vec3 bloodCol = mix(vec3(0.21, 0.006, 0.008), vec3(0.075, 0.002, 0.003), thick);
+            vec3 bloodCol = mix(vec3(0.125, 0.004, 0.006), vec3(0.05, 0.0015, 0.002), thick);
             diffuseColor.rgb = mix(diffuseColor.rgb, bloodCol, wet * 0.94);`
           )
           .replace(

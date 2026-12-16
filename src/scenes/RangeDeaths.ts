@@ -141,10 +141,10 @@ export class RangeDeaths {
     const flat = V(dir.x, 0, dir.z);
     if (flat.lengthSq() < 1e-6) flat.copy(facing).negate();
     flat.normalize();
-    // How long he has: any time from two seconds to six (four at most on a shot leg), his legs going at the end of it
+    // How long he has: any time from under three seconds to six (two to four on a shot leg), his legs going at the end of it
     const knees = Math.random() < 0.6;
     const buckleT = knees ? 0.95 + 0.3 * Math.random() : 0.4;
-    const total = kind === 'leg' ? 1.8 + 2.2 * Math.random() : 2 + 4 * Math.random();
+    const total = kind === 'leg' ? 2.2 + 1.8 * Math.random() : 2.8 + 3.2 * Math.random();
     const d: Dying = {
       e,
       kind,
@@ -199,13 +199,13 @@ export class RangeDeaths {
       let kind: Leg;
       if (lame) kind = pick < 0.4 ? 'lurch' : pick < 0.8 ? 'shuffle' : 'sway';
       else if (!out.length) kind = pick < 0.65 ? 'lurch' : 'stumble';
-      else kind = pick < 0.34 ? 'lurch' : pick < 0.58 ? 'stumble' : pick < 0.82 ? 'shuffle' : 'sway';
+      else kind = pick < 0.38 ? 'lurch' : pick < 0.72 ? 'stumble' : pick < 0.92 ? 'shuffle' : 'sway';
       if (kind === last && kind !== 'lurch') kind = 'lurch';
       if (lame && kind === last) kind = kind === 'shuffle' ? 'lurch' : 'shuffle';
       last = kind;
       const length = Math.min(
         d.staggerT - at,
-        kind === 'lurch' ? 0.7 + 0.8 * Math.random() : kind === 'stumble' ? 0.55 + 0.35 * Math.random() : kind === 'shuffle' ? 0.6 + 0.7 * Math.random() : 0.4 + 0.5 * Math.random()
+        kind === 'lurch' ? 0.5 + 0.6 * Math.random() : kind === 'stumble' ? 0.5 + 0.3 * Math.random() : kind === 'shuffle' ? 0.45 + 0.45 * Math.random() : 0.35 + 0.3 * Math.random()
       );
       // Back, or off to a side (the other side more often than the same one again)
       const back = Math.random() < (out.length ? 0.35 : 0.55);
@@ -216,14 +216,14 @@ export class RangeDeaths {
         turn = sideWas * (1.2 + 0.6 * Math.random());
       }
       const heading = flat.clone().applyAxisAngle(up, turn);
-      const face = d.face0.clone().applyAxisAngle(up, (Math.random() - 0.5) * 1.1);
+      const face = d.face0.clone().applyAxisAngle(up, (Math.random() - 0.5) * 1.7);
       const stride =
         kind === 'lurch'
-          ? (lame ? 0.42 : 0.55) + 0.25 * Math.random()
+          ? (lame ? 0.48 : 0.65) + 0.25 * Math.random()
           : kind === 'stumble'
-            ? 0.75 + 0.2 * Math.random()
+            ? 0.82 + 0.18 * Math.random()
             : kind === 'shuffle'
-              ? (lame ? 0.3 : 0.28) + 0.12 * Math.random()
+              ? (lame ? 0.34 : 0.36) + 0.12 * Math.random()
               : 0.06;
       at += length;
       out.push({ kind, until: at, length, heading, stride: stride * (back ? 0.85 : 1), face });
@@ -293,15 +293,15 @@ export class RangeDeaths {
       want = leg.stride * uneven * (1 - 0.3 * stag) * (1 - sm(buck, 0, 0.6)) * (leg.kind === 'stumble' ? 0.7 + 0.6 * dip : 1);
       // His steps round onto the stretch's line (quick into a lurch or a stumble), swaying off it;
       // turned off a wall rather than walking into it
-      const head = RangeDeaths._b.copy(leg.heading).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.3 * wob);
+      const head = RangeDeaths._b.copy(leg.heading).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.45 * wob);
       const W = this.o.halfW - 1.6;
       if ((pos.x > W && head.x > 0) || (pos.x < -W && head.x < 0)) head.x = -head.x;
       if ((pos.z > this.o.front - 1.6 && head.z > 0) || (pos.z < this.o.back + 1.6 && head.z < 0)) head.z = -head.z;
       const rate = leg.kind === 'lurch' || leg.kind === 'stumble' ? 4 : 2.2;
       d.travel.lerp(head, Math.min(1, dt * rate)).setY(0).normalize();
       // And him turning, slowly, towards the way the stretch has him facing, weaving as he goes
-      const look = RangeDeaths._w.copy(leg.face).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.25 * wob).add(pos);
-      e.faceToward(look, dt, 1.4);
+      const look = RangeDeaths._w.copy(leg.face).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.4 * wob).add(pos);
+      e.faceToward(look, dt, 2);
     }
     d.w += (want - d.w) * Math.min(1, dt * 5);
     const w = d.w;
@@ -323,22 +323,22 @@ export class RangeDeaths {
     let lean: number;
     switch (d.kind) {
       case 'gut':
-        lean = 0.62;
+        lean = 0.95;
         break;
       case 'chest':
-        lean = 0.48;
+        lean = 0.8;
         break;
       case 'back':
         lean = -0.2; // arched away from it
         break;
       case 'throat':
-        lean = 0.25;
-        break;
-      case 'leg':
         lean = 0.5;
         break;
+      case 'leg':
+        lean = 0.78;
+        break;
       default:
-        lean = 0.32;
+        lean = 0.6;
     }
     lean = lean * sm(t, 0.08, hitT + 0.3) - (d.kind === 'back' ? -0.25 : 0.32) * jolt + 0.05 * wob * stag;
     lean += sm(buck, 0, 1) * (d.kind === 'back' ? 0.55 : 0.2) + (d.knees ? 0.15 * sm(buck, 0.5, 1) : 0);
@@ -374,7 +374,7 @@ export class RangeDeaths {
     const thumb = V(0, 1, 0).addScaledVector(palm, -palm.y).normalize();
     // Shoulders rounded down over it, the head with them (none of that for a hole in his back: he arches)
     const hunch = d.kind === 'back' ? 0 : Math.max(0, lean) * k;
-    const shift = V(0, -0.07 * hunch - 0.06 * dip, -0.11 * hunch - 0.06 * dip * Math.cos(e.walkDir));
+    const shift = V(0, -0.09 * hunch - 0.06 * dip, -0.13 * hunch - 0.06 * dip * Math.cos(e.walkDir));
     const pose: NonNullable<Enemy['pose']> = { lean: -lean, crouch, stance, twist, shift, curl: 0.45 };
     // Where a hand hangs at rest, for easing from
     const rest = (s: number): THREE.Vector3 => V(0.3 * s, 0.82, -0.05);

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { pottedPlant } from './Foliage';
 import type { Collider, Waypoint } from './OfficeLevelBuilder';
 import { BreakableGlass } from './BreakableGlass';
 import { FlickeringLight } from './FlickeringLight';
@@ -949,12 +951,42 @@ export class Level17Builder {
       g.add(o);
       return o;
     };
-    p(new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), this.M.deskTop), 0, 0.74, 0);
-    for (const s of [-1, 1]) p(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.72, d - 0.05), this.M.darkSteel), s * (w / 2 - 0.03), 0.36, 0);
-    p(new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, 0.4, 0.02), this.M.darkSteel), 0, 0.5, d / 2 - 0.05);
-    // A pedestal of drawers
-    p(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.62, d - 0.1), this.M.plastic), w / 2 - 0.26, 0.31, 0);
-    for (let k = 0; k < 3; k++) p(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.015, 0.015), this.M.steel), w / 2 - 0.26, 0.15 + k * 0.2, -(d / 2 - 0.04));
+    const B = (bw: number, bh: number, bd: number, m: THREE.Material): THREE.Mesh => new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), m);
+    const edge = this.sm({ color: 0x5a5a58, roughness: 0.5 });
+    // The top, its edge banding, a cable grommet at the back corner
+    p(B(w, 0.03, d, this.M.deskTop), 0, 0.745, 0);
+    for (const s of [-1, 1]) {
+      p(B(w + 0.004, 0.032, 0.006, edge), 0, 0.745, s * (d / 2));
+      p(B(0.006, 0.032, d, edge), s * (w / 2), 0.745, 0);
+    }
+    const grom = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.034, 12), this.M.black);
+    p(grom, -w / 2 + 0.18, 0.745, -d / 2 + 0.1);
+    // Legs: a steel post each end on a foot bar with levelling pads, a rail between them under the top
+    for (const s of [-1, 1]) {
+      p(B(0.06, 0.7, 0.06, this.M.darkSteel), s * (w / 2 - 0.08), 0.37, -d / 2 + 0.12);
+      p(B(0.06, 0.7, 0.06, this.M.darkSteel), s * (w / 2 - 0.08), 0.37, d / 2 - 0.12);
+      p(B(0.07, 0.04, d - 0.06, this.M.darkSteel), s * (w / 2 - 0.08), 0.02, 0);
+      p(B(0.05, 0.05, d - 0.2, this.M.darkSteel), s * (w / 2 - 0.08), 0.7, 0);
+      for (const t of [-1, 1]) p(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.012, 8), this.M.black), s * (w / 2 - 0.08), 0.006, t * (d / 2 - 0.06));
+    }
+    p(B(w - 0.2, 0.04, 0.04, this.M.darkSteel), 0, 0.7, -d / 2 + 0.12);
+    // The modesty panel, perforated look (slots), and the cable tray under the back
+    p(B(w - 0.22, 0.38, 0.015, this.M.darkSteel), 0, 0.5, -(d / 2 - 0.08));
+    for (let k = 0; k < 9; k++) p(B(0.08, 0.012, 0.004, this.M.black), -w / 2 + 0.3 + k * ((w - 0.6) / 8), 0.52, -(d / 2 - 0.07));
+    p(B(w - 0.4, 0.06, 0.12, this.M.darkSteel), 0, 0.66, -d / 2 + 0.2);
+    // A pedestal of drawers on castors: the carcass, three fronts with gaps between, a pull on each, a lock
+    const px = w / 2 - 0.3;
+    p(B(0.4, 0.56, d - 0.14, this.M.plastic), px, 0.33, 0);
+    const fronts = [0.14, 0.14, 0.24];
+    let fy = 0.6;
+    for (const fh of fronts) {
+      fy -= fh / 2 + 0.006;
+      p(B(0.38, fh, 0.014, this.M.plastic), px, fy, d / 2 - 0.065);
+      p(B(0.16, 0.018, 0.02, this.M.steel), px, fy + fh / 2 - 0.035, d / 2 - 0.05);
+      fy -= fh / 2 + 0.006;
+    }
+    p(new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.02, 8).rotateX(Math.PI / 2), this.M.steel), px + 0.14, 0.565, d / 2 - 0.05);
+    for (const cx of [-0.15, 0.15]) for (const cz of [-1, 1]) p(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 10).rotateZ(Math.PI / 2), this.M.black), px + cx, 0.03, cz * (d / 2 - 0.12));
     g.updateMatrixWorld(true);
     const bb = new THREE.Box3().setFromObject(g);
     bb.max.y = 0.76;
@@ -965,24 +997,69 @@ export class Level17Builder {
     const loc = (lx: number, lz: number): THREE.Vector3 => new THREE.Vector3(lx, 0, lz).applyAxisAngle(V(0, 1, 0), ry).add(V(x, 0, z));
     const m = loc(-0.1, -0.15);
     this.monitor(m.x, top, m.z, ry);
+    // The keyboard (keys and all), the mouse on its mat, the cable back to the grommet
     const kb = loc(-0.1, 0.17);
-    this.box(0.42, 0.02, 0.14, kb.x, top + 0.01, kb.z, this.M.plastic, { ry });
+    this.keyboard(kb.x, top, kb.z, ry);
+    const ms = loc(0.25, 0.18);
+    this.box(0.22, 0.004, 0.19, ms.x, top + 0.002, ms.z, this.M.black, { ry });
+    const mouse = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 6), this.M.plastic);
+    mouse.scale.set(0.65, 0.42, 1);
+    mouse.position.set(ms.x, top + 0.012, ms.z);
+    mouse.rotation.y = ry;
+    this.group.add(mouse);
     const ph = loc(-w / 2 + 0.25, 0.1);
     this.phone(ph.x, top, ph.z, ry + 0.3);
     const mg = loc(w / 2 - 0.3, -0.1);
     this.mug(mg.x, top, mg.z);
+    // A pen pot, a stack of sticky notes
+    const pp = loc(w / 2 - 0.15, -0.26);
+    this.cyl(0.035, 0.032, 0.1, pp.x, top + 0.05, pp.z, this.M.black, { seg: 10 });
+    for (let k = 0; k < 4; k++) {
+      const pen = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.14, 5), this.sm({ color: [0x1a3a9a, 0xb01a14, 0x141518, 0xe8e8e0][k], roughness: 0.4 }));
+      pen.position.set(pp.x + Math.cos(k * 1.6) * 0.012, top + 0.12, pp.z + Math.sin(k * 1.6) * 0.012);
+      pen.rotation.set(Math.cos(k * 1.6) * 0.18, 0, Math.sin(k * 1.6) * 0.18);
+      this.group.add(pen);
+    }
+    const sn = loc(-w / 2 + 0.45, 0.25);
+    this.box(0.075, 0.025, 0.075, sn.x, top + 0.0125, sn.z, this.sm({ color: 0xf0e04a, roughness: 0.9 }), { ry: ry + 0.2 });
     if (Math.random() < 0.7) {
       const bk = loc(w / 2 - 0.25, 0.22);
       this.books(bk.x, top, bk.z, ry, 2 + Math.floor(Math.random() * 4));
     }
     if (Math.random() < 0.6) {
-      const sn = loc(-w / 2 + 0.3, -0.18);
-      this.snack(sn.x, top, sn.z);
+      const sn2 = loc(-w / 2 + 0.3, -0.18);
+      this.snack(sn2.x, top, sn2.z);
     }
     for (let k = 0; k < 3; k++) {
-      const pp = loc((Math.random() - 0.5) * w * 0.7, (Math.random() - 0.5) * d * 0.6);
-      this.paper(pp.x, top + 0.005 + k * 0.002, pp.z, Math.random() * 6);
+      const pq = loc((Math.random() - 0.5) * w * 0.7, (Math.random() - 0.5) * d * 0.6);
+      this.paper(pq.x, top + 0.005 + k * 0.002, pq.z, Math.random() * 6);
     }
+  }
+
+  /** A keyboard on a desk at (x, y, z), facing whoever's at `ry`: its case, its keys in rows, the space bar. */
+  private static keyTex: THREE.CanvasTexture | null = null;
+  private keyboard(x: number, y: number, z: number, ry: number): void {
+    if (!Level17Builder.keyTex) {
+      Level17Builder.keyTex = canvas(256, 80, (g) => {
+        g.fillStyle = '#1c1d20';
+        g.fillRect(0, 0, 256, 80);
+        const rows = [14, 14, 13, 12];
+        rows.forEach((n, r) => {
+          const kw = 256 / 14.6;
+          for (let k = 0; k < n; k++) {
+            g.fillStyle = '#34363b';
+            g.fillRect(3 + k * kw + r * 4, 3 + r * 15, kw - 2.5, 12);
+            g.fillStyle = '#4a4d53';
+            g.fillRect(3 + k * kw + r * 4, 3 + r * 15, kw - 2.5, 2);
+          }
+        });
+        g.fillStyle = '#34363b';
+        g.fillRect(70, 63, 110, 13);
+      });
+    }
+    this.box(0.44, 0.022, 0.15, x, y + 0.011, z, this.M.plastic, { ry, rx: 0 });
+    const keys = this.plane(0.42, 0.13, x, y + 0.0225, z, this.sm({ map: Level17Builder.keyTex, roughness: 0.6 }), -Math.PI / 2, 0, ry);
+    void keys;
   }
 
   private chair(x: number, z: number, ry: number, fallen = false): void {
@@ -991,19 +1068,39 @@ export class Level17Builder {
     g.rotation.set(fallen ? Math.PI / 2 - 0.1 : 0, ry, 0);
     if (fallen) g.position.y = 0.28;
     this.group.add(g);
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, 0.46), this.M.fabric);
-    seat.position.y = 0.46;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.55, 0.07), this.M.fabric);
-    back.position.set(0, 0.8, 0.22);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.38, 8), this.M.darkSteel);
-    post.position.y = 0.24;
-    g.add(seat, back, post);
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, px: number, py: number, pz: number, rx = 0, rY = 0, rz = 0): THREE.Mesh => {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(px, py, pz);
+      o.rotation.set(rx, rY, rz);
+      g.add(o);
+      return o;
+    };
+    // The seat: a padded cushion on its pan, the front edge rolled down
+    add(new RoundedBoxGeometry(0.5, 0.085, 0.48, 2, 0.035), this.M.fabric, 0, 0.47, 0);
+    add(new THREE.BoxGeometry(0.42, 0.03, 0.4), this.M.plastic, 0, 0.42, 0);
+    // The back on its spine, curved a little, a lumbar bulge, tipped back
+    add(new THREE.BoxGeometry(0.07, 0.05, 0.3), this.M.plastic, 0, 0.43, 0.2);
+    add(new THREE.BoxGeometry(0.07, 0.34, 0.035), this.M.plastic, 0, 0.6, 0.33, -0.08);
+    add(new RoundedBoxGeometry(0.46, 0.52, 0.07, 2, 0.03), this.M.fabric, 0, 0.84, 0.3, -0.1);
+    add(new RoundedBoxGeometry(0.4, 0.14, 0.05, 2, 0.02), this.M.fabric, 0, 0.72, 0.26, -0.1);
+    // Armrests: a post up out of the seat, a pad on it
+    for (const s of [-1, 1]) {
+      add(new THREE.BoxGeometry(0.03, 0.22, 0.05), this.M.plastic, s * 0.24, 0.55, 0.02);
+      add(new THREE.BoxGeometry(0.03, 0.025, 0.28), this.M.plastic, s * 0.24, 0.44, 0.02);
+      add(new RoundedBoxGeometry(0.06, 0.03, 0.24, 1, 0.012), this.M.black, s * 0.24, 0.67, 0.0);
+    }
+    // The gas lift: a black shroud over a chrome post; the mechanism under the seat, its lever
+    add(new THREE.CylinderGeometry(0.03, 0.03, 0.16, 10), this.M.steel, 0, 0.13, 0);
+    add(new THREE.CylinderGeometry(0.038, 0.042, 0.2, 10), this.M.black, 0, 0.3, 0);
+    add(new THREE.BoxGeometry(0.16, 0.05, 0.18), this.M.darkSteel, 0, 0.385, 0);
+    add(new THREE.CylinderGeometry(0.008, 0.008, 0.16, 6), this.M.black, 0.12, 0.39, -0.04, 0, 0, Math.PI / 2 - 0.2);
+    // The five-star base: legs sloping down to a castor on each
+    add(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 10), this.M.black, 0, 0.085, 0);
     for (let k = 0; k < 5; k++) {
       const a = (k / 5) * Math.PI * 2;
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.3), this.M.darkSteel);
-      leg.position.set(Math.sin(a) * 0.14, 0.05, Math.cos(a) * 0.14);
-      leg.rotation.y = a;
-      g.add(leg);
+      add(new THREE.BoxGeometry(0.04, 0.035, 0.3), this.M.black, Math.sin(a) * 0.15, 0.07, Math.cos(a) * 0.15, 0.12, a, 0);
+      add(new THREE.CylinderGeometry(0.008, 0.008, 0.04, 6), this.M.steel, Math.sin(a) * 0.29, 0.055, Math.cos(a) * 0.29);
+      add(new THREE.CylinderGeometry(0.022, 0.022, 0.03, 10), this.M.black, Math.sin(a) * 0.3, 0.023, Math.cos(a) * 0.3, 0, a, Math.PI / 2);
     }
   }
 
@@ -1076,8 +1173,21 @@ export class Level17Builder {
         continue;
       }
       this.cyl(0.18, 0.18, 0.05, x + dx, 0.46, z + dz, this.sm({ color: 0xb83a2a, roughness: 0.5 }), { seg: 14 });
+      this.cyl(0.165, 0.18, 0.025, x + dx, 0.497, z + dz, this.sm({ color: 0xc8443a, roughness: 0.45 }), { seg: 14 });
+      this.cyl(0.19, 0.19, 0.012, x + dx, 0.44, z + dz, this.M.steel, { seg: 14 });
       this.cyl(0.025, 0.025, 0.44, x + dx, 0.22, z + dz, this.M.darkSteel, { seg: 6 });
       this.cyl(0.14, 0.16, 0.02, x + dx, 0.01, z + dz, this.M.darkSteel, { seg: 12 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.009, 6, 16), this.M.steel);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(x + dx, 0.2, z + dz);
+      this.group.add(ring);
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2;
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.01, 0.01), this.M.steel);
+        spoke.position.set(x + dx + Math.cos(a) * 0.06, 0.2, z + dz + Math.sin(a) * 0.06);
+        spoke.rotation.y = -a;
+        this.group.add(spoke);
+      }
     }
     // Trays, a plate, a cup, a can, a napkin or two
     for (let k = 0; k < 3; k++) {
@@ -1179,13 +1289,29 @@ export class Level17Builder {
     const d = 1.0;
     const bays = Math.round(len / 2.6);
     const bw = len / bays;
-    for (let i = 0; i <= bays; i++) for (const s of [-1, 1]) this.box(0.08, 3.8, 0.08, x0 + i * bw, 1.9, z + s * d / 2, orange, { solid: false });
+    for (let i = 0; i <= bays; i++) {
+      for (const s of [-1, 1]) {
+        this.box(0.08, 3.8, 0.08, x0 + i * bw, 1.9, z + s * d / 2, orange, { solid: false });
+        this.box(0.16, 0.01, 0.14, x0 + i * bw, 0.005, z + s * d / 2, orange);
+      }
+      // The frame's zig-zag bracing between its two uprights
+      for (let k = 0; k < 5; k++) {
+        const y0 = 0.3 + k * 0.7;
+        this.box(0.03, Math.hypot(0.7, d), 0.03, x0 + i * bw, y0 + 0.35, z, orange, { rx: (k % 2 ? 1 : -1) * Math.atan2(d, 0.7) });
+      }
+      // And the post protector round the front foot
+      this.box(0.14, 0.4, 0.14, x0 + i * bw, 0.2, z - d / 2, this.sm({ color: 0xe8c21a, roughness: 0.5 }));
+    }
     for (const y of [0.15, 1.45, 2.75]) {
       for (const s of [-1, 1]) this.box(len, 0.12, 0.06, x0 + len / 2, y, z + s * d / 2, blue);
       for (let i = 0; i < bays; i++) {
         const cx = x0 + (i + 0.5) * bw;
-        // The pallet
-        this.box(1.2, 0.12, 0.95, cx, y + 0.12, z, this.M.wood);
+        // The pallet: three runners and the deck boards across them
+        for (const rz of [-0.4, 0, 0.4]) this.box(1.2, 0.09, 0.1, cx, y + 0.105, z + rz, this.M.wood);
+        for (let b = 0; b < 7; b++) this.box(0.13, 0.022, 0.95, cx - 0.54 + b * 0.18, y + 0.161, z, this.sm({ color: 0x8a6a46, roughness: 0.85 }));
+        // A location label on the beam
+        this.box(0.14, 0.06, 0.004, cx, y, z - d / 2 - 0.033, this.sm({ color: 0xf2e04a, roughness: 0.6 }));
+        this.box(0.14, 0.06, 0.004, cx, y, z + d / 2 + 0.033, this.sm({ color: 0xf2e04a, roughness: 0.6 }));
         // What's on it: a stack of boxes, a shrink-wrapped load, a crate, sometimes nothing
         const r = Math.random();
         if (r < 0.4) {
@@ -1195,6 +1321,9 @@ export class Level17Builder {
           }
         } else if (r < 0.7) {
           this.box(1.1, 0.9, 0.9, cx, y + 0.63, z, this.sm({ color: 0xd8dcd8, roughness: 0.25, metalness: 0.1 }));
+          // The boxes showing through the wrap, the strapping round it
+          for (const sg of [-1, 1]) this.box(1.0, 0.8, 0.004, cx, y + 0.63, z + sg * 0.452, this.sm({ color: 0xb8a078, roughness: 0.5 }));
+          for (const sx of [-0.3, 0.3]) this.box(0.025, 0.91, 0.91, cx + sx, y + 0.63, z, this.sm({ color: 0x2a4a9a, roughness: 0.5 }));
         } else if (r < 0.9) {
           this.box(1.1, 0.75, 0.85, cx, y + 0.55, z, this.M.wood);
           this.box(1.12, 0.06, 0.87, cx, y + 0.95, z, this.M.darkSteel);
@@ -1289,6 +1418,32 @@ export class Level17Builder {
       const cz = z + (Math.random() - 0.5) * 0.1;
       this.box(s, s, s, cx, y, cz, this.M.wood, { solid: true, ry, surface: 'wood' });
       this.box(s + 0.012, 0.06, s + 0.012, cx, y + s * 0.3, cz, this.M.darkSteel, { ry });
+      // Planked sides (the gaps between the boards), battens up the corners and across, a stencil
+      const cg = new THREE.Group();
+      cg.position.set(cx, y, cz);
+      cg.rotation.y = ry;
+      this.group.add(cg);
+      const gap = this.sm({ color: 0x3a2a1a, roughness: 0.9 });
+      const batten = this.sm({ color: 0x7a5a3a, roughness: 0.8 });
+      const put = (bw: number, bh: number, bd: number, px: number, py: number, pz: number, m: THREE.Material): void => {
+        const o = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), m);
+        o.position.set(px, py, pz);
+        cg.add(o);
+      };
+      for (let j = 1; j < 4; j++) {
+        const py = -s / 2 + (s * j) / 4;
+        for (const sg of [-1, 1]) {
+          put(s + 0.004, 0.008, 0.004, 0, py, sg * (s / 2 + 0.001), gap);
+          put(0.004, 0.008, s + 0.004, sg * (s / 2 + 0.001), py, 0, gap);
+        }
+      }
+      for (const sx of [-1, 1])
+        for (const sz of [-1, 1]) put(0.06, s, 0.06, sx * (s / 2 - 0.02), 0, sz * (s / 2 - 0.02), batten);
+      for (const sg of [-1, 1]) {
+        put(s + 0.02, 0.06, 0.03, 0, s / 2 - 0.03, sg * (s / 2 + 0.005), batten);
+        put(0.03, 0.06, s + 0.02, sg * (s / 2 + 0.005), -s / 2 + 0.03, 0, batten);
+      }
+      put(s * 0.4, s * 0.16, 0.002, 0, 0.05, -(s / 2 + 0.008), this.sm({ color: 0x1a1a1a, roughness: 0.9 }));
     }
   }
 
@@ -1325,10 +1480,28 @@ export class Level17Builder {
       m.position.set(px, py, pz);
       g.add(m);
     };
-    p(0.8, 0.4, 0.78, 0, 0.2, 0.52);
-    p(0.66, 0.1, 0.62, 0, 0.45, 0.48);
+    p(0.8, 0.3, 0.78, 0, 0.25, 0.52);
     p(0.8, 0.62, 0.18, 0, 0.71, 0.86);
     for (const s of [-1, 1]) p(0.14, 0.24, 0.78, s * 0.36, 0.52, 0.52);
+    const leather = this.sm({ color: 0x5a3a2a, roughness: 0.85 });
+    const piping = this.sm({ color: 0x3a2418, roughness: 0.8 });
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, px: number, py: number, pz: number, rx = 0, rz = 0): void => {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(px, py, pz);
+      o.rotation.set(rx, 0, rz);
+      g.add(o);
+    };
+    // A plump seat cushion and back cushion, rolled arm tops, piping along the edges
+    add(new RoundedBoxGeometry(0.6, 0.13, 0.64, 2, 0.05), leather, 0, 0.46, 0.47);
+    add(new RoundedBoxGeometry(0.58, 0.46, 0.13, 2, 0.05), leather, 0, 0.75, 0.74, -0.1);
+    for (const s of [-1, 1]) {
+      add(new THREE.CylinderGeometry(0.085, 0.085, 0.8, 14), leather, s * 0.36, 0.64, 0.52, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.09, 0.09, 0.02, 14), piping, s * 0.36, 0.64, 0.12, Math.PI / 2);
+    }
+    add(new THREE.BoxGeometry(0.82, 0.02, 0.02), piping, 0, 0.4, 0.13);
+    // Buttoned back, turned legs
+    for (let k = 0; k < 6; k++) add(new THREE.SphereGeometry(0.012, 6, 4), piping, -0.2 + (k % 3) * 0.2, 0.68 + Math.floor(k / 3) * 0.18, 0.775);
+    for (const sx of [-1, 1]) for (const sz of [0.17, 0.87]) add(new THREE.CylinderGeometry(0.03, 0.02, 0.1, 8), this.sm({ color: 0x3a2414, roughness: 0.5 }), sx * 0.35, 0.05, sz);
     g.updateMatrixWorld(true);
     const bb = new THREE.Box3().setFromObject(g);
     this.colliders.push({ box: bb });
@@ -1342,7 +1515,22 @@ export class Level17Builder {
     this.group.add(g);
     // (the stand, the neck and the case as one mesh: it breaks, so it's kept out of the bake)
     // (its screen faces +z: towards whoever sits at it — the neck behind, on the −z side)
-    const parts = [new THREE.BoxGeometry(0.2, 0.015, 0.16), new THREE.BoxGeometry(0.04, 0.22, 0.03).translate(0, 0.11, -0.03), new THREE.BoxGeometry(0.56, 0.34, 0.03).translate(0, 0.32, 0)];
+    const parts = [
+      // The foot, its rim, the neck up the back, the clamp onto the case
+      new RoundedBoxGeometry(0.22, 0.016, 0.17, 1, 0.006).translate(0, 0.008, -0.01),
+      new THREE.BoxGeometry(0.06, 0.012, 0.05).translate(0, 0.02, -0.04),
+      new THREE.BoxGeometry(0.045, 0.24, 0.025).translate(0, 0.13, -0.05),
+      new THREE.BoxGeometry(0.1, 0.1, 0.02).translate(0, 0.3, -0.035),
+      // The case: bezel, the slimmer back of it, a chin with its buttons
+      new RoundedBoxGeometry(0.56, 0.34, 0.025, 1, 0.006).translate(0, 0.32, 0),
+      new THREE.BoxGeometry(0.4, 0.22, 0.03).translate(0, 0.32, -0.025),
+      new THREE.BoxGeometry(0.56, 0.025, 0.03).translate(0, 0.142, 0.003),
+      ...[0, 1, 2].map((k) => new THREE.BoxGeometry(0.012, 0.006, 0.006).translate(0.2 + k * 0.02, 0.138, 0.017))
+    ].map((q) => {
+      const n = q.index ? q.toNonIndexed() : q;
+      for (const a of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(a)) n.deleteAttribute(a);
+      return n;
+    });
     const frame = new THREE.Mesh(mergeGeometries(parts, false)!, this.M.plastic);
     frame.userData.surface = 'metal';
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.53, 0.3), screen ?? this.M.screenOff);
@@ -1386,6 +1574,18 @@ export class Level17Builder {
     const led = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.005, 0.01), this.sm({ color: 0xff2a1a, emissive: 0xff2a1a, emissiveIntensity: 2 }));
     led.position.set(0.08, 0.058, 0.06);
     g.add(body, hand, pad, cord, led);
+    // Its keys and its little display
+    for (let r = 0; r < 4; r++)
+      for (let c = 0; c < 3; c++) {
+        const k = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.006, 0.014), this.M.beige);
+        k.position.set(0.028 + c * 0.022, 0.06 - r * 0.0035, -0.045 + r * 0.02);
+        k.rotation.x = -0.15;
+        g.add(k);
+      }
+    const disp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.004, 0.025), this.sm({ color: 0x1a2a20, emissive: 0x3a6a4a, emissiveIntensity: 0.4 }));
+    disp.position.set(-0.01, 0.06, -0.06);
+    disp.rotation.x = -0.15;
+    g.add(disp);
   }
 
   private mug(x: number, y: number, z: number): void {
@@ -1406,7 +1606,15 @@ export class Level17Builder {
       const w = 0.16 + Math.random() * 0.08;
       const d = 0.22 + Math.random() * 0.06;
       const t = 0.025 + Math.random() * 0.03;
-      this.box(w, t, d, x + (Math.random() - 0.5) * 0.02, yy + t / 2, z, this.sm({ color: cols[Math.floor(Math.random() * cols.length)], roughness: 0.7 }), { ry: ry + (Math.random() - 0.5) * 0.3 });
+      const bx = x + (Math.random() - 0.5) * 0.02;
+      const r2 = ry + (Math.random() - 0.5) * 0.3;
+      // The boards top and bottom, the spine, and the pages between, set in a little
+      const cover = this.sm({ color: cols[Math.floor(Math.random() * cols.length)], roughness: 0.7 });
+      this.box(w, 0.004, d, bx, yy + 0.002, z, cover, { ry: r2 });
+      this.box(w, 0.004, d, bx, yy + t - 0.002, z, cover, { ry: r2 });
+      const sp = new THREE.Vector3(-w / 2 + 0.002, 0, 0).applyAxisAngle(V(0, 1, 0), r2);
+      this.box(0.006, t, d, bx + sp.x, yy + t / 2, z + sp.z, cover, { ry: r2 });
+      this.box(w - 0.012, t - 0.008, d - 0.01, bx + 0.003 * Math.cos(r2), yy + t / 2, z - 0.003 * Math.sin(r2), this.sm({ color: 0xeee6d2, roughness: 0.9 }), { ry: r2 });
       yy += t;
     }
   }
@@ -1726,15 +1934,41 @@ export class Level17Builder {
 
   private filingCabinet(x: number, z: number, ry: number, open = -1): void {
     this.box(0.46, 1.32, 0.62, x, 0.66, z, this.M.beige, { solid: true, ry, surface: 'metal' });
-    const f = new THREE.Vector3(0, 0, -0.32).applyAxisAngle(V(0, 1, 0), ry);
+    const at = (lx: number, ly: number, lz: number): THREE.Vector3 => new THREE.Vector3(lx, ly, lz).applyAxisAngle(V(0, 1, 0), ry).add(V(x, 0, z));
+    const trimM = this.sm({ color: 0xbcb29a, roughness: 0.6 });
+    // A kick plinth, a lip round the top, a lock at the top corner
+    let q = at(0, 0.04, -0.3);
+    this.box(0.44, 0.08, 0.02, q.x, q.y, q.z, this.M.darkSteel, { ry });
+    q = at(0, 1.33, 0);
+    this.box(0.47, 0.02, 0.63, q.x, q.y, q.z, trimM, { ry });
+    q = at(0.17, 1.27, -0.322);
+    this.cyl(0.012, 0.012, 0.01, q.x, q.y, q.z, this.M.steel, { seg: 10, rx: Math.PI / 2 });
     for (let k = 0; k < 4; k++) {
       const out = k === open ? 0.32 : 0;
-      const d = new THREE.Vector3(0, 0, -out).applyAxisAngle(V(0, 1, 0), ry);
-      this.box(0.42, 0.29, 0.02, x + f.x + d.x, 0.18 + k * 0.32, z + f.z + d.z, this.M.beige, { ry });
-      this.box(0.12, 0.02, 0.03, x + f.x * 1.06 + d.x, 0.26 + k * 0.32, z + f.z * 1.06 + d.z, this.M.steel, { ry });
+      const fy = 0.18 + k * 0.32;
+      // The drawer front: a pressed panel, its handle in a recess, the label holder above it
+      q = at(0, fy, -0.32 - out);
+      this.box(0.42, 0.29, 0.02, q.x, q.y, q.z, this.M.beige, { ry });
+      q = at(0, fy, -0.332 - out);
+      this.box(0.36, 0.23, 0.004, q.x, q.y, q.z, trimM, { ry });
+      q = at(0, fy + 0.02, -0.338 - out);
+      this.box(0.16, 0.04, 0.006, q.x, q.y, q.z, this.M.darkSteel, { ry });
+      q = at(0, fy + 0.02, -0.348 - out);
+      this.box(0.12, 0.02, 0.03, q.x, q.y, q.z, this.M.steel, { ry });
+      q = at(0, fy + 0.09, -0.336 - out);
+      this.box(0.09, 0.035, 0.004, q.x, q.y, q.z, this.M.steel, { ry });
+      q = at(0, fy + 0.09, -0.339 - out);
+      this.box(0.075, 0.024, 0.002, q.x, q.y, q.z, this.sm({ color: 0xf2efe4, roughness: 0.9 }), { ry });
       if (k === open) {
-        this.box(0.4, 0.24, 0.3, x + f.x * 0.5 + d.x, 0.2 + k * 0.32, z + f.z * 0.5 + d.z, this.M.cardboard, { ry });
-        for (let j = 0; j < 4; j++) this.box(0.36, 0.22, 0.004, x + f.x * (0.2 + j * 0.15) + d.x, 0.26 + k * 0.32, z + f.z * (0.2 + j * 0.15) + d.z, this.sm({ color: 0xd8c890, roughness: 0.9 }), { ry, rx: 0.1 });
+        q = at(0, 0.2 + k * 0.32, -0.16 - out);
+        this.box(0.4, 0.24, 0.3, q.x, q.y, q.z, this.M.cardboard, { ry });
+        for (let j = 0; j < 6; j++) {
+          q = at(0, 0.27 + k * 0.32, -0.06 - j * 0.04 - out);
+          this.box(0.36, 0.22, 0.004, q.x, q.y, q.z, this.sm({ color: [0xd8c890, 0x9ab8d8, 0xd89a9a][j % 3], roughness: 0.9 }), { ry, rx: 0.1 });
+          // The tab sticking up off each hanging file
+          q = at(-0.12 + (j % 3) * 0.12, 0.395 + k * 0.32, -0.06 - j * 0.04 - out);
+          this.box(0.06, 0.025, 0.003, q.x, q.y, q.z, this.sm({ color: 0xf2efe4, roughness: 0.9 }), { ry, rx: 0.1 });
+        }
       }
     }
   }
@@ -1753,9 +1987,25 @@ export class Level17Builder {
         else this.box(0.04, h, 0.04, x0 + a, h / 2, z0 + (s * d) / 2, this.M.darkSteel);
       }
     }
+    // Cross-bracing at each end and down the back, and a foot plate under every upright
+    for (const a of [0, len]) {
+      const ex = alongZ ? x0 : x0 + a;
+      const ez = alongZ ? z0 + a : z0;
+      for (const sgn of [-1, 1]) {
+        const brace = this.box(0.02, Math.hypot(h * 0.5, d) , 0.02, ex, h * 0.25 + (sgn > 0 ? h * 0.5 : 0), ez, this.M.darkSteel, { rx: alongZ ? 0 : Math.atan2(d, h * 0.5) * sgn, rz: alongZ ? Math.atan2(d, h * 0.5) * sgn : 0 });
+        void brace;
+        if (alongZ) this.box(0.1, 0.01, 0.1, x0 + (sgn * d) / 2, 0.005, ez, this.M.darkSteel);
+        else this.box(0.1, 0.01, 0.1, ex, 0.005, z0 + (sgn * d) / 2, this.M.darkSteel);
+      }
+    }
     for (let k = 0; k < 5; k++) {
       const y = 0.1 + k * (h - 0.15) / 4;
       this.box(w, 0.025, dd, cx, y, cz, this.M.steel);
+      // The shelf's folded lip front and back
+      for (const sgn of [-1, 1]) {
+        if (alongZ) this.box(0.012, 0.05, len, x0 + sgn * (d / 2 - 0.006), y - 0.012, cz, this.M.steel);
+        else this.box(len, 0.05, 0.012, cx, y - 0.012, z0 + sgn * (d / 2 - 0.006), this.M.steel);
+      }
       // What's on it: archive boxes, binders, loose files
       let a = 0.05;
       while (a < len - 0.2 && k < 4) {
@@ -1765,6 +2015,23 @@ export class Level17Builder {
           const bh = 0.25;
           if (alongZ) this.box(0.38, bh, bw, x0, y + bh / 2 + 0.015, z0 + a + bw / 2, this.M.cardboard);
           else this.box(bw, bh, 0.38, x0 + a + bw / 2, y + bh / 2 + 0.015, z0, this.M.cardboard);
+          // Its lid's edge, the hand-hole and a written label on both faces
+          const lid = this.sm({ color: 0x8a6438, roughness: 0.9 });
+          const lbl = this.sm({ color: 0xf2efe4, roughness: 0.9 });
+          const hole = this.M.black;
+          if (alongZ) {
+            this.box(0.392, 0.04, bw + 0.012, x0, y + bh - 0.005, z0 + a + bw / 2, lid);
+            for (const sg of [-1, 1]) {
+              this.box(0.004, 0.03, 0.09, x0 + sg * 0.191, y + bh - 0.06, z0 + a + bw / 2, hole);
+              this.box(0.004, 0.06, 0.12, x0 + sg * 0.191, y + 0.1, z0 + a + bw / 2, lbl);
+            }
+          } else {
+            this.box(bw + 0.012, 0.04, 0.392, x0 + a + bw / 2, y + bh - 0.005, z0, lid);
+            for (const sg of [-1, 1]) {
+              this.box(0.09, 0.03, 0.004, x0 + a + bw / 2, y + bh - 0.06, z0 + sg * 0.191, hole);
+              this.box(0.12, 0.06, 0.004, x0 + a + bw / 2, y + 0.1, z0 + sg * 0.191, lbl);
+            }
+          }
           a += bw + 0.03;
         } else if (r < 0.85) {
           const n = 3 + Math.floor(Math.random() * 6);
@@ -1772,6 +2039,17 @@ export class Level17Builder {
             const m = this.sm({ color: [0x1a3a7a, 0x7a1a1a, 0x2a2a2a, 0x3a6a3a][j % 4], roughness: 0.6 });
             if (alongZ) this.box(0.28, 0.3, 0.05, x0, y + 0.165, z0 + a + j * 0.055, m);
             else this.box(0.05, 0.3, 0.28, x0 + a + j * 0.055, y + 0.165, z0, m);
+            // The spine's label and its finger ring, both sides (the shelves are seen from either)
+            const lb = this.sm({ color: 0xf2efe4, roughness: 0.9 });
+            for (const sg of [-1, 1]) {
+              if (alongZ) {
+                this.box(0.004, 0.08, 0.035, x0 + sg * 0.141, y + 0.22, z0 + a + j * 0.055, lb);
+                this.box(0.004, 0.02, 0.02, x0 + sg * 0.141, y + 0.1, z0 + a + j * 0.055, this.M.black);
+              } else {
+                this.box(0.035, 0.08, 0.004, x0 + a + j * 0.055, y + 0.22, z0 + sg * 0.141, lb);
+                this.box(0.02, 0.02, 0.004, x0 + a + j * 0.055, y + 0.1, z0 + sg * 0.141, this.M.black);
+              }
+            }
             if (j === 0) this.paperSpots.push(alongZ ? V(x0, y + 0.2, z0 + a) : V(x0 + a, y + 0.2, z0));
           }
           a += n * 0.055 + 0.05;
@@ -2016,15 +2294,11 @@ export class Level17Builder {
   }
 
   private plantPot(x: number, z: number): void {
-    this.cyl(0.18, 0.14, 0.35, x, 0.175, z, this.M.wallDark);
-    for (let k = 0; k < 9; k++) {
-      const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 4), this.M.plant);
-      leaf.scale.set(0.5, 1.6, 0.25);
-      const a = (k / 9) * Math.PI * 2;
-      leaf.position.set(x + Math.cos(a) * 0.09, 0.55 + Math.random() * 0.25, z + Math.sin(a) * 0.09);
-      leaf.rotation.set(Math.cos(a) * 0.6, a, Math.sin(a) * 0.6);
-      this.group.add(leaf);
-    }
+    const g = pottedPlant('tall', (c) => this.sm({ color: c, roughness: 0.75 }));
+    g.position.set(x, 0, z);
+    g.rotation.y = x * 1.7 + z;
+    g.scale.setScalar(1.15);
+    this.group.add(g);
   }
 
   private camera(x: number, y: number, z: number, ry: number): void {
@@ -2043,6 +2317,27 @@ export class Level17Builder {
     const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 4), this.sm({ color: 0xff2a1a, emissive: 0xff2a1a, emissiveIntensity: 3 }));
     led.position.set(0.035, -0.04, -0.33);
     g.add(arm, body, lens, led);
+    // The wall plate and its screws, a sun hood over the front, the cable along the arm, a joint
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.015), this.M.beige);
+    plate.position.z = -0.005;
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.012, 0.18), this.M.beige);
+    hood.position.set(0, -0.004, -0.27);
+    hood.rotation.x = 0.4;
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), this.M.darkSteel);
+    joint.position.set(0, -0.01, -0.19);
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.2, 5), this.M.black);
+    cable.rotation.x = Math.PI / 2;
+    cable.position.set(0.028, -0.01, -0.1);
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.004, 12), this.sm({ color: 0x1a2a3a, roughness: 0.05, metalness: 0.6 }));
+    glass.rotation.x = Math.PI / 2 + 0.4;
+    glass.position.set(0, -0.114, -0.358);
+    g.add(plate, hood, joint, cable, glass);
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.006, 6), this.M.steel);
+      sc.rotation.x = Math.PI / 2;
+      sc.position.set(sx * 0.045, sy * 0.045, -0.014);
+      g.add(sc);
+    }
   }
 
   /** A sliding door in a wall along Z at x (or X at z): it opens by sliding along the wall. */
@@ -2349,6 +2644,30 @@ export class Level17Builder {
     wheel.rotation.y = Math.PI / 4;
     this.group.add(wheel);
     this.cyl(0.12, 0.12, 4.2 - h, x, h + (4.2 - h) / 2, z, this.M.pipe);
+    // Rivets round both bands, a bolted manway, its legs on the plinth, a maker's plate, the drain cock
+    for (const by of [h * 0.3, h * 0.75])
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const rv = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 4), this.M.darkSteel);
+        rv.position.set(x + Math.cos(a) * (r * 1.02 + 0.004), by, z + Math.sin(a) * (r * 1.02 + 0.004));
+        this.group.add(rv);
+      }
+    const hatch = this.cyl(0.22, 0.22, 0.06, x + r * 0.71, h * 0.55, z + r * 0.71, this.M.darkSteel, { seg: 18, rx: Math.PI / 2 });
+    hatch.rotation.set(0, Math.PI / 4, 0);
+    hatch.rotateX(Math.PI / 2);
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2;
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.03, 6), this.M.steel);
+      bolt.position.set(Math.cos(a) * 0.18, 0.03, Math.sin(a) * 0.18);
+      hatch.add(bolt);
+    }
+    for (let k = 0; k < 4; k++) {
+      const a = Math.PI / 4 + (k / 4) * Math.PI * 2;
+      this.box(0.12, 0.2, 0.12, x + Math.cos(a) * r * 0.75, 0.1, z + Math.sin(a) * r * 0.75, this.M.darkSteel);
+    }
+    this.box(r * 2.3, 0.06, r * 2.3, x, 0.03, z, this.sm({ color: 0x5a5a56, roughness: 0.9 }));
+    this.box(0.22, 0.14, 0.01, x - r * 0.72, h * 0.62, z - r * 0.72, this.sm({ color: 0xb8a060, roughness: 0.4, metalness: 0.7 }), { ry: Math.PI / 4 });
+    this.cyl(0.03, 0.03, 0.18, x, 0.35, z - r - 0.08, this.M.steel, { rx: Math.PI / 2 });
     // Everything just made, into a group of its own: out of the bake, culled with the room
     const g = new THREE.Group();
     this.group.add(g);

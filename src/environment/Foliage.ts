@@ -111,7 +111,7 @@ export function stalk(from: THREE.Vector3, bend: THREE.Vector3, to: THREE.Vector
  * A plant pot, turned: a foot ring, a gently bellied body, a rolled lip and
  * soil sunk inside it, stood in a saucer. `r` is its radius at the lip.
  */
-export function turnedPot(r: number, h: number, clay: THREE.Material, soil: THREE.Material, saucer = true): THREE.Group {
+export function turnedPot(r: number, h: number, clay: THREE.Material, soil: THREE.Material, saucer = true, matFor: (c: number) => THREE.Material = leafMat): THREE.Group {
   const g = new THREE.Group();
   const pts = [
     new THREE.Vector2(0, 0.006),
@@ -143,7 +143,7 @@ export function turnedPot(r: number, h: number, clay: THREE.Material, soil: THRE
   const dirt = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.9, r * 0.88, 0.03, 16), soil);
   dirt.position.y = top + h * 0.9 - 0.025;
   g.add(dirt);
-  const pebble = leafMat(0x8d8577);
+  const pebble = matFor(0x8d8577);
   for (let i = 0; i < 4; i++) {
     const a = i * 2.1 + 0.4;
     const p = new THREE.Mesh(new THREE.IcosahedronGeometry(0.011 + (i % 2) * 0.005, 0), pebble);
@@ -186,24 +186,26 @@ let plantNo = 0;
  * and a half-dead one, browning and slumped over its rim, for the corners
  * nobody waters. Radius is roughly 0.24 m for 'tall' and 0.2 m otherwise
  * (its pot well inside that), so callers can size colliders by it.
+ * `matFor` gives the material for a colour (a level drawn in standard
+ * materials passes its own, so the plant costs it no new shader).
  */
-export function pottedPlant(kind: 'tall' | 'bushy' | 'dying' = 'bushy'): THREE.Group {
+export function pottedPlant(kind: 'tall' | 'bushy' | 'dying' = 'bushy', matFor: (c: number) => THREE.Material = leafMat): THREE.Group {
   const g = new THREE.Group();
   const r = rand(0x9e37 + plantNo++ * 7919);
   const dying = kind === 'dying';
   const potR = kind === 'tall' ? 0.17 : 0.145;
   const potH = kind === 'tall' ? 0.3 : 0.24;
-  const clay = leafMat(dying ? 0x8a5a44 : 0xa8624a);
-  g.add(turnedPot(potR, potH, clay, leafMat(0x2e241b)));
+  const clay = matFor(dying ? 0x8a5a44 : 0xa8624a);
+  g.add(turnedPot(potR, potH, clay, matFor(0x2e241b), true, matFor));
   const base = 0.018 + potH * 0.9 - 0.012;
-  const dark = leafMat(dying ? 0x6d6a33 : kind === 'tall' ? 0x24592b : 0x2f6e33);
-  const light = leafMat(dying ? 0x8a7a3a : kind === 'tall' ? 0x3a7d3a : 0x4a9146);
+  const dark = matFor(dying ? 0x6d6a33 : kind === 'tall' ? 0x24592b : 0x2f6e33);
+  const light = matFor(dying ? 0x8a7a3a : kind === 'tall' ? 0x3a7d3a : 0x4a9146);
   const at = new THREE.Vector3();
 
   if (kind === 'tall') {
     // A woody trunk, leaning a touch, with a side branch; broad glossy leaves
     // up both, on short stalks, angled up young at the top and drooping older below
-    const wood = leafMat(0x4a3a26);
+    const wood = matFor(0x4a3a26);
     const lean = new THREE.Vector3((r() - 0.5) * 0.06, 0, (r() - 0.5) * 0.06);
     const trunkTop = new THREE.Vector3(lean.x, base + 0.8, lean.z);
     g.add(stalk(new THREE.Vector3(0, base - 0.02, 0), new THREE.Vector3(-lean.x, base + 0.4, -lean.z), trunkTop, 0.019, wood, 6));
@@ -249,8 +251,8 @@ export function pottedPlant(kind: 'tall' | 'bushy' | 'dying' = 'bushy'): THREE.G
       const geo = leafGeometry(len, len * 0.42, 0.07 + r() * 0.05, 0.014, 0.45, (r() - 0.5) * 0.5);
       g.add(leaf(geo, inner ? light : i % 2 ? dark : light, to, yaw, inner ? 0.95 : 0.5 + r() * 0.25, (r() - 0.5) * 0.25));
     }
-    const spathe = leafMat(0xf2efe4);
-    const spadix = leafMat(0xe8d36a);
+    const spathe = matFor(0xf2efe4);
+    const spadix = matFor(0xe8d36a);
     for (let i = 0; i < 4; i++) {
       const yaw = i * 1.7 + r() * 0.4;
       const h = 0.27 + r() * 0.1;
@@ -266,7 +268,7 @@ export function pottedPlant(kind: 'tall' | 'bushy' | 'dying' = 'bushy'): THREE.G
     }
   } else {
     // Browning leaves slumped out over the rim, a couple still half up; dead ones on the soil and the floor
-    const brown = leafMat(0x7a5a2c);
+    const brown = matFor(0x7a5a2c);
     const n = 9;
     for (let i = 0; i < n; i++) {
       const yaw = (i / n) * Math.PI * 2 + r() * 0.4;

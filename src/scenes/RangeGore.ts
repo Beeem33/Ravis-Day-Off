@@ -75,6 +75,8 @@ interface Piece {
   rootBone: THREE.Object3D;
   bones: { bone: THREE.Object3D; body: CANNON.Body; offset: THREE.Matrix4 }[];
   first: CANNON.Body;
+  /** Off a man still alive: the limb's own bodies (and the knee between them), not his ragdoll's — taken out with it. */
+  own?: { bodies: CANNON.Body[]; joints: CANNON.Constraint[] };
 }
 
 interface Bleed {
@@ -82,6 +84,8 @@ interface Bleed {
   out: THREE.Vector3;
   t: number;
   next: number;
+  /** A stump on a man still moving: it points out of him along the bone it's on, wherever he's got to. */
+  living?: boolean;
 }
 
 /**
@@ -95,6 +99,8 @@ export class RangeGore {
   private pieces: Piece[] = [];
   private bleeds: Bleed[] = [];
   private cut = new Map<Enemy, Set<string>>();
+  /** Limbs off men still alive: when they die, their ragdoll's copy of it is let go of too. */
+  private living = new Map<Enemy, Cut[]>();
   /** Meat: a few lumpy shapes, and matte, textured flesh to cover them (made on first use). */
   private static meatGeos: THREE.BufferGeometry[] = [];
   private static meatMats: THREE.Material[] = [];
@@ -158,7 +164,7 @@ export class RangeGore {
       });
       const S = orig.get(cut.bone);
       if (S && S.parent) {
-        this.makePiece(e, model, orig, cut);
+        this.makePiece(e, model, orig, cut, parts);
         S.scale.setScalar(GONE);
         // The stump on him: on the bone above, where the cut bone began
         stumpAt = this.stump(S.parent, S.position, cut.r, S.parent.getWorldScale(this.v).x);
@@ -192,9 +198,118 @@ export class RangeGore {
     return true;
   }
 
-  /** A copy of the man that shows only the severed limb, riding its loose bodies. */
-  private makePiece(e: Enemy, model: THREE.Object3D, orig: Map<string, THREE.Object3D>, cut: Cut): void {
+  /**
+   * A leg off a man still on his feet (the slow deaths' crawl): no ragdoll
+   * to break, so the leg is given bodies of its own — thigh and shin, a knee
+   * between them, as his ragdoll's would be — and flies on those; on him the
+   * leg is shrunk away to a stump that goes on pumping as he drags himself
+   * off. When he dies, afterDeath lets his ragdoll's own (unseen) leg go.
+   */
+  severAlive(e: Enemy, cutName: string, point: THREE.Vector3, dir: THREE.Vector3, power = 1): boolean {
+    const cut = CUTS[cutName];
+    const model = e.model;
+    if (!cut || !cut.limb.startsWith('leg') || !model || !model.parent || !e.alive) return false;
+    const done = this.cut.get(e) ?? new Set<string>();
+    if (done.has(cut.limb)) return false;
+    model.updateWorldMatrix(true, true);
+    const orig = new Map<string, THREE.Object3D>();
+    model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) orig.set(o.name, o);
+    });
+    const S = orig.get(cut.bone);
+    if (!S || !S.parent) return false;
+    done.add(cut.limb);
+    this.cut.set(e, done);
+    const world = this.host.world();
+    // The leg's bodies, where its bones are: a box down each, its +y towards the joint above
+    const half: Record<string, CANNON.Vec3> = { leg: new CANNON.Vec3(0.085, 0.205, 0.095), shin: new CANNON.Vec3(0.08, 0.205, 0.09) };
+    const parts = new Map<string, CANNON.Body>();
+    const bodies: CANNON.Body[] = [];
+    for (const [bone, bodyName] of cut.drive) {
+      const b = orig.get(bone);
+      const sd = bone.split('_')[1];
+      const end = orig.get(bone.startsWith('Upper') ? `LowerLeg_${sd}` : `Foot_${sd}`);
+      if (!b || !end) continue;
+      const top = b.getWorldPosition(new THREE.Vector3());
+      const bottom = end.getWorldPosition(new THREE.Vector3());
+      const mid = top.clone().lerp(bottom, 0.5);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), top.clone().sub(bottom).normalize());
+      const body = new CANNON.Body({
+        mass: bodyName.startsWith('leg') ? 6 : 4,
+        shape: new CANNON.Box(half[bodyName.startsWith('leg') ? 'leg' : 'shin']),
+        position: new CANNON.Vec3(mid.x, mid.y, mid.z),
+        linearDamping: 0.04,
+        angularDamping: 0.5,
+        collisionFilterGroup: 2,
+        collisionFilterMask: 1
+      });
+      body.quaternion.set(q.x, q.y, q.z, q.w);
+      world.addBody(body);
+      parts.set(bodyName, body);
+      bodies.push(body);
+    }
+    if (!bodies.length) return false;
+    const joints: CANNON.Constraint[] = [];
+    if (bodies.length === 2) {
+      // The knee: the bottom of the thigh's box on the top of the shin's
+      const knee = new CANNON.PointToPointConstraint(bodies[0], new CANNON.Vec3(0, -0.205, 0), bodies[1], new CANNON.Vec3(0, 0.205, 0), 1e4);
+      knee.collideConnected = false;
+      world.addConstraint(knee);
+      joints.push(knee);
+    }
+    this.makePiece(e, model, orig, cut, parts, { bodies, joints });
+    S.scale.setScalar(GONE);
+    const stumpAt = this.stump(S.parent, S.position, cut.r, S.parent.getWorldScale(this.v).x);
+    S.parent.add(stumpAt);
+    // Off along the shot, tumbling
+    const child = bodies[0];
+    const mag = (6 + Math.random() * 3) * power * child.mass;
+    child.applyImpulse(new CANNON.Vec3(dir.x * mag, Math.abs(dir.y) * mag * 0.4 + 2.2 * child.mass * power, dir.z * mag));
+    for (const b of bodies) b.angularVelocity.set((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 22, (Math.random() - 0.5) * 22);
+    const list = this.living.get(e) ?? [];
+    list.push(cut);
+    this.living.set(e, list);
+    // Blood: a burst where it came off, chunks, and the stump going on pumping a while as he crawls
+    const { audio } = this.host;
+    const particles = this.host.particles();
+    const floor = this.host.floorAt(point);
+    this.host.spatter(point, dir, true);
+    particles.bloodMist(point, dir, true, floor);
+    particles.bloodSpray(point, dir.clone().negate().setY(0.5).normalize(), true, floor);
+    this.host.decals().place('pool', new THREE.Vector3(point.x, floor + 0.012, point.z), new THREE.Vector3(0, 1, 0), 0.9 + Math.random() * 0.6);
+    audio.gooSplat(0);
+    audio.neckCrack();
+    this.bleeds.push({ at: stumpAt, out: new THREE.Vector3(0, -1, 0), t: 3.2, next: 0, living: true });
+    this.chunks(point, dir);
+    return true;
+  }
+
+  /** He's died with a limb already off him: his ragdoll's copy of it, unseen, is let go of rather than propping him up. */
+  afterDeath(e: Enemy): void {
+    const list = this.living.get(e);
+    if (!list) return;
+    this.living.delete(e);
     const parts = e.ragdollParts();
+    const world = this.host.world();
+    for (const cut of list) {
+      const pb = parts.get(cut.parent);
+      const cb = parts.get(cut.child);
+      if (!pb || !cb) continue;
+      for (const c of [...world.constraints]) {
+        if ((c.bodyA === pb && c.bodyB === cb) || (c.bodyA === cb && c.bodyB === pb)) world.removeConstraint(c);
+      }
+    }
+  }
+
+  /** A copy of the man that shows only the severed limb, riding its loose bodies. */
+  private makePiece(
+    e: Enemy,
+    model: THREE.Object3D,
+    orig: Map<string, THREE.Object3D>,
+    cut: Cut,
+    parts: ReadonlyMap<string, CANNON.Body>,
+    own?: Piece['own']
+  ): void {
     // (cloning copies userData through JSON, and his hitboxes' point back at him: set aside for the copy)
     const saved: [THREE.Object3D, Record<string, unknown>][] = [];
     model.traverse((o) => {
@@ -253,7 +368,7 @@ export class RangeGore {
     const ws = new THREE.Vector3();
     orig.get(cut.bone)!.getWorldScale(ws);
     S.add(this.stump(S, new THREE.Vector3(), cut.r * 0.95, ws.x));
-    const p: Piece = { enemy: e, model: piece, rootBone, bones: driven, first: driven[0].body };
+    const p: Piece = { enemy: e, model: piece, rootBone, bones: driven, first: driven[0].body, own };
     this.pieces.push(p);
     this.follow(p);
     while (this.pieces.length > RangeGore.MAX_PIECES) this.drop(this.pieces[0]);
@@ -465,6 +580,11 @@ export class RangeGore {
 
   private drop(p: Piece): void {
     p.model.removeFromParent();
+    if (p.own) {
+      const world = this.host.world();
+      for (const c of p.own.joints) world.removeConstraint(c);
+      for (const b of p.own.bodies) world.removeBody(b);
+    }
     const i = this.pieces.indexOf(p);
     if (i >= 0) this.pieces.splice(i, 1);
   }
@@ -473,6 +593,7 @@ export class RangeGore {
   dropFor(e: Enemy): void {
     for (const p of [...this.pieces]) if (p.enemy === e) this.drop(p);
     this.cut.delete(e);
+    this.living.delete(e);
     this.bleeds = this.bleeds.filter((b) => b.at.parent && !this.isOn(b.at, e));
   }
 
@@ -486,13 +607,14 @@ export class RangeGore {
   reset(): void {
     for (const p of [...this.pieces]) this.drop(p);
     this.cut.clear();
+    this.living.clear();
     this.bleeds = [];
   }
 
   update(dt: number): void {
     for (const p of [...this.pieces]) {
       // His corpse cleared away (bodies gone from his ragdoll): so is the piece
-      if (!Array.from(p.enemy.ragdollParts().values()).includes(p.first)) {
+      if (!p.own && !Array.from(p.enemy.ragdollParts().values()).includes(p.first)) {
         this.drop(p);
         continue;
       }
@@ -510,8 +632,10 @@ export class RangeGore {
         continue;
       }
       if (b.next > 0) continue;
-      b.next = 0.09;
+      b.next = b.living ? 0.14 : 0.09;
       const at = b.at.getWorldPosition(new THREE.Vector3());
+      // (a living one: out of the stump's own end — down the bone it's capping)
+      if (b.living) b.out.set(0, -1, 0).transformDirection(b.at.matrixWorld);
       const d = b.out.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.35, (Math.random() - 0.5) * 0.4)).normalize();
       particles.bloodSpray(at, d, b.t > 0.7, this.host.floorAt(at));
     }

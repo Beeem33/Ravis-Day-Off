@@ -2652,6 +2652,8 @@ export class Enemy {
 
   /** The gun out of his hands while he's still on his feet, clattering away along dir. */
   dropGun(world: CANNON.World, dir: THREE.Vector3): void {
+    // (kept, so the gun is taken out with him if he's cleared away before he's dead)
+    if (!this.world) this.world = world;
     this.dropRifle(world, dir);
   }
 

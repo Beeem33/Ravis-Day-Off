@@ -140,6 +140,21 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     }
     return this.crawlDeck.pop()!;
   }
+  /**
+   * Which of the next killing rounds he walks a little way with — clutching it, staggering — and
+   * which drop him there and then: from a shuffled five, two of them slow (40/60 as it's played).
+   */
+  private slowDeck: boolean[] = [];
+  private slowNext(): boolean {
+    if (!this.slowDeck.length) {
+      this.slowDeck = [true, true, false, false, false];
+      for (let i = this.slowDeck.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [this.slowDeck[i], this.slowDeck[j]] = [this.slowDeck[j], this.slowDeck[i]];
+      }
+    }
+    return this.slowDeck.pop()!;
+  }
   private hp = new Map<Enemy, number>();
   private uziFiring = false;
   /** Phones: the range's own buttons over the game's. */
@@ -660,7 +675,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
-        `SLOW DEATH: shot, they clutch it and stagger; V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
+        `SLOW DEATH: shot, 2 in 5 clutch it and stagger; V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
         `MELEE V2: knife cuts, a fall for each (${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
@@ -674,7 +689,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>1-3</b> pistol · shotgun V1 · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
       `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
-      `<b>Y</b>  slow deaths: clutch the wound, stagger, drop; V2 leg off: crawl (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
+      `<b>Y</b>  slow deaths: 2 in 5 clutch the wound, stagger, drop; V2 leg off: crawl (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n` +
       `<b>Z</b>  drop kick V2: full body, tuck and fire (now: ${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
@@ -795,9 +810,16 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       if (byPlayer) bus.emit(Events.HitMarker, { lethal: true });
       return;
     }
-    // Slow deaths: a round (nothing heavier, nothing the arms have hold of) and he walks a little way with it
+    // Slow deaths: a round (nothing heavier, nothing the arms have hold of), and two in five he walks a little way with it
     const slow =
-      this.slowDeaths && opts.wound !== false && !headshot && impulseScale <= 1.3 && !this.v2Shot && !this.blaster.owns(enemy) && this.deaths.start(enemy, point, dir, hitPart);
+      this.slowDeaths &&
+      opts.wound !== false &&
+      !headshot &&
+      impulseScale <= 1.3 &&
+      !this.v2Shot &&
+      !this.blaster.owns(enemy) &&
+      this.slowNext() &&
+      this.deaths.start(enemy, point, dir, hitPart);
     if (!slow) enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
     this.scoreKill(enemy, point, dir, byPlayer, headshot, opts.wound !== false);
   }

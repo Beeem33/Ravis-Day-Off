@@ -104,6 +104,22 @@ export class FPSPlayer {
   ground: ((x: number, z: number) => number) | null = null;
   groundMaxSlope = 1.1;
   /**
+   * Open ground steeper than groundMaxSlope is a face he can't get up at
+   * all: not walked, not jumped at and scrambled onto (the lip of a ledge
+   * he reaches the top of is still fine), and landed on, he slides back
+   * down it. Off, a jump into a slope too steep to walk lifts him onto it
+   * anyway, and jump after jump he can go up a mountainside.
+   */
+  steepSlides = false;
+  /** Where a face can still be scrambled up as before (a cliff a level means him to get up with a blast). */
+  climbable: ((x: number, z: number) => boolean) | null = null;
+  /** Rock over him at (x, z) (a cave's roof): the top of his head stops under it, however he's going up. */
+  ceiling: ((x: number, z: number) => number) | null = null;
+  /** Sliding down a face this frame: downhill, flat (set by moveVertical, acted on in update). */
+  private slideDir = new THREE.Vector2();
+  private sliding = false;
+  private static _g = new THREE.Vector2();
+  /**
    * In deep water: no gravity, he swims where he looks (W), Space up, C down;
    * `swimTop` is the highest his feet can float (head just out of the surface).
    */
@@ -365,7 +381,21 @@ export class FPSPlayer {
     const z0 = this.position.z;
     this.moveAxis((this.velocity.x + bx) * dt, 0, colliders);
     this.moveAxis((this.velocity.z + bz) * dt, 2, colliders);
+    this.sliding = false;
     this.moveVertical(this.velocity.y * dt, colliders);
+    if (this.sliding) {
+      // Down the face, faster the longer he's on it (a scramble, not a fall); trying to go up it gets him nowhere
+      const d = this.slideDir;
+      const up = this.velocity.x * d.x + this.velocity.z * d.y;
+      if (up < 0) {
+        this.velocity.x -= d.x * up;
+        this.velocity.z -= d.y * up;
+      }
+      const along = this.boost.x * d.x + this.boost.z * d.y;
+      const add = Math.max(0, Math.min(7, along + 16 * dt) - along);
+      this.boost.x += d.x * add;
+      this.boost.z += d.y * add;
+    }
     if (bx || bz) {
       // Into a wall: that's the end of it that way. Otherwise the air keeps most of it, the floor very little
       if (bx && Math.abs(this.position.x - x0) < Math.abs((this.velocity.x + bx) * dt) * 0.3) this.boost.x = 0;
@@ -519,7 +549,9 @@ export class FPSPlayer {
       const rise = this.ground(pos.x, pos.z) - pos.y;
       if (rise > 0.02) {
         // Walking up it, if it isn't too steep; in the air (or swimming), onto it if it's only a lip
-        const ok = this.grounded ? rise <= Math.abs(delta) * this.groundMaxSlope + 0.03 : rise < 0.7;
+        let ok = this.grounded ? rise <= Math.abs(delta) * this.groundMaxSlope + 0.03 : rise < 0.7;
+        // (a face: not a lip, however close its height)
+        if (ok && this.faceAt(pos.x, pos.z)) ok = false;
         if (!ok) {
           pos[key] -= delta;
           this.velocity[key] = 0;
@@ -578,7 +610,7 @@ export class FPSPlayer {
     }
     if (this.ground) {
       const g = this.ground(p.x, p.z);
-      if (g <= p.y + 1e-3 && g >= p.y - STEP_DOWN) top = Math.max(top, g);
+      if (g <= p.y + 1e-3 && g >= p.y - STEP_DOWN && !this.faceAt(p.x, p.z)) top = Math.max(top, g);
     }
     if (top === -Infinity) return;
     // Does he fit there? The landing test's footprint, a hair inside his radius:
@@ -617,17 +649,57 @@ export class FPSPlayer {
       // Recompute box after correction
       box.copy(this.box(this.height, pos, 'vertical'));
     }
+    if (this.ceiling) {
+      const top = this.ceiling(pos.x, pos.z) - this.height;
+      if (pos.y > top) {
+        // Head against the rock (never pushed down through the floor for it)
+        pos.y = this.ground ? Math.max(top, Math.min(pos.y, this.ground(pos.x, pos.z))) : top;
+        this.velocity.y = Math.min(0, this.velocity.y);
+      }
+    }
     if (this.ground) {
       const g = this.ground(pos.x, pos.z);
       if (pos.y < g) {
         pos.y = g;
         if (this.velocity.y <= 0) {
+          if (this.faceAt(pos.x, pos.z)) {
+            // On a face: no footing — down it he goes
+            this.velocity.y = 0;
+            this.sliding = true;
+            const d = FPSPlayer._g;
+            this.slideDir.set(-d.x, -d.y).normalize();
+            return;
+          }
           if (!wasGrounded && this.velocity.y < -8) this.landedHard = true;
           this.velocity.y = 0;
           this.grounded = true;
         }
       }
     }
+  }
+
+  /**
+   * How steep the ground is at (x, z), rise over run, and (in _g) which way
+   * is up it. Measured both sides of the point along each axis and only
+   * where both agree: on a face both sides climb, while at a ledge's lip or
+   * a wall's foot one side's flat — that's an edge to stand by, not a slope.
+   */
+  private steepness(x: number, z: number): number {
+    const g = this.ground!;
+    const e = 0.15;
+    const g0 = g(x, z);
+    const along = (a: number, b: number): number => (a * b > 0 ? Math.sign(a) * Math.min(Math.abs(a), Math.abs(b)) / e : 0);
+    const sx = along(g(x + e, z) - g0, g0 - g(x - e, z));
+    const sz = along(g(x, z + e) - g0, g0 - g(x, z - e));
+    FPSPlayer._g.set(sx, sz);
+    return Math.hypot(sx, sz);
+  }
+
+  /** A face he can't get up at (x, z) (steepSlides): too steep, and not somewhere it's allowed. Leaves its uphill in _g. */
+  private faceAt(x: number, z: number): boolean {
+    if (!this.steepSlides || this.swimming || !this.ground) return false;
+    if (this.climbable?.(x, z)) return false;
+    return this.steepness(x, z) > this.groundMaxSlope;
   }
 
   // ------------------------------------------------------------------ death

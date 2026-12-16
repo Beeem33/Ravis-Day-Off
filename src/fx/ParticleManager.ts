@@ -919,6 +919,17 @@ export class ParticleManager {
   }
 
   /**
+   * One drop of blood let go of (a wound bleeding through the fingers
+   * clutching it): falls as anything does and lies where it lands, a while.
+   */
+  bloodDrop(pos: THREE.Vector3, vel: THREE.Vector3, size: number, floorY: number): void {
+    const l = 0.07 + Math.random() * 0.09;
+    this.dropColor.setRGB(l * 2.4, l * 0.1, l * 0.11);
+    this.solid.spawn(pos, vel, 1.4 + Math.random() * 0.8, size, this.dropColor, 9.8, 0.08, floorY);
+  }
+  private dropColor = new THREE.Color();
+
+  /**
    * The other blood (BloodStyle 'mist'): a cloud rather than a spray. Soft
    * dark-red puffs blown out along the hit, swelling and slowing hard as the
    * air takes them, hanging a moment and sinking as they thin; a darker core

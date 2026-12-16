@@ -56,10 +56,10 @@ import { track, smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
 type Phase = 'arrive' | 'towers' | 'advance' | 'breach' | 'hole' | 'ending';
 
 /** What it takes to put one of the Collective's men down. */
-const AGENT_HP = 80;
-const ARMOURED_HP = 120;
+const AGENT_HP = 45;
+const ARMOURED_HP = 70;
 /** The jetpack men: no plates (they'd never get off the ground), and one good burst brings them down. */
-const JET_HP = 70;
+const JET_HP = 40;
 const AK_DAMAGE: Record<string, number> = { torso: 25, arm: 18, leg: 18, head: 100 };
 const GUN_SCALE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45, quad: 0.45 };
 const ARMOUR_LETS = { torso: 0.6, head: 0.5 };

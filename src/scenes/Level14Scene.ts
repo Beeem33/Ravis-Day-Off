@@ -25,14 +25,11 @@ import { smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
  *  1. In through the breach. A typed report on a desk: E to pick it up and
  *     read it, E to put it down.
  *  2. Past the open weapons crate: Ravi takes the quad-barrel out of it.
- *  3. Four scientists burst in with syringes and come at him one at a time.
- *     Every attack slows the world down and flashes a key: hit it inside two
- *     seconds and he blocks it and kills them with his hands; miss it and
- *     the syringe goes in, he swells up purple and bursts.
- *  4. A fifth kicks the door in behind him with a rocket launcher (a
- *     cutscene): Ravi dives, the rocket blows the wall out behind him, the
- *     lab starts to come down and the ceiling lands on the man who fired it.
- *  5. Run the hallway as it caves in behind him and dive through the fire
+ *  3. A scientist kicks the door in behind him with a rocket launcher (a
+ *     cutscene): Ravi dives, the rocket misses and blows the wall out behind
+ *     him, the lab starts to come down and the ceiling lands on the man who
+ *     fired it.
+ *  4. Run the hallway as it caves in behind him and dive through the fire
  *     door at the end.
  */
 
@@ -44,11 +41,8 @@ const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(
 const QTE_WIN: Record<string, number> = { stab: 1.3, throw1: 1.1, throw2: 1.0, throw3: 0.95, punch1: 1.0, punch2: 0.9, punch3: 0.85, punch3b: 0.75 };
 const KEY_POOL = 'QRTYUIOPFGHJKLZXCVBNM';
 /** The beats of the fight, in order. */
-const BEATS = ['barge', 'stab', 'throw1', 'throw2', 'throw3', 'punch1', 'punch2', 'punch3', 'lull', 'rocket'] as const;
+const BEATS = ['rocket'] as const;
 type BeatName = (typeof BEATS)[number];
-/** Where the four of them stop once they're in, before they come at him. */
-const MARKS = [V(-1.4, 0, 3.2), V(0.4, 0, 4.7), V(2.5, 0, 3.8), V(1.6, 0, 6.0)];
-const DOOR_IN = V(-4, 0, 7.2);
 /** Where his dive takes him: off the rocket's line, away from the crate. */
 const DIVE_TO = V(-2.0, 0, -1.25);
 
@@ -405,15 +399,9 @@ export class Level14Scene extends CombatScene<Level14Data> {
     document.addEventListener('click', this.clickHandler);
     document.addEventListener('keydown', this.keyHandler);
 
-    // The scientists, waiting behind the double doors, and the last one behind the south door —
-    // built now so their materials compile under the loading card, not mid-fight
-    if (this.checkpoint < 2) {
-      for (let i = 0; i < 4; i++) {
-        const at = V(-4 + (i - 1.5) * 0.55, 0, 10.0 + i * 0.6);
-        this.scis.push(this.makeScientist(i, at, 0, MARKS[i]));
-      }
-      this.makeGunner();
-    }
+    // The one with the launcher, waiting behind the south door — built now so his materials
+    // compile under the loading card, not mid-scene
+    if (this.checkpoint < 2) this.makeGunner();
 
     if (this.checkpoint === 0) {
       this.cameArmed = true;
@@ -802,7 +790,9 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.beatI = 0;
     this.bt = 0;
     this.bs = {};
-    this.look.set(-1, 1.6, 6);
+    // Eyes where they were (the door's kicked in behind him a beat later)
+    p.camera.updateMatrixWorld(true);
+    this.look.copy(p.camera.position).addScaledVector(p.forwardDir(new THREE.Vector3()), 4).setY(1.5);
     this.lookRate = 4;
   }
 
@@ -823,24 +813,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.gunner = e;
     this.enemies.push(e);
     e.pose = { handR: this.bodyHand(e, V(-0.05, -0.18, -0.32)), handL: this.bodyHand(e, V(-0.3, -0.1, -0.6)), curl: 1 };
-  }
-
-  private makeScientist(i: number, at: THREE.Vector3, yaw: number, mark: THREE.Vector3): Sci {
-    const e = new Enemy(at, yaw, 520 + i * 3, { name: 'SCIENTIST', civilian: true });
-    e.restyleCrew({ cap: false, shirt: 0xf1f1ec, glasses: i % 2 === 0 });
-    e.hideWeapon();
-    e.setSerious();
-    this.scene.add(e.root);
-    e.update(1 / 60);
-    dressScientist(e, i);
-    // Behind the door till they burst in: not there to be seen or shot through it
-    e.root.visible = false;
-    this.enemies.push(e);
-    const syr = syringe();
-    e.holdProp(syr, 0.02);
-    // His hand at his chest, the syringe held like a knife
-    e.pose = { handR: this.bodyHand(e, V(0.22, -0.32, -0.32)), thumbR: V(0, 0.55, 0.85), palmR: V(-1, 0, 0), curl: 1 };
-    return { e, syr, spare: null, mark: mark.clone() };
   }
 
   /** A point given relative to his right shoulder, in his body's frame. */
@@ -984,17 +956,10 @@ export class Level14Scene extends CombatScene<Level14Data> {
     const name = BEATS[this.beatI];
     this.camFx.fwd = this.camFx.down = this.camFx.pitch = this.camFx.roll = 0;
     let done = false;
-    if (name === 'barge') done = this.beatBarge(sdt);
-    else if (name === 'stab') done = this.beatStab(sdt);
-    else if (name.startsWith('throw')) done = this.beatThrow(Number(name.slice(5)), sdt);
-    else if (name.startsWith('punch')) done = this.beatPunch(Number(name.slice(5)), sdt);
-    else if (name === 'lull') done = this.beatLull(sdt);
-    else if (name === 'rocket') done = this.beatRocket(sdt);
+    if (name === 'rocket') done = this.beatRocket(sdt);
     if (this.phase !== 'fight') return;
     if (done) this.nextBeat();
     if (this.phase !== 'fight') return;
-    // The ones waiting their turn: stood at their marks, facing him
-    if (name !== 'barge') for (const s of this.scis) if (s.e.alive) this.faceTo(s.e, this.eye, sdt, 4);
     // His eyes on whoever's coming
     p.position.set(STAND.x, 0, STAND.z);
     const want = yawPitchTo(V(STAND.x, 1.62, STAND.z), this.look);
@@ -1020,6 +985,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
   }
 
   private diveDrop = 0;
+  /** The last frame's slowed step, for "did it just pass this moment". */
+  private lastSdt = 0;
 
   private nextBeat(): void {
     this.beatI++;
@@ -1029,449 +996,15 @@ export class Level14Scene extends CombatScene<Level14Data> {
     if (this.beatI >= BEATS.length) this.startRun();
   }
 
-  private beatBarge(dt: number): boolean {
-    const t = this.bt;
-    const L = this.level;
-    const bs = this.bs;
-    // The doors flung open
-    if (!bs.kicked && t > 0.35) {
-      bs.kicked = true;
-      for (const s of this.scis) {
-        s.e.root.visible = true;
-        for (const part of s.e.parts) this.level.shootables.push(part);
-      }
-      this.ctx.audio.doorBreach();
-      this.shake = 0.5;
-      for (const r of L.lights.red) r.intensity = 2.2;
-      this.klaxon = this.ctx.audio.klaxonLoop();
-      this.klaxon.set(0.35);
-    }
-    const open = smooth((t - 0.35) / 0.25);
-    L.sciDoor.leaves[0].rotation.y = -1.85 * open;
-    L.sciDoor.leaves[1].rotation.y = Math.PI + 1.85 * open;
-    if (open > 0.5) L.sciDoor.collider.disabled = true;
-    // He turns round to the noise
-    this.look.set(-3, 1.5, 7.5);
-    this.lookRate = t < 0.35 ? 0.8 : 5;
-    this.melee.set('r', mixHP(LOW_R, GUARD_R, smooth((t - 1.2) / 0.5)));
-    this.melee.set('l', mixHP(LOW_L, GUARD_L, smooth((t - 1.2) / 0.5)));
-    if (t > 0.6) this.arsenal.held.stow = Math.min(1, this.arsenal.held.stow + dt * 4);
-    // In they come, one after another, round to their marks
-    let all = true;
-    this.scis.forEach((s, i) => {
-      if (t < 0.45 + i * 0.22) {
-        all = false;
-        return;
-      }
-      const e = s.e;
-      const via = DOOR_IN;
-      if (e.position.z > via.z + 0.3 && !e.root.userData.past) {
-        this.runTo(e, via, dt, 4.6, 0);
-        all = false;
-        return;
-      }
-      e.root.userData.past = true;
-      if (!this.runTo(e, s.mark, dt, 4.6)) all = false;
-      else this.faceTo(e, this.eye, dt, 6);
-    });
-    if (t > 0.7 && t - dt <= 0.7) this.ctx.audio.enemyShout(6);
-    if (t > 1.6 && t - dt <= 1.6) this.ctx.audio.enemyShout(4);
-    return all && t > 2.6;
-  }
-
-  /** The first: runs in, syringe up over his head, and down. E. */
-  private beatStab(dt: number): boolean {
-    const s = this.scis[0];
-    const e = s.e;
-    const bs = this.bs;
-    const t = this.bt;
-    this.look.copy(e.headWorld(Level14Scene.tmpB));
-    this.lookRate = 7;
-    const toRavi = V(STAND.x, 0, STAND.z);
-    const stopAt = toRavi.clone().add(e.position.clone().sub(toRavi).setY(0).setLength(0.95));
-    if (!bs.arrived) {
-      if (this.runTo(e, stopAt, dt, 4.8, 0.05)) {
-        bs.arrived = true;
-        bs.tc = t;
-        this.ctx.audio.enemyScream(0.8);
-      }
-      e.pose = { handR: this.bodyHand(e, V(0.15, -0.2, -0.35)), thumbR: V(0, 0.5, 0.85), palmR: V(-1, 0, 0), curl: 1 };
-      return false;
-    }
-    this.faceTo(e, this.eye, dt, 10);
-    const tc = bs.tc!;
-    const up = smooth((t - tc) / 0.28);
-    const raised = this.bodyHand(e, V(0.0, 0.43, 0.1));
-    const chest = this.bodyHand(e, V(0.15, -0.2, -0.35));
-    const neck = this.reachable(e, this.toBody(e, this.raviPoint('neck')));
-    if (bs.tq === undefined && t - tc >= 0.3) this.ask('KeyE', 0.1);
-    // Down: slowly while he's waiting on the key, then all the way if he misses
-    let down = 0;
-    if (bs.tq !== undefined) {
-      const tq = bs.tq;
-      if (bs.result === undefined) down = clamp01((t - tq) / 0.45);
-      else if (bs.result) down = Math.min(clamp01((bs.tr! - tq) / 0.45) + 0.12, 0.35);
-      else down = clamp01((bs.tr! - tq) / 0.45 + (t - bs.tr!) / 0.12);
-    }
-    let hand = chest.clone().lerp(raised, up).lerp(neck, down);
-    e.pose = { handR: hand, thumbR: V(0, 0.5, 0.85), palmR: V(-1, 0, 0), curl: 1, lean: 0.12 * down };
-    if (bs.result === false) {
-      if (down >= 1 && !bs.failed) {
-        bs.failed = true;
-        this.fail('neck', e);
-      }
-      return false;
-    }
-    if (bs.result !== true) {
-      this.melee.set('r', GUARD_R);
-      this.melee.set('l', GUARD_L);
-      return false;
-    }
-    // Blocked on his forearm, the wrist caught, the syringe turned round into his own face
-    const k = t - bs.tr!;
-    this.melee.set('l', mixHP(GUARD_L, BLOCK_L, smooth(k / 0.1)));
-    const cam = this.player.camera;
-    cam.updateMatrixWorld(true);
-    const blockW = cam.localToWorld(V(0.02, 0.15, -0.42));
-    const face = e.headWorld(new THREE.Vector3()).addScaledVector(e.forwardDir(new THREE.Vector3()), 0.1).add(V(0, -0.02, 0));
-    const shove = smooth((k - 0.3) / 0.25);
-    if (k > 0.08 && k - this.lastSdt <= 0.08) {
-      this.ctx.audio.punchImpact(false);
-      this.shake = 0.35;
-    }
-    const handW = blockW.clone().lerp(face.clone().add(V(0, -0.1, 0)).addScaledVector(e.forwardDir(new THREE.Vector3()), 0.12), shove);
-    hand = this.toBody(e, handW);
-    e.pose = { handR: hand, thumbR: V(0, 0.5, 0.85), palmR: V(-1, 0, 0), curl: 1, lean: 0.12 - 0.3 * shove };
-    // His right hand on the man's wrist, both of them driving it home
-    const grab = smooth((k - 0.12) / 0.15);
-    const wristCam = cam.worldToLocal(handW.clone()).add(V(0.02, -0.06, 0.06));
-    const grabHP: HP = { w: wristCam, along: V(-0.2, 1, -0.3).normalize(), palm: V(0, 0.1, -1).normalize(), toward: V(0.35, -0.6, 0.7).normalize(), shape: FIST };
-    this.melee.set('r', mixHP(GUARD_R, grabHP, grab));
-    if (shove > 0) {
-      const l = this.melee.now.l!;
-      this.melee.set('l', mixHP(l, { ...grabHP, w: wristCam.clone().add(V(-0.1, -0.02, 0.04)), palm: V(0.3, 0, -1).normalize(), toward: V(-0.4, -0.6, 0.7).normalize() }, shove));
-    }
-    // The syringe into his face
-    if (shove > 0.15 && !bs.hit) {
-      bs.hit = true;
-      this.scene.attach(s.syr);
-      bs.syrStart = s.syr.position.clone();
-    }
-    if (bs.hit && !bs.dead) {
-      // Up into his face from under it, at a slant, so it reads stuck in him
-      const dir = V(-0.45, 0.55, -0.7).normalize().applyQuaternion(cam.quaternion);
-      const end = face.clone().addScaledVector(dir, -0.03);
-      s.syr.position.lerpVectors(bs.syrStart!, end, shove);
-      s.syr.quaternion.setFromUnitVectors(V(-1, 0, 0), dir);
-    }
-    if (shove >= 1 && !bs.dead) {
-      bs.dead = true;
-      this.ctx.audio.knifeStab();
-      this.ctx.audio.enemyScream(1);
-      this.particles.bloodSpray(face, this.eye.clone().sub(face).normalize(), false, 0);
-      const head = e.root.getObjectByName('Head');
-      if (head) head.attach(s.syr);
-      const away = e.position.clone().sub(V(STAND.x, 0, STAND.z)).setY(0.25).normalize();
-      e.pose = null;
-      e.die(face, away, this.world, 'head', 1.6, { wound: false });
-    }
-    if (bs.dead) {
-      const back = smooth((k - 0.75) / 0.4);
-      this.melee.set('l', mixHP(this.melee.now.l!, GUARD_L, back));
-      this.melee.set('r', mixHP(this.melee.now.r!, GUARD_R, back));
-    }
-    return bs.dead === true && k > 1.3;
-  }
-
-  private lastSdt = 0;
-
-  /** One of the other three throws his syringe from where he stands. A key: swat it away. */
-  private beatThrow(n: number, dt: number): boolean {
-    const s = this.scis[n];
-    const e = s.e;
-    const bs = this.bs;
-    const t = this.bt;
-    this.faceTo(e, this.eye, dt, 10);
-    if (!bs.thrown) this.look.copy(e.headWorld(Level14Scene.tmpB)).lerp(V(STAND.x, 1.5, STAND.z), 0.15);
-    this.lookRate = 6;
-    // Wind up, behind his head; then forward and let go
-    const wind = smooth(t / 0.4);
-    const fling = smooth((t - 0.45) / 0.14);
-    const chest = this.bodyHand(e, V(0.15, -0.2, -0.35));
-    const back = this.bodyHand(e, V(0.08, 0.32, 0.32));
-    const fwd = this.bodyHand(e, V(-0.02, 0.05, -0.55));
-    e.pose = { handR: chest.clone().lerp(back, wind).lerp(fwd, fling), thumbR: V(0, 0.2, 1), palmR: V(-1, 0, 0), curl: bs.thrown ? 0.2 : 1, lean: -0.15 * wind + 0.35 * fling };
-    const right = n !== 3;
-    if (!bs.thrown) {
-      this.melee.set('r', GUARD_R);
-      this.melee.set('l', GUARD_L);
-    }
-    if (!bs.thrown && t >= 0.52) {
-      bs.thrown = true;
-      bs.tRel = t;
-      this.scene.attach(s.syr);
-      bs.from = s.syr.position.clone();
-      const aim = this.raviPoint('chest').add(V(0, 0.18, 0));
-      bs.vel = aim.clone().sub(bs.from).normalize().multiplyScalar(8);
-      this.ctx.audio.punchSwish();
-      // A glow of the stuff in it, so it can be seen coming end-on
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.puffTex, color: 0xb050ff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
-      glow.scale.setScalar(0.16);
-      s.syr.add(glow);
-    }
-    if (!bs.thrown) return false;
-    if (bs.tq === undefined && t - bs.tRel! >= 0.08) this.ask(this.randomKey(), 0.08);
-    // In flight, needle first
-    const fl = t - bs.tRel!;
-    const total = this.raviPoint('chest').distanceTo(bs.from!) / 8;
-    if (!bs.hit && !bs.dead) {
-      // On a hit, it stops a little short of him, where his hand meets it
-      const stop = bs.result === true ? Math.max(0, total - 0.45 / 8) : total;
-      const at = bs.from!.clone().addScaledVector(bs.vel!, Math.min(fl, stop));
-      s.syr.position.copy(at);
-      s.syr.quaternion.setFromUnitVectors(V(-1, 0, 0), bs.vel!.clone().normalize());
-      this.look.lerp(at, 0.05);
-      if (bs.result === false && fl >= total && !bs.failed) {
-        bs.failed = true;
-        this.fail('chest', e);
-        return false;
-      }
-    }
-    if (bs.result !== true) return false;
-    const contact = bs.tRel! + Math.max(total - 0.45 / 8, bs.tr! - bs.tRel!);
-    if (n === 2) return this.catchThrow(s, t, contact);
-    // The swat: the hand comes across as it arrives, and it's knocked away
-    const sw = smooth((t - (contact - 0.12)) / 0.16);
-    this.melee.set(right ? 'r' : 'l', mixHP(right ? SWAT_R0 : SWAT_L0, right ? SWAT_R1 : SWAT_L1, sw));
-    if (t < contact - 0.12) this.melee.set(right ? 'r' : 'l', mixHP(right ? GUARD_R : GUARD_L, right ? SWAT_R0 : SWAT_L0, smooth((t - bs.tr!) / 0.1)));
-    if (t >= contact && !bs.hit) {
-      bs.hit = true;
-      this.ctx.audio.clink();
-      this.ctx.audio.punchSwish();
-      const cam = this.player.camera;
-      const side = V(right ? -1 : 1, 0, 0).applyQuaternion(cam.quaternion);
-      this.bits.add({ obj: s.syr, vel: side.multiplyScalar(5).add(V(0, 2.2, 0)), spin: V(14, 6, 9), size: 0.03, onLand: () => this.ctx.audio.clink() });
-      this.particles.sparks(s.syr.position.clone(), side.clone().normalize(), 6, 0);
-    }
-    if (bs.hit) {
-      const back = smooth((t - contact - 0.3) / 0.35);
-      if (back > 0) this.melee.set(right ? 'r' : 'l', mixHP(right ? SWAT_R1 : SWAT_L1, right ? GUARD_R : GUARD_L, back));
-    }
-    return bs.hit === true && t > contact + 0.8;
-  }
-
-  /** Snatched out of the air in his right fist, held a beat, and flicked away across the floor. */
-  private catchThrow(s: Sci, t: number, contact: number): boolean {
-    const bs = this.bs;
-    const cam = this.player.camera;
-    cam.updateMatrixWorld(true);
-    let hpR = mixHP(GUARD_R, CATCH_R0, smooth((t - bs.tr!) / 0.12));
-    if (t >= contact) {
-      hpR = mixHP(CATCH_R0, CATCH_R1, smooth((t - contact) / 0.05));
-      if (!bs.hit) {
-        bs.hit = true;
-        this.ctx.audio.clink();
-        this.ctx.audio.punchImpact(false);
-        this.shake = 0.25;
-      }
-      const fl = smooth((t - contact - 0.5) / 0.16);
-      if (fl > 0) hpR = mixHP(CATCH_R1, FLICK_R, fl);
-      if (!bs.dead) {
-        // In his fist, needle out past his little finger
-        const at = cam.localToWorld(hpR.w.clone().add(V(-0.02, 0.06, -0.05)));
-        s.syr.position.copy(at);
-        s.syr.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, -0.4, 1.3)));
-      }
-      if (fl >= 0.55 && !bs.dead) {
-        bs.dead = true;
-        this.ctx.audio.punchSwish();
-        const side = V(1, -0.2, -0.4).applyQuaternion(cam.quaternion).normalize();
-        this.bits.add({ obj: s.syr, vel: side.multiplyScalar(7), spin: V(18, 4, 11), size: 0.03, onLand: () => this.ctx.audio.clink() });
-      }
-    }
-    if (bs.dead) hpR = mixHP(FLICK_R, GUARD_R, smooth((t - contact - 0.9) / 0.35));
-    this.melee.set('r', hpR);
-    this.melee.set('l', GUARD_L);
-    return bs.dead === true && t > contact + 1.3;
-  }
-
   /**
-   * The three left come in with their fists, each one finished differently:
-   * the first parried and hooked; the second's fist caught and the man
-   * hauled in onto a headbutt; the third ducked under (a key) and
-   * uppercut (another key, straight after).
+   * The door behind him kicked in: a scientist, a launcher on his shoulder. He sees it coming and
+   * dives, and it goes past him. A moment first, the gun just racked, before the door goes.
    */
-  private beatPunch(n: number, dt: number): boolean {
-    const s = this.scis[n];
-    const e = s.e;
-    const bs = this.bs;
-    const t = this.bt;
-    this.look.copy(e.headWorld(Level14Scene.tmpB));
-    this.lookRate = 7;
-    const toRavi = V(STAND.x, 0, STAND.z);
-    if (!bs.arrived) {
-      const stopAt = toRavi.clone().add(e.position.clone().sub(toRavi).setY(0).setLength(0.9));
-      e.pose = { handR: this.bodyHand(e, V(0.05, -0.25, -0.3)), curl: 1, handL: this.bodyHand(e, V(-0.5, -0.25, -0.3)) };
-      if (this.runTo(e, stopAt, dt, 4.8, 0.05)) {
-        bs.arrived = true;
-        bs.tc = t;
-        this.ctx.audio.effortGrunt(0.7);
-      }
-      this.melee.set('r', GUARD_R);
-      this.melee.set('l', GUARD_L);
-      return false;
-    }
-    this.faceTo(e, this.eye, dt, 10);
-    const tc = bs.tc!;
-    const cock = smooth((t - tc) / 0.25);
-    const guard = this.bodyHand(e, V(0.05, -0.25, -0.3));
-    const back = this.bodyHand(e, V(0.12, -0.08, 0.28));
-    const face = this.reachable(e, this.toBody(e, this.raviPoint('face')), 0.6);
-    if (bs.tq === undefined && t - tc >= 0.26) this.ask(this.randomKey(), 0.08);
-    let swing = 0;
-    if (bs.tq !== undefined) {
-      if (bs.result === undefined) swing = clamp01((t - bs.tq) / 0.5);
-      else if (bs.result && n === 3) swing = Math.min(1, clamp01((bs.tr! - bs.tq) / 0.5) + (t - bs.tr!) / 0.18);
-      else if (bs.result) swing = Math.min(clamp01((bs.tr! - bs.tq) / 0.5) + 0.15, 0.45);
-      else swing = 1;
-    }
-    let handR = guard.clone().lerp(back, cock * (1 - swing)).lerp(face, swing);
-    const leanK = -0.1 * cock + 0.3 * swing;
-    if (bs.result === false) {
-      // The fist misses wide; the other hand comes out of his coat with a syringe
-      if (!s.spare) {
-        s.spare = syringe();
-        e.holdProp(s.spare, 0.02, 'L');
-        bs.tr = t;
-      }
-      if (bs.tr === undefined) bs.tr = t;
-      const k = smooth((t - bs.tr!) / 0.22);
-      const belly = this.reachable(e, this.toBody(e, this.raviPoint('belly')), 0.6).setX(-0.05);
-      const handL = this.bodyHand(e, V(-0.45, -0.5, -0.1)).lerp(belly, k);
-      e.pose = { handR, handL, thumbL: V(0, 0.2, -1), palmL: V(1, 0, 0), curl: 1, lean: leanK };
-      if (k >= 1 && !bs.failed) {
-        bs.failed = true;
-        this.fail('belly', e);
-      }
-      return false;
-    }
-    if (bs.result !== true) {
-      e.pose = { handR, curl: 1, lean: leanK };
-      return false;
-    }
-    const cam = this.player.camera;
-    cam.updateMatrixWorld(true);
-    const k = t - bs.tr!;
-    if (n === 1) {
-      // Parried: the left forearm sweeps the fist out past his head
-      const parry = smooth(k / 0.12);
-      this.melee.set('l', mixHP(PARRY_L0, PARRY_L1, parry));
-      const past = this.toBody(e, cam.localToWorld(V(-0.55, 0.05, -0.15)));
-      handR = handR.lerp(this.reachable(e, past, 0.6), parry);
-      if (k > 0.05 && k - this.lastSdt <= 0.05) this.ctx.audio.punchImpact(false);
-      // Then the hook, into his jaw, his whole head turning with it
-      const hook = smooth((k - 0.16) / 0.16);
-      this.melee.set('r', hook > 0 ? mixHP(HOOK_R0, HOOK_R1, hook) : mixHP(GUARD_R, HOOK_R0, smooth((k - 0.02) / 0.14)));
-      this.camFx.roll = -0.12 * hook * (1 - smooth((k - 0.5) / 0.4));
-      this.camFx.fwd = 0.08 * hook * (1 - smooth((k - 0.4) / 0.3));
-      if (!bs.dead) e.pose = { handR, curl: 1, lean: leanK + 0.15 * parry, twist: 0.4 * parry };
-      if (hook >= 1 && !bs.dead) {
-        bs.dead = true;
-        const jaw = e.headWorld(new THREE.Vector3()).add(V(0, -0.08, 0));
-        const right = V(1, 0, 0).applyQuaternion(cam.quaternion);
-        const dir = right.multiplyScalar(-0.6).add(cam.getWorldDirection(new THREE.Vector3())).setY(0.35).normalize();
-        this.ctx.audio.punchImpact(true);
-        this.ctx.audio.knockoutHit(3);
-        this.shake = 0.5;
-        e.pose = null;
-        e.die(jaw, dir, this.world, 'head', 2.6, { wound: false });
-      }
-      if (bs.dead) {
-        const back2 = smooth((k - 0.55) / 0.4);
-        this.melee.set('r', mixHP(HOOK_R1, GUARD_R, back2));
-        this.melee.set('l', mixHP(PARRY_L1, GUARD_L, back2));
-      }
-      return bs.dead === true && k > 1.1;
-    }
-    if (n === 2) {
-      // Caught: the left hand shuts on his fist, hauls him in, and the forehead meets his nose
-      const grab = smooth(k / 0.1);
-      const pull = smooth((k - 0.2) / 0.14);
-      this.melee.set('l', pull > 0 ? mixHP(CATCH_L, PULL_L, pull) : mixHP(GUARD_L, CATCH_L, grab));
-      this.melee.set('r', GUARD_R);
-      const caught = this.toBody(e, cam.localToWorld(CATCH_L.w.clone().add(V(0.02, 0.03, -0.06))));
-      const hauled = this.toBody(e, cam.localToWorld(PULL_L.w.clone().add(V(0.02, 0.03, -0.06))));
-      handR = handR.lerp(this.reachable(e, caught.lerp(hauled, pull), 0.66), grab);
-      if (k > 0.06 && k - this.lastSdt <= 0.06) this.ctx.audio.punchImpact(false);
-      const butt = smooth((k - 0.32) / 0.09) * (1 - smooth((k - 0.48) / 0.3));
-      this.camFx.fwd = 0.32 * butt;
-      this.camFx.pitch = -0.24 * butt;
-      if (!bs.dead) e.pose = { handR, curl: 1, lean: leanK + 0.3 * pull };
-      if (k >= 0.41 && !bs.dead) {
-        bs.dead = true;
-        const nose = e.headWorld(new THREE.Vector3());
-        const dir = cam.getWorldDirection(new THREE.Vector3()).setY(0.3).normalize();
-        this.ctx.audio.punchImpact(true);
-        this.ctx.audio.knockoutHit(4);
-        this.shake = 0.8;
-        this.particles.bloodSpray(nose, dir, false, 0);
-        e.pose = null;
-        e.die(nose, dir, this.world, 'head', 2.9, { wound: false });
-      }
-      if (bs.dead) this.melee.set('l', mixHP(PULL_L, GUARD_L, smooth((k - 0.6) / 0.35)));
-      return bs.dead === true && k > 1.25;
-    }
-    // n === 3: ducked under it — then a second key for the uppercut
-    const rise = bs.result2 === true ? smooth((t - bs.tr2!) / 0.16) : 0;
-    const duck = smooth(k / 0.12) * (1 - rise);
-    this.camFx.down = 0.42 * duck;
-    this.camFx.roll = 0.06 * duck;
-    this.melee.set('l', mixHP(GUARD_L, DUCK_L, smooth(k / 0.12)));
-    if (bs.tq2 === undefined && k >= 0.16) this.ask2(this.randomKey(), 0.06);
-    if (!bs.dead) e.pose = { handR, curl: 1, lean: leanK + 0.2 * smooth(k / 0.2) };
-    if (bs.result2 !== true) {
-      this.melee.set('r', mixHP(GUARD_R, UPPER_R0, smooth(k / 0.15)));
-      return false;
-    }
-    const k2 = t - bs.tr2!;
-    this.melee.set('r', mixHP(UPPER_R0, UPPER_R1, rise));
-    this.camFx.pitch = 0.14 * rise * (1 - smooth((k2 - 0.3) / 0.35));
-    if (k2 >= 0.16 && !bs.dead) {
-      bs.dead = true;
-      const chin = e.headWorld(new THREE.Vector3()).add(V(0, -0.1, 0));
-      const dir = cam.getWorldDirection(new THREE.Vector3()).multiplyScalar(0.5).add(V(0, 1, 0)).normalize();
-      this.ctx.audio.punchImpact(true);
-      this.ctx.audio.knockoutHit(5);
-      this.shake = 0.9;
-      e.pose = null;
-      e.die(chin, dir, this.world, 'head', 3.4, { wound: false });
-    }
-    if (bs.dead) {
-      const b2 = smooth((k2 - 0.55) / 0.4);
-      this.melee.set('r', mixHP(UPPER_R1, GUARD_R, b2));
-      this.melee.set('l', mixHP(DUCK_L, GUARD_L, b2));
-    }
-    return bs.dead === true && k2 > 1.2;
-  }
-
-  /** It goes quiet. He looks round at them. */
-  private beatLull(_dt: number): boolean {
-    const t = this.bt;
-    const lower = smooth(t / 0.6);
-    this.melee.set('r', mixHP(GUARD_R, LOW_R, lower));
-    this.melee.set('l', mixHP(GUARD_L, LOW_L, lower));
-    const sweep = Math.sin(t * 1.2) * 0.5;
-    this.look.set(STAND.x + Math.sin(sweep) * 4, 0.4, STAND.z + Math.cos(sweep) * 4);
-    this.lookRate = 1.5;
-    this.klaxon?.set(0.35 * (1 - lower));
-    return t > 1.4;
-  }
-
-  /** The door behind him kicked in: the last of them, a launcher on his shoulder. He sees it coming and dives. */
   private beatRocket(dt: number): boolean {
-    const t = this.bt;
+    const t = this.bt - 0.6;
     const bs = this.bs;
     const L = this.level;
+    if (t < 0) return false;
     if (!bs.kicked) {
       bs.kicked = true;
       this.ctx.audio.doorBreach();
@@ -1482,6 +1015,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
       e.position.set(-4, 0, ROOM.z0 + 0.6);
       e.setFurious();
       this.faceTo(e, V(STAND.x, 0, STAND.z), 1, 1);
+      this.klaxon = this.ctx.audio.klaxonLoop();
+      this.klaxon.set(0.35);
     }
     const e = this.gunner!;
     const lm = this.launcher!;
@@ -1514,11 +1049,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
       this.particles.smokeColumn(bs.from.clone(), 0.6, 1);
       this.flashPool.flash(bs.from, 12);
     }
-    if (!bs.fired) {
-      this.melee.set('r', LOW_R);
-      this.melee.set('l', LOW_L);
-      return false;
-    }
+    if (!bs.fired) return false;
     // Slowed to a crawl while it's in the air
     if (!bs.blown) this.slowWant = t - bs.tRel! < 0.4 ? 0.4 : 1;
     if (bs.result === undefined) {
@@ -1917,26 +1448,22 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.paperRead = true;
     L.crate.gun.visible = false;
     this.giveQuad();
-    L.sciDoor.leaves[0].rotation.y = -1.85;
-    L.sciDoor.leaves[1].rotation.y = Math.PI + 1.85;
-    L.sciDoor.collider.disabled = true;
     L.rocketDoor.leaf.rotation.y = 1.95;
     L.rocketDoor.collider.disabled = true;
     L.plug.obj.visible = false;
     L.plug.collider.disabled = true;
     L.plug.edges.visible = true;
-    // Them, where they fell
-    const spots = [V(-1.0, 0, 2.4), V(1.6, 0, 1.3), V(-2.2, 0, -0.6), V(2.6, 0, 0.4), V(-4, 0, ROOM.z0 + 0.8)];
-    spots.forEach((at, i) => {
-      const e = new Enemy(at, Math.random() * 6, 520 + i * 3, { name: 'SCIENTIST', civilian: true });
-      e.restyleCrew({ cap: false, shirt: 0xf1f1ec, glasses: i % 2 === 0 });
+    // Him, where the ceiling came down on him
+    {
+      const e = new Enemy(V(-4, 0, ROOM.z0 + 0.8), Math.random() * 6, 540, { name: 'SCIENTIST', civilian: true });
+      e.restyleCrew({ cap: false, shirt: 0xf1f1ec, glasses: true });
       e.hideWeapon();
       this.scene.add(e.root);
       e.update(1 / 60);
-      dressScientist(e, i);
+      dressScientist(e, 3);
       this.enemies.push(e);
       e.die(e.headWorld(new THREE.Vector3()), V(Math.random() - 0.5, 0.2, Math.random() - 0.5).normalize(), this.world, 'head', 0.6, { wound: false });
-    });
+    }
     const slab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.35, 1.8), new THREE.MeshStandardMaterial({ color: 0x4b514f, roughness: 0.9 }));
     slab.position.set(-4, 0.45, ROOM.z0 + 1.0);
     slab.rotation.set(0.15, 0.3, -0.1);
@@ -2181,7 +1708,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
     else if (this.phase === 'exit' || this.phase === 'done') this.updateExit(dt);
     // Everyone in the room: alive and posed, or a ragdoll settling
     for (const e of this.enemies) e.update(this.phase === 'dying' ? dt : sdt);
-    if (this.phase === 'fight' && BEATS[this.beatI] !== 'barge') this.arsenal.held.stow = 1;
 
     this.updateExplore();
     if (this.phase === 'run') this.updateRun(dt);
@@ -2196,7 +1722,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
         p.camera.updateProjectionMatrix();
       }
     }
-    this.hud.setAiming(this.arsenal.aimBlend > 0.5);
+    // (no crosshair over the report while he's reading it)
+    this.hud.setAiming(this.arsenal.aimBlend > 0.5 || this.phase === 'read' || this.paperOut);
 
     // ---- The world
     this.updateSlab(sdt);

@@ -2880,10 +2880,10 @@ export class Level13Builder {
     label.position.set(x, y + 0.33, z - 0.352);
     label.rotation.y = Math.PI;
     this.group.add(label);
-    // The gun in its foam, on its side, the gauge up
+    // The gun in its foam, on its side, the gauge up, its grip toward him as he comes to it
     const q = quadShotgunModel();
     q.group.position.set(x, y + 0.63, z);
-    q.group.rotation.set(0, Math.PI / 2, -(Math.PI / 2 - 0.08));
+    q.group.rotation.set(0, -Math.PI / 2, -(Math.PI / 2 - 0.08));
     q.setPressure(0);
     this.group.add(q.group);
     // A strip of light inside the lid
@@ -3303,7 +3303,8 @@ export class Level13Builder {
       put(b, x, y, z, x);
       this.solidBox(x - 0.3, y, z - 0.3, x + 0.3, y + 0.9, z + 0.3);
     }
-    put(fireExtinguisher(), -59.8, H1 + 0.9, -29.2, Math.PI / 2);
+    // (hung on the end of the wall at the top of the ladder, between the vending machine and the rail)
+    put(fireExtinguisher(true), -60.5, H1 + 0.9, -28.087, Math.PI / 2);
     put(fireExtinguisher(), -61.12, H1 + 0.9, 2.5, -Math.PI / 2);
     put(hoseReel(), HALL.x0 + 0.12, H1 + 1.4, -2.2, Math.PI / 2);
     put(toolbox(), -29.4, H1, -2.2, 0.5);

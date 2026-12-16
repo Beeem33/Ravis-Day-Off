@@ -3490,8 +3490,74 @@ export class HitmanVisual {
     if (this.stainCount >= this.stains.length) return;
     this.stains[this.stainCount++].set(x, y, w / 2, h / 2);
     this.stainColor.copy(color);
-    if (this.stainCount > 1) return;
-    const uniforms = { uStains: { value: this.stains }, uStainColor: { value: this.stainColor } };
+    this.soakable();
+  }
+
+  /** Blood soaked into him, each a patch round a point on him (rest frame, xyz, and its radius). */
+  private blood = Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0));
+  /** How far each has run down him below its middle, metres. */
+  private bloodRun = new Array<number>(8).fill(0);
+  private bloodCount = 0;
+
+  /**
+   * Blood soaking into him round a point on him (in the world, as he's
+   * posed now): it starts as a patch of radius r and is grown with setBlood
+   * — wider, and running further down — as he goes on bleeding. Painted into
+   * the cloth (the suit, shirt, tie and gloves): dark and wet, shining where
+   * it's thickest, following every fold. Its slot, or -1 if he's no room.
+   */
+  addBlood(world: THREE.Vector3, r: number): number {
+    return this.addBloodAt(this.restPoint(world), r);
+  }
+
+  /** The same, at a point on him given at rest (see restPoint). */
+  addBloodAt(at: THREE.Vector3, r: number): number {
+    if (this.bloodCount >= this.blood.length) return -1;
+    const i = this.bloodCount++;
+    this.blood[i].set(at.x, at.y, at.z, r);
+    this.bloodRun[i] = 0;
+    this.soakable();
+    return i;
+  }
+
+  setBlood(i: number, r: number, run: number): void {
+    if (i < 0 || i >= this.bloodCount) return;
+    this.blood[i].w = r;
+    this.bloodRun[i] = run;
+  }
+
+  /**
+   * A point on him in the world → where it is on him at rest (the skinned
+   * meshes' own frame: his feet at 0, his front −z), by the bone nearest it:
+   * the inverse of what skinning does to a point that bone carries.
+   */
+  restPoint(world: THREE.Vector3, boneName?: string): THREE.Vector3 {
+    let sm: THREE.SkinnedMesh | null = null;
+    this.model.traverse((o) => {
+      if (!sm && (o as THREE.SkinnedMesh).isSkinnedMesh) sm = o as THREE.SkinnedMesh;
+    });
+    const out = world.clone();
+    const mesh = sm as THREE.SkinnedMesh | null;
+    if (!mesh) return out;
+    const bone = boneName ? this.byName.get(boneName)?.bone ?? this.boneNear(world) : this.boneNear(world);
+    const k = mesh.skeleton.bones.indexOf(bone as THREE.Bone);
+    if (k < 0) return out;
+    bone.updateWorldMatrix(true, false);
+    const m = new THREE.Matrix4().copy(bone.matrixWorld).multiply(mesh.skeleton.boneInverses[k]).multiply(mesh.bindMatrix).invert();
+    return out.applyMatrix4(m);
+  }
+
+  private soaked = false;
+  /** His cloth given materials of its own that the stains and blood are painted into (once). */
+  private soakable(): void {
+    if (this.soaked) return;
+    this.soaked = true;
+    const uniforms = {
+      uStains: { value: this.stains },
+      uStainColor: { value: this.stainColor },
+      uBlood: { value: this.blood },
+      uBloodRun: { value: this.bloodRun }
+    };
     const stained = (src: THREE.Material): THREE.Material => {
       const m = (src as THREE.MeshStandardMaterial).clone();
       m.onBeforeCompile = (sh) => {
@@ -3500,7 +3566,10 @@ export class HitmanVisual {
           .replace('#include <common>', '#include <common>\nvarying vec3 vBind;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;');
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying vec3 vBind;\nuniform vec4 uStains[4];\nuniform vec3 uStainColor;')
+          .replace(
+            '#include <common>',
+            '#include <common>\nvarying vec3 vBind;\nuniform vec4 uStains[4];\nuniform vec3 uStainColor;\nuniform vec4 uBlood[8];\nuniform float uBloodRun[8];'
+          )
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
@@ -3514,17 +3583,44 @@ export class HitmanVisual {
             }
             // The front of him only
             soak *= smoothstep(0.0, -0.03, vBind.z);
-            diffuseColor.rgb = mix(diffuseColor.rgb, uStainColor, soak);`
+            diffuseColor.rgb = mix(diffuseColor.rgb, uStainColor, soak);
+            // Blood: soaked out round each wound, run down below it in uneven tongues, thickest in the middle
+            float wet = 0.0;
+            float thick = 0.0;
+            for (int i = 0; i < 8; i++) {
+              vec4 b = uBlood[i];
+              if (b.w <= 0.0) continue;
+              vec3 d = vBind - b.xyz;
+              float run = uBloodRun[i];
+              // Below it, stretched down as far as it's run, in tongues across
+              float tongues = 0.5 + 0.5 * sin(vBind.x * 70.0 + b.x * 31.0 + sin(vBind.z * 50.0) * 2.0);
+              float down = clamp(-d.y / max(run, 0.001), 0.0, 1.0);
+              if (d.y < 0.0) d.y /= 1.0 + (run / b.w) * mix(0.35, 1.0, tongues);
+              d.xz *= 1.0 + 0.5 * down * (1.0 - tongues);
+              float ragged = 0.11 * sin(vBind.x * 83.0 + vBind.y * 37.0 + vBind.z * 61.0) + 0.08 * sin(vBind.y * 141.0 - vBind.x * 47.0 + vBind.z * 29.0);
+              float l = length(d) / b.w + ragged;
+              wet = max(wet, 1.0 - smoothstep(0.78, 1.0, l));
+              thick = max(thick, 1.0 - smoothstep(0.0, 0.7, l));
+            }
+            // Fresh at the edges, near black where it's soaked through
+            vec3 bloodCol = mix(vec3(0.21, 0.006, 0.008), vec3(0.075, 0.002, 0.003), thick);
+            diffuseColor.rgb = mix(diffuseColor.rgb, bloodCol, wet * 0.94);`
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            roughnessFactor = mix(roughnessFactor, 0.32, wet * 0.85);`
           );
       };
-      m.customProgramCacheKey = () => 'hitman-stain';
+      m.customProgramCacheKey = () => 'hitman-soak';
       return m;
     };
+    const cloth = new Set(['HitmanBody_1', 'HitmanBody_2', 'HitmanBody_3', 'HitmanBody_4']);
     this.model.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       if (Array.isArray(m.material)) m.material = [stained(m.material[0]), m.material[1]];
-      else if (m.name === 'HitmanBody_1' || m.name === 'HitmanBody_2') m.material = stained(m.material);
+      else if (cloth.has(m.name)) m.material = stained(m.material);
     });
   }
 

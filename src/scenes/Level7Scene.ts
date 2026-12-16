@@ -22,11 +22,11 @@ import { FPSHUD } from '../ui/FPSHUD';
 /**
  * What it takes to put one of them down. With an AK in his hands a single
  * round was always the end of a man, and the floor went down too easily:
- * here it is four in the body, one in the head — and the ones in plate
- * carriers and helmets take a good deal more.
+ * here it is two in the body, one in the head — and the ones in plate
+ * carriers and helmets take a few more.
  */
-const AGENT_HP = 100;
-const ARMOURED_HP = 140;
+const AGENT_HP = 50;
+const ARMOURED_HP = 75;
 /** One of Ravi's AK rounds, by where it lands. */
 const AK_DAMAGE: Record<string, number> = { torso: 25, arm: 18, leg: 18, head: 100 };
 /**

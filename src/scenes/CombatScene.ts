@@ -20,6 +20,7 @@ import { Supplies } from '../core/Supplies';
 import { Volley, type PelletHit } from './Volley';
 import { RangeGore } from './RangeGore';
 import { RangeDeaths } from './RangeDeaths';
+import { RangeBlood } from './RangeBlood';
 
 /**
  * What a takedown's arms have to do for the scene to drive them: the knife
@@ -508,6 +509,19 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
    */
   protected staggerChance = 0.2;
   private staggers: RangeDeaths | null = null;
+  private bleeders: RangeBlood | null = null;
+
+  /** The staggering men's wounds, pouring as they go (the range's). */
+  private staggerBlood(): RangeBlood {
+    if (!this.bleeders) {
+      this.bleeders = new RangeBlood({
+        particles: () => this.particles,
+        decals: () => this.decals,
+        floorAt: (p) => this.surfaceBelow(p, 3)?.point.y ?? p.y - 1
+      });
+    }
+    return this.bleeders;
+  }
   private levelGore: RangeGore | null = null;
   private readonly deferBound = (e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string, impulse: number, opts: { wound?: boolean }): boolean =>
     opts.wound !== false && impulse <= 1.5 && this.staggerDeaths().start(e, point, dir, part, true);
@@ -540,7 +554,17 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         blocked: (a, b) => this.staggerBlocked(a, b),
         owned: () => false,
         fall: (e, at, dir, part, impulse) => e.die(at, dir, this.world, part, impulse, { wound: false }),
-        groan: (k) => this.ctx.audio.groan(k)
+        // (as loud as he is near)
+        voice: (e, kind, k) => {
+          const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
+          if (kind === 'scream') this.ctx.audio.enemyScream(k * near);
+          else this.ctx.audio.groan(k * near);
+        },
+        wounded: (e, kind, box, local, out, hands) => this.staggerBlood().start(e, kind, box, local, out, hands),
+        bleed: (at) => {
+          const y = this.surfaceBelow(at, 3)?.point.y ?? at.y - 0.9;
+          this.decals?.place('blood', new THREE.Vector3(at.x, y + 0.012, at.z), new THREE.Vector3(0, 1, 0), 0.3 + Math.random() * 0.25);
+        }
       });
     }
     return this.staggers;
@@ -641,6 +665,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   afterUpdate(dt: number): void {
     this.levelGore?.update(dt);
     this.staggers?.update(dt);
+    this.bleeders?.update(dt);
   }
 
   /**

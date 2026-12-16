@@ -63,7 +63,39 @@ interface Dying {
   deferred: boolean;
   /** When he next looks ahead for a wall (levels only). */
   nextLook: number;
+  /** When he next makes a sound (seconds into his dying). */
+  nextVoice: number;
 }
+
+/**
+ * A leg shot off him (Prototype V2, slow deaths on): down on his face, and
+ * dragging himself a little way on his arms before he goes still.
+ */
+interface Crawler {
+  e: Enemy;
+  t: number;
+  /** His yaw as it hit him, and how far round it throws him as he goes down. */
+  yaw0: number;
+  spin: number;
+  /** Seconds: falling, lying there, crawling, giving up. */
+  fallT: number;
+  lieT: number;
+  crawlT: number;
+  endT: number;
+  /** One stroke of both arms, fresh; it slows as he tires. */
+  stroke: number;
+  /** How far through the strokes he is (whole strokes and the part of one). */
+  phase: number;
+  nextVoice: number;
+  /** Where he last left blood on the floor. */
+  bledAt: THREE.Vector3;
+  seed: number;
+}
+
+/** How far one pull of an arm drags him (m). */
+const PULL = 0.34;
+/** Lying on his front, how high his root (his feet's end of him) sits: his body's depth. */
+const PRONE_Y = 0.13;
 
 /** The walk's ground speed at a stride of w (Enemy's walk cycle: 0.82 m legs, 0.55·w rad swing, 7.5·(0.5+w) rad/s). */
 const groundSpeed = (w: number): number => 2 * 0.82 * Math.sin(0.55 * w) * ((7.5 * (0.5 + w)) / Math.PI);
@@ -80,6 +112,7 @@ const groundSpeed = (w: number): number => 2 * 0.82 * Math.sin(0.55 * w) * ((7.5
  */
 export class RangeDeaths {
   private dying = new Map<Enemy, Dying>();
+  private crawling = new Map<Enemy, Crawler>();
   private static _w = new THREE.Vector3();
   private static _a = new THREE.Vector3();
   private static _b = new THREE.Vector3();
@@ -100,16 +133,28 @@ export class RangeDeaths {
       owned: (e: Enemy) => boolean;
       /** He's down: the ragdoll from here. */
       fall: (e: Enemy, at: THREE.Vector3, dir: THREE.Vector3, part: string, impulse: number) => void;
-      groan: (k: number) => void;
+      /** A sound out of him: a groan or a scream, 0..1 how much of one (how far off he is, the scene's to say). */
+      voice: (e: Enemy, kind: 'groan' | 'scream', k: number) => void;
+      /** Blood off him onto the floor, there. */
+      bleed: (at: THREE.Vector3) => void;
+      /** The wound he's clutching (on box, at local, out of him there: its frame), and the hands on it, by bone: it bleeds. */
+      wounded: (e: Enemy, kind: string, box: THREE.Object3D, local: THREE.Vector3, out: THREE.Vector3, hands: string[]) => void;
     }
   ) {}
 
   has(e: Enemy): boolean {
-    return this.dying.has(e);
+    return this.dying.has(e) || this.crawling.has(e);
   }
 
-  /** Done with him: the next thing to kill him drops him as anything would. */
+  /**
+   * Done with him: the next thing to kill him drops him as anything would
+   * (a crawler left lying as he is, for his ragdoll to start from).
+   */
   forget(e: Enemy): void {
+    if (this.crawling.delete(e)) {
+      e.pose = null;
+      return;
+    }
     if (!this.dying.delete(e)) return;
     e.pose = null;
     e.setWalk(0);
@@ -118,7 +163,164 @@ export class RangeDeaths {
   }
 
   reset(): void {
-    for (const e of [...this.dying.keys()]) this.forget(e);
+    for (const e of [...this.dying.keys(), ...this.crawling.keys()]) this.forget(e);
+  }
+
+  /** Stood back up out of a crawl, for whatever has hold of him now. */
+  private unprone(e: Enemy): void {
+    e.root.rotation.x = 0;
+    e.root.rotation.order = 'XYZ';
+    e.root.position.y = 0;
+  }
+
+  /**
+   * A leg's just been shot off him: he twists and goes down on his face,
+   * lies there a moment, then drags himself off on his arms, away from
+   * whoever did it, a metre or two, slower each pull, till he gives up.
+   * (The leg itself is the gore's: call after it's off.)
+   */
+  crawl(e: Enemy, dir: THREE.Vector3): boolean {
+    if (this.has(e) || !e.alive) return false;
+    const flat = V(dir.x, 0, dir.z);
+    if (flat.lengthSq() < 1e-6) flat.set(-Math.sin(e.yaw), 0, -Math.cos(e.yaw)).negate();
+    flat.normalize();
+    // Face down, head away from the gun: round that way as he falls, by the short way
+    const want = Math.atan2(-flat.x, -flat.z) + (Math.random() - 0.5) * 0.7;
+    let spin = want - e.yaw;
+    spin = Math.atan2(Math.sin(spin), Math.cos(spin));
+    const c: Crawler = {
+      e,
+      t: 0,
+      yaw0: e.yaw,
+      spin,
+      fallT: 0.62,
+      lieT: 0.45 + 0.5 * Math.random(),
+      crawlT: 2 + 1.6 * Math.random(),
+      endT: 0.9,
+      stroke: 1.5 + 0.4 * Math.random(),
+      phase: 0,
+      nextVoice: 0.7,
+      bledAt: e.position.clone(),
+      seed: Math.random() * 100
+    };
+    this.crawling.set(e, c);
+    e.setAiming(false);
+    e.setWalk(0);
+    e.walkDir = 0;
+    e.dropGun(this.o.world, flat.clone().multiplyScalar(0.5));
+    e.root.rotation.order = 'YXZ';
+    e.flinch(1);
+    e.setAgony(1);
+    this.o.voice(e, 'scream', 1);
+    return true;
+  }
+
+  private crawlStep(c: Crawler, dt: number): void {
+    const e = c.e;
+    c.t += dt;
+    const t = c.t;
+    const sm = THREE.MathUtils.smoothstep;
+    const { fallT, lieT, crawlT, endT } = c;
+    const fall = Math.min(1, t / fallT);
+    const lie = THREE.MathUtils.clamp((t - fallT) / lieT, 0, 1);
+    const crawlOn = THREE.MathUtils.clamp((t - fallT - lieT) / crawlT, 0, 1);
+    const end = THREE.MathUtils.clamp((t - fallT - lieT - crawlT) / endT, 0, 1);
+
+    // ---- Down: pitched onto his face from the feet up, the way he's thrown round with it (gravity's ease: slow, then all at once)
+    const drop = fall * fall;
+    e.yaw = c.yaw0 + c.spin * sm(fall, 0, 0.8);
+    e.root.rotation.y = e.yaw;
+    e.root.rotation.x = -Math.PI / 2 * drop + (fall >= 1 ? 0.04 * Math.exp(-(t - fallT) * 9) * Math.sin((t - fallT) * 30) : 0);
+    const pos = e.position;
+    pos.y = PRONE_Y * drop;
+
+    // ---- His arms: out to catch himself; then, lying there, under him; then pulling
+    const pose: NonNullable<Enemy['pose']> = { curl: 0.55, elbow: V(0.8, 0, 0.6) };
+    const palm = V(0, 0, -1);
+    const thumb = V(0, 1, 0);
+    let speed = 0;
+    // (the body frame: his feet at 0, his head up +y — along the floor now — the floor at z −0.13 under his front)
+    const handAt = (s: number): THREE.Vector3 => {
+      if (fall < 1) return V(0.3 * s, 1.35 + 0.25 * fall, -0.45 + 0.3 * fall);
+      if (lie < 1 || crawlOn <= 0) {
+        // Writhing where he landed, the hands scrabbling
+        return V(0.32 * s, 1.6 + 0.08 * Math.sin(t * 5 + s + c.seed), -0.1 + 0.04 * Math.abs(Math.sin(t * 4 + s)));
+      }
+      // One arm reaching while the other pulls: reach (up off the floor and on ahead), then planted and dragged back under him
+      const p = (((c.phase + (s > 0 ? 0 : 0.5)) % 1) + 1) % 1;
+      const giveUp = sm(end, 0, 1);
+      if (p < 0.5) {
+        const k = p / 0.5;
+        const y = 1.85 - PULL + PULL * sm(k, 0, 1);
+        return V((0.28 + 0.05 * Math.sin(k * Math.PI)) * s, THREE.MathUtils.lerp(y, 1.75, giveUp), -0.1 + 0.13 * Math.sin(k * Math.PI) * (1 - giveUp));
+      }
+      const k = (p - 0.5) / 0.5;
+      return V(0.3 * s, THREE.MathUtils.lerp(1.85 - PULL * k, 1.75, giveUp), -0.11);
+    };
+    if (crawlOn > 0 && end < 1) {
+      // Slower each stroke, and to nothing as he gives up
+      const tired = 1 + 0.7 * crawlOn;
+      const stroke = c.stroke * tired;
+      const go = 1 - sm(end, 0, 0.5);
+      c.phase += (dt / stroke) * go;
+      // A pull's drag along the floor: one hand always on it, its pull carrying him on as far as it comes back
+      speed = ((PULL * 2) / stroke) * go;
+    }
+    for (const s of [1, -1] as const) {
+      const h = handAt(s);
+      if (s > 0) {
+        pose.handR = h;
+        pose.palmR = palm;
+        pose.thumbR = thumb;
+      } else {
+        pose.handL = h;
+        pose.palmL = palm;
+        pose.thumbL = thumb;
+      }
+    }
+    // The heave of each pull through his shoulders, his chest up off the floor, his head up to see where he's going
+    const heave = Math.sin(c.phase * Math.PI * 2);
+    const up = fall < 1 ? 0 : (1 - sm(end, 0, 1)) * Math.min(1, lie * 2);
+    pose.twist = 0.14 * heave * up;
+    pose.lean = 0.16 * up + 0.04 * Math.abs(heave) * up;
+    pose.head = new THREE.Euler(0.7 * up - 0.15 * sm(end, 0.3, 1), 0.12 * Math.sin(t * 0.9 + c.seed) * up, 0.1 * heave * up);
+    e.pose = pose;
+    e.setAgony(0.7 + 0.3 * Math.abs(heave) * (1 - end));
+
+    // ---- On along the floor, his head first, kept off the walls
+    if (speed > 0) {
+      const fwd = RangeDeaths._w.set(-Math.sin(e.yaw), 0, -Math.cos(e.yaw));
+      pos.addScaledVector(fwd, speed * dt);
+      const { halfW, back, front } = this.o;
+      if (halfW !== undefined && back !== undefined && front !== undefined) {
+        pos.x = THREE.MathUtils.clamp(pos.x, -halfW + 0.6, halfW - 0.6);
+        pos.z = THREE.MathUtils.clamp(pos.z, back + 2.2, front - 2.2);
+      }
+      // A smear of him left behind as he goes
+      if (pos.distanceTo(c.bledAt) > 0.28) {
+        c.bledAt.copy(pos);
+        this.o.bleed(e.root.localToWorld(V(0, 0.95, 0)));
+      }
+    }
+
+    // ---- Sounds: screaming as he hits the floor, then sobbing groans and the odd scream as he pulls, fading
+    if (t >= c.nextVoice && end < 0.6) {
+      const weak = 1 - 0.5 * crawlOn;
+      this.o.voice(e, Math.random() < 0.38 ? 'scream' : 'groan', (0.6 + 0.4 * Math.random()) * weak);
+      c.nextVoice = t + 0.75 + 0.8 * Math.random();
+    }
+
+    // ---- Still
+    if (end >= 1) {
+      this.crawling.delete(e);
+      e.ragdollFromPose = true;
+      e.ragdollKeepBends = true;
+      this.o.voice(e, 'groan', 0.4);
+      const at0 = e.root.localToWorld(V(0, 1.2, 0));
+      this.o.fall(e, at0, V(0, -1, 0), 'torso', 0.05);
+      e.pose = null;
+      this.unprone(e);
+    }
   }
 
   /** A killing round: begins his dying if it's the kind he can walk a little way with. False if it should drop him now. */
@@ -148,10 +350,10 @@ export class RangeDeaths {
     const flat = V(dir.x, 0, dir.z);
     if (flat.lengthSq() < 1e-6) flat.copy(facing).negate();
     flat.normalize();
-    // How long he has: any time from two seconds to six (four at most on a shot leg), his legs going at the end of it
+    // How long he has: any time from under three seconds to six (two to four on a shot leg), his legs going at the end of it
     const knees = Math.random() < 0.6;
     const buckleT = knees ? 0.95 + 0.3 * Math.random() : 0.4;
-    const total = kind === 'leg' ? 1.8 + 2.2 * Math.random() : 2 + 4 * Math.random();
+    const total = kind === 'leg' ? 2.2 + 1.8 * Math.random() : 2.8 + 3.2 * Math.random();
     const d: Dying = {
       e,
       kind,
@@ -174,16 +376,20 @@ export class RangeDeaths {
       legs: [],
       w: 0,
       deferred,
-      nextLook: 0
+      nextLook: 0,
+      nextVoice: 0.6 + 0.6 * Math.random()
     };
     d.legs = this.plan(d, flat);
     this.dying.set(e, d);
     e.setAiming(false);
     e.dropGun(this.o.world, flat.clone().multiplyScalar(0.5));
     e.woundAlive(point, dir);
+    const hands = d.both ? ['Hand_R', 'Hand_L'] : [d.hand > 0 ? 'Hand_R' : 'Hand_L'];
+    this.o.wounded(e, kind, box, local, out, hands);
     e.flinch(1);
     e.setAgony(1);
-    this.o.groan(0.8);
+    // The round: a scream more often than not
+    this.o.voice(e, Math.random() < 0.65 ? 'scream' : 'groan', 1);
     return true;
   }
 
@@ -208,13 +414,13 @@ export class RangeDeaths {
       let kind: Leg;
       if (lame) kind = pick < 0.4 ? 'lurch' : pick < 0.8 ? 'shuffle' : 'sway';
       else if (!out.length) kind = pick < 0.65 ? 'lurch' : 'stumble';
-      else kind = pick < 0.34 ? 'lurch' : pick < 0.58 ? 'stumble' : pick < 0.82 ? 'shuffle' : 'sway';
+      else kind = pick < 0.38 ? 'lurch' : pick < 0.72 ? 'stumble' : pick < 0.92 ? 'shuffle' : 'sway';
       if (kind === last && kind !== 'lurch') kind = 'lurch';
       if (lame && kind === last) kind = kind === 'shuffle' ? 'lurch' : 'shuffle';
       last = kind;
       const length = Math.min(
         d.staggerT - at,
-        kind === 'lurch' ? 0.7 + 0.8 * Math.random() : kind === 'stumble' ? 0.55 + 0.35 * Math.random() : kind === 'shuffle' ? 0.6 + 0.7 * Math.random() : 0.4 + 0.5 * Math.random()
+        kind === 'lurch' ? 0.5 + 0.6 * Math.random() : kind === 'stumble' ? 0.5 + 0.3 * Math.random() : kind === 'shuffle' ? 0.45 + 0.45 * Math.random() : 0.35 + 0.3 * Math.random()
       );
       // Back, or off to a side (the other side more often than the same one again)
       const back = Math.random() < (out.length ? 0.35 : 0.55);
@@ -225,14 +431,14 @@ export class RangeDeaths {
         turn = sideWas * (1.2 + 0.6 * Math.random());
       }
       const heading = flat.clone().applyAxisAngle(up, turn);
-      const face = d.face0.clone().applyAxisAngle(up, (Math.random() - 0.5) * 1.1);
+      const face = d.face0.clone().applyAxisAngle(up, (Math.random() - 0.5) * 1.7);
       const stride =
         kind === 'lurch'
-          ? (lame ? 0.42 : 0.55) + 0.25 * Math.random()
+          ? (lame ? 0.48 : 0.65) + 0.25 * Math.random()
           : kind === 'stumble'
-            ? 0.75 + 0.2 * Math.random()
+            ? 0.82 + 0.18 * Math.random()
             : kind === 'shuffle'
-              ? (lame ? 0.3 : 0.28) + 0.12 * Math.random()
+              ? (lame ? 0.34 : 0.36) + 0.12 * Math.random()
               : 0.06;
       at += length;
       out.push({ kind, until: at, length, heading, stride: stride * (back ? 0.85 : 1), face });
@@ -263,6 +469,14 @@ export class RangeDeaths {
   }
 
   update(dt: number): void {
+    for (const c of [...this.crawling.values()]) {
+      if (!c.e.alive || this.o.owned(c.e)) {
+        this.forget(c.e);
+        this.unprone(c.e);
+        continue;
+      }
+      this.crawlStep(c, dt);
+    }
     for (const d of [...this.dying.values()]) {
       const e = d.e;
       // (a level's: dead already as far as it knows, and on his feet till he drops; taken away meanwhile, he's gone)
@@ -308,7 +522,7 @@ export class RangeDeaths {
       want = leg.stride * uneven * (1 - 0.3 * stag) * (1 - sm(buck, 0, 0.6)) * (leg.kind === 'stumble' ? 0.7 + 0.6 * dip : 1);
       // His steps round onto the stretch's line (quick into a lurch or a stumble), swaying off it;
       // turned off a wall rather than walking into it
-      const head = RangeDeaths._b.copy(leg.heading).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.3 * wob);
+      const head = RangeDeaths._b.copy(leg.heading).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.45 * wob);
       const { halfW, back, front, blocked } = this.o;
       if (halfW !== undefined && back !== undefined && front !== undefined) {
         const W = halfW - 1.6;
@@ -328,8 +542,8 @@ export class RangeDeaths {
       const rate = leg.kind === 'lurch' || leg.kind === 'stumble' ? 4 : 2.2;
       d.travel.lerp(head, Math.min(1, dt * rate)).setY(0).normalize();
       // And him turning, slowly, towards the way the stretch has him facing, weaving as he goes
-      const look = RangeDeaths._w.copy(leg.face).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.25 * wob).add(pos);
-      e.faceToward(look, dt, 1.4);
+      const look = RangeDeaths._w.copy(leg.face).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.4 * wob).add(pos);
+      e.faceToward(look, dt, 2);
     }
     d.w += (want - d.w) * Math.min(1, dt * 5);
     const w = d.w;
@@ -353,22 +567,22 @@ export class RangeDeaths {
     let lean: number;
     switch (d.kind) {
       case 'gut':
-        lean = 0.62;
+        lean = 0.95;
         break;
       case 'chest':
-        lean = 0.48;
+        lean = 0.8;
         break;
       case 'back':
         lean = -0.2; // arched away from it
         break;
       case 'throat':
-        lean = 0.25;
-        break;
-      case 'leg':
         lean = 0.5;
         break;
+      case 'leg':
+        lean = 0.78;
+        break;
       default:
-        lean = 0.32;
+        lean = 0.6;
     }
     lean = lean * sm(t, 0.08, hitT + 0.3) - (d.kind === 'back' ? -0.25 : 0.32) * jolt + 0.05 * wob * stag;
     lean += sm(buck, 0, 1) * (d.kind === 'back' ? 0.55 : 0.2) + (d.knees ? 0.15 * sm(buck, 0.5, 1) : 0);
@@ -404,7 +618,7 @@ export class RangeDeaths {
     const thumb = V(0, 1, 0).addScaledVector(palm, -palm.y).normalize();
     // Shoulders rounded down over it, the head with them (none of that for a hole in his back: he arches)
     const hunch = d.kind === 'back' ? 0 : Math.max(0, lean) * k;
-    const shift = V(0, -0.07 * hunch - 0.06 * dip, -0.11 * hunch - 0.06 * dip * Math.cos(e.walkDir));
+    const shift = V(0, -0.09 * hunch - 0.06 * dip, -0.13 * hunch - 0.06 * dip * Math.cos(e.walkDir));
     const pose: NonNullable<Enemy['pose']> = { lean: -lean, crouch, stance, twist, shift, curl: 0.45 };
     // Where a hand hangs at rest, for easing from
     const rest = (s: number): THREE.Vector3 => V(0.3 * s, 0.82, -0.05);
@@ -476,6 +690,13 @@ export class RangeDeaths {
     e.pose = pose;
     e.setAgony(0.75 + 0.25 * Math.abs(Math.sin(t * 1.7 + d.seed)));
 
+    // ---- Sounds: groaning as he goes, screaming as he stumbles, weaker as he goes on; a last groan going down
+    if (t >= d.nextVoice && buck < 0.5) {
+      const scream = dip > 0.3 ? Math.random() < 0.6 : Math.random() < 0.3;
+      this.o.voice(e, scream ? 'scream' : 'groan', (0.55 + 0.45 * Math.random()) * (1 - 0.4 * stag));
+      d.nextVoice = t + (scream ? 0.6 : 0.85) + 0.8 * Math.random();
+    }
+
     // ---- Down
     if (buck >= 1) {
       this.dying.delete(e);
@@ -485,6 +706,7 @@ export class RangeDeaths {
       const dir = fwd.clone().multiplyScalar(0.7);
       dir.addScaledVector(V(Math.cos(e.yaw), 0, -Math.sin(e.yaw)), 0.4 * d.side).setY(-0.3).normalize();
       const at0 = e.root.localToWorld(V(0, 1.15, -0.1));
+      this.o.voice(e, 'groan', 0.5);
       this.o.fall(e, at0, dir, d.kind === 'leg' ? 'leg' : 'torso', d.knees ? 0.3 : 0.55);
       e.pose = null;
       e.walkDir = 0;

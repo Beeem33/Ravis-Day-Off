@@ -32,6 +32,10 @@ export class Enemy {
   set alive(v: boolean) {
     this.living = v;
   }
+  /** Still on his feet, whatever the level makes of him (a staggering man is). */
+  get breathing(): boolean {
+    return this.living;
+  }
   /**
    * The scene's say over a death, for the length of one killing round: true
    * if it has taken this one over (he staggers first, and it calls die()
@@ -254,6 +258,11 @@ export class Enemy {
   /** The modelled man he's drawn as (out in the scene once he's dead), or null if he's the primitive build. */
   get model(): THREE.Object3D | null {
     return this.hitman?.model ?? null;
+  }
+
+  /** The modelled man himself (his bones, and the blood soaked into him), or null if he's the primitive build. */
+  get visual(): HitmanVisual | null {
+    return this.hitman;
   }
 
   /**
@@ -2685,6 +2694,8 @@ export class Enemy {
 
   /** The gun out of his hands while he's still on his feet, clattering away along dir. */
   dropGun(world: CANNON.World, dir: THREE.Vector3): void {
+    // (kept, so the gun is taken out with him if he's cleared away before he's dead)
+    if (!this.world) this.world = world;
     this.dropRifle(world, dir);
   }
 

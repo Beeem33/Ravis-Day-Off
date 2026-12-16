@@ -26,7 +26,7 @@ import {
   inChasm,
   PILLARS
 } from '../environment/Level16Builder';
-import { Level16CaveBuilder, caveGround, caveConfine, caveNormal, caveFloor, caveRoof, caveOffAxis, type CaveExtras } from '../environment/Level16CaveBuilder';
+import { Level16CaveBuilder, caveGround, caveConfine, caveNormal, caveFloor, caveRoof, caveOffAxis, caveRoofMap, type CaveExtras } from '../environment/Level16CaveBuilder';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
@@ -524,6 +524,21 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.player.gravity = 10.5;
     this.player.jumpSpeed = 5.4;
     this.player.ground = (x, z) => W.groundY(x, z);
+    if (this.part === 1) {
+      // The canyon's walls, its outcrops: not to be climbed, walked up or jumped up a ledge at a time
+      this.player.steepSlides = true;
+      // (bar the cliff across the canyon floor: that one he's meant to get up, the pressure gun throwing him at it)
+      this.player.climbable = (x, z) => Math.abs(z - CLIFF_Z) < 2.5 && W.outside(x, z) < -0.5;
+    } else {
+      // The cave's roof is rock: a jump, or the pressure gun's kick, stops with his head against it
+      const C = this.level as Level16Data & Partial<CaveExtras>;
+      if (C.caveTri) {
+        const roof = caveRoofMap(C.caveTri);
+        const r = 0.22;
+        this.player.ceiling = (x, z) =>
+          Math.min(roof(x, z), roof(x + r, z), roof(x - r, z), roof(x, z + r), roof(x, z - r)) - 0.1;
+      }
+    }
     this.player.camera.far = 1300;
     this.player.camera.updateProjectionMatrix();
     this.scene.add(this.player.camera);

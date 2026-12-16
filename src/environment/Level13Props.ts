@@ -1387,8 +1387,12 @@ export function coatRack(): THREE.Group {
   return g;
 }
 
-/** A red fire extinguisher, standing. */
-export function fireExtinguisher(): THREE.Group {
+/**
+ * A red fire extinguisher, standing — or, `onWall`, hung on a wall bracket:
+ * a steel back plate behind it (its back is −X, its handle and hose +X)
+ * with a strap round it and a hook under the valve.
+ */
+export function fireExtinguisher(onWall = false): THREE.Group {
   const g = new THREE.Group();
   const red = mat(0xc41a1a, 0.35, 0.2);
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.48, 16), red);
@@ -1405,6 +1409,17 @@ export function fireExtinguisher(): THREE.Group {
   const label = new THREE.Mesh(new THREE.CylinderGeometry(0.0755, 0.0755, 0.14, 16, 1, true, -0.8, 1.6), mat(0xf2f0e8, 0.6));
   label.position.y = 0.26;
   g.add(body, dome, valve, hose, label);
+  if (onWall) {
+    const steel = mat(0x2c2e31, 0.45, 0.7);
+    // The plate it hangs off, screwed to the wall
+    boxAt(g, steel, 0.012, 0.42, 0.07, -0.081, 0.3, 0);
+    // A strap round its middle, and the hook the neck sits in
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.079, 0.007, 6, 20), steel);
+    strap.rotation.x = Math.PI / 2;
+    strap.position.y = 0.2;
+    g.add(strap);
+    boxAt(g, steel, 0.05, 0.014, 0.05, -0.06, 0.5, 0);
+  }
   return g;
 }
 

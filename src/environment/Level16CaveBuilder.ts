@@ -185,6 +185,72 @@ export function caveNormal(x: number, y: number, z: number): THREE.Vector3 {
   return n;
 }
 
+/**
+ * The rock over every point of the passage, as drawn: the lowest of its
+ * triangles over (x, z) that's clear of the floor there — the roof, the
+ * arch of the walls coming in toward it, every fold and hanging lump of it.
+ * Worked out once, on a 0.2 m grid. Infinity where there's none (the
+ * station room, which has its own ceiling).
+ */
+export function caveRoofMap(tri: { pos: Float32Array; idx: Uint32Array }): (x: number, z: number) => number {
+  const C = 0.2;
+  const P = tri.pos;
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (let i = 0; i < P.length; i += 3) {
+    x0 = Math.min(x0, P[i]);
+    x1 = Math.max(x1, P[i]);
+    z0 = Math.min(z0, P[i + 2]);
+    z1 = Math.max(z1, P[i + 2]);
+  }
+  const nx = Math.ceil((x1 - x0) / C) + 1;
+  const nz = Math.ceil((z1 - z0) / C) + 1;
+  const roof = new Float32Array(nx * nz).fill(Infinity);
+  const floor = new Float32Array(nx * nz).fill(NaN);
+  const I = tri.idx;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = I[t] * 3;
+    const b = I[t + 1] * 3;
+    const c = I[t + 2] * 3;
+    const ax = P[a], ay = P[a + 1], az = P[a + 2];
+    const bx = P[b], by = P[b + 1], bz = P[b + 2];
+    const cx = P[c], cy = P[c + 1], cz = P[c + 2];
+    const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+    // (edge-on from above: a wall's sheer face covers nothing a head could rise into)
+    if (Math.abs(det) < 1e-6) continue;
+    const i0 = Math.max(0, Math.floor((Math.min(ax, bx, cx) - x0) / C));
+    const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx, cx) - x0) / C));
+    const j0 = Math.max(0, Math.floor((Math.min(az, bz, cz) - z0) / C));
+    const j1 = Math.min(nz - 1, Math.ceil((Math.max(az, bz, cz) - z0) / C));
+    for (let i = i0; i <= i1; i++) {
+      const x = x0 + i * C;
+      for (let j = j0; j <= j1; j++) {
+        const z = z0 + j * C;
+        const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / det;
+        const l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / det;
+        const l3 = 1 - l1 - l2;
+        if (l1 < -1e-4 || l2 < -1e-4 || l3 < -1e-4) continue;
+        const y = l1 * ay + l2 * by + l3 * cy;
+        const k = i * nz + j;
+        if (y >= roof[k]) continue;
+        let f = floor[k];
+        if (Number.isNaN(f)) f = floor[k] = caveFloor(x, z);
+        // The floor itself (and anything lying low on it) isn't over his head
+        if (y > f + 0.6) roof[k] = y;
+      }
+    }
+  }
+  return (x: number, z: number): number => {
+    if (inRoom(x, z)) return Infinity;
+    const i = Math.round((x - x0) / C);
+    const j = Math.round((z - z0) / C);
+    if (i < 0 || j < 0 || i >= nx || j >= nz) return Infinity;
+    return roof[i * nz + j];
+  };
+}
+
 /** Kept inside the walls (`r` his own radius): true if he had to be moved. */
 export function caveConfine(p: THREE.Vector3, r: number): boolean {
   // In the station room (its walls stop him; anything else is kept off them)

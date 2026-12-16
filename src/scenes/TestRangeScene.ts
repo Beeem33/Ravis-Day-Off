@@ -27,6 +27,7 @@ import { TOUCH } from '../core/Touch';
 import { RangeBlaster } from './RangeBlaster';
 import { RangeGore } from './RangeGore';
 import { RangeDeaths } from './RangeDeaths';
+import { RangeBlood } from './RangeBlood';
 import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
 import { ParenCrosshair } from '../ui/ParenCrosshair';
 import { Volley } from './Volley';
@@ -123,6 +124,23 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   /** Y: a killing round has him clutch it and stagger before he goes down. On from the start; Y turns it off. */
   private slowDeaths = true;
   private deaths!: RangeDeaths;
+  private blood!: RangeBlood;
+  /**
+   * Which of the next legs shot off leave a man crawling: dealt from a
+   * shuffled five, two of them crawls, so it's two in five as it's played —
+   * not a coin that can come up crawl eight times running.
+   */
+  private crawlDeck: boolean[] = [];
+  private crawlNext(): boolean {
+    if (!this.crawlDeck.length) {
+      this.crawlDeck = [true, true, false, false, false];
+      for (let i = this.crawlDeck.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [this.crawlDeck[i], this.crawlDeck[j]] = [this.crawlDeck[j], this.crawlDeck[i]];
+      }
+    }
+    return this.crawlDeck.pop()!;
+  }
   private hp = new Map<Enemy, number>();
   private uziFiring = false;
   /** Phones: the range's own buttons over the game's. */
@@ -317,7 +335,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.particles = new ParticleManager(this.scene);
     this.flashPool = new MuzzleFlashPool(this.scene);
     Enemy.flashPool = this.flashPool;
-    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 240 });
+    // (room for the slow deaths' blood: a man bleeding out across the floor leaves a hundred splashes)
+    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 700 });
     this.setupTakedown();
 
     // All three guns, the quad-barrel on L
@@ -449,14 +468,32 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       addDebris: (m, b) => this.addDebris(m, b)
     });
 
+    this.blood = new RangeBlood({
+      particles: () => this.particles,
+      decals: () => this.decals,
+      floorAt: (p) => this.surfaceBelow(p, 3)?.point.y ?? 0
+    });
     this.deaths = new RangeDeaths({
       world: this.world,
       halfW: HALF_W,
       back: BACK,
       front: FRONT,
       owned: (e) => this.blaster.owns(e),
-      fall: (e, at, dir, part, impulse) => e.die(at, dir, this.world, part, impulse, { wound: false }),
-      groan: (k) => audio.groan(k)
+      fall: (e, at, dir, part, impulse) => {
+        e.die(at, dir, this.world, part, impulse, { wound: false });
+        this.gore.afterDeath(e);
+      },
+      // (as loud as he is near: a man screaming across the hall is still a man screaming, just further off)
+      voice: (e, kind, k) => {
+        const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
+        if (kind === 'scream') audio.enemyScream(k * near);
+        else audio.groan(k * near);
+      },
+      wounded: (e, kind, box, local, out, hands) => this.blood.start(e, kind, box, local, out, hands),
+      bleed: (at) => {
+        const y = this.surfaceBelow(at, 3)?.point.y ?? 0;
+        this.decals.place('blood', V(at.x, y + 0.012, at.z), V(0, 1, 0), 0.3 + Math.random() * 0.25);
+      }
     });
 
     // The alien arms (6)
@@ -626,7 +663,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
-        `SLOW DEATH: shot, they clutch it and stagger (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
+        `SLOW DEATH: shot, they clutch it and stagger; V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
         `MELEE V2: knife cuts, a fall for each (${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
@@ -640,7 +677,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>1-3</b> pistol · shotgun V2 (and the quad, L) · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
       `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
-      `<b>Y</b>  slow deaths: clutch the wound, stagger, drop (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
+      `<b>Y</b>  slow deaths: clutch the wound, stagger, drop; V2 leg off: crawl (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n` +
       `<b>Z</b>  drop kick V2: full body, tuck and fire (now: ${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
@@ -698,6 +735,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (this.inTakedown || this.kicking) return;
     this.blaster.reset();
     this.deaths.reset();
+    this.blood.reset();
     this.reacts.reset();
     for (const e of [...this.enemies, ...this.corpses]) this.dropBody(e);
     this.gore.reset();
@@ -752,6 +790,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       enemy.ragdollFromPose = true;
       enemy.ragdollKeepBends = true;
       enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
+      this.gore.afterDeath(enemy);
       if (opts.wound !== false) {
         audio.fleshHit();
         this.spatter(point, dir, true);
@@ -770,7 +809,13 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       !this.blaster.owns(enemy) &&
       this.deaths.start(enemy, point, dir, hitPart);
     if (!slow) enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
-    if (opts.wound !== false) {
+    this.scoreKill(enemy, point, dir, byPlayer, headshot, opts.wound !== false);
+  }
+
+  /** A dummy down (or as good as): the blood and the sound of it, the count, the marker. */
+  private scoreKill(enemy: Enemy, point: THREE.Vector3, dir: THREE.Vector3, byPlayer: boolean, headshot: boolean, wound: boolean): void {
+    const { audio, bus } = this.ctx;
+    if (wound) {
       audio.fleshHit();
       this.spatter(point, dir, true);
     }
@@ -1025,6 +1070,22 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       if (hp === undefined || dmg >= hp) {
         // Down, and thrown: the pellet that found the head if one did, else the one nearest his middle
         const main = list.find((h) => h.part === 'head') ?? list.find((h) => h.part === 'torso') ?? list[0];
+        // Slow deaths: a leg taken clean off him (and nothing in his head) — two in five, he's down on his face, crawling (else it's the end of him)
+        if (this.slowDeaths && !this.deaths.has(e) && !this.reacts.has(e) && !this.blaster.owns(e) && !list.some((h) => h.part === 'head')) {
+          const legs = new Map<string, { n: number; point: THREE.Vector3 }>();
+          for (const h of list) {
+            if (!h.cut || !h.cut.includes('Leg_')) continue;
+            const c = legs.get(h.cut) ?? { n: 0, point: h.point };
+            c.n++;
+            legs.set(h.cut, c);
+          }
+          const off = [...legs].sort((a, b) => b[1].n - a[1].n).find(([, c]) => c.n >= 2 || dist < 8);
+          if (off && this.crawlNext() && this.gore.severAlive(e, off[0], off[1].point, dir, 0.8 + 0.2 * off[1].n * fall) && this.deaths.crawl(e, dir)) {
+            this.scoreKill(e, off[1].point, dir, true, false, true);
+            anyKill = true;
+            continue;
+          }
+        }
         this.killEnemy(e, main.point, dir, true, main.part === 'head', main.part, 1.8 + 0.12 * n * fall);
         const flat = V(dir.x, 0, dir.z).normalize();
         const k = (2 + n * 0.45) * fall;
@@ -1579,6 +1640,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
     // ---- The dummies and the world
     this.deaths.update(dt);
+    this.blood.update(dt);
     this.reacts.update(dt);
     this.updateDummies(dt);
     this.gore.update(dt);

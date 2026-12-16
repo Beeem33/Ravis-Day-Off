@@ -294,6 +294,118 @@ export class AudioManager {
     };
   }
 
+  /**
+   * One voice from a sample file, from the top and on loop, at its own pitch,
+   * on the effects bus: `set` how loud and where (−1 left .. 1 right) it is,
+   * eased so moving about doesn't zipper it; `level` how loud the clip
+   * itself is right now (0..1), for a mouth to move to. Starts when the file
+   * arrives (unless stopped first).
+   */
+  voiceLoop(url: string): { set(gain: number, pan?: number): void; level(): number; stop(): void } {
+    const ctx = this.ctx;
+    let src: AudioBufferSourceNode | null = null;
+    let stopped = false;
+    let gainNow = 0;
+    let panNow = 0;
+    const out = ctx?.createGain() ?? null;
+    const pan = ctx?.createStereoPanner() ?? null;
+    const meter = ctx?.createAnalyser() ?? null;
+    const buf = new Float32Array(1024);
+    if (ctx && out && pan && meter) {
+      out.gain.value = 0;
+      meter.fftSize = 1024;
+      out.connect(pan).connect(this.sfxBus);
+      void this.sample(url).then((b) => {
+        if (!b || stopped) return;
+        src = ctx.createBufferSource();
+        src.buffer = b;
+        src.loop = true;
+        src.connect(meter);
+        src.connect(out);
+        src.start();
+      });
+    }
+    return {
+      set: (g: number, p = 0) => {
+        if (!ctx || !out || !pan || stopped) return;
+        if (Math.abs(g - gainNow) < 0.002 && Math.abs(p - panNow) < 0.01) return;
+        gainNow = g;
+        panNow = p;
+        out.gain.setTargetAtTime(g, ctx.currentTime, 0.08);
+        pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, p)), ctx.currentTime, 0.08);
+      },
+      level: () => {
+        if (!meter || !src) return 0;
+        meter.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        return Math.min(1, Math.sqrt(sum / buf.length) * 4);
+      },
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        if (!ctx || !out) return;
+        const now = ctx.currentTime;
+        out.gain.cancelScheduledValues(now);
+        out.gain.setTargetAtTime(0, now, 0.03);
+        src?.stop(now + 0.2);
+      }
+    };
+  }
+
+  /**
+   * Fists brought down on a desk: the thud of the top, the boom of the
+   * pedestal under it, and everything on it jumping — keyboard, mug, pens.
+   */
+  deskSlam(distance: number, strength = 1): void {
+    if (!this.ctx) return;
+    const a = this.atten(distance, 30) * 0.85 + 0.05;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const out = ctx.createGain();
+    out.gain.value = a * strength;
+    out.connect(this.sfxBus);
+    // The top: a dull, heavy knock
+    const body = ctx.createOscillator();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(105 + Math.random() * 20, t);
+    body.frequency.exponentialRampToValueAtTime(48, t + 0.14);
+    const bodyG = ctx.createGain();
+    bodyG.gain.setValueAtTime(0.0001, t);
+    bodyG.gain.exponentialRampToValueAtTime(0.85, t + 0.005);
+    bodyG.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    body.connect(bodyG).connect(out);
+    body.start(t);
+    body.stop(t + 0.26);
+    // The contact: a smack of low-mid noise
+    const hit = ctx.createBufferSource();
+    hit.buffer = this.noiseBuffer;
+    const hitF = ctx.createBiquadFilter();
+    hitF.type = 'lowpass';
+    hitF.frequency.value = 900 + Math.random() * 300;
+    const hitG = ctx.createGain();
+    hitG.gain.setValueAtTime(0.6, t);
+    hitG.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    hit.connect(hitF).connect(hitG).connect(out);
+    hit.start(t, Math.random());
+    hit.stop(t + 0.12);
+    // What's on it, jumping and landing a moment after
+    const rattle = ctx.createBufferSource();
+    rattle.buffer = this.noiseBuffer;
+    rattle.playbackRate.value = 1.3;
+    const ratF = ctx.createBiquadFilter();
+    ratF.type = 'bandpass';
+    ratF.frequency.value = 2600 + Math.random() * 900;
+    ratF.Q.value = 1.4;
+    const ratG = ctx.createGain();
+    ratG.gain.setValueAtTime(0.0001, t + 0.03);
+    ratG.gain.exponentialRampToValueAtTime(0.16, t + 0.045);
+    ratG.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    rattle.connect(ratF).connect(ratG).connect(out);
+    rattle.start(t + 0.03, Math.random());
+    rattle.stop(t + 0.24);
+  }
+
   // ---------------------------------------------------------------- helpers
 
   private noise(

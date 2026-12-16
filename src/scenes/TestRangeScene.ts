@@ -27,6 +27,7 @@ import { TOUCH } from '../core/Touch';
 import { RangeBlaster } from './RangeBlaster';
 import { RangeGore } from './RangeGore';
 import { RangeDeaths } from './RangeDeaths';
+import { RangeBlood } from './RangeBlood';
 import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
 import { ParenCrosshair } from '../ui/ParenCrosshair';
 import * as CANNON from 'cannon-es';
@@ -122,6 +123,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   /** Y: a killing round has him clutch it and stagger before he goes down. On from the start; Y turns it off. */
   private slowDeaths = true;
   private deaths!: RangeDeaths;
+  private blood!: RangeBlood;
   private hp = new Map<Enemy, number>();
   private uziFiring = false;
   /** Phones: the range's own buttons over the game's. */
@@ -314,7 +316,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.particles = new ParticleManager(this.scene);
     this.flashPool = new MuzzleFlashPool(this.scene);
     Enemy.flashPool = this.flashPool;
-    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 240 });
+    // (room for the slow deaths' blood: a man bleeding out across the floor leaves a hundred splashes)
+    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 700 });
     this.setupTakedown();
 
     // All three guns, the quad-barrel on L
@@ -446,6 +449,11 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       addDebris: (m, b) => this.addDebris(m, b)
     });
 
+    this.blood = new RangeBlood({
+      particles: () => this.particles,
+      decals: () => this.decals,
+      floorAt: (p) => this.surfaceBelow(p, 3)?.point.y ?? 0
+    });
     this.deaths = new RangeDeaths({
       world: this.world,
       halfW: HALF_W,
@@ -462,6 +470,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         if (kind === 'scream') audio.enemyScream(k * near);
         else audio.groan(k * near);
       },
+      wounded: (e, kind, box, local, out, hands) => this.blood.start(e, kind, box, local, out, hands),
       bleed: (at) => {
         const y = this.surfaceBelow(at, 3)?.point.y ?? 0;
         this.decals.place('blood', V(at.x, y + 0.012, at.z), V(0, 1, 0), 0.3 + Math.random() * 0.25);
@@ -707,6 +716,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (this.inTakedown || this.kicking) return;
     this.blaster.reset();
     this.deaths.reset();
+    this.blood.reset();
     this.reacts.reset();
     for (const e of [...this.enemies, ...this.corpses]) this.dropBody(e);
     this.gore.reset();
@@ -1034,8 +1044,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       if (hp === undefined || dmg >= hp) {
         // Down, and thrown: the pellet that found the head if one did, else the one nearest his middle
         const main = list.find((h) => h.part === 'head') ?? list.find((h) => h.part === 'torso') ?? list[0];
-        // Slow deaths: a leg taken clean off him (and nothing in his head) — he's down on his face, crawling
-        if (this.slowDeaths && !this.deaths.has(e) && !this.reacts.has(e) && !this.blaster.owns(e) && !list.some((h) => h.part === 'head')) {
+        // Slow deaths: a leg taken clean off him (and nothing in his head) — two in five, he's down on his face, crawling (else it's the end of him)
+        if (this.slowDeaths && Math.random() < 0.4 && !this.deaths.has(e) && !this.reacts.has(e) && !this.blaster.owns(e) && !list.some((h) => h.part === 'head')) {
           const legs = new Map<string, { n: number; point: THREE.Vector3 }>();
           for (const h of list) {
             if (!h.cut || !h.cut.includes('Leg_')) continue;
@@ -1603,6 +1613,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
     // ---- The dummies and the world
     this.deaths.update(dt);
+    this.blood.update(dt);
     this.reacts.update(dt);
     this.updateDummies(dt);
     this.gore.update(dt);

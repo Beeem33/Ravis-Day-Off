@@ -228,6 +228,11 @@ export class Enemy {
     return this.hitman?.model ?? null;
   }
 
+  /** The modelled man himself (his bones, and the blood soaked into him), or null if he's the primitive build. */
+  get visual(): HitmanVisual | null {
+    return this.hitman;
+  }
+
   /**
    * Dress an agent as the hitman: the primitive build stays as the skeleton
    * everything animates, but stops drawing, and the model is posed off it

@@ -130,6 +130,8 @@ export class RangeDeaths {
       voice: (e: Enemy, kind: 'groan' | 'scream', k: number) => void;
       /** Blood off him onto the floor, there. */
       bleed: (at: THREE.Vector3) => void;
+      /** The wound he's clutching (on box, at local, out of him there: its frame), and the hands on it, by bone: it bleeds. */
+      wounded: (e: Enemy, kind: string, box: THREE.Object3D, local: THREE.Vector3, out: THREE.Vector3, hands: string[]) => void;
     }
   ) {}
 
@@ -370,6 +372,8 @@ export class RangeDeaths {
     e.setAiming(false);
     e.dropGun(this.o.world, flat.clone().multiplyScalar(0.5));
     e.woundAlive(point, dir);
+    const hands = d.both ? ['Hand_R', 'Hand_L'] : [d.hand > 0 ? 'Hand_R' : 'Hand_L'];
+    this.o.wounded(e, kind, box, local, out, hands);
     e.flinch(1);
     e.setAgony(1);
     // The round: a scream more often than not

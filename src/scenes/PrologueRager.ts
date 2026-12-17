@@ -73,6 +73,14 @@ const BLOWS: Blow[] = [
 ];
 for (let i = 0; i < BLOWS.length; i++) BLOWS[i].wind = Math.min(0.42, i ? BLOWS[i].at - BLOWS[i - 1].at - 0.2 : 0.42);
 
+/** A hand's turn: which way its palm faces, which way its thumb points (body frame). */
+interface Turn {
+  palm: THREE.Vector3;
+  thumb: THREE.Vector3;
+}
+/** Both hands' turns, as a target takes them. */
+const turn = (r: Turn, l: Turn) => ({ palmR: r.palm, thumbR: r.thumb, palmL: l.palm, thumbL: l.thumb });
+
 /** What his body's doing this frame, before it's eased onto him. */
 interface Target {
   hR: THREE.Vector3;
@@ -87,8 +95,25 @@ interface Target {
   head: THREE.Vector3;
   shift: THREE.Vector3;
   crouch?: number;
+  /** Which way the elbows go (body frame, x mirrored for the left); left out, down and a little out and back. */
+  elbow?: THREE.Vector3;
   /** How quickly the eased pose follows (per second): fast for blows, slower between things. */
   rate?: number;
+}
+
+/** The eased pose: the target's numbers, and each hand's turn as a rotation, so a change of grip turns the wrist rather than snapping it. */
+interface Held {
+  hR: THREE.Vector3;
+  hL: THREE.Vector3;
+  qR: THREE.Quaternion;
+  qL: THREE.Quaternion;
+  curl: number;
+  lean: number;
+  twist: number;
+  head: THREE.Vector3;
+  shift: THREE.Vector3;
+  crouch: number;
+  elbow: THREE.Vector3;
 }
 
 /** One of the things on his desk, and where it is in being knocked about. */
@@ -112,6 +137,49 @@ interface Item {
 
 /** The top of the desk, where a hand rests on it (body frame, stood at the desk or sat at it). */
 const DESK_Y = 0.785;
+/** Where he stands at the desk: this far toward it from his seat, his thighs just off its edge. */
+const STAND_F = 0.22;
+/**
+ * The model's own shoulders (its upper arms' heads) and arm: narrower than
+ * the rig's, and they only go where the chest takes them. A hand is never
+ * asked further from one than REACH, so the arm keeps a bend in it rather
+ * than locking out straight and wringing the wrist to make up the rest.
+ */
+const SHOULDER_X = 0.174;
+const SHOULDER_Y = 1.4;
+/** Shoulder to wrist, at most (the arm's 0.565 straight). */
+const REACH = 0.5;
+/** Where the hand closes round, off the wrist: along the fingers and out of the palm (the model's own). */
+const GRIP_F = 0.085;
+const GRIP_P = 0.026;
+/** The elbows for a hand up at the ear or out in front: down, out and forward of the shoulder. */
+const ELBOW_UP = V(0.5, -0.6, -0.6);
+/** How far the chest's lean carries the shoulders (the model's, measured), and the ears. */
+const BEND_R = 0.3;
+const EAR_R = 0.37;
+const DEFAULT_ELBOW = V(0.3, -1, 0.3);
+
+// Hand turns, body frame (front −Z, right +X): which way the palm faces and
+// the thumb points. Kept to what a hand can do: palm down, the thumb in; palm
+// up, the thumb out; palm to the face, fingers up, the thumb out to that side.
+const DOWN_R = { palm: V(0, -1, 0), thumb: V(-1, 0, 0) };
+const DOWN_L = { palm: V(0, -1, 0), thumb: V(1, 0, 0) };
+const UP_R = { palm: V(0, 1, 0), thumb: V(1, 0, 0) };
+const UP_L = { palm: V(0, 1, 0), thumb: V(-1, 0, 0) };
+/** Edge on, the thumb up, fingers at the screen: a point, a chop. */
+const EDGE_R = { palm: V(-1, 0, 0), thumb: V(0, 1, 0) };
+/** Cupped over the headset on his left ear: palm to it, fingers up — which puts the thumb back. */
+const EAR_L = { palm: V(1, 0, 0), thumb: V(0, 0, 1) };
+/** A hammer fist: the little-finger edge down, the palm in, the thumb end up and forward along the forearm's line. */
+const HAMMER_R = { palm: V(-1, 0, 0), thumb: V(0, 0.55, -0.83) };
+const HAMMER_L = { palm: V(1, 0, 0), thumb: V(0, 0.55, -0.83) };
+/** The back of the hand to the screen, the finger up at it. */
+const FINGER_R = { palm: V(0, 0, 1), thumb: V(1, 0, 0) };
+const FINGER_L = { palm: V(0, 0, 1), thumb: V(-1, 0, 0) };
+/** On top of his head: palms down, fingers in toward each other, so the thumbs point back. */
+const CROWN = { palm: V(0, -1, 0), thumb: V(0, 0, 1) };
+/** Forearms folded across the desk: palms down, fingers across to the other elbow, thumbs back toward him. */
+const FOLD = { palm: V(0, -1, 0), thumb: V(0, 0, 1) };
 
 /**
  * The man at the desk by the office door on the prologue's call floor, a
@@ -140,9 +208,21 @@ export class PrologueRager {
   /** His own clock, for what he does while the clip's held. */
   private clock = 0;
   private clickNext = 2;
+  /** His own reckoning of how far down in the chair he is: the rig's sit blend, at the rig's rate. */
+  private sitK = 1;
+  private sitWant = 1;
+  /** The chair kept back at least this far (0..1 of its shove) while he's backing onto it. */
+  private chairFloor = 0;
+  private walking = false;
   /** The pose as it's eased onto him. */
-  private cur: Target | null = null;
+  private cur: Held | null = null;
   private static _a = V();
+  private static _t = V();
+  private static _p = V();
+  private static _n = V();
+  private static _m = new THREE.Matrix4();
+  private static _qR = new THREE.Quaternion();
+  private static _qL = new THREE.Quaternion();
 
   constructor(
     private readonly e: Enemy,
@@ -188,6 +268,7 @@ export class PrologueRager {
   update(dt: number, T: number, level: number, ear: THREE.Vector3): void {
     const e = this.e;
     this.clock += dt;
+    this.sitK += (this.sitWant - this.sitK) * Math.min(1, dt * 4.5);
     T = Math.max(0, T);
     const d = e.position.distanceTo(ear);
     const mine = !MARK.some(([a, b]) => T >= a && T < b) && T < 53;
@@ -240,13 +321,11 @@ export class PrologueRager {
   /** Talking the mark round: sat back easy, the mouse in one hand, the other doing the persuading. */
   private charm(T: number): Target {
     const acc = this.accent(T, STRESS);
-    const mouse = V(0.27 + 0.012 * Math.sin(T * 1.3), DESK_Y, -0.45 + 0.01 * Math.sin(T * 0.9));
-    let hL = V(-0.2, DESK_Y, -0.38);
-    let palmL = V(0, -1, 0);
-    let thumbL = V(1, 0, 0);
+    const mouse = V(0.27 + 0.012 * Math.sin(T * 1.3), DESK_Y, -0.46 + 0.01 * Math.sin(T * 0.9));
+    let hL = V(-0.2, DESK_Y, -0.42);
+    let left = DOWN_L;
     let hR = mouse;
-    let palmR = V(0, -1, 0);
-    let thumbR = V(-1, 0, 0);
+    let right = DOWN_R;
     let curl = 0.3;
     // "I'll do this for you": the open hand, offered to the screen
     const offer = span(T, 1.4, 4.0, 0.3);
@@ -260,29 +339,23 @@ export class PrologueRager {
     const roll = span(T, 16.3, 18.7, 0.3);
     if (offer > 0) {
       hL = hL.lerp(V(-0.22, 0.97 + 0.04 * acc, -0.47), offer);
-      palmL = V(0.2, 0.9, -0.4).normalize();
-      thumbL = V(1, 0, 0);
+      left = { palm: V(0.2, 0.9, -0.4), thumb: V(-1, 0, 0) };
     } else if (wave > 0) {
       hL = hL.lerp(V(-0.25 + 0.07 * Math.sin((T - 4.35) * 9), 0.95, -0.42), wave);
-      palmL = V(0, 0, -1);
-      thumbL = V(1, 0, 0);
+      left = { palm: V(0, 0, -1), thumb: V(1, 0, 0) };
     } else if (heart > 0) {
       hL = hL.lerp(V(-0.05, 1.0, -0.16), heart);
-      palmL = V(0, 0, 1);
-      thumbL = V(0, 1, 0);
+      left = { palm: V(0, 0, 1), thumb: V(0, 1, 0) };
     } else if (roll > 0) {
       const a = (T - 16.3) * 7;
       hL = hL.lerp(V(-0.24 + 0.05 * Math.cos(a), 0.96 + 0.05 * Math.sin(a), -0.44), roll);
-      palmL = V(0.3, 0.8, -0.3).normalize();
-      thumbL = V(1, 0, 0);
+      left = { palm: V(0.3, 0.8, -0.3), thumb: V(-1, 0, 0) };
     }
     if (shrug > 0) {
       hL = hL.lerp(V(-0.3, 0.93, -0.36), shrug);
       hR = mouse.clone().lerp(V(0.3, 0.93, -0.36), shrug);
-      palmL = V(0, 1, 0);
-      thumbL = V(-1, 0, 0);
-      palmR = V(0, 1, 0);
-      thumbR = V(1, 0, 0);
+      left = UP_L;
+      right = UP_R;
       curl = 0.15;
     }
     // "Okay?": a nod, eyebrows up, sat forward
@@ -290,16 +363,13 @@ export class PrologueRager {
     return {
       hR,
       hL,
-      palmR,
-      thumbR,
-      palmL,
-      thumbL,
+      ...turn(right, left),
       curl,
-      lean: 0.04 + 0.08 * ok + 0.03 * Math.sin(T * 0.6),
+      lean: 0.08 + 0.08 * ok + 0.03 * Math.sin(T * 0.6),
       twist: 0.06 * Math.sin(T * 0.35) - 0.08 * offer,
       // Nodding along with himself, the head tipped over, now and then a look away and back
       head: V(-0.09 * acc + 0.04 * Math.sin(T * 0.8) - 0.12 * ok, 0.12 * Math.sin(T * 0.23) + 0.18 * span(T, 11.2, 12.4, 0.3), 0.08 * Math.sin(T * 0.31) + 0.1 * shrug),
-      shift: V(0, 0, -0.03 * ok),
+      shift: V(),
       rate: 7
     };
   }
@@ -313,18 +383,17 @@ export class PrologueRager {
     }
     // Now and then he looks off, and back to the screen
     const away = Math.max(0, Math.sin(c * 0.37) - 0.75) * 4;
+    const lean = 0.18 + 0.02 * Math.sin(c * 1.7);
     return {
-      hR: V(0.27 + 0.02 * Math.sin(c * 0.9), DESK_Y, -0.45 + 0.015 * Math.sin(c * 1.4)),
-      hL: V(-0.14, 1.19, -0.02),
-      palmR: V(0, -1, 0),
-      thumbR: V(-1, 0, 0),
-      palmL: V(1, 0, 0),
-      thumbL: V(0, 0, -1),
+      hR: V(0.27 + 0.02 * Math.sin(c * 0.9), DESK_Y, -0.46 + 0.015 * Math.sin(c * 1.4)),
+      hL: this.earAt(lean),
+      ...turn(DOWN_R, EAR_L),
       curl: 0.35,
-      lean: 0.16 + 0.02 * Math.sin(c * 1.7),
+      lean,
       twist: 0.04,
       head: V(-0.06, 0.04 + 0.35 * away, 0.12),
-      shift: V(0, 0.006 * Math.sin(c * 1.9), -0.04),
+      shift: V(0, 0.006 * Math.sin(c * 1.9), 0),
+      elbow: ELBOW_UP,
       rate: 4
     };
   }
@@ -334,57 +403,54 @@ export class PrologueRager {
     const recoil = Math.exp(-Math.max(0, T - 24.4) * 3) * (T > 24.35 ? 1 : 0);
     const shake = span(T, 26.3, 27.3, 0.2) * Math.sin((T - 26.3) * 7);
     const inhale = span(T, 27.4, 27.9, 0.15);
+    const lean = 0.14 + 0.18 * ease((T - 25.3) / 1.2) - 0.1 * recoil - 0.05 * inhale;
     return {
-      hR: V(0.22, DESK_Y, -0.42),
-      hL: V(-0.14, 1.2, -0.02),
-      palmR: V(0, -1, 0),
-      thumbR: V(-1, 0, 0),
-      palmL: V(1, 0, 0),
-      thumbL: V(0, 0, -1),
+      hR: V(0.22, DESK_Y, -0.44),
+      hL: this.earAt(lean),
+      ...turn(DOWN_R, EAR_L),
       curl: 0.55,
-      lean: 0.1 + 0.18 * ease((T - 25.3) / 1.2) - 0.08 * recoil,
+      lean,
       twist: 0,
       head: V(0.14 * recoil - 0.08 * ease((T - 25.3) / 1) + 0.18 * inhale, 0.22 * shake, 0.14 * span(T, 25.3, 26.4, 0.25)),
-      shift: V(0, 0.03 * inhale, -0.05 * ease((T - 25.3) / 1.2)),
+      shift: V(0, 0.02 * inhale, 0),
+      elbow: ELBOW_UP,
       rate: 8
     };
   }
 
   // ------------------------------------------------------------------ up
 
-  /** His ear, as a hand goes to the headset on it (body frame, stood, bent forward by `lean`). */
-  private earAt(lean: number): THREE.Vector3 {
-    const b = this.bend(lean);
-    return V(-0.14, 1.6 + b.y, -0.02 + b.z);
+  /** His left ear, for a hand cupped over the headset on it (body frame): sat or stood, leant forward by `lean`. */
+  private earAt(lean: number, crouch = 0): THREE.Vector3 {
+    const y = 1.59 - 0.355 * this.sitK - 0.42 * crouch;
+    return V(-0.14, y - EAR_R * (1 - Math.cos(lean)), -0.01 - EAR_R * Math.sin(lean));
   }
 
   /** Off the chair and on his feet, from "Are you listening to me?" to the last "No!". */
   private onHisFeet(T: number, dt: number, d: number): Target {
-    const e = this.e;
-    const desk = this.spot(0.16, 0);
-    // ----- up out of the chair, shoving it back
+    const desk = this.spot(STAND_F, 0);
+    // ----- "Are you listening to me?": his weight over his feet, pushing up off the desk and the chair shoved back; a step in, at the screen
     if (T < 28.45) {
       if (this.sat && T >= 27.82) {
-        this.sat = false;
-        e.setSitting(false);
+        this.sitDown(false);
         this.chairWant = 1;
         this.audio.bodyThud(d);
       }
       if (T < 28.1) this.hold(this.seat, this.yaw0);
       else this.goTo(desk, dt, 0.22);
+      const off = ease((T - 27.98) / 0.3);
       const jab = this.accent(T, [28.35], 0.4);
+      const lean = 0.55 - 0.22 * off + 0.08 * jab;
       return {
-        hR: V(0.22, DESK_Y, -0.42).lerp(V(0.1, 1.2, -0.55), jab),
-        hL: V(-0.22, DESK_Y, -0.42),
-        palmR: V(0, -1, 0),
-        thumbR: V(-1, 0, 0),
-        palmL: V(0, -1, 0),
-        thumbL: V(1, 0, 0),
-        curl: 0.6,
-        lean: 0.5,
-        twist: 0,
-        head: V(0.22, 0, 0),
-        shift: V(0, 0, -0.06),
+        hR: V(0.22, DESK_Y, -0.46).lerp(V(0.14, 1.1, -0.4), off).lerp(V(0.07, 1.22, -0.64), jab),
+        hL: V(-0.22, DESK_Y, -0.46).lerp(this.earAt(lean), off),
+        ...(off < 0.5 ? turn(DOWN_R, DOWN_L) : turn(EDGE_R, EAR_L)),
+        curl: 0.5 - 0.3 * off,
+        lean,
+        twist: 0.06 * jab,
+        head: V(0.12 - 0.1 * jab, 0, 0),
+        shift: V(),
+        elbow: V(0.6, -0.8, 0.4).lerp(ELBOW_UP, off),
         rate: 10
       };
     }
@@ -392,19 +458,17 @@ export class PrologueRager {
     if (T < 32.85) {
       this.goTo(desk, dt, 0.22);
       const jab = this.accent(T, JABS, 0.32);
-      const lean = 0.32 + 0.1 * jab;
+      const lean = 0.3 + 0.12 * jab;
       return {
-        hR: V(0.13, 1.12, -0.42).lerp(V(0.06, 1.2, -0.6), jab),
+        hR: V(0.14, 1.1, -0.4).lerp(V(0.07, 1.22, -0.64), jab),
         hL: this.earAt(lean),
-        palmR: V(-1, 0, 0),
-        thumbR: V(0, 1, 0),
-        palmL: V(1, 0, 0),
-        thumbL: V(0, 0, -1),
+        ...turn(EDGE_R, EAR_L),
         curl: 0.15,
         lean,
         twist: 0.08 * jab,
-        head: V(0.12 - 0.12 * jab, 0.06 * Math.sin(T * 1.3), 0),
+        head: V(0.06 - 0.1 * jab, 0.06 * Math.sin(T * 1.3), 0),
         shift: V(),
+        elbow: ELBOW_UP,
         rate: 14
       };
     }
@@ -417,27 +481,23 @@ export class PrologueRager {
       const chop = this.accent(T, CHOPS, 0.3);
       // "Okay?": both hands out at the screen
       const ok = span(T, 36.1, 36.6, 0.12);
+      const lean = 0.1 + 0.1 * chop;
       const t: Target = {
-        hR: V(0.2, 1.22 - 0.22 * chop, -0.36 - 0.06 * chop),
-        hL: this.earAt(0.12),
-        palmR: V(-1, 0, 0),
-        thumbR: V(0, 1, 0),
-        palmL: V(1, 0, 0),
-        thumbL: V(0, 0, -1),
+        hR: V(0.2, 1.22 - 0.22 * chop, -0.38 - 0.06 * chop),
+        hL: this.earAt(lean),
+        ...turn(EDGE_R, EAR_L),
         curl: 0.2,
-        lean: 0.12 + 0.08 * chop,
+        lean,
         twist: there ? 0.1 * chop : 0,
         head: V(0.05 - 0.1 * chop, 0.05 * Math.sin(T * 1.1), 0),
         shift: V(),
+        elbow: ELBOW_UP,
         rate: 12
       };
       if (ok > 0) {
-        t.hR.lerp(V(0.34, 1.05, -0.38), ok);
-        t.hL.lerp(V(-0.34, 1.05, -0.38), ok);
-        t.palmR = V(0, 1, 0);
-        t.thumbR = V(1, 0, 0);
-        t.palmL = V(0, 1, 0);
-        t.thumbL = V(-1, 0, 0);
+        t.hR.lerp(V(0.32, 1.05, -0.4), ok);
+        t.hL.lerp(V(-0.32, 1.05, -0.4), ok);
+        Object.assign(t, turn(UP_R, UP_L));
         t.head.x += 0.14 * ok;
       }
       return t;
@@ -450,20 +510,19 @@ export class PrologueRager {
       else this.goTo(desk, dt, 0.42);
       const up = span(T, 45.6, 46.25, 0.2);
       const down = ease((T - 47.0) / 0.3);
-      const hands = V(0.1, 1.76, -0.01).lerp(V(0.22, DESK_Y, -0.36), down);
+      const hands = V(0.085, 1.68, 0.03).lerp(V(0.25, DESK_Y, -0.3), down);
       return {
         hR: hands,
         hL: V(-hands.x, hands.y, hands.z),
-        palmR: V(0, -1, 0),
-        thumbR: V(0, 0, -1),
-        palmL: V(0, -1, 0),
-        thumbL: V(0, 0, -1),
-        curl: 0.45,
-        lean: 0.06 + 0.4 * down,
-        twist: 0.1 * Math.sin(T * 1.9),
+        ...(down < 0.5 ? turn(CROWN, CROWN) : turn(DOWN_R, DOWN_L)),
+        curl: 0.35,
+        lean: 0.04 + 0.5 * down - 0.06 * up,
+        twist: 0.1 * Math.sin(T * 1.9) * (1 - down),
         // Staring at it; up at the ceiling; at it again
-        head: V(0.1 + 0.35 * up, 0.15 * Math.sin(T * 2.1) * (1 - up), 0),
+        head: V(0.1 + 0.35 * up - 0.2 * down, 0.15 * Math.sin(T * 2.1) * (1 - up), 0),
         shift: V(),
+        // Elbows out to the sides and a little forward, holding his head
+        elbow: V(1, 0.15, -0.35).lerp(V(0.6, -0.5, 0.6), down),
         rate: 9
       };
     }
@@ -472,36 +531,35 @@ export class PrologueRager {
     return this.atTheDesk(T);
   }
 
-  /** Bent over the desk, both hands on it, at the screen: and the blows. */
+  /** Bent over the desk on his fists, at the screen: and the blows. */
   private atTheDesk(T: number): Target {
     const scream = span(T, 51.35, 52.2, 0.18);
     const fR = this.fist(T, 'R');
     const fL = this.fist(T, 'L');
     const hit = Math.max(fR.hit, fL.hit);
     const rise = Math.max(fR.up, fL.up);
-    const lean = 0.55 + 0.18 * hit - 0.1 * rise - 0.65 * scream;
+    const lean = 0.62 + 0.14 * hit - 0.12 * rise - 0.7 * scream;
     const jab = this.accent(T, JABS, 0.3);
     const t: Target = {
-      hR: V(0.2, DESK_Y + fR.up, -0.36 + fR.back).lerp(V(0.05, 1.08, -0.62), jab),
-      hL: V(-0.2, DESK_Y + fL.up, -0.36 + fL.back),
-      palmR: V(0, -1, 0.2),
-      thumbR: V(-1, 0, 0),
-      palmL: V(0, -1, 0.2),
-      thumbL: V(1, 0, 0),
-      curl: fR.up > 0.02 || fL.up > 0.02 || hit > 0.1 ? 1 : 0.5,
+      hR: V(0.25, DESK_Y + 0.01 + fR.up, -0.3 + fR.back).lerp(V(0.08, 1.16, -0.6), jab),
+      hL: V(-0.25, DESK_Y + 0.01 + fL.up, -0.3 + fL.back),
+      ...turn(HAMMER_R, HAMMER_L),
+      curl: fR.up > 0.02 || fL.up > 0.02 || hit > 0.1 ? 1 : 0.85,
       lean,
-      twist: 0.12 * (fL.up - fR.up),
-      crouch: 0.12 + 0.1 * hit,
+      // The shoulder goes back with the fist coming up, and through with it coming down
+      twist: 0.14 * (fL.up - fR.up),
+      crouch: (0.08 + 0.06 * hit) * (1 - scream),
       // Chin up at the screen as the fists go up; down at the desk as they land; thrown back screaming
-      head: V(0.18 + 0.3 * rise - 0.3 * hit + 0.5 * scream, 0.06 * Math.sin(T * 1.7), 0),
+      head: V(-0.1 + 0.28 * rise - 0.25 * hit + 0.6 * scream, 0.06 * Math.sin(T * 1.7), 0),
       shift: V(),
+      elbow: V(0.6, -0.5, 0.6),
       rate: 30
     };
     if (scream > 0) {
       // Straight up, fists by his chest, screaming at the ceiling
-      t.hR.lerp(V(0.2, 1.3, -0.26), scream);
-      t.hL.lerp(V(-0.2, 1.3, -0.26), scream);
-      t.crouch = (t.crouch ?? 0) * (1 - scream);
+      t.hR.lerp(V(0.2, 1.28, -0.24), scream);
+      t.hL.lerp(V(-0.2, 1.28, -0.24), scream);
+      t.elbow = V(0.6, -0.5, 0.6).lerp(V(0.5, -1, 0.3), scream);
       t.curl = 1;
     }
     return t;
@@ -520,7 +578,7 @@ export class PrologueRager {
       const u = T - b.at;
       const wind = b.wind ?? 0.42;
       if (u < -wind || u > 0.6) continue;
-      const top = 0.3 + 0.2 * b.k;
+      const top = 0.28 + 0.18 * b.k;
       let y: number;
       if (u < -0.12) y = top * ease((u + wind) / Math.max(0.05, wind - 0.12));
       else if (u < 0) {
@@ -549,7 +607,7 @@ export class PrologueRager {
 
   private after(T: number, dt: number, d: number): Target {
     const e = this.e;
-    const desk = this.spot(0.16, 0);
+    const desk = this.spot(STAND_F, 0);
     if (T < 55.7) {
       // The finger, right in the screen's face; then both of them
       this.goTo(desk, dt, 0.3);
@@ -558,17 +616,15 @@ export class PrologueRager {
       e.setMiddleFingers(both, true);
       const j = Math.abs(Math.sin(at * 3.4));
       return {
-        hR: V(0.12, 1.2 + 0.03 * j, -0.56 - 0.1 * j),
-        hL: both ? V(-0.14, 1.18 + 0.03 * j, -0.54 - 0.09 * j) : V(-0.22, DESK_Y, -0.36),
-        palmR: V(0, 0, 1),
-        thumbR: V(-1, 0, 0),
-        palmL: both ? V(0, 0, 1) : V(0, -1, 0),
-        thumbL: V(1, 0, 0),
+        hR: V(0.13, 1.26 + 0.02 * j, -0.46 - 0.07 * j),
+        hL: both ? V(-0.14, 1.24 + 0.02 * j, -0.44 - 0.06 * j) : V(-0.25, DESK_Y, -0.3),
+        ...turn(FINGER_R, both ? FINGER_L : DOWN_L),
         curl: 1,
-        lean: 0.36,
+        lean: 0.32,
         twist: 0,
-        head: V(0.12 + 0.05 * j, 0.06 * Math.sin(at * 2.3), 0),
+        head: V(0.1 + 0.05 * j, 0.06 * Math.sin(at * 2.3), 0),
         shift: V(),
+        elbow: ELBOW_UP,
         rate: 12
       };
     }
@@ -581,60 +637,76 @@ export class PrologueRager {
       this.goTo(desk, dt, 0.3);
       const b = Math.sin(T * 4.4);
       return {
-        hR: V(0.24, DESK_Y, -0.36),
-        hL: V(-0.24, DESK_Y, -0.36),
-        palmR: V(0, -1, 0),
-        thumbR: V(-1, 0, 0),
-        palmL: V(0, -1, 0),
-        thumbL: V(1, 0, 0),
+        hR: V(0.25, DESK_Y, -0.3),
+        hL: V(-0.25, DESK_Y, -0.3),
+        ...turn(DOWN_R, DOWN_L),
         curl: 0.3,
-        lean: 0.55 + 0.03 * b,
+        lean: 0.58 + 0.03 * b,
         twist: 0,
-        crouch: 0.08,
-        head: V(-0.35 + 0.05 * b, 0, 0),
-        shift: V(0, 0.015 * b, 0),
+        crouch: 0.12,
+        head: V(-0.4 + 0.05 * b, 0, 0),
+        shift: V(0, 0.012 * b, 0),
+        elbow: V(0.6, -0.4, 0.7),
         rate: 5
       };
     }
-    // Pulls the chair back in under him and drops into it
-    this.goTo(this.seat, dt, 0.2);
-    this.chairWant = 0;
-    if (!this.sat && T >= 58.8) {
-      this.sat = true;
-      e.setSitting(true);
-      this.audio.bodyThud(d);
-    }
-    if (T < 60.2) {
+    // Back off the desk onto his seat, still facing it, feeling behind him
+    // for the chair and pulling it in; down into it as it comes in under him
+    if (!this.sat) {
+      const there = this.backTo(this.seat, dt, 0.25);
+      this.chairWant = 0;
+      // The chair kept just behind his legs till he's on it
+      const along = PrologueRager._a.copy(e.position).sub(this.seat).dot(this.fwd);
+      this.chairFloor = clamp01((0.34 - along) / 0.85);
+      if (there && T >= 58.9) {
+        this.sitDown(true);
+        this.audio.bodyThud(d);
+      }
+      const reach = span(T, 58.45, 58.95, 0.15);
       return {
-        hR: V(0.22, DESK_Y, -0.44),
-        hL: V(-0.22, DESK_Y, -0.44),
-        palmR: V(0, -1, 0),
-        thumbR: V(-1, 0, 0),
-        palmL: V(0, -1, 0),
-        thumbL: V(1, 0, 0),
-        curl: 0.5,
-        lean: 0.3 + 0.3 * ease((T - 59.2) / 1),
+        hR: V(0.22, 1.0, -0.2).lerp(V(0.3, 0.86, 0.2), reach),
+        hL: V(-0.2, 0.98, -0.24),
+        ...turn(reach > 0.5 ? { palm: V(0, -1, 0), thumb: V(1, 0, 0) } : DOWN_R, DOWN_L),
+        curl: 0.4,
+        lean: 0.25 + 0.1 * reach,
+        twist: -0.15 * reach,
+        head: V(-0.2 - 0.1 * reach, -0.55 * reach, 0),
+        shift: V(),
+        elbow: V(0.4, -1, 0.3),
+        rate: 7
+      };
+    }
+    this.hold(this.seat, this.yaw0);
+    // Down: the chair comes the rest of the way in as he drops onto it
+    this.chairFloor = 0.42 * (1 - ease(this.sitK / 0.55));
+    if (T < 60.2) {
+      const k = ease((T - 59.3) / 0.9);
+      return {
+        hR: V(0.22, DESK_Y, -0.47),
+        hL: V(-0.22, DESK_Y, -0.47),
+        ...turn(DOWN_R, DOWN_L),
+        curl: 0.45,
+        lean: 0.3 + 0.35 * k,
         twist: 0,
-        head: V(-0.2 - 0.3 * ease((T - 59.2) / 1), 0, 0),
-        shift: V(0, 0, -0.06),
+        head: V(-0.2 - 0.35 * k, 0, 0),
+        shift: V(),
+        elbow: V(0.6, -0.6, 0.4),
         rate: 5
       };
     }
     // Face down in his folded arms on the empty desk, his shoulders going
-    // (sat, it's the shoulders that come forward: right down over the desk, the head on the arms)
     const b = Math.sin(T * 2.4);
     return {
-      hR: V(-0.13, 0.81, -0.5),
-      hL: V(0.14, 0.82, -0.54),
-      palmR: V(0, -1, 0),
-      thumbR: V(-1, 0, 0),
-      palmL: V(0, -1, 0),
-      thumbL: V(1, 0, 0),
-      curl: 0.55,
-      lean: 0.72 + 0.03 * b,
+      hR: V(-0.12, 0.8, -0.56),
+      hL: V(0.12, 0.82, -0.5),
+      ...turn(FOLD, FOLD),
+      curl: 0.5,
+      lean: 1.22 + 0.03 * b,
       twist: 0,
-      head: V(-0.75, 0.05 * Math.sin(T * 0.7), 0),
-      shift: V(0, -0.2 + 0.012 * b, -0.34),
+      head: V(-1.0, 0.05 * Math.sin(T * 0.7), 0),
+      shift: V(0, 0.01 * b, 0),
+      // Elbows out on the desk either side, the forearms across
+      elbow: V(1, -0.25, -0.55),
       rate: 3
     };
   }
@@ -648,6 +720,13 @@ export class PrologueRager {
     }
   }
 
+  /** Down into the chair, or up out of it. */
+  private sitDown(on: boolean): void {
+    this.sat = on;
+    this.sitWant = on ? 1 : 0;
+    this.e.setSitting(on);
+  }
+
   /** Kept at a spot facing a way (sat). */
   private hold(at: THREE.Vector3, yaw: number): void {
     const e = this.e;
@@ -656,6 +735,8 @@ export class PrologueRager {
     e.yaw = yaw;
     e.root.rotation.y = yaw;
     e.setWalk(0);
+    e.walkDir = 0;
+    this.walking = false;
   }
 
   private yawTo(p: THREE.Vector3): number {
@@ -670,6 +751,8 @@ export class PrologueRager {
       return false;
     }
     e.setWalk(0);
+    e.walkDir = 0;
+    this.walking = false;
     e.position.x = to.x;
     e.position.z = to.z;
     let off = yaw - e.yaw;
@@ -682,6 +765,7 @@ export class PrologueRager {
   /** A stride along to `to` (turning onto it first): his feet's pace, not a slide. */
   private walkTo(to: THREE.Vector3, dt: number, w: number): void {
     const e = this.e;
+    this.walking = true;
     e.faceToward(to, dt, 8);
     const want = Math.atan2(-(to.x - e.position.x), -(to.z - e.position.z));
     let off = want - e.yaw;
@@ -697,19 +781,45 @@ export class PrologueRager {
     }
   }
 
+  /** Steps him back onto `to` without turning round: still facing `yaw`, the walk run backwards. True once he's there. */
+  private backTo(to: THREE.Vector3, dt: number, w: number, yaw = this.yaw0): boolean {
+    const e = this.e;
+    e.yaw = yaw;
+    e.root.rotation.y = yaw;
+    const dist = Math.hypot(to.x - e.position.x, to.z - e.position.z);
+    if (dist <= 0.01) {
+      e.position.x = to.x;
+      e.position.z = to.z;
+      e.setWalk(0);
+      e.walkDir = 0;
+      this.walking = false;
+      return true;
+    }
+    this.walking = true;
+    e.setWalk(w);
+    e.walkDir = Math.PI;
+    const step = Math.min(dist, groundSpeed(w) * dt);
+    e.position.x += ((to.x - e.position.x) / dist) * step;
+    e.position.z += ((to.z - e.position.z) / dist) * step;
+    return false;
+  }
+
   /** One arm wound back, swept right across the desk, and everything on it off the end of it. */
   private swipe(at: number, dt: number, d: number): Target {
     const e = this.e;
     const wind = ease(at / 0.35);
     const sweep = ease((at - 0.35) / 0.42);
     const after = ease((at - 0.8) / 0.6);
-    // His right, to his left (the desk's open end), low across the top of it
-    const x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.25, 0.72, wind), -0.92, sweep);
-    const hR = V(x, THREE.MathUtils.lerp(0.86, 1.18, after), THREE.MathUtils.lerp(-0.5, -0.32, after));
+    // His right, to his left (the desk's open end), low across the top of it.
+    // The hand goes as far as his arm will take it; what it's sent flying
+    // goes the rest of the way along the line it was swept on
+    const line = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.25, 0.72, wind), -0.92, sweep);
+    const x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.22, 0.45, wind), -0.4, sweep);
+    const hR = V(x, THREE.MathUtils.lerp(0.9, 1.12, after), THREE.MathUtils.lerp(-0.4, -0.3, after));
     if (at >= 0.35 && at < 0.95) {
       // Whatever the arm reaches goes: the hand's line across the desk, in the world
       e.root.updateMatrixWorld(true);
-      const hw = e.root.localToWorld(PrologueRager._a.set(x, 0.86, -0.5));
+      const hw = e.root.localToWorld(PrologueRager._a.set(line, 0.86, -0.5));
       for (const it of this.items) {
         if (it.state !== 'desk') continue;
         const ix = it.o.position.x;
@@ -722,16 +832,16 @@ export class PrologueRager {
     if (at >= 0.4 && at - dt < 0.4) this.audio.deskSlam(d, 0.7);
     return {
       hR,
-      hL: V(-0.3, 1.25, -0.2),
-      palmR: V(-1, 0, 0),
-      thumbR: V(0, 1, 0),
-      palmL: V(0, 0, -1),
-      thumbL: V(0, 1, 0),
+      hL: V(-0.36, 1.12, -0.16),
+      ...turn(EDGE_R, { palm: V(0, 0, -1), thumb: V(0, 1, 0) }),
       curl: 0.4,
-      lean: 0.22 + 0.35 * wind * (1 - after * 0.6),
-      twist: 0.45 * wind - 0.8 * sweep + 0.25 * after,
-      head: V(-0.1 + 0.3 * after, -0.3 * sweep, 0),
-      shift: V(0, 0, -0.05),
+      lean: 0.4 + 0.3 * wind * (1 - after * 0.7),
+      // Wound up turned to his right; round to his left through the sweep
+      twist: -0.35 * wind + 0.9 * sweep - 0.3 * after,
+      crouch: 0.12 * (1 - after),
+      head: V(-0.15 + 0.3 * after, 0.4 * sweep * (1 - after * 0.5), 0),
+      shift: V(),
+      elbow: V(0.6, -0.6, 0.4),
       rate: 24
     };
   }
@@ -746,60 +856,106 @@ export class PrologueRager {
 
   // ------------------------------------------------------------------ the pose, the chair, the desk
 
+  /** A hand's turn as a rotation: its thumb along +X, its palm along +Y. */
+  private static handQ(h: { palm: THREE.Vector3; thumb: THREE.Vector3 } | undefined, out: THREE.Quaternion): THREE.Quaternion {
+    const t = PrologueRager._t.copy(h?.thumb ?? DOWN_R.thumb).normalize();
+    const p = PrologueRager._p.copy(h?.palm ?? DOWN_R.palm);
+    p.addScaledVector(t, -p.dot(t)).normalize();
+    const n = PrologueRager._n.crossVectors(t, p);
+    return out.setFromRotationMatrix(PrologueRager._m.makeBasis(t, p, n));
+  }
+
   /** The target eased onto him, then given to him as his pose. */
   private apply(tg: Target, dt: number): void {
+    const R = PrologueRager;
+    const qR = R.handQ(tg.palmR && tg.thumbR ? { palm: tg.palmR, thumb: tg.thumbR } : DOWN_R, R._qR);
+    const qL = R.handQ(tg.palmL && tg.thumbL ? { palm: tg.palmL, thumb: tg.thumbL } : DOWN_L, R._qL);
+    // No squat while he's walking (it plants his feet) or getting up or down
+    const crouchWant = this.walking || this.sitK > 0.05 ? 0 : tg.crouch ?? 0;
+    const elbowWant = tg.elbow ?? DEFAULT_ELBOW;
     const c = this.cur;
-    if (!c) this.cur = { ...tg, hR: tg.hR.clone(), hL: tg.hL.clone(), head: tg.head.clone(), shift: tg.shift.clone(), crouch: tg.crouch ?? 0 };
-    else {
+    if (!c) {
+      this.cur = {
+        hR: tg.hR.clone(),
+        hL: tg.hL.clone(),
+        qR: qR.clone(),
+        qL: qL.clone(),
+        curl: tg.curl,
+        lean: tg.lean,
+        twist: tg.twist,
+        head: tg.head.clone(),
+        shift: tg.shift.clone(),
+        crouch: crouchWant,
+        elbow: elbowWant.clone()
+      };
+    } else {
       const k = 1 - Math.exp(-dt * (tg.rate ?? 12));
+      // A wrist turns no quicker than this, however fast the hand's going
+      const kq = 1 - Math.exp(-dt * Math.min(tg.rate ?? 12, 14));
       c.hR.lerp(tg.hR, k);
       c.hL.lerp(tg.hL, k);
+      c.qR.slerp(qR, kq);
+      c.qL.slerp(qL, kq);
       c.head.lerp(tg.head, k);
       c.shift.lerp(tg.shift, k);
       c.lean += (tg.lean - c.lean) * k;
       c.twist += (tg.twist - c.twist) * k;
       c.curl += (tg.curl - c.curl) * k;
-      c.crouch = (c.crouch ?? 0) + ((tg.crouch ?? 0) - (c.crouch ?? 0)) * k;
+      c.crouch += (crouchWant - c.crouch) * Math.min(k, 1 - Math.exp(-dt * 8));
+      c.elbow.lerp(elbowWant, k);
     }
     const p = this.cur!;
-    const pose: Pose = {
-      handR: p.hR.clone(),
-      handL: p.hL.clone(),
-      curl: p.curl,
-      lean: p.lean,
-      twist: p.twist,
-      // Stood, leaning carries his shoulders and head over with his chest
-      shift: p.shift.clone().add(this.bend(p.lean)),
-      head: new THREE.Euler(p.head.x, p.head.y, p.head.z)
+    // Where his shoulders are: the hips' height (sat, squatting), the chest's
+    // lean and turn. The rig's are carried there too (they hang off its hips,
+    // not its chest), so its arms solve from where the model's are
+    const bend = V(0, -BEND_R * (1 - Math.cos(p.lean)), -BEND_R * Math.sin(p.lean));
+    const ck = Math.min(1, p.crouch / 0.15);
+    const drop = 0.355 * this.sitK + 0.42 * p.crouch * ck;
+    const cosT = Math.cos(p.twist);
+    const sinT = Math.sin(p.twist);
+    const palmR = V(0, 1, 0).applyQuaternion(p.qR);
+    const thumbR = V(1, 0, 0).applyQuaternion(p.qR);
+    const palmL = V(0, 1, 0).applyQuaternion(p.qL);
+    const thumbL = V(1, 0, 0).applyQuaternion(p.qL);
+    const hand = (h: THREE.Vector3, side: number, palm: THREE.Vector3, thumb: THREE.Vector3): THREE.Vector3 => {
+      const x = side * SHOULDER_X;
+      const z = bend.z + 0.06 * p.crouch * ck;
+      const S = V(x * cosT + z * sinT, SHOULDER_Y - drop + bend.y + p.shift.y, -x * sinT + z * cosT);
+      // The wrist, back from where the hand closes (the fingers run palm × thumb
+      // on the right hand, thumb × palm on the left)
+      const grip = (side > 0 ? palm.clone().cross(thumb) : thumb.clone().cross(palm)).multiplyScalar(GRIP_F).addScaledVector(palm, GRIP_P);
+      const v = h.clone().sub(grip).sub(S);
+      if (v.length() > REACH) v.setLength(REACH);
+      return S.add(v).add(grip);
     };
-    if (!this.sat && p.crouch) pose.crouch = p.crouch;
-    if (tg.palmR && tg.thumbR) {
-      pose.palmR = tg.palmR;
-      pose.thumbR = tg.thumbR;
-    }
-    if (tg.palmL && tg.thumbL) {
-      pose.palmL = tg.palmL;
-      pose.thumbL = tg.thumbL;
-    }
+    const pose: Pose = {
+      handR: hand(p.hR, 1, palmR, thumbR),
+      handL: hand(p.hL, -1, palmL, thumbL),
+      palmR,
+      thumbR,
+      palmL,
+      thumbL,
+      curl: p.curl,
+      // (the rig's lean runs the other way: positive tips the chest back)
+      lean: -p.lean,
+      twist: p.twist,
+      shift: p.shift.clone().add(bend),
+      head: new THREE.Euler(p.head.x, p.head.y, p.head.z),
+      elbow: p.elbow.clone()
+    };
+    if (p.crouch > 0.005) pose.crouch = p.crouch;
     this.e.pose = pose;
-  }
-
-  /**
-   * Where his shoulders (and head) go as he leans, stood: they hang off his
-   * hips rather than his chest, so they have to be carried over by hand.
-   */
-  private bend(lean: number): THREE.Vector3 {
-    if (this.sat) return V();
-    return V(0, -0.3 * (1 - Math.cos(lean)), -0.3 * Math.sin(lean));
   }
 
   private updateChair(dt: number): void {
     const ch = this.chair;
     const h = this.chairHome;
     if (!ch || !h) return;
-    // Shoved back hard when he gets up; drawn in slower when he sits
-    const rate = this.chairWant > this.chairShove ? 7 : 3.2;
-    this.chairShove += (this.chairWant - this.chairShove) * Math.min(1, dt * rate);
+    // Shoved back hard when he gets up; pulled in after him when he sits,
+    // no further than the backs of his legs till he's on it
+    const want = Math.max(this.chairWant, this.chairFloor);
+    const rate = want > this.chairShove ? 7 : 6;
+    this.chairShove += (want - this.chairShove) * Math.min(1, dt * rate);
     const k = this.chairShove;
     ch.position.set(h.p.x + 0.12 * k, h.p.y, h.p.z - 0.85 * k);
     ch.rotation.y = h.ry + 0.55 * k;

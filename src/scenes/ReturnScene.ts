@@ -1142,7 +1142,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
       }
       this.ctx.audio.glassShatter(this.player.position.distanceTo(g.position) * 0.3);
       // The ones it passes over hit the deck
-      for (const e of this.agents) if (e.alive && Math.abs(e.position.z - z) < 4 && e.position.x < 96) e.pose = { crouch: 0.9, lean: 0.5 };
+      for (const e of this.agents) if (e.alive && Math.abs(e.position.z - z) < 4 && e.position.x < 96) e.pose = { crouch: 0.9, lean: -0.5 };
     }
     // Through the security gates' glass on the way in
     if (g.position.x < 73.8 && prev.x >= 73.8) {

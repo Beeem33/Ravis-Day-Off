@@ -1214,6 +1214,11 @@ export class Enemy {
     foreR?: number;
     armL?: THREE.Quaternion;
     foreL?: number;
+    /**
+     * The chest's tilt about the hips, radians. NEGATIVE bends him forward
+     * (over a desk, into a duck); positive tips the chest back. (+X rotation
+     * takes the top of the chest toward +Z, his back.)
+     */
     lean?: number;
     /** Hand targets in the body's own frame, reached by bending the elbow. */
     handR?: THREE.Vector3;
@@ -2910,7 +2915,7 @@ export class Enemy {
     // Shoulders and head hang off the root rather than the chest, so the
     // hip drop has to be carried up to them by hand.
     this.head.position.set(sway * 0.6, 1.585 + drop, 0);
-    this.head.rotation.x = -lean * 0.7; // head stays level as the chest tips
+    this.head.rotation.x = -lean * 0.25; // (the head isn't on the chest: it keeps looking ahead, a touch down)
     for (const [g, side] of [[this.armL, -1], [this.armR, 1]] as const) {
       g.position.set(side * this.shoulderX + sway * 0.7, 1.4 + drop, 0);
     }
@@ -3005,7 +3010,7 @@ export class Enemy {
       this.foreR.rotation.x = THREE.MathUtils.lerp(this.foreR.rotation.x, 0.62 + tR, sit);
       this.foreL.rotation.x = THREE.MathUtils.lerp(this.foreL.rotation.x, 0.62 + tL, sit);
       // Leaning in at the screen, with a slow breathing sway
-      this.torso.rotation.x = THREE.MathUtils.lerp(this.torso.rotation.x, 0.14, sit);
+      this.torso.rotation.x = THREE.MathUtils.lerp(this.torso.rotation.x, -0.14, sit);
       this.head.rotation.x = THREE.MathUtils.lerp(this.head.rotation.x, 0.1, sit);
       this.head.rotation.y = THREE.MathUtils.lerp(this.head.rotation.y, Math.sin(at * 0.7) * 0.12, sit);
     }
@@ -3133,8 +3138,9 @@ export class Enemy {
     this.head.rotation.x += this.headPitch;
 
     // Chest: rides the bob, leans into the walk, breathes when still
+    // (forward is negative: +X takes the top of the chest back)
     this.torso.position.set(sway * 0.85, 1.27 + drop + Math.sin(at * 2.2) * 0.008 * (1 - stride), 0);
-    this.torso.rotation.x = lean;
+    this.torso.rotation.x = -lean;
     this.torso.rotation.z = -sway * 2.2;
 
     // A cutscene's held pose goes on last, over everything above

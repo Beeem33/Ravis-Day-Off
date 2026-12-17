@@ -275,7 +275,7 @@ export class RangeBlaster {
       }
       const k = (this.t - t0) / 1.6;
       const c = e.position.clone().add(V(0, 1.1, 0));
-      e.pose = { crouch: Math.min(0.7, k * 0.8), lean: Math.min(0.5, k * 0.5), handR: V(0.1, 1.25 - k * 0.3, -0.15), handL: V(-0.1, 1.2 - k * 0.3, -0.18), curl: 0.9 };
+      e.pose = { crouch: Math.min(0.7, k * 0.8), lean: -Math.min(0.5, k * 0.5), handR: V(0.1, 1.25 - k * 0.3, -0.15), handL: V(-0.1, 1.2 - k * 0.3, -0.18), curl: 0.9 };
       if (Math.random() < dt * 7) this.h.particles.smokeColumn(e.position.clone().add(V(0, 0.6 + Math.random() * 0.8, 0)), 0.35, 1);
       if (Math.random() < dt * 6) this.drops.burst(c, V(0, 1, 0), 3, 1.2, ACID);
       if (this.hissT <= 0) {

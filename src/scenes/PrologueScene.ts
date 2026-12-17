@@ -490,12 +490,12 @@ export class PrologueScene extends CombatScene<PrologueData> {
       const x1 = this.level.palletX0 - 0.55;
       const k = THREE.MathUtils.clamp((x0 - p.x) / (x0 - x1), 0, 1);
       lift = 4 * 1.05 * k * (1 - k);
-      if (k > 0 && k < 1) m.pose = { crouch: 0.55 * Math.sin(k * Math.PI), lean: 0.25 };
+      if (k > 0 && k < 1) m.pose = { crouch: 0.55 * Math.sin(k * Math.PI), lean: -0.25 }; // (negative is forward)
     }
     if (n.duck) {
       const d = Math.abs(p.x - this.level.shutterX);
       const k = THREE.MathUtils.clamp(1 - (d - 0.4) / 1.2, 0, 1);
-      if (k > 0) m.pose = { crouch: 0.85 * k, lean: 0.5 * k };
+      if (k > 0) m.pose = { crouch: 0.85 * k, lean: -0.5 * k };
     }
     p.y = lift;
     m.position.copy(p);

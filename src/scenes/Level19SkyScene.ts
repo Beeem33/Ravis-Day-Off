@@ -2568,7 +2568,7 @@ export class Level19SkyScene implements GameScene {
       armWithAK(e);
       // Leant in over him, rifles hanging, until he's up
       e.setConcerned();
-      e.pose = { lean: 0.42 };
+      e.pose = { lean: -0.42 }; // (negative is forward)
       e.yaw = Math.atan2(x, z);
       e.root.rotation.y = e.yaw;
       b.scene.add(e.root);

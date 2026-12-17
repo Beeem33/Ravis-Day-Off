@@ -340,7 +340,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
       const e = this.civilian(c.pos, c.yaw, 30 + i);
       e.setScared();
       e.setCoveringEars(true);
-      e.pose = { crouch: 0.9, lean: 0.35 };
+      e.pose = { crouch: 0.9, lean: -0.35 }; // (hunched over: negative is forward)
       if (i < 2) {
         const runner: Runner = { e, path: [c.pos.clone()], leg: 0, doomed: false, hitsLeft: 3, out: false, stay: true };
         this.throwers.push({ e, runner, next: 0.2 + i * 0.8, left: 3, windup: -1 });
@@ -383,8 +383,8 @@ export class BalconyScene extends CombatScene<BalconyData> {
     const point = (this.t % 7) > 5.6;
     const sway = Math.sin(this.t * 0.7) * 0.25;
     e.pose = point
-      ? { handR: V(0.3, 1.32, -0.78), handL: V(-0.26, 1.1, -0.56), curl: 0.2, lean: 0.3, head: new THREE.Euler(-0.5, sway, 0) }
-      : { handR: V(0.27, 1.1, -0.56), handL: V(-0.27, 1.1, -0.56), curl: 0.75, lean: 0.34, head: new THREE.Euler(-0.62, sway, 0) };
+      ? { handR: V(0.3, 1.32, -0.78), handL: V(-0.26, 1.1, -0.56), curl: 0.2, lean: -0.3, head: new THREE.Euler(-0.5, sway, 0) }
+      : { handR: V(0.27, 1.1, -0.56), handL: V(-0.27, 1.1, -0.56), curl: 0.75, lean: -0.34, head: new THREE.Euler(-0.62, sway, 0) }; // (over the rail: negative is forward)
   }
 
   /** Send the next one running. */
@@ -1032,10 +1032,10 @@ export class BalconyScene extends CombatScene<BalconyData> {
     e.faceToward(target.e.position, dt, 8);
     if (th.windup >= 0) {
       th.windup += dt;
-      e.pose = { handR: V(0.28, 1.95, 0.2 - th.windup * 0.4), curl: 0.85, lean: -0.15 };
+      e.pose = { handR: V(0.28, 1.95, 0.2 - th.windup * 0.4), curl: 0.85, lean: 0.15 }; // (wound back; then through it, forward)
       if (th.windup > 0.35) {
         th.windup = -1;
-        e.pose = { handR: V(0.25, 1.4, -0.6), curl: 0.3, lean: 0.25 };
+        e.pose = { handR: V(0.25, 1.4, -0.6), curl: 0.3, lean: -0.25 };
         this.launchThrown(e, target);
         th.left--;
         th.next = 1.4 + Math.random() * 0.9;

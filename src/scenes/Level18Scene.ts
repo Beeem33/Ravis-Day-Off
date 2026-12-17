@@ -1033,7 +1033,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.barrel = { g, p: from.add(V(0.5, 0.35, 0)), v: V(3.0, 1.5, 0), spin: V(3, 0, 5), aim: S.SW, t: 0 };
     const m = this.barrelMan;
     if (m?.e.alive) {
-      m.e.pose = { handR: V(0.2, 1.0, -0.5), handL: V(-0.2, 1.0, -0.5), lean: 0.3 };
+      m.e.pose = { handR: V(0.2, 1.0, -0.5), handL: V(-0.2, 1.0, -0.5), lean: -0.3 };
       this.later(0.6, () => (m.e.pose = null));
     }
     this.ctx.audio.enemyShout(6);
@@ -1053,7 +1053,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       if (m?.e.alive && m.kind === 'rider') {
         m.local.x = this.barrelProp.position.x - 0.75;
         m.fireT = 99;
-        m.e.pose = { handR: V(0.2, 0.95, -0.45), handL: V(-0.2, 0.95, -0.45), lean: 0.25 };
+        m.e.pose = { handR: V(0.2, 0.95, -0.45), handL: V(-0.2, 0.95, -0.45), lean: -0.25 };
       }
     }
     if (this.flare.parent) this.flare.scale.setScalar(2.0 + Math.random() * 0.9);
@@ -1534,7 +1534,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       e.faceToward(rest, dt, 6);
       e.root.updateMatrixWorld(true);
       const hand = e.root.worldToLocal(rest.clone());
-      e.pose = { crouch: 0.6 * k, lean: 0.5 * k, handR: hand.lerp(V(0.22, 0.95, -0.1), 1 - k), curl: 0.7, head: new THREE.Euler(0.3 * k, 0, 0) };
+      e.pose = { crouch: 0.6 * k, lean: -0.5 * k, handR: hand.lerp(V(0.22, 0.95, -0.1), 1 - k), curl: 0.7, head: new THREE.Euler(0.3 * k, 0, 0) };
       if (t >= T_END) {
         e.pose = null;
         this.bz = null;
@@ -2645,7 +2645,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
         case 1: {
           // the DJ: a hand on the decks, scratching, the other holding a headphone to his ear, nodding
           const sc = this.t * 6;
-          e.pose = { lean: 0.18, crouch: 0.06 * on, handR: V(0.2 + 0.05 * Math.sin(sc), 1.0, -0.42 + 0.04 * Math.cos(sc)), handL: V(-0.13, 1.66, -0.02), curl: 0.3, head: new THREE.Euler(0.32 * on - 0.05, 0, 0) };
+          e.pose = { lean: -0.18, crouch: 0.06 * on, handR: V(0.2 + 0.05 * Math.sin(sc), 1.0, -0.42 + 0.04 * Math.cos(sc)), handL: V(-0.13, 1.66, -0.02), curl: 0.3, head: new THREE.Euler(0.32 * on - 0.05, 0, 0) };
           break;
         }
         case 2:
@@ -2655,7 +2655,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
           break;
         case 3:
           // head-banging, air guitar
-          e.pose = { stance: 0.7, crouch: 0.15, lean: 0.18 + 0.22 * on, head: new THREE.Euler(0.55 * on - 0.15, 0, 0), handR: V(0.16 + 0.05 * on, 1.05, -0.36), handL: V(-0.22, 1.28, -0.42), curl: 1 };
+          e.pose = { stance: 0.7, crouch: 0.15, lean: -0.18 - 0.22 * on, head: new THREE.Euler(0.55 * on - 0.15, 0, 0), handR: V(0.16 + 0.05 * on, 1.05, -0.36), handL: V(-0.22, 1.28, -0.42), curl: 1 };
           break;
         default:
           // hands up, swaying
@@ -3162,7 +3162,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       }
       const k = (this.t - t0) / 1.6;
       const c = e.position.clone().add(V(0, 1.1, 0));
-      e.pose = { crouch: Math.min(0.7, k * 0.8), lean: Math.min(0.5, k * 0.5), handR: V(0.1, 1.25 - k * 0.3, -0.15), handL: V(-0.1, 1.2 - k * 0.3, -0.18), curl: 0.9 };
+      e.pose = { crouch: Math.min(0.7, k * 0.8), lean: -Math.min(0.5, k * 0.5), handR: V(0.1, 1.25 - k * 0.3, -0.15), handL: V(-0.1, 1.2 - k * 0.3, -0.18), curl: 0.9 };
       if (Math.random() < dt * 7) this.particles.smokeColumn(e.position.clone().add(V(0, 0.6 + Math.random() * 0.8, 0)), 0.35, 1);
       if (Math.random() < dt * 6) this.drops.burst(c, V(0, 1, 0), 3, 1.2, ACID);
       if (this.hissT <= 0) {

@@ -28,9 +28,10 @@ const CHEST = V(0, 1.28, -0.14);
  */
 type Blow = 'hook' | 'haymaker' | 'kick' | 'uppercut';
 const THROW: Record<Blow, { go: number; up: number; on: number; spin: number }> = {
-  hook: { go: 8.5, up: 3.2, on: 1.6, spin: 5.5 },
-  // (the big one off the back hand: further, and turning over faster)
-  haymaker: { go: 9.5, up: 3.4, on: 1.4, spin: 7 },
+  // (a hook sends him off to the side and back, on a slant: straight out sideways he was out of the picture in a blink)
+  hook: { go: 5.3, up: 3.2, on: 6.9, spin: 5.5 },
+  // (the big one off the back hand: further, a little wider, and turning over faster)
+  haymaker: { go: 6.2, up: 3.4, on: 7.4, spin: 7 },
   kick: { go: 9.5, up: 2.8, on: 0, spin: 2.5 },
   // (the way it goes is up: and on away from Ravi, over backwards)
   uppercut: { go: 6.3, up: 0, on: 7, spin: 6 }
@@ -70,8 +71,8 @@ interface Flyer {
  * MELEE V3, the range's (H, with V on). Ravi steps in and uppercuts a man
  * off his feet; while he's up there he goes along with Ravi — walk, run,
  * turn, he hangs in front of him — and before he comes down the second blow
- * sends him off the way it was thrown: a hook or a haymaker out to the
- * side, or a front kick straight on. A few metres, tumbling, and anyone
+ * sends him off the way it was thrown: a hook or a haymaker off to the
+ * side and back, or a front kick straight on. A few metres, tumbling, and anyone
  * he meets goes down with him; if he reaches a wall he leaves a mark on it.
  *
  * Nobody in reach: just the uppercut, at the air.
@@ -437,19 +438,21 @@ export class RangeMeleeV3 {
     const chest = CHEST.clone().applyMatrix4(e.root.matrixWorld);
     // Where it lands: the side of his head the fist came from, his chest, or his chin
     const at = kick ? chest : upper ? CHIN.clone().applyMatrix4(e.root.matrixWorld) : head.clone().addScaledVector(go, -0.1);
-    const dir = upper ? fwd.clone().multiplyScalar(0.35).add(go).normalize() : go.clone().add(V(0, 0.25, 0)).normalize();
+    const T = THROW[m.blow as Blow];
+    // Which way he goes over the floor: out to the side and back, for a hook
+    const away = kick || upper ? fwd.clone() : go.clone().multiplyScalar(T.go).addScaledVector(fwd, T.on).normalize();
+    const dir = upper ? fwd.clone().multiplyScalar(0.35).add(go).normalize() : (kick ? go.clone() : away.clone()).add(V(0, 0.25, 0)).normalize();
     e.ragdollFromPose = true;
     e.ragdollKeepBends = true;
     this.h.kill(e, at, dir, kick ? 'torso' : 'head', 1.5);
     if (e.alive) return;
-    const T = THROW[m.blow as Blow];
     e.unleash(1.3, 15);
     // What he had from going along with Ravi, too
     const carried = V(this.headVel.x, 0, this.headVel.z);
     if (carried.length() > 6) carried.setLength(6);
     const v = go.clone().multiplyScalar(T.go).addScaledVector(fwd, T.on).add(V(0, T.up, 0)).addScaledVector(carried, 0.6);
-    // Over sideways, the top of him going the way he goes; over backwards off an uppercut; a boot in the chest folds him round it instead
-    const w = kick || upper ? right.clone().multiplyScalar(-T.spin) : fwd.clone().multiplyScalar(T.spin * Math.sign(m.side));
+    // Over the way he goes, the top of him first (a hook: sideways and back); over backwards off an uppercut; a boot in the chest folds him round it instead
+    const w = kick || upper ? right.clone().multiplyScalar(-T.spin) : V(0, 1, 0).cross(away).multiplyScalar(T.spin);
     const torso = e.ragdollPart('torso');
     const c = torso ? V(torso.position.x, torso.position.y, torso.position.z) : chest;
     for (const [name, b] of e.ragdollParts()) {
@@ -473,7 +476,7 @@ export class RangeMeleeV3 {
       // Out of the far side of his face, away from the lens: blood, and something white that was his teeth
       audio.neckCrack();
       // (an uppercut throws it up past the top of his head: well out ahead of Ravi, who may be walking on into it)
-      const out = at.clone().addScaledVector(go, upper ? 0.3 : 0.22).addScaledVector(fwd, upper ? 0.5 : 0.2);
+      const out = at.clone().addScaledVector(go, upper ? 0.3 : 0.22).addScaledVector(fwd, upper ? 0.5 : 0.3);
       this.h.particles.concreteChips(out, dir, 0xefe8d4);
       this.h.spatter(out, dir, false);
     }

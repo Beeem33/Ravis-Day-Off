@@ -3350,17 +3350,6 @@ export class Enemy {
   }
 
   /** Every ragdoll body, by name. */
-  /**
-   * What of him is in the scene, to be drawn: his root; and once he's down,
-   * the limbs that went out from under it into the scene, and the model.
-   */
-  sceneParts(out: THREE.Object3D[] = []): THREE.Object3D[] {
-    out.push(this.root);
-    for (const r of this.ragdoll) out.push(r.container);
-    if (this.hitman && this.hitman.model.parent && this.hitman.model.parent !== this.root) out.push(this.hitman.model);
-    return out;
-  }
-
   ragdollParts(): ReadonlyMap<string, CANNON.Body> {
     return this.ragdollByName;
   }

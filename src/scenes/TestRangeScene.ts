@@ -32,7 +32,6 @@ import { RangeBlood } from './RangeBlood';
 import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
 import { ParenCrosshair } from '../ui/ParenCrosshair';
 import { Volley } from './Volley';
-import { ImpactFrame } from '../fx/ImpactFrame';
 import * as CANNON from 'cannon-es';
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -97,15 +96,13 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private cutStruck = false;
   private cutLast = -1;
   private reacts!: RangeMeleeReact;
-  /** V: melee V3 — uppercut (or side-punch him into a tucked flip) off his feet, he hangs there going along with Ravi, then a side punch, backfist, uppercut or front kick sends him off (RangeMeleeV3). */
+  /** V: melee V3 — uppercut (or hook him into a tucked flip) off his feet, he hangs there going along with Ravi, then a hook, a haymaker, an uppercut or a front kick sends him off (RangeMeleeV3). */
   private meleeV3Mode = false;
   private v3!: RangeMeleeV3;
   /** A hit-stop's end (performance.now ms), and the speed it set. */
   private stopUntil = 0;
   private stopScale = 1;
   private hiddenForDraw: THREE.Object3D[] = [];
-  /** Melee V3's impact frames: the stark flash and the focus lines. */
-  private impactFx!: ImpactFrame;
   private nadeVm!: GrenadeThrow;
   private grenades!: Grenades;
   private uzis!: DualUziViewmodel;
@@ -454,10 +451,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       spatter: (point, dir, big) => this.spatter(point, dir, big),
       hitStop: (k, ms) => this.hitStop(k, ms),
       shake: (k) => (this.shake = Math.max(this.shake, k)),
-      impact: (at, big) => {
-        const s = at.clone().project(this.player.camera);
-        this.impactFx.fire((s.x + 1) / 2, (1 - s.y) / 2, big);
-      },
       bounds: { halfW: HALF_W, back: BACK, front: FRONT }
     });
 
@@ -645,7 +638,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.hud.destroy();
     this.reticle.remove();
     this.v2Ret.destroy();
-    this.impactFx.destroy();
     this.gore.reset();
     this.help.remove();
     this.rockets.dispose();
@@ -693,7 +685,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.reticle = r;
     this.ring = r.querySelector('i')!;
     this.v2Ret = new ParenCrosshair(this.ctx.uiRoot);
-    this.impactFx = new ImpactFrame(this.ctx.uiRoot);
     const h = document.createElement('div');
     h.className = 'range-help';
     this.ctx.uiRoot.appendChild(h);
@@ -714,7 +705,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
         `MELEE V2: knife cuts, a fall for each (${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
-        `MELEE V3: uppercut him up or side-punch him into a flip, then punch or kick him away (${this.meleeV3Mode ? 'ON' : 'OFF'})\n` +
+        `MELEE V3: uppercut him up or hook him into a flip, then punch or kick him away (${this.meleeV3Mode ? 'ON' : 'OFF'})\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
       return;
     }
@@ -731,7 +722,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n` +
       `<b>Z</b>  drop kick V2: full body, tuck and fire (now: ${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
       `<b>O</b>  quick melee V2: knife cuts, a fall for each (now: ${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
-      `<b>V</b>  melee V3: H uppercuts him into the air, or side-punches him into a tucked flip (he comes along with you), then a side punch, backfist, uppercut or front kick sends him off (now: ${this.meleeV3Mode ? 'ON' : 'OFF'})\n\n` +
+      `<b>V</b>  melee V3: H uppercuts him into the air, or hooks him into a tucked flip (he comes along with you), then a hook, a haymaker, an uppercut or a front kick sends him off (now: ${this.meleeV3Mode ? 'ON' : 'OFF'})\n\n` +
       `${count}</span>`;
   }
 
@@ -1739,20 +1730,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         this.hiddenForDraw.push(c);
       }
     }
-    // (an impact frame: only the men and Ravi left, what's near drawn flat in black or white)
-    this.impactFx.frame();
-    let stark = false;
-    if (this.impactFx.stage === 'ink' || this.impactFx.stage === 'chalk') {
-      const keep = new Set<THREE.Object3D>([cam]);
-      // (the one just hit is dead: on the corpse list by now, his limbs out from under his root)
-      const parts: THREE.Object3D[] = [];
-      for (const e of this.enemies) e.sceneParts(parts);
-      for (const e of this.corpses) e.sceneParts(parts);
-      for (const o of parts) keep.add(o);
-      stark = this.impactFx.begin(this.scene, keep);
-    }
     renderer.render(this.scene, cam);
-    if (stark) this.impactFx.end(this.scene);
     for (const c of this.hiddenForDraw) c.visible = true;
     this.hiddenForDraw.length = 0;
   }

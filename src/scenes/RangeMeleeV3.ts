@@ -19,14 +19,18 @@ const CONE = THREE.MathUtils.degToRad(50);
 const HEAD = V(0, 1.585, 0);
 const CHIN = V(0, 1.47, -0.1);
 const CORE = V(0, 1.02, -0.12);
+/** The middle of his chest, where a boot lands. */
+const CHEST = V(0, 1.28, -0.14);
 /**
  * How the second blow throws him (m/s): the way it was going, up, and on
  * away from Ravi; and the tumble (rad/s). A few metres, not the length of
  * the hall.
  */
-const THROW: Record<'hook' | 'backfist' | 'kick' | 'uppercut', { go: number; up: number; on: number; spin: number }> = {
+type Blow = 'hook' | 'haymaker' | 'kick' | 'uppercut';
+const THROW: Record<Blow, { go: number; up: number; on: number; spin: number }> = {
   hook: { go: 8.5, up: 3.2, on: 1.6, spin: 5.5 },
-  backfist: { go: 8, up: 3.4, on: 1.4, spin: 6.5 },
+  // (the big one off the back hand: further, and turning over faster)
+  haymaker: { go: 9.5, up: 3.4, on: 1.4, spin: 7 },
   kick: { go: 9.5, up: 2.8, on: 0, spin: 2.5 },
   // (the way it goes is up: and on away from Ravi, over backwards)
   uppercut: { go: 6.3, up: 0, on: 7, spin: 6 }
@@ -51,8 +55,6 @@ export interface V3Host {
   spatter(point: THREE.Vector3, dir: THREE.Vector3, big: boolean): void;
   hitStop(scale: number, ms: number): void;
   shake(k: number): void;
-  /** A blow landed here (world): the impact frame — the whole of it if `big`, else the lines alone. */
-  impact(at: THREE.Vector3, big: boolean): void;
   /** The hall: x ±halfW, z back..front. */
   bounds: { halfW: number; back: number; front: number };
 }
@@ -68,8 +70,8 @@ interface Flyer {
  * MELEE V3, the range's (H, with V on). Ravi steps in and uppercuts a man
  * off his feet; while he's up there he goes along with Ravi — walk, run,
  * turn, he hangs in front of him — and before he comes down the second blow
- * sends him off the way it was thrown: a hook or the back of a fist out to
- * the side, or a front kick straight on. A few metres, tumbling, and anyone
+ * sends him off the way it was thrown: a hook or a haymaker out to the
+ * side, or a front kick straight on. A few metres, tumbling, and anyone
  * he meets goes down with him; if he reaches a wall he leaves a mark on it.
  *
  * Nobody in reach: just the uppercut, at the air.
@@ -169,13 +171,13 @@ export class RangeMeleeV3 {
       // A step in to meet him: a far one is half gone for, half dragged in
       const p = this.h.player;
       const d = Math.hypot(e.position.x - p.position.x, e.position.z - p.position.z);
-      this.lunge = clamp((d - MEET) * 0.6, 0, 1.0);
+      this.lunge = clamp((d - (m.meet?.[1] ?? MEET)) * 0.6, 0, 1.0);
     }
     this.h.audio.punchSwish();
     return true;
   }
 
-  /** Test hook: a move by name ('hook', 'backfist-m', 'kick', 'uppercut'…) on the nearest man in reach. */
+  /** Test hook: a move by name ('hook', 'haymaker-m', 'kick', 'uppercut'…) on the nearest man in reach. */
   playNamed(name: string): boolean {
     const all = [...MOVES, ...QUICK];
     const m = all.find((x) => x.name === name) ?? all.map(mirrorMove).find((x) => x.name === name);
@@ -303,7 +305,8 @@ export class RangeMeleeV3 {
     if (t < m.tPop) {
       const k = smooth(t / m.tPop);
       const fwd = p.forwardDir();
-      const meet = V(this.eye.x + fwd.x * MEET, this.from.p.y, this.eye.z + fwd.z * MEET);
+      const [mx, mz] = m.meet ?? [0, MEET];
+      const meet = V(this.eye.x + fwd.x * mz - fwd.z * mx, this.from.p.y, this.eye.z + fwd.z * mz + fwd.x * mx);
       e.position.lerpVectors(this.from.p, meet, k);
       let dy = face - this.from.yaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
@@ -361,7 +364,7 @@ export class RangeMeleeV3 {
     const curled = k > 0.5;
     e.setWalk(curled ? 0 : 1);
     e.setRun(!curled);
-    // (a side punch rolls his head over the way it went: + about his own Z takes the top of it to Ravi's right)
+    // (a hook rolls his head over the way it went: + about his own Z takes the top of it to Ravi's right)
     const back = aside ? 0.1 : 0.15 + 0.55 * snap;
     e.pose = {
       // (tucked: arms wrapped round his shins)
@@ -408,10 +411,8 @@ export class RangeMeleeV3 {
     this.h.shake(m.first === 'side' ? 0.65 : 0.55);
     CameraFX.kick('quad');
     this.h.hitStop(0.05, m.first === 'side' ? 85 : 75);
-    // The view thrown out, and lines in at where it landed
+    // The view thrown out
     this.snap = { deg: WIDEN_POP, at: performance.now(), hold: 0.07, back: 7 };
-    e.root.updateMatrixWorld(true);
-    this.h.impact(m.first === 'side' ? this.headLocal(e, V()).applyMatrix4(e.root.matrixWorld) : CHIN.clone().applyMatrix4(e.root.matrixWorld), false);
   }
 
   private strike(m: V3Move): void {
@@ -433,24 +434,24 @@ export class RangeMeleeV3 {
     const go = kick ? fwd.clone() : upper ? V(0, 1, 0) : right.clone().multiplyScalar(m.side);
     e.root.updateMatrixWorld(true);
     const head = this.headLocal(e, V()).applyMatrix4(e.root.matrixWorld);
-    const belly = e.bellyWorld();
-    // Where it lands: the side of his head the fist came from, his belly, or his chin
-    const at = kick ? belly : upper ? CHIN.clone().applyMatrix4(e.root.matrixWorld) : head.clone().addScaledVector(go, -0.1);
+    const chest = CHEST.clone().applyMatrix4(e.root.matrixWorld);
+    // Where it lands: the side of his head the fist came from, his chest, or his chin
+    const at = kick ? chest : upper ? CHIN.clone().applyMatrix4(e.root.matrixWorld) : head.clone().addScaledVector(go, -0.1);
     const dir = upper ? fwd.clone().multiplyScalar(0.35).add(go).normalize() : go.clone().add(V(0, 0.25, 0)).normalize();
     e.ragdollFromPose = true;
     e.ragdollKeepBends = true;
     this.h.kill(e, at, dir, kick ? 'torso' : 'head', 1.5);
     if (e.alive) return;
-    const T = THROW[m.blow as 'hook' | 'backfist' | 'kick' | 'uppercut'];
+    const T = THROW[m.blow as Blow];
     e.unleash(1.3, 15);
     // What he had from going along with Ravi, too
     const carried = V(this.headVel.x, 0, this.headVel.z);
     if (carried.length() > 6) carried.setLength(6);
     const v = go.clone().multiplyScalar(T.go).addScaledVector(fwd, T.on).add(V(0, T.up, 0)).addScaledVector(carried, 0.6);
-    // Over sideways, the top of him going the way he goes; over backwards off an uppercut; a boot in the belly folds him round it instead
+    // Over sideways, the top of him going the way he goes; over backwards off an uppercut; a boot in the chest folds him round it instead
     const w = kick || upper ? right.clone().multiplyScalar(-T.spin) : fwd.clone().multiplyScalar(T.spin * Math.sign(m.side));
     const torso = e.ragdollPart('torso');
-    const c = torso ? V(torso.position.x, torso.position.y, torso.position.z) : belly;
+    const c = torso ? V(torso.position.x, torso.position.y, torso.position.z) : chest;
     for (const [name, b] of e.ragdollParts()) {
       const r = V(b.position.x - c.x, b.position.y - c.y, b.position.z - c.z);
       const spin = w.clone().cross(r);
@@ -479,10 +480,9 @@ export class RangeMeleeV3 {
     this.h.shake(kick ? 0.85 : 1);
     CameraFX.kick('quad');
     CameraFX.kick('quad');
-    this.h.hitStop(0.04, 135);
-    // The impact frame, and the view thrown wide: held while the world's stopped, then let back as he goes
+    this.h.hitStop(0.04, kick ? 115 : 125);
+    // The view thrown wide: held while the world's stopped, then let back as he goes
     this.snap = { deg: WIDEN_HIT, at: performance.now(), hold: 0.14, back: 5 };
-    this.h.impact(at, true);
   }
 
   /** Taken through the others while he's up: they're knocked flat. */

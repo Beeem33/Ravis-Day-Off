@@ -4,29 +4,28 @@ import { CameraFX } from '../core/CameraFX';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import type { Enemy } from '../entities/Enemy';
 import type { FPSPlayer } from '../entities/FPSPlayer';
-import { MeleeV3Arms, MOVES, QUICK, mirrorMove, type V3Move } from '../entities/MeleeV3Arms';
+import { MEET, MeleeV3Arms, MOVES, QUICK, mirrorMove, type V3Move } from '../entities/MeleeV3Arms';
 import type { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import type { ParticleManager } from '../fx/ParticleManager';
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const clamp = THREE.MathUtils.clamp;
+const smooth = (x: number): number => THREE.MathUtils.smoothstep(x, 0, 1);
 
-/** How far he can be taken from (m, flat), and how far off the line of sight (rad). */
-const REACH = 2.7;
-const CONE = THREE.MathUtils.degToRad(55);
-/** The quick swipe, with no one in hand: as far as an arm and a step. */
-const SWIPE_REACH = 1.8;
-/** Where on him the hand(s) take hold (his body frame: −Z his front). */
-const ANCHOR: Record<V3Move['hold'], THREE.Vector3> = {
-  throat: V(0, 1.43, -0.07),
-  collar: V(0, 1.3, -0.15)
-};
+/** How far he can be gone for (m, flat), and how far off the line of sight (rad). */
+const REACH = 2.4;
+const CONE = THREE.MathUtils.degToRad(50);
+/** The middle of his head (his body frame). */
 const HEAD = V(0, 1.585, 0);
-/** How the blow throws him: off to the side (m/s), up, and the cartwheel (rad/s). */
-const THROW: Record<V3Move['blow'], { side: number; up: number; spin: number }> = {
-  hook: { side: 16, up: 4.6, spin: 7.5 },
-  backfist: { side: 15, up: 5.2, spin: 9 },
-  hurl: { side: 17.5, up: 6, spin: 6 }
+/**
+ * How the second blow throws him (m/s): the way it was going, up, and on
+ * away from Ravi; and the tumble (rad/s). A few metres, not the length of
+ * the hall.
+ */
+const THROW: Record<'hook' | 'backfist' | 'kick', { go: number; up: number; on: number; spin: number }> = {
+  hook: { go: 8.5, up: 3.2, on: 1.6, spin: 5.5 },
+  backfist: { go: 8, up: 3.4, on: 1.4, spin: 6.5 },
+  kick: { go: 9.5, up: 2.8, on: 0, spin: 2.5 }
 };
 
 /** What melee V3 needs from the range. */
@@ -55,32 +54,36 @@ interface Flyer {
 }
 
 /**
- * MELEE V3, the range's (H, with V on). Ravi takes a man by the throat (or
- * both fists in his shirt), hoists him off his feet and carries him out in
- * front — walking, running, turning as he likes — then swipes him off
- * sideways: a hook, the back of a fist, or both arms heaving him off. He
- * goes the length of the hall, cartwheeling, and takes anyone he meets with
- * him; if he reaches a wall he leaves himself on it.
+ * MELEE V3, the range's (H, with V on). Ravi steps in and uppercuts a man
+ * off his feet; while he's up there he goes along with Ravi — walk, run,
+ * turn, he hangs in front of him — and before he comes down the second blow
+ * sends him off the way it was thrown: a hook or the back of a fist out to
+ * the side, or a front kick straight on. A few metres, tumbling, and anyone
+ * he meets goes down with him; if he reaches a wall he leaves a mark on it.
  *
- * With nobody in reach the same swipe comes out quick and empty-handed, and
- * whoever walks into it goes the same way.
+ * Nobody in reach: just the uppercut, at the air.
  */
 export class RangeMeleeV3 {
   readonly arms: MeleeV3Arms;
   private victim: Enemy | null = null;
   private from = { p: V(), yaw: 0 };
   private lunge = 0;
-  private grabbed = false;
+  private popped = false;
+  private flying = false;
   private swished = false;
-  private strained = false;
   private struck = false;
   private lastMove = -1;
-  private holdPrev = V();
-  private holdVel = V();
-  private tilt = { x: 0, z: 0 };
+  /** From where his head hangs to the middle of it, in his body's frame (measured as he's picked). */
+  private headC = V();
+  /** Where the head was put last frame, and how fast it's been going (world): what he takes with him. */
+  private prevHead = V();
+  private headVel = V();
+  /** Where his head really was as he went up, against where the move wants it: faded out. */
+  private residual = V();
   private flyers: Flyer[] = [];
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
+  private eye = V();
 
   constructor(private h: V3Host) {
     this.arms = new MeleeV3Arms(h.player.camera);
@@ -90,7 +93,7 @@ export class RangeMeleeV3 {
     return this.arms.busy;
   }
 
-  /** Has hold of him (the range leaves him alone: no turning to face Ravi). */
+  /** Has him (the range leaves him alone: no turning to face Ravi). */
   owns(e: Enemy): boolean {
     return e === this.victim;
   }
@@ -100,7 +103,7 @@ export class RangeMeleeV3 {
     return this.arms.current;
   }
 
-  /** H: who's to be taken, and how. */
+  /** H: who, and how. */
   start(): boolean {
     if (this.arms.busy) return false;
     const target = this.pick(REACH);
@@ -115,13 +118,13 @@ export class RangeMeleeV3 {
     return this.play(m, target);
   }
 
-  /** Play one move (on him, or on whoever's there): the tests pick theirs. */
+  /** Play one move (on him, or at the air): the tests pick theirs. */
   play(m: V3Move, target: Enemy | null): boolean {
     if (this.arms.busy) return false;
     this.arms.play(m);
-    this.grabbed = false;
+    this.popped = false;
+    this.flying = false;
     this.swished = false;
-    this.strained = false;
     this.struck = false;
     this.victim = m.quick ? null : target;
     this.lunge = 0;
@@ -129,23 +132,25 @@ export class RangeMeleeV3 {
       const e = this.victim;
       this.from.p.copy(e.position);
       this.from.yaw = e.yaw;
-      // A step in to meet him: a far one is half come for, half dragged in
+      e.root.updateMatrixWorld(true);
+      this.headC.copy(HEAD).sub(e.root.worldToLocal(e.headWorld()));
+      // A step in to meet him: a far one is half gone for, half dragged in
       const p = this.h.player;
       const d = Math.hypot(e.position.x - p.position.x, e.position.z - p.position.z);
-      this.lunge = clamp((d - 0.85) * 0.55, 0, 1.1);
+      this.lunge = clamp((d - MEET) * 0.6, 0, 1.0);
     }
     this.h.audio.punchSwish();
     return true;
   }
 
-  /** Test hook: a move by name ('hook', 'backfist-m', 'hurl', 'hook-quick'…) on the nearest man in reach. */
+  /** Test hook: a move by name ('hook', 'backfist-m', 'kick', 'uppercut'…) on the nearest man in reach. */
   playNamed(name: string): boolean {
     const all = [...MOVES, ...QUICK];
     const m = all.find((x) => x.name === name) ?? all.map(mirrorMove).find((x) => x.name === name);
     return !!m && this.play(m, m.quick ? null : this.pick(REACH));
   }
 
-  /** Anyone it had hold of let go of, and the arms put away (the range cleared, the scene left). */
+  /** Anyone it had let go of, and the arms put away (the range cleared, the scene left). */
   abort(): void {
     const e = this.victim;
     this.victim = null;
@@ -167,14 +172,24 @@ export class RangeMeleeV3 {
     const t0 = this.arms.time;
     this.arms.advance(dt);
     const m = this.arms.current;
-    if (!m || !this.victim || this.lunge <= 0 || t0 >= m.tGrab) return;
-    const k = (Math.min(this.arms.time, m.tGrab) - t0) / m.tGrab;
+    if (!m || !this.victim) return;
+    const t1 = this.arms.time;
     const p = this.h.player;
     const f = p.forwardDir();
-    p.shove(f.x * this.lunge * k, f.z * this.lunge * k, this.h.colliders());
+    // In to the uppercut
+    if (this.lunge > 0 && t0 < m.tPop) {
+      const k = (Math.min(t1, m.tPop) - t0) / m.tPop;
+      p.shove(f.x * this.lunge * k, f.z * this.lunge * k, this.h.colliders());
+    }
+    // In to the second blow, while he hangs there
+    const S = m.stepIn;
+    if (S && this.popped && t0 < S[1] && t1 > S[0]) {
+      const k = clamp((t1 - S[0]) / (S[1] - S[0]), 0, 1) - clamp((t0 - S[0]) / (S[1] - S[0]), 0, 1);
+      p.shove(f.x * S[2] * k, f.z * S[2] * k, this.h.colliders());
+    }
   }
 
-  /** Once the camera is where it's drawn: the view turned, the arms laid, him with them, the blow. */
+  /** Once the camera is where it's drawn: the view turned, the arms laid, him where he's going, the blows. */
   pose(dt: number): void {
     this.updateFlyers(dt);
     const m = this.arms.current;
@@ -184,34 +199,30 @@ export class RangeMeleeV3 {
     }
     const p = this.h.player;
     const cam = p.camera;
-    // The body turning into it: the view goes round with it
+    // The body turning into it, leaning back to watch him go up: the view goes with it
     cam.rotation.x += this.arms.camPitch;
     cam.rotation.y += this.arms.camYaw;
     cam.rotation.z += this.arms.camRoll;
     cam.updateMatrixWorld(true);
-    // The hold frame: his heading, tipped half as far as he looks (and not past a point)
-    this.e.set(clamp(p.pitch, -0.55, 0.55) * 0.5, p.yaw, 0, 'YXZ');
+    cam.getWorldPosition(this.eye);
+    // The hold frame: his heading, tipped a little as he looks, and the lean back
+    this.e.set(clamp(p.pitch, -0.55, 0.55) * 0.4 + this.arms.camPitch, p.yaw, 0, 'YXZ');
     this.q.setFromEuler(this.e);
     this.arms.pose(this.q);
 
     const t = this.arms.time;
-    const e = this.victim;
-    if (e && !e.alive) this.victim = null;
-    if (this.victim && t < m.tHit) this.carry(this.victim, m, t, dt);
+    if (this.victim && !this.victim.alive) this.victim = null;
+    if (this.victim && t < m.tHit) this.place(this.victim, m, t, dt);
 
-    if (!this.grabbed && m.tGrab >= 0 && t >= m.tGrab && this.victim) {
-      this.grabbed = true;
-      this.pinch(this.victim);
+    if (!this.popped && t >= m.tPop) {
+      this.popped = true;
+      this.pop(m);
     }
-    if (!this.strained && this.grabbed && t >= m.tGrab + 0.2 && this.victim) {
-      // Choking, off his feet
-      this.strained = true;
-      this.h.audio.enemyGrunt('strain');
-    }
+    if (m.quick) return;
     if (!this.swished && t >= m.tWind) {
       this.swished = true;
-      if (m.blow === 'hurl') this.h.audio.effortGrunt(1);
       this.h.audio.kickWhoosh();
+      if (m.blow === 'kick') this.h.audio.effortGrunt(0.8);
     }
     if (!this.struck && t >= m.tHit) {
       this.struck = true;
@@ -245,169 +256,179 @@ export class RangeMeleeV3 {
     return best;
   }
 
-  /** The hand closes on him: a jolt, the breath squeezed out of him, his feet start to go. */
-  private pinch(e: Enemy): void {
-    const { audio } = this.h;
-    e.setWalk(1);
-    e.setRun(true);
-    e.flinch(1);
-    audio.punchImpact(false);
-    audio.enemyGrunt('oof');
-    this.h.shake(0.3);
-    this.h.hitStop(0.2, 45);
+  /** The middle of his head now, in his body's frame (as his body was last posed). */
+  private headLocal(e: Enemy, out: THREE.Vector3): THREE.Vector3 {
+    return e.root.worldToLocal(e.headWorld(out)).add(this.headC);
   }
 
-  /** Where he is in the hand(s): taken in, held up, carried, swung. */
-  private carry(e: Enemy, m: V3Move, t: number, dt: number): void {
-    const hp = this.arms.holdPoint(V());
-    if (!hp) return;
+  /**
+   * Where he is: stepped in to (or dragged in to) the uppercut; then up in
+   * the air in front of Ravi, going where he goes.
+   */
+  private place(e: Enemy, m: V3Move, t: number, dt: number): void {
     const p = this.h.player;
-    const yaw = p.yaw + Math.PI;
-    // The hold's own speed: what he swings against
-    if (t <= m.tGrab) this.holdVel.set(0, 0, 0);
-    else if (dt > 0) this.holdVel.lerp(hp.clone().sub(this.holdPrev).divideScalar(Math.max(dt, 1e-3)), Math.min(1, dt * 14));
-    if (dt > 0 || t <= m.tGrab) this.holdPrev.copy(hp);
-    const fwd = p.forwardDir();
-    const right = V(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-    const held = t >= m.tGrab;
-    // Hanging from the hand: his legs trail behind as he's carried on, swing out as he's swung; kicking
-    const kick = held ? Math.sin(t * 9.5) * 0.05 : 0;
-    const wantX = held ? clamp(this.holdVel.dot(fwd) * 0.04, -0.4, 0.4) + kick : 0;
-    const wantZ = held ? clamp(this.holdVel.dot(right) * 0.045, -0.5, 0.5) : 0;
-    this.tilt.x += (wantX - this.tilt.x) * Math.min(1, dt * 9);
-    this.tilt.z += (wantZ - this.tilt.z) * Math.min(1, dt * 9);
-    const anchor = ANCHOR[m.hold];
-    if (!held) {
-      // Coming in: dragged off his feet towards the hand
-      const k = THREE.MathUtils.smoothstep(t / m.tGrab, 0, 1);
-      let dy = yaw - this.from.yaw;
+    const face = p.yaw + Math.PI;
+    if (t < m.tPop) {
+      const k = smooth(t / m.tPop);
+      const fwd = p.forwardDir();
+      const meet = V(this.eye.x + fwd.x * MEET, this.from.p.y, this.eye.z + fwd.z * MEET);
+      e.position.lerpVectors(this.from.p, meet, k);
+      let dy = face - this.from.yaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       e.yaw = this.from.yaw + dy * k;
       e.root.rotation.set(0, e.yaw, 0, 'YXZ');
-      const target = hp.clone().sub(anchor.clone().applyEuler(e.root.rotation));
-      e.position.copy(this.from.p).lerp(target, k);
-    } else {
-      e.yaw = yaw;
-      e.root.rotation.set(this.tilt.x, yaw, this.tilt.z, 'YXZ');
-      e.position.copy(hp).sub(anchor.clone().applyEuler(e.root.rotation));
+      this.keepIn(e);
+      return;
     }
+    // Up: his head where the move has it, in Ravi's frame — so wherever Ravi goes, he goes
+    const want = V();
+    const tilt = this.arms.flyAt(t, want);
+    want.applyQuaternion(this.q).add(this.eye);
+    // (his head, in his body's frame, as he was last posed — and where that is now, before he's moved)
+    const local = this.headLocal(e, V());
+    const now = local.clone().applyMatrix4(e.root.matrixWorld);
+    if (!this.flying) {
+      this.flying = true;
+      this.residual.copy(now).sub(want);
+      this.prevHead.copy(now);
+      this.headVel.set(0, 0, 0);
+    }
+    want.addScaledVector(this.residual, 1 - smooth((t - m.tPop) / 0.12));
+    if (dt > 0) {
+      this.headVel.lerp(want.clone().sub(this.prevHead).divideScalar(dt), Math.min(1, dt * 12));
+      this.prevHead.copy(want);
+    }
+    e.yaw = face;
+    e.root.rotation.set(tilt, face, 0, 'YXZ');
+    e.position.copy(want).sub(local.applyEuler(e.root.rotation));
+    this.keepIn(e);
+    this.airborne(e, t - m.tPop);
+    // Run into somebody with him: they go down
+    if (Math.hypot(this.headVel.x, this.headVel.z) > 5.5) this.sweep(e, this.headVel);
+  }
+
+  private keepIn(e: Enemy): void {
     const b = this.h.bounds;
     e.position.x = clamp(e.position.x, -b.halfW + 0.45, b.halfW - 0.45);
     e.position.z = clamp(e.position.z, b.back + 0.45, b.front - 0.45);
     e.position.y = Math.max(0, e.position.y);
-    this.struggle(e, m, t, held);
-    // Swung (or run) into somebody: they go down
-    if (held && this.holdVel.length() > 5.5) this.sweep(e, this.holdVel);
   }
 
-  /** His hands on Ravi's wrist (or wrists), his head back, his legs going. */
-  private struggle(e: Enemy, m: V3Move, t: number, held: boolean): void {
-    const j = held ? 1 : 0.3;
-    const w = (a: number, f: number) => Math.sin(t * f + a) * 0.02 * j;
-    const throat = m.hold === 'throat';
+  /** Knocked up off his feet: his head snapped back, his arms thrown up and out, his legs going. */
+  private airborne(e: Enemy, s: number): void {
+    const snap = Math.exp(-s * 7);
+    const w = (a: number, f: number) => Math.sin(s * f + a) * 0.04;
     e.pose = {
-      handR: throat ? V(0.055 + w(0, 11), 1.36 + w(1, 9), -0.2) : V(0.095 + w(0, 10), 1.24 + w(2, 8), -0.28),
-      handL: throat ? V(-0.05 + w(2, 10), 1.31 + w(3, 12), -0.26) : V(-0.095 + w(1, 9), 1.24 + w(3, 11), -0.28),
-      palmR: V(-1, 0, 0),
-      thumbR: V(0, 1, 0),
-      palmL: V(1, 0, 0),
-      thumbL: V(0, 1, 0),
-      curl: 0.85,
-      elbow: V(1, -0.5, 0.3),
-      head: throat
-        ? new THREE.Euler(0.42 * j + Math.sin(t * 11) * 0.07 * j, Math.sin(t * 7) * 0.22 * j, Math.sin(t * 5) * 0.1 * j)
-        : new THREE.Euler(0.12 * j, Math.sin(t * 6) * 0.3 * j, 0),
-      lean: throat ? 0.06 : -0.08
+      handR: V(0.3 + w(0, 9), 1.56 + 0.12 * snap + w(1, 11), 0.06 + 0.08 * snap),
+      handL: V(-0.32 + w(2, 10), 1.52 + 0.14 * snap + w(3, 8), 0.1 + 0.08 * snap),
+      curl: 0.25,
+      elbow: V(1, -0.2, 0.4),
+      head: new THREE.Euler(0.15 + 0.55 * snap + Math.sin(s * 9) * 0.05, Math.sin(s * 6) * 0.12, Math.sin(s * 5) * 0.08),
+      lean: 0.03 + 0.22 * snap
     };
   }
 
   private letGo(e: Enemy): void {
     e.pose = null;
+    e.slingWeapon(false);
     e.setWalk(0);
     e.setRun(false);
     e.root.rotation.set(0, e.yaw, 0, 'XYZ');
     e.position.y = 0;
   }
 
-  // ------------------------------------------------------------- the blow
+  // ------------------------------------------------------------- the blows
 
-  private strike(m: V3Move): void {
-    const p = this.h.player;
-    const fwd = p.forwardDir();
-    const right = V(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-    const s = right.clone().multiplyScalar(m.side);
-    if (m.quick) {
-      // Empty-handed: whoever's in front of him, within an arm and a step
-      const hit = this.pick(SWIPE_REACH);
-      if (!hit) return;
-      this.launch(hit, m, s, fwd, V(), 0.7);
-      return;
-    }
+  /** The uppercut lands: his head goes back, he's off his feet. (At the air: nothing.) */
+  private pop(m: V3Move): void {
     const e = this.victim;
-    this.victim = null;
-    if (!e || !e.alive) return;
-    this.launch(e, m, s, fwd, this.holdVel.clone(), 1);
+    if (m.quick || !e) return;
+    const { audio } = this.h;
+    e.setWalk(1);
+    e.setRun(true);
+    e.flinch(1);
+    // (his rifle onto his back: it isn't swung up at Ravi with his arms)
+    e.slingWeapon(true);
+    audio.punchImpact(true);
+    audio.enemyGrunt('oof');
+    this.h.shake(0.55);
+    CameraFX.kick('quad');
+    this.h.hitStop(0.05, 75);
   }
 
-  /** The blow lands: dead, and thrown off sideways, turning over and over. */
-  private launch(e: Enemy, m: V3Move, s: THREE.Vector3, fwd: THREE.Vector3, carried: THREE.Vector3, k: number): void {
-    const { audio, particles } = this.h;
-    const hurl = m.blow === 'hurl';
-    e.root.updateMatrixWorld(true);
-    const head = HEAD.clone().applyMatrix4(e.root.matrixWorld);
-    const chest = V(0, 1.25, 0).applyMatrix4(e.root.matrixWorld);
-    // Where it lands: the side of his head (the fist comes from the other side), or his chest
-    const at = hurl ? chest : head.clone().addScaledVector(s, -0.1);
-    const dir = s.clone().add(V(0, 0.25, 0)).normalize();
+  private strike(m: V3Move): void {
+    const e = this.victim;
+    this.victim = null;
+    if (!e || !e.alive || m.blow === 'none') return;
+    this.launch(e, m);
+  }
+
+  /** The second blow: dead, and sent off the way it was going, turning over. */
+  private launch(e: Enemy, m: V3Move): void {
+    const { audio } = this.h;
+    const p = this.h.player;
+    const kick = m.blow === 'kick';
+    const fwd = p.forwardDir();
+    const right = V(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
+    // The way it was going: out to the side, or straight on
+    const go = kick ? fwd.clone() : right.clone().multiplyScalar(m.side);
+    const head = this.headLocal(e, V()).applyMatrix4(e.root.matrixWorld);
+    const belly = e.bellyWorld();
+    // Where it lands: the side of his head the fist came from, or his belly
+    const at = kick ? belly : head.clone().addScaledVector(go, -0.1);
+    const dir = go.clone().add(V(0, 0.25, 0)).normalize();
     e.ragdollFromPose = true;
     e.ragdollKeepBends = true;
-    this.h.kill(e, at, dir, hurl ? 'torso' : 'head', 2.2);
+    this.h.kill(e, at, dir, kick ? 'torso' : 'head', 1.5);
     if (e.alive) return;
-    const T = THROW[m.blow];
-    e.unleash(1.7, 32);
-    const v = s
-      .clone()
-      .multiplyScalar(T.side * k)
-      .addScaledVector(fwd, 4.5 * k)
-      .add(V(0, T.up * k, 0))
-      .addScaledVector(carried, 0.35);
-    // Head over heels, sideways: the top of him going the way he's thrown
-    const w = fwd.clone().multiplyScalar(T.spin * Math.sign(s.dot(V(Math.cos(this.h.player.yaw), 0, -Math.sin(this.h.player.yaw)))) * k);
+    const T = THROW[m.blow as 'hook' | 'backfist' | 'kick'];
+    e.unleash(1.3, 15);
+    // What he had from going along with Ravi, too
+    const carried = V(this.headVel.x, 0, this.headVel.z);
+    if (carried.length() > 6) carried.setLength(6);
+    const v = go.clone().multiplyScalar(T.go).addScaledVector(fwd, T.on).add(V(0, T.up, 0)).addScaledVector(carried, 0.6);
+    // Over sideways, the top of him going the way he goes; a boot in the belly folds him round it instead
+    const w = kick ? right.clone().multiplyScalar(-T.spin) : fwd.clone().multiplyScalar(T.spin * Math.sign(m.side));
     const torso = e.ragdollPart('torso');
-    const c = torso ? V(torso.position.x, torso.position.y, torso.position.z) : chest;
-    for (const [, b] of e.ragdollParts()) {
+    const c = torso ? V(torso.position.x, torso.position.y, torso.position.z) : belly;
+    for (const [name, b] of e.ragdollParts()) {
       const r = V(b.position.x - c.x, b.position.y - c.y, b.position.z - c.z);
       const spin = w.clone().cross(r);
+      // (folded: the middle of him goes first, the head and legs after it)
+      const k = kick ? (name.startsWith('torso') || name.startsWith('pelvis') ? 1.08 : name.startsWith('head') || name.startsWith('arm') || name.startsWith('fore') ? 0.82 : 0.88) : 1;
       b.wakeUp();
-      b.velocity.set(v.x + spin.x, v.y + spin.y, v.z + spin.z);
+      b.velocity.set(v.x * k + spin.x, v.y + spin.y, v.z * k + spin.z);
       b.angularVelocity.set(w.x, w.y, w.z);
     }
     this.flyers.push({ e, t: 0, wall: false, hit: new Set([e]) });
     // Felt
     audio.punchImpact(true);
     audio.kickImpact();
-    if (hurl) audio.bodyThud(0);
-    else {
+    if (kick) {
+      audio.bodyThud(0);
+      // (the wind knocked out of him: out of his mouth, ahead, away from the lens)
+      this.h.spatter(head.clone().addScaledVector(go, 0.15), dir, false);
+    } else {
       // Out of the far side of his face, away from the lens: blood, and something white that was his teeth
       audio.neckCrack();
-      const out = at.clone().addScaledVector(s, 0.22).addScaledVector(fwd, 0.2);
-      particles.concreteChips(out, dir, 0xefe8d4);
+      const out = at.clone().addScaledVector(go, 0.22).addScaledVector(fwd, 0.2);
+      this.h.particles.concreteChips(out, dir, 0xefe8d4);
       this.h.spatter(out, dir, false);
     }
-    this.h.shake(hurl ? 0.8 : 1);
+    this.h.shake(kick ? 0.85 : 1);
     CameraFX.kick('quad');
     CameraFX.kick('quad');
-    this.h.hitStop(0.04, hurl ? 105 : 135);
+    this.h.hitStop(0.04, kick ? 115 : 125);
   }
 
-  /** Swung through the others while he's still held: they're knocked flat. */
+  /** Taken through the others while he's up: they're knocked flat. */
   private sweep(held: Enemy, v: THREE.Vector3): void {
     const mid = V(0, 1.0, 0).applyMatrix4(held.root.matrixWorld);
     for (const o of this.h.free()) {
       if (o === held || !o.alive || o.beingExecuted) continue;
       const oc = o.position.clone().add(V(0, 1.0, 0));
-      if (oc.distanceTo(mid) > 1.05) continue;
-      this.bowl(o, oc, v, 0.6);
+      if (oc.distanceTo(mid) > 1.0) continue;
+      this.bowl(o, oc, v, 0.5);
       held.flinch(1);
     }
   }
@@ -415,10 +436,10 @@ export class RangeMeleeV3 {
   private bowl(o: Enemy, oc: THREE.Vector3, v: THREE.Vector3, k: number): void {
     const d = v.clone().setY(0.3).normalize();
     o.ragdollFromPose = false;
-    this.h.kill(o, oc, d, 'torso', 1.9);
+    this.h.kill(o, oc, d, 'torso', 1.6);
     if (o.alive) return;
-    o.unleash(1, 20);
-    o.launch(V(v.x * k, 2.2 + Math.abs(v.y) * 0.2, v.z * k));
+    o.unleash(1, 12);
+    o.launch(V(v.x * k, 2 + Math.abs(v.y) * 0.2, v.z * k));
     this.h.spatter(oc, d, true);
     this.h.audio.bodyThud(oc.distanceTo(this.h.player.position));
     this.h.audio.punchImpact(true);
@@ -434,7 +455,7 @@ export class RangeMeleeV3 {
       const f = this.flyers[i];
       f.t += dt;
       const torso = f.e.ragdollPart('torso');
-      if (!torso || f.t > 1.8) {
+      if (!torso || f.t > 1.4) {
         this.flyers.splice(i, 1);
         continue;
       }
@@ -442,18 +463,18 @@ export class RangeMeleeV3 {
       const v = V(torso.velocity.x, torso.velocity.y, torso.velocity.z);
       const speed = v.length();
       // Into the others on the way: they go down with him
-      if (speed > 4)
+      if (speed > 3.5)
         for (const o of this.h.free()) {
           if (f.hit.has(o) || !o.alive || o.beingExecuted) continue;
           const oc = o.position.clone().add(V(0, 1.0, 0));
-          if (oc.distanceTo(at) > 1.0) continue;
+          if (oc.distanceTo(at) > 0.95) continue;
           f.hit.add(o);
-          this.bowl(o, oc, v, 0.55);
+          this.bowl(o, oc, v, 0.6);
           // (he loses some of it on them)
-          for (const [, rb] of f.e.ragdollParts()) rb.velocity.scale(0.8, rb.velocity);
+          for (const [, rb] of f.e.ragdollParts()) rb.velocity.scale(0.75, rb.velocity);
         }
       // A wall: he leaves a mark on it
-      if (!f.wall && speed > 5) {
+      if (!f.wall && speed > 4) {
         let n: THREE.Vector3 | null = null;
         const m = 0.55;
         if (at.x > b.halfW - m) n = V(-1, 0, 0);
@@ -466,7 +487,7 @@ export class RangeMeleeV3 {
           if (n.x) on.x = -n.x * b.halfW + n.x * 0.01;
           else on.z = n.z > 0 ? b.back + 0.01 : b.front - 0.01;
           const tang = v.clone().addScaledVector(n, -v.dot(n));
-          this.h.decals.place('blood', on, n, 1.4 + Math.random() * 0.5, tang.lengthSq() > 0.01 ? tang : undefined, 1.7);
+          this.h.decals.place('blood', on, n, 1.2 + Math.random() * 0.4, tang.lengthSq() > 0.01 ? tang : undefined, 1.5);
           this.h.particles.bloodSpray(on.clone().addScaledVector(n, 0.2), n, true, 0.02);
           this.h.audio.bodyThud(on.distanceTo(pp));
           this.h.audio.punchImpact(true);

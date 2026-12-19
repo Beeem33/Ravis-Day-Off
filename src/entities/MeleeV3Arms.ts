@@ -4,7 +4,12 @@ import { FirstPersonArms, FirstPersonLegs, HAND, elbowToward, mixShape, type Gri
 /**
  * The range's third quick melee (H, with MELEE V3 on): an uppercut that
  * lifts a man off his feet, and before he comes down, a second blow that
- * sends him away — a hook, the back of a fist, or a boot in the belly.
+ * sends him away — a short side punch, the back of a fist, or a boot in the
+ * belly. Or a side punch first, that puts him over sideways in a tucked
+ * flip, and as he comes round, an uppercut or the boot.
+ *
+ * He hangs back out of arm's reach while he's up (he'd fill the view
+ * otherwise), and Ravi steps in to him for the second blow.
  *
  * While he's up he goes where Ravi goes: Ravi can keep walking, turning,
  * running, and the man hangs there in front of him until the second blow
@@ -62,11 +67,32 @@ interface LegTrack {
   knee: NK[];
 }
 
+/**
+ * Where the man is while he's off his feet (hold frame, from tPop: the
+ * first key is where he was as the first blow landed).
+ */
+interface Fly {
+  /** What the track places: the middle of his head, or the middle of him (what a tuck turns about). */
+  pivot: 'head' | 'core';
+  x: NK[];
+  y: NK[];
+  z: NK[];
+  /** Tipped back (rad). */
+  tilt: NK[];
+  /** Turned over sideways, a cartwheel (rad, + takes the top of him to Ravi's right): what a side punch puts on him. */
+  roll: NK[];
+  /** 0..1: knees pulled up to his chest, curled round them. */
+  tuck: NK[];
+  /** Twisted round on himself (rad, + turns his face to his own left): side-on, so the tuck shows. */
+  turn?: NK[];
+}
+
 export interface V3Move {
   name: string;
-  /** The hand the uppercut comes from. */
-  pops: Side;
-  /** Seconds: the uppercut lands; the second blow starts (the swish); it lands; all over. */
+  /** The first blow, and the hand it comes from: an uppercut that lifts him, or a punch to the side of the head that spins him up. */
+  first: 'uppercut' | 'side';
+  opens: Side;
+  /** Seconds: the first blow lands; the second starts (the swish); it lands; all over. */
   tPop: number;
   tWind: number;
   tHit: number;
@@ -79,20 +105,19 @@ export interface V3Move {
   /** Leaning back to watch him go up (rad): tips the view and the hold frame both. */
   lean: NK[];
   leg: LegTrack | null;
+  fly: Fly;
   /**
-   * Where the man's head is while he's up (hold frame, from tPop: the first
-   * key is where it was as the fist landed), and how far he's tipped back.
-   */
-  fly: { x: NK[]; y: NK[]; z: NK[]; tilt: NK[] };
-  /**
-   * Ravi steps in to the second blow: from, to (s), and how far (m). He's
-   * hung back out of arm's reach till then (the fly track closes the same
-   * distance over the same time, so he stays put while Ravi comes to him).
+   * Ravi dashes in to the second blow: from, to (s), and how far (m). Till
+   * then the man hangs well out of reach, where he doesn't fill the view;
+   * the fly track closes on Ravi over the same time (eased the same way),
+   * so the dash and his drift add up to the gap.
    */
   stepIn: [number, number, number] | null;
-  /** +1: the blow takes him off to Ravi's right; −1 to his left; 0 straight on, away. */
+  /** +1: the second blow takes him off to Ravi's right; −1 to his left; 0 straight on (or up). */
   side: number;
-  blow: 'hook' | 'backfist' | 'kick' | 'none';
+  /** The side punch that opens: +1 sends his head to Ravi's right. */
+  openSide: number;
+  blow: 'hook' | 'backfist' | 'kick' | 'uppercut' | 'none';
   /** Nobody there: the uppercut alone, into the air. */
   quick: boolean;
 }
@@ -113,11 +138,15 @@ const SH_UP = V(0.15, -0.14, -0.03);
 const HIP = V(0.1, -0.28, 0.1);
 
 /**
- * Where the man stands for the uppercut (m, ahead of Ravi's eyes) — and so
- * where his head is as he's lifted.
+ * Where the man stands for the first blow (m, ahead of Ravi's eyes) — and
+ * so where his head is as he's lifted.
  */
 export const MEET = 0.58;
 const HEAD0 = { y: -0.03, z: -MEET };
+/** The middle of him, standing there (hold frame): his own (0, 1.02, −0.12), a little in front of his spine. */
+const CORE0 = { y: 1.02 - 1.63, z: -MEET + 0.12 };
+/** Where the middle of him is to his chin, upright (hold frame): for an uppercut in the air. */
+const CHIN_UP = 0.45;
 
 function key(t: number, p: THREE.Vector3, along: THREE.Vector3, palm: THREE.Vector3, pole: THREE.Vector3, sh: THREE.Vector3, shape: HandShape, ease: Ease = 'io', lock = 0): HK {
   // (the palm squared to the back of the hand, so the two always make a hand)
@@ -134,200 +163,308 @@ const restR = (t: number, ease: Ease = 'io'): HK => key(t, V(0.25, -0.6, -0.1), 
 const guardR = (t: number, ease: Ease = 'io', y = -0.23): HK =>
   locked(key(t, V(0.2, y, -0.33), V(-0.25, 0.35, -0.9), V(-0.95, -0.2, 0.18), V(0.7, -1, 0.2), SH, FIST, ease), 0.7);
 
-/**
- * The right uppercut: down by the hip, the shoulder dropped; up through his
- * chin (knuckles up, palm to Ravi, the elbow under the fist) at `t`; and on
- * up past Ravi's own eyes, driving him off his feet.
- */
-function uppercutR(t: number): HK[] {
-  return [
-    locked(key(t - 0.065, V(0.16, -0.47, -0.22), V(-0.05, 0.85, -0.5), V(0, 0.5, 0.85), V(0.5, -1, 0.3), SH_LOAD, FIST, 'out'), 0.6),
-    locked(key(t, V(0.02, -0.25, -0.443), V(-0.1, 0.92, -0.37), V(0, 0.37, 0.92), V(0.35, -1, 0.15), SH_DRIVE, FIST, 'in'), 0.75),
-    locked(key(t + 0.07, V(0.06, 0.02, -0.43), V(-0.05, 1, -0.12), V(0, 0.12, 1), V(0.55, -1, 0.1), SH_UP, FIST, 'out'), 0.6)
-  ];
-}
-
 const MIRROR = (v: THREE.Vector3): THREE.Vector3 => V(-v.x, v.y, v.z);
 
 function mirrorKey(k: HK): HK {
   return { ...k, p: MIRROR(k.p), along: MIRROR(k.along), palm: MIRROR(k.palm), pole: MIRROR(k.pole), sh: MIRROR(k.sh) };
 }
+const guardL = (t: number, ease: Ease = 'io', y = -0.23): HK => mirrorKey(guardR(t, ease, y));
+
+/**
+ * The right uppercut: down by the hip, the shoulder dropped; up through his
+ * chin (knuckles up, palm to Ravi, the elbow under the fist) at `t`; and on
+ * up, driving him off his feet. `y` lifts the whole of it for a chin that's
+ * already in the air.
+ */
+function uppercutR(t: number, y = 0): HK[] {
+  const up = V(0, y, 0);
+  const lift = V(0, y * 0.4, 0);
+  return [
+    locked(key(t - 0.065, V(0.16, -0.47 + y * 0.6, -0.22), V(-0.05, 0.85, -0.5), V(0, 0.5, 0.85), V(0.5, -1, 0.3), SH_LOAD, FIST, 'out'), 0.6),
+    locked(key(t, V(0.02, -0.25, -0.443).add(up), V(-0.1, 0.92, -0.37), V(0, 0.37, 0.92), V(0.35, -1, 0.15), SH_DRIVE.clone().add(lift), FIST, 'in'), 0.75),
+    locked(key(t + 0.07, V(0.06, 0.02, -0.43).add(up), V(-0.05, 1, -0.12), V(0, 0.12, 1), V(0.55, -1, 0.1), SH_UP.clone().add(lift), FIST, 'out'), 0.6)
+  ];
+}
+
+/**
+ * The left side punch: a short hook, the fist flat (palm down), into the
+ * side of a head at `h` (hold frame). Drawn back only a little — the elbow
+ * out, the shoulder back — then driven round and in, the elbow bent and up
+ * level behind it; a short drive through, and straight back up into the
+ * guard. A punch, not a swing across the room.
+ */
+function sidePunchL(tLoad: number, tHit: number, h: THREE.Vector3, tGuard = tHit + 0.16): HK[] {
+  const along = V(0.62, 0.05, -0.78).normalize();
+  const fist = V(h.x - 0.135, h.y, h.z + 0.03);
+  const w = fist.clone().addScaledVector(along, -0.085);
+  const shY = -0.12 + Math.max(0, h.y + 0.03) * 0.2;
+  const mid = tLoad + (tHit - tLoad) * 0.6;
+  return [
+    // Cocked: the fist up by the side of his own face, the elbow bent and out
+    locked(key(tLoad, w.clone().add(V(-0.05, -0.15, 0.25)), V(0.3, 0.15, -0.94), V(0.3, -0.95, 0), V(-1, 0.1, 0.45), V(-0.195, -0.19, 0.13), FIST)),
+    // round, out wide of the line, gathering
+    locked(key(mid, w.clone().add(V(-0.08, -0.09, 0.15)), V(0.45, 0.1, -0.88), V(0.15, -1, 0), V(-1, 0.15, 0.4), V(-0.18, -0.17, 0.05), FIST, 'in')),
+    // and in, flush on the side of his head
+    locked(key(tHit, w, along, V(0, -1, 0), V(-1, 0.25, 0.25), V(-0.14, shY, -0.07), FIST, 'lin')),
+    locked(key(tHit + 0.05, w.clone().add(V(0.09, -0.03, -0.02)), V(0.7, 0.02, -0.7), V(0, -1, 0), V(-1, 0.1, 0.3), V(-0.115, shY - 0.01, -0.09), FIST, 'out')),
+    guardL(tGuard)
+  ];
+}
 
 const nk = (t: number, v: number, ease: Ease = 'io'): NK => ({ t, v, ease });
 const neg = (ks: NK[]): NK[] => ks.map((k) => ({ ...k, v: -k.v }));
+const none = [nk(0, 0)];
 
 /** The same move off the other hand (and foot), and the other way. */
 export function mirrorMove(m: V3Move): V3Move {
   return {
     ...m,
     name: m.name + '-m',
-    pops: m.pops === 'r' ? 'l' : 'r',
+    opens: m.opens === 'r' ? 'l' : 'r',
     r: m.l.map(mirrorKey),
     l: m.r.map(mirrorKey),
     yaw: neg(m.yaw),
     roll: neg(m.roll),
     leg: m.leg && { ...m.leg, side: m.leg.side === 'r' ? 'l' : 'r', turn: neg(m.leg.turn) },
-    fly: { ...m.fly, x: neg(m.fly.x) },
-    side: -m.side
+    fly: { ...m.fly, x: neg(m.fly.x), roll: neg(m.fly.roll), turn: m.fly.turn && neg(m.fly.turn) },
+    side: -m.side,
+    openSide: -m.openSide
   };
 }
 
+/** The front kick: hanging; the knee up and tucked; snapped out flat into him at `t`; a moment there; back down. */
+function kickLeg(t: number, end: number): LegTrack {
+  return {
+    side: 'r',
+    hip: [nk(0, -1.5), nk(t - 0.24, -1.45), nk(t - 0.09, -0.55, 'out'), nk(t, -0.05, 'in'), nk(t + 0.07, -0.1, 'out'), nk(end - 0.04, -1.45)],
+    turn: [nk(0, 0), nk(t - 0.09, 0.02), nk(t, 0.05), nk(end - 0.04, 0)],
+    knee: [nk(0, 0.3), nk(t - 0.24, 0.45), nk(t - 0.09, 2.0, 'out'), nk(t, 0.12, 'in'), nk(t + 0.07, 0.3, 'out'), nk(end - 0.04, 0.35)]
+  };
+}
+
+/** Where the hook lands: his head, out to Ravi's left a touch, up above his eyes. */
+const HOOK_AT = V(-0.08, 0.17, -0.56);
+
 /**
- * HOOK: the right uppercut lifts him; the left, up in a guard, draws back
- * wide as he goes up — elbow out, the body coiled — and comes round through
- * the side of his head while he's still in the air. Off to the right.
+ * HOOK: the right uppercut lifts him and he goes up and back, out of reach;
+ * Ravi dashes in and the left comes round in a short side punch to his
+ * head while he's still in the air. Off to the right.
  */
 const HOOK: V3Move = {
   name: 'hook',
-  pops: 'r',
+  first: 'uppercut',
+  opens: 'r',
   tPop: 0.14,
-  tWind: 0.42,
-  tHit: 0.5,
-  tEnd: 0.86,
-  stepIn: [0.42, 0.5, 0.36],
+  tWind: 0.47,
+  tHit: 0.56,
+  tEnd: 0.94,
+  stepIn: [0.4, 0.56, 0.85],
   side: 1,
+  openSide: 0,
   blow: 'hook',
   quick: false,
-  r: [
-    restR(0),
-    ...uppercutR(0.14),
-    // back down into a guard; pulled back as the body turns into the hook
-    guardR(0.34),
-    guardR(0.44),
-    guardR(0.5, 'io', -0.25),
-    guardR(0.6, 'io', -0.27),
-    restR(0.86)
-  ],
-  l: [
-    mirrorKey(restR(0)),
-    // Up into a guard while the right goes in
-    mirrorKey(guardR(0.12, 'out', -0.24)),
-    // Drawn back wide as he goes up: elbow out, the shoulder back
-    locked(key(0.32, V(-0.37, 0.03, -0.18), V(0.25, 0.15, -1), V(1, 0, 0.25), V(-1, 0.3, 0.5), V(-0.2, -0.18, 0.14), FIST)),
-    locked(key(0.42, V(-0.4, 0.06, -0.15), V(0.25, 0.2, -1), V(1, 0, 0.25), V(-1, 0.35, 0.5), V(-0.205, -0.17, 0.15), FIST)),
-    // Round through the side of his head: the elbow out level with it, the shoulder come round
-    locked(key(0.5, V(-0.258, 0.164, -0.456), V(0.6, 0.08, -0.8), V(0.8, 0, 0.6), V(-1, 0.35, 0.2), V(-0.14, -0.1, -0.07), FIST, 'in')),
-    // and on across, dropping: the elbow comes down under it, out of his eyes
-    locked(key(0.6, V(0.08, 0.0, -0.47), V(0.6, 0.3, -0.75), V(0.75, 0, 0.65), V(-0.2, -1, 0.3), V(-0.08, -0.16, -0.06), FIST, 'out')),
-    mirrorKey(restR(0.86))
-  ],
-  yaw: [nk(0, 0), nk(0.075, -0.03), nk(0.14, 0.04, 'in'), nk(0.32, 0.07), nk(0.42, 0.09), nk(0.5, -0.03, 'in'), nk(0.6, -0.09, 'out'), nk(0.86, 0)],
-  roll: [nk(0, 0), nk(0.14, -0.02), nk(0.32, 0.025), nk(0.42, 0.03), nk(0.5, -0.02, 'in'), nk(0.6, -0.035, 'out'), nk(0.86, 0)],
-  lean: [nk(0, 0), nk(0.075, -0.04), nk(0.14, -0.01), nk(0.27, 0.26, 'out'), nk(0.42, 0.28), nk(0.5, 0.24), nk(0.62, 0.12), nk(0.86, 0)],
+  r: [restR(0), ...uppercutR(0.14), guardR(0.36), guardR(0.5), guardR(0.59, 'io', -0.25), guardR(0.71, 'io', -0.26), restR(0.94)],
+  l: [mirrorKey(restR(0)), guardL(0.12, 'out', -0.24), guardL(0.42, 'io', -0.22), ...sidePunchL(0.47, 0.56, HOOK_AT, 0.72), mirrorKey(restR(0.94))],
+  yaw: [nk(0, 0), nk(0.075, -0.03), nk(0.14, 0.04, 'in'), nk(0.36, 0.03), nk(0.47, 0.07), nk(0.56, -0.03, 'in'), nk(0.62, -0.05, 'out'), nk(0.94, 0)],
+  roll: [nk(0, 0), nk(0.14, -0.02), nk(0.47, 0.025), nk(0.56, -0.02, 'in'), nk(0.62, -0.025, 'out'), nk(0.94, 0)],
+  lean: [nk(0, 0), nk(0.075, -0.04), nk(0.14, -0.01), nk(0.28, 0.22, 'out'), nk(0.45, 0.24), nk(0.56, 0.24), nk(0.67, 0.12), nk(0.94, 0)],
   leg: null,
   fly: {
-    x: [nk(0.14, 0), nk(0.34, -0.05), nk(0.5, -0.08)],
-    y: [nk(0.14, HEAD0.y), nk(0.22, 0.15, 'out'), nk(0.34, 0.25, 'out'), nk(0.42, 0.23), nk(0.5, 0.17)],
-    z: [nk(0.14, HEAD0.z), nk(0.3, -0.88, 'out'), nk(0.42, -0.92), nk(0.5, -0.56, 'lin')],
-    tilt: [nk(0.14, 0), nk(0.22, 0.08, 'out'), nk(0.5, 0)]
+    pivot: 'head',
+    x: [nk(0.14, 0), nk(0.36, -0.04), nk(0.56, HOOK_AT.x)],
+    y: [nk(0.14, HEAD0.y), nk(0.22, 0.2, 'out'), nk(0.34, 0.32, 'out'), nk(0.4, 0.3), nk(0.56, HOOK_AT.y)],
+    z: [nk(0.14, HEAD0.z), nk(0.34, -1.8, 'out'), nk(0.4, -1.7), nk(0.56, HOOK_AT.z)],
+    tilt: [nk(0.14, 0), nk(0.22, 0.08, 'out'), nk(0.56, 0)],
+    roll: none,
+    tuck: none
   }
 };
 
 /**
- * BACKFIST: the left uppercut this time; the right folds across his chest,
- * the fist up by his left collarbone, and the back of it whips out across
- * the man's face as he hangs there. Off to the right.
+ * BACKFIST: the left uppercut this time; as Ravi dashes in the right folds
+ * across under his chin, and the back of the fist snaps out into the man's
+ * face and straight back. Off to the right.
  */
 const BACKFIST: V3Move = {
   name: 'backfist',
-  pops: 'l',
+  first: 'uppercut',
+  opens: 'l',
   tPop: 0.14,
-  tWind: 0.42,
-  tHit: 0.5,
-  tEnd: 0.88,
-  stepIn: [0.42, 0.5, 0.34],
+  tWind: 0.48,
+  tHit: 0.56,
+  tEnd: 0.95,
+  stepIn: [0.4, 0.56, 0.83],
   side: 1,
+  openSide: 0,
   blow: 'backfist',
   quick: false,
-  l: [mirrorKey(restR(0)), ...uppercutR(0.14).map(mirrorKey), mirrorKey(guardR(0.34)), mirrorKey(guardR(0.5, 'io', -0.25)), mirrorKey(guardR(0.62, 'io', -0.27)), mirrorKey(restR(0.88))],
+  l: [mirrorKey(restR(0)), ...uppercutR(0.14).map(mirrorKey), guardL(0.36), guardL(0.56, 'io', -0.25), guardL(0.67, 'io', -0.27), mirrorKey(restR(0.95))],
   r: [
     restR(0),
     guardR(0.12, 'out', -0.24),
+    guardR(0.38),
     // Folded across under his chin, the fist by his left collarbone, the elbow down and out in front: under his eyes, not over them
-    locked(key(0.33, V(-0.1, -0.14, -0.27), V(-0.96, 0.2, -0.15), V(-0.2, -0.1, 1), V(0.5, -0.75, -0.6), V(0.12, -0.19, -0.03), FIST)),
-    locked(key(0.42, V(-0.12, -0.12, -0.25), V(-0.96, 0.24, -0.12), V(-0.2, -0.1, 1), V(0.5, -0.7, -0.6), V(0.115, -0.19, -0.04), FIST)),
-    // Out: the back of the fist through his face, the arm all but straight
-    locked(key(0.5, V(-0.077, 0.11, -0.461), V(0.15, 0.12, -1), V(-1, 0, -0.1), V(0.6, -1, 0.1), V(0.13, -0.15, -0.04), FIST, 'in')),
-    locked(key(0.6, V(0.33, 0.1, -0.33), V(0.7, 0.12, -0.7), V(-0.7, 0, -0.7), V(0.7, -1, 0.3), V(0.16, -0.16, 0.0), FIST, 'out')),
-    restR(0.88)
+    locked(key(0.45, V(-0.1, -0.14, -0.27), V(-0.96, 0.2, -0.15), V(-0.2, -0.1, 1), V(0.5, -0.75, -0.6), V(0.12, -0.19, -0.03), FIST)),
+    locked(key(0.49, V(-0.12, -0.12, -0.25), V(-0.96, 0.24, -0.12), V(-0.2, -0.1, 1), V(0.5, -0.7, -0.6), V(0.115, -0.19, -0.04), FIST)),
+    // Out: the back of the fist into his face, the arm all but straight
+    locked(key(0.56, V(-0.077, 0.11, -0.461), V(0.15, 0.12, -1), V(-1, 0, -0.1), V(0.6, -1, 0.1), V(0.13, -0.15, -0.04), FIST, 'in')),
+    // and snapped back, not swung on through
+    locked(key(0.61, V(0.04, 0.07, -0.44), V(0.4, 0.15, -0.9), V(-0.9, 0, -0.4), V(0.7, -1, 0.2), V(0.15, -0.16, -0.02), FIST, 'out')),
+    guardR(0.73),
+    restR(0.95)
   ],
-  yaw: [nk(0, 0), nk(0.075, 0.03), nk(0.14, -0.04, 'in'), nk(0.33, 0.07), nk(0.42, 0.09), nk(0.5, -0.02, 'in'), nk(0.6, -0.1, 'out'), nk(0.88, 0)],
-  roll: [nk(0, 0), nk(0.14, 0.02), nk(0.33, 0.03), nk(0.42, 0.035), nk(0.5, -0.02, 'in'), nk(0.6, -0.03, 'out'), nk(0.88, 0)],
-  lean: [nk(0, 0), nk(0.075, -0.04), nk(0.14, -0.01), nk(0.27, 0.25, 'out'), nk(0.42, 0.26), nk(0.5, 0.22), nk(0.62, 0.1), nk(0.88, 0)],
+  yaw: [nk(0, 0), nk(0.075, 0.03), nk(0.14, -0.04, 'in'), nk(0.38, 0.0), nk(0.49, 0.07), nk(0.56, -0.02, 'in'), nk(0.62, -0.05, 'out'), nk(0.95, 0)],
+  roll: [nk(0, 0), nk(0.14, 0.02), nk(0.49, 0.03), nk(0.56, -0.02, 'in'), nk(0.62, -0.025, 'out'), nk(0.95, 0)],
+  lean: [nk(0, 0), nk(0.075, -0.04), nk(0.14, -0.01), nk(0.28, 0.22, 'out'), nk(0.45, 0.24), nk(0.56, 0.22), nk(0.67, 0.1), nk(0.95, 0)],
   leg: null,
   fly: {
-    x: [nk(0.14, 0), nk(0.34, 0.04), nk(0.5, 0.05)],
-    y: [nk(0.14, HEAD0.y), nk(0.22, 0.14, 'out'), nk(0.34, 0.22, 'out'), nk(0.42, 0.19), nk(0.5, 0.12)],
-    z: [nk(0.14, HEAD0.z), nk(0.3, -0.86, 'out'), nk(0.42, -0.9), nk(0.5, -0.56, 'lin')],
-    tilt: [nk(0.14, 0), nk(0.22, 0.08, 'out'), nk(0.5, 0)]
+    pivot: 'head',
+    x: [nk(0.14, 0), nk(0.36, 0.04), nk(0.56, 0.05)],
+    y: [nk(0.14, HEAD0.y), nk(0.22, 0.19, 'out'), nk(0.34, 0.3, 'out'), nk(0.4, 0.27), nk(0.56, 0.12)],
+    z: [nk(0.14, HEAD0.z), nk(0.34, -1.78, 'out'), nk(0.4, -1.68), nk(0.56, -0.56)],
+    tilt: [nk(0.14, 0), nk(0.22, 0.08, 'out'), nk(0.56, 0)],
+    roll: none,
+    tuck: none
   }
 };
 
 /**
  * KICK: the right uppercut lifts him and he goes up and back; both fists up
- * in a guard, the right knee comes up and the boot drives out flat into his
- * belly while he's still off the ground. Straight away from Ravi.
+ * in a guard, Ravi steps in, the right knee comes up and the boot drives out
+ * flat into his belly while he's still off the ground. Straight away.
  */
 const KICK: V3Move = {
   name: 'kick',
-  pops: 'r',
+  first: 'uppercut',
+  opens: 'r',
   tPop: 0.14,
-  tWind: 0.38,
-  tHit: 0.5,
-  tEnd: 0.9,
-  stepIn: null,
+  tWind: 0.44,
+  tHit: 0.56,
+  tEnd: 0.95,
+  stepIn: [0.42, 0.56, 0.45],
   side: 0,
+  openSide: 0,
   blow: 'kick',
   quick: false,
-  r: [restR(0), ...uppercutR(0.14), guardR(0.34), guardR(0.46, 'io', -0.21), guardR(0.56, 'io', -0.27), guardR(0.7, 'io', -0.25), restR(0.9)],
-  l: [
-    mirrorKey(restR(0)),
-    mirrorKey(guardR(0.12, 'out', -0.24)),
-    mirrorKey(guardR(0.34, 'io', -0.22)),
-    mirrorKey(guardR(0.46, 'io', -0.2)),
-    mirrorKey(guardR(0.56, 'io', -0.26)),
-    mirrorKey(guardR(0.7, 'io', -0.25)),
-    mirrorKey(restR(0.9))
-  ],
-  yaw: [nk(0, 0), nk(0.075, -0.03), nk(0.14, 0.04, 'in'), nk(0.36, 0.0), nk(0.5, -0.03, 'in'), nk(0.6, -0.02), nk(0.9, 0)],
-  roll: [nk(0, 0), nk(0.14, -0.02), nk(0.36, 0.0), nk(0.5, 0.025, 'in'), nk(0.62, 0.015), nk(0.9, 0)],
-  lean: [nk(0, 0), nk(0.075, -0.04), nk(0.14, -0.01), nk(0.27, 0.2, 'out'), nk(0.4, 0.08), nk(0.5, 0.04, 'in'), nk(0.62, 0.02), nk(0.9, 0)],
-  leg: {
-    side: 'r',
-    // Hanging; the knee up and tucked; snapped out flat into him; a moment there; back down
-    hip: [nk(0, -1.5), nk(0.26, -1.45), nk(0.4, -0.55, 'out'), nk(0.5, -0.05, 'in'), nk(0.57, -0.1, 'out'), nk(0.86, -1.45)],
-    turn: [nk(0, 0), nk(0.4, 0.02), nk(0.5, 0.05), nk(0.86, 0)],
-    knee: [nk(0, 0.3), nk(0.26, 0.45), nk(0.4, 2.0, 'out'), nk(0.5, 0.12, 'in'), nk(0.57, 0.3, 'out'), nk(0.86, 0.35)]
-  },
+  r: [restR(0), ...uppercutR(0.14), guardR(0.36), guardR(0.5, 'io', -0.21), guardR(0.6, 'io', -0.27), guardR(0.74, 'io', -0.25), restR(0.95)],
+  l: [mirrorKey(restR(0)), guardL(0.12, 'out', -0.24), guardL(0.36, 'io', -0.22), guardL(0.5, 'io', -0.2), guardL(0.6, 'io', -0.26), guardL(0.74, 'io', -0.25), mirrorKey(restR(0.95))],
+  yaw: [nk(0, 0), nk(0.075, -0.03), nk(0.14, 0.04, 'in'), nk(0.4, 0.0), nk(0.56, -0.03, 'in'), nk(0.66, -0.02), nk(0.95, 0)],
+  roll: [nk(0, 0), nk(0.14, -0.02), nk(0.4, 0.0), nk(0.56, 0.025, 'in'), nk(0.68, 0.015), nk(0.95, 0)],
+  lean: [nk(0, 0), nk(0.075, -0.04), nk(0.14, -0.01), nk(0.28, 0.2, 'out'), nk(0.44, 0.1), nk(0.56, 0.04, 'in'), nk(0.68, 0.02), nk(0.95, 0)],
+  leg: kickLeg(0.56, 0.95),
   fly: {
-    x: [nk(0.14, 0), nk(0.5, 0.02)],
-    y: [nk(0.14, HEAD0.y), nk(0.22, 0.14, 'out'), nk(0.34, 0.22, 'out'), nk(0.5, 0.15, 'in')],
-    z: [nk(0.14, HEAD0.z), nk(0.32, -0.97, 'out'), nk(0.5, -1.06)],
-    tilt: [nk(0.14, 0), nk(0.22, 0.08, 'out'), nk(0.5, 0)]
+    pivot: 'head',
+    x: [nk(0.14, 0), nk(0.56, 0.02)],
+    y: [nk(0.14, HEAD0.y), nk(0.22, 0.14, 'out'), nk(0.34, 0.22, 'out'), nk(0.56, 0.15)],
+    z: [nk(0.14, HEAD0.z), nk(0.34, -1.8, 'out'), nk(0.42, -1.75), nk(0.56, -1.06)],
+    tilt: [nk(0.14, 0), nk(0.22, 0.08, 'out'), nk(0.56, 0)],
+    roll: none,
+    tuck: none
   }
 };
 
-export const MOVES: V3Move[] = [HOOK, BACKFIST, KICK];
+/**
+ * The opening of the flips: Ravi steps in and the left lands flush on the
+ * side of his head — he goes up and over sideways, knees tucked to his
+ * chest, a full turn in the air, opening out again as he comes round.
+ */
+const FLIP_OPEN = {
+  tPop: 0.14,
+  l: (finish: number, end: number): HK[] => [mirrorKey(restR(0)), ...sidePunchL(0.07, 0.14, V(0, HEAD0.y, HEAD0.z), 0.3), guardL(finish - 0.1, 'io', -0.21), guardL(finish, 'io', -0.26), guardL(finish + 0.12, 'io', -0.25), mirrorKey(restR(end))],
+  yawIn: [nk(0, 0), nk(0.07, 0.06), nk(0.14, -0.04, 'in'), nk(0.22, -0.05), nk(0.42, 0)],
+  roll: (spin: number): NK[] => [nk(0.14, 0), nk(0.48, spin - 0.68, 'lin'), nk(0.6, spin, 'out')],
+  tuck: [nk(0.14, 0), nk(0.24, 1, 'out'), nk(0.5, 1), nk(0.6, 0)],
+  // (the blow on the side of his face turns it away as it puts him over: side-on to Ravi at the top, so the curl reads; square again to meet the finisher)
+  turn: [nk(0.14, 0), nk(0.3, 1.0, 'out'), nk(0.44, 0.95), nk(0.58, 0)]
+};
+
+/** FLIP + UPPERCUT: spun up by the side punch; as he comes round, Ravi dashes in and uppercuts him on up and over backwards. */
+const FLIP_UPPER: V3Move = {
+  name: 'flip-uppercut',
+  first: 'side',
+  opens: 'l',
+  tPop: FLIP_OPEN.tPop,
+  tWind: 0.6,
+  tHit: 0.68,
+  tEnd: 1.05,
+  stepIn: [0.52, 0.68, 0.8],
+  side: 0,
+  openSide: 1,
+  blow: 'uppercut',
+  quick: false,
+  l: FLIP_OPEN.l(0.68, 1.05),
+  r: [restR(0), guardR(0.14, 'out', -0.24), guardR(0.5), ...uppercutR(0.68, 0.25), guardR(0.88, 'io', -0.25), restR(1.05)],
+  yaw: [...FLIP_OPEN.yawIn, nk(0.6, -0.03), nk(0.68, 0.04, 'in'), nk(0.78, 0.02), nk(1.05, 0)],
+  roll: [nk(0, 0), nk(0.07, 0.02), nk(0.14, -0.02, 'in'), nk(0.3, 0), nk(0.68, -0.02), nk(1.05, 0)],
+  lean: [nk(0, 0), nk(0.07, 0.01), nk(0.14, -0.01), nk(0.3, 0.08), nk(0.5, 0.06), nk(0.6, 0.1), nk(0.68, 0.2, 'in'), nk(0.8, 0.32, 'out'), nk(1.05, 0)],
+  leg: null,
+  fly: {
+    pivot: 'core',
+    x: [nk(0.14, 0), nk(0.3, 0.14, 'out'), nk(0.5, 0.06), nk(0.68, 0)],
+    y: [nk(0.14, CORE0.y), nk(0.3, -0.1, 'out'), nk(0.45, -0.02, 'out'), nk(0.56, -0.08), nk(0.68, 0.1 - CHIN_UP)],
+    z: [nk(0.14, CORE0.z), nk(0.3, -1.55, 'out'), nk(0.52, -1.62), nk(0.68, -0.48)],
+    tilt: none,
+    roll: FLIP_OPEN.roll(Math.PI * 2),
+    tuck: FLIP_OPEN.tuck,
+    turn: FLIP_OPEN.turn
+  }
+};
+
+/** FLIP + KICK: spun up by the side punch; as he comes round the boot goes into his belly. Straight away. */
+const FLIP_KICK: V3Move = {
+  name: 'flip-kick',
+  first: 'side',
+  opens: 'l',
+  tPop: FLIP_OPEN.tPop,
+  tWind: 0.54,
+  tHit: 0.66,
+  tEnd: 1.02,
+  stepIn: [0.5, 0.66, 0.5],
+  side: 0,
+  openSide: 1,
+  blow: 'kick',
+  quick: false,
+  l: FLIP_OPEN.l(0.66, 1.02),
+  r: [restR(0), guardR(0.14, 'out', -0.24), guardR(0.56, 'io', -0.21), guardR(0.66, 'io', -0.27), guardR(0.78, 'io', -0.25), restR(1.02)],
+  yaw: [...FLIP_OPEN.yawIn, nk(0.66, -0.03, 'in'), nk(0.76, -0.02), nk(1.02, 0)],
+  roll: [nk(0, 0), nk(0.07, 0.02), nk(0.14, -0.02, 'in'), nk(0.3, 0), nk(0.66, 0.025, 'in'), nk(0.78, 0.015), nk(1.02, 0)],
+  lean: [nk(0, 0), nk(0.07, 0.01), nk(0.14, -0.01), nk(0.3, 0.08), nk(0.52, 0.06), nk(0.66, 0.03), nk(0.8, 0.02), nk(1.02, 0)],
+  leg: kickLeg(0.66, 1.02),
+  fly: {
+    pivot: 'core',
+    x: [nk(0.14, 0), nk(0.3, 0.14, 'out'), nk(0.5, 0.06), nk(0.66, 0.04)],
+    y: [nk(0.14, CORE0.y), nk(0.3, -0.1, 'out'), nk(0.45, -0.02, 'out'), nk(0.66, -0.38)],
+    z: [nk(0.14, CORE0.z), nk(0.3, -1.55, 'out'), nk(0.5, -1.62), nk(0.66, -0.84)],
+    tilt: none,
+    roll: FLIP_OPEN.roll(Math.PI * 2),
+    tuck: FLIP_OPEN.tuck,
+    turn: FLIP_OPEN.turn
+  }
+};
+
+export const MOVES: V3Move[] = [HOOK, BACKFIST, KICK, FLIP_UPPER, FLIP_KICK];
 
 /** Nobody in reach: the uppercut alone, at the air, quick. */
 const WHIFF: V3Move = {
   name: 'uppercut',
-  pops: 'r',
+  first: 'uppercut',
+  opens: 'r',
   tPop: 0.14,
   tWind: 0.04,
   tHit: 0.14,
   tEnd: 0.46,
   stepIn: null,
   side: 0,
+  openSide: 0,
   blow: 'none',
   quick: true,
   r: [restR(0), ...uppercutR(0.14), restR(0.46)],
-  l: [mirrorKey(restR(0)), mirrorKey(guardR(0.12, 'out', -0.24)), mirrorKey(guardR(0.26, 'io', -0.24)), mirrorKey(restR(0.46))],
+  l: [mirrorKey(restR(0)), guardL(0.12, 'out', -0.24), guardL(0.26, 'io', -0.24), mirrorKey(restR(0.46))],
   yaw: [nk(0, 0), nk(0.075, -0.03), nk(0.14, 0.04, 'in'), nk(0.46, 0)],
   roll: [nk(0, 0), nk(0.14, -0.02), nk(0.46, 0)],
   lean: [nk(0, 0), nk(0.075, -0.04), nk(0.2, 0.06), nk(0.46, 0)],
   leg: null,
-  fly: { x: [nk(0, 0)], y: [nk(0, 0)], z: [nk(0, 0)], tilt: [nk(0, 0)] }
+  fly: { pivot: 'head', x: none, y: none, z: none, tilt: none, roll: none, tuck: none }
 };
 export const QUICK: V3Move[] = [WHIFF];
 
@@ -467,11 +604,11 @@ export class MeleeV3Arms {
     this.camPitch = num(m.lean, t);
   }
 
-  /** Where his head is to be while he's in the air (hold frame, into `out`); returns how far he's tipped back (rad). */
-  flyAt(t: number, out: THREE.Vector3): number {
+  /** Where he's to be while he's in the air (hold frame: the point the fly track places, into `out`), and how he's turned and curled. */
+  flyAt(t: number, out: THREE.Vector3): { tilt: number; roll: number; tuck: number; turn: number } {
     const f = this.move!.fly;
     out.set(num(f.x, t), num(f.y, t), num(f.z, t));
-    return num(f.tilt, t);
+    return { tilt: num(f.tilt, t), roll: num(f.roll, t), tuck: THREE.MathUtils.clamp(num(f.tuck, t), 0, 1), turn: f.turn ? num(f.turn, t) : 0 };
   }
 
   /**

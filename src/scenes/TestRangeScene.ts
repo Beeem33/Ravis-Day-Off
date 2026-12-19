@@ -96,7 +96,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private cutStruck = false;
   private cutLast = -1;
   private reacts!: RangeMeleeReact;
-  /** V: melee V3 — uppercut a man off his feet, he hangs there going along with Ravi, then a hook, backfist or front kick sends him off (RangeMeleeV3). */
+  /** V: melee V3 — uppercut (or side-punch him into a tucked flip) off his feet, he hangs there going along with Ravi, then a side punch, backfist, uppercut or front kick sends him off (RangeMeleeV3). */
   private meleeV3Mode = false;
   private v3!: RangeMeleeV3;
   /** A hit-stop's end (performance.now ms), and the speed it set. */
@@ -705,7 +705,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
         `MELEE V2: knife cuts, a fall for each (${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
-        `MELEE V3: uppercut him up, then hook, backfist or kick him away (${this.meleeV3Mode ? 'ON' : 'OFF'})\n` +
+        `MELEE V3: uppercut him up or side-punch him into a flip, then punch or kick him away (${this.meleeV3Mode ? 'ON' : 'OFF'})\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
       return;
     }
@@ -722,7 +722,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n` +
       `<b>Z</b>  drop kick V2: full body, tuck and fire (now: ${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
       `<b>O</b>  quick melee V2: knife cuts, a fall for each (now: ${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
-      `<b>V</b>  melee V3: H uppercuts him into the air (he comes along with you), then a hook, backfist or front kick sends him off (now: ${this.meleeV3Mode ? 'ON' : 'OFF'})\n\n` +
+      `<b>V</b>  melee V3: H uppercuts him into the air, or side-punches him into a tucked flip (he comes along with you), then a side punch, backfist, uppercut or front kick sends him off (now: ${this.meleeV3Mode ? 'ON' : 'OFF'})\n\n` +
       `${count}</span>`;
   }
 

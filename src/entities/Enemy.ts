@@ -1252,7 +1252,7 @@ export class Enemy {
      * pose sets (armR/armL, handR/handL) stay in the body's frame as always.
      */
     twist?: number;
-    /** 0..1: that knee raised and the foot up off the floor, for a stomp. Rides on top of the stance and the squat. */
+    /** 0..1: that knee raised and the foot up off the floor, for a stomp; on up to 1.5, drawn right up to the chest (a tuck). Rides on top of the stance and the squat. */
     liftL?: number;
     liftR?: number;
   } | null = null;
@@ -3150,8 +3150,9 @@ export class Enemy {
       // above them goes with the hips
       const crouch = THREE.MathUtils.clamp(p.crouch ?? 0, 0, 1);
       const stance = THREE.MathUtils.clamp(p.stance ?? 0, 0, 1);
-      const liftL = THREE.MathUtils.clamp(p.liftL ?? 0, 0, 1);
-      const liftR = THREE.MathUtils.clamp(p.liftR ?? 0, 0, 1);
+      // (1 is a knee raised; up to 1.5, a tuck: knee to the chest)
+      const liftL = THREE.MathUtils.clamp(p.liftL ?? 0, 0, 1.5);
+      const liftR = THREE.MathUtils.clamp(p.liftR ?? 0, 0, 1.5);
       if (crouch > 0 || stance > 0 || liftL > 0 || liftR > 0) this.plantLegs(crouch, stance, liftL, liftR);
       if (p.shift) {
         this.armL.position.add(p.shift);

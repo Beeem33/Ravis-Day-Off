@@ -975,6 +975,11 @@ abstract class FirstPersonLimbs {
     return this.rig !== null;
   }
 
+  /** The whole copy drawn or not: what isn't either side's (the seat of his trousers) included, which hiding both sides leaves at rest. */
+  showAll(on: boolean): void {
+    this.holder.visible = on;
+  }
+
   protected static shown(o: THREE.Object3D, stop: THREE.Object3D): boolean {
     for (let p: THREE.Object3D | null = o; p && p !== stop; p = p.parent) if (!p.visible) return false;
     return true;

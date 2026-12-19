@@ -580,6 +580,8 @@ export class MeleeV3Arms {
     this.t = 0;
     this.root.visible = true;
     for (const sd of ['l', 'r'] as Side[]) this.hips[sd].visible = !!m.leg && m.leg.side === sd;
+    // (no kick: no legs at all — with neither side on, what's left of them hung at rest up across the top of the view)
+    this.legs.showAll(!!m.leg);
   }
 
   stop(): void {

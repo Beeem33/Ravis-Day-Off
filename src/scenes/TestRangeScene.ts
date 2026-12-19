@@ -32,6 +32,7 @@ import { RangeBlood } from './RangeBlood';
 import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
 import { ParenCrosshair } from '../ui/ParenCrosshair';
 import { Volley } from './Volley';
+import { ImpactFrame } from '../fx/ImpactFrame';
 import * as CANNON from 'cannon-es';
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -103,6 +104,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private stopUntil = 0;
   private stopScale = 1;
   private hiddenForDraw: THREE.Object3D[] = [];
+  /** Melee V3's impact frames: the stark flash and the focus lines. */
+  private impactFx!: ImpactFrame;
   private nadeVm!: GrenadeThrow;
   private grenades!: Grenades;
   private uzis!: DualUziViewmodel;
@@ -451,6 +454,10 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       spatter: (point, dir, big) => this.spatter(point, dir, big),
       hitStop: (k, ms) => this.hitStop(k, ms),
       shake: (k) => (this.shake = Math.max(this.shake, k)),
+      impact: (at, big) => {
+        const s = at.clone().project(this.player.camera);
+        this.impactFx.fire((s.x + 1) / 2, (1 - s.y) / 2, big);
+      },
       bounds: { halfW: HALF_W, back: BACK, front: FRONT }
     });
 
@@ -638,6 +645,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.hud.destroy();
     this.reticle.remove();
     this.v2Ret.destroy();
+    this.impactFx.destroy();
     this.gore.reset();
     this.help.remove();
     this.rockets.dispose();
@@ -685,6 +693,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.reticle = r;
     this.ring = r.querySelector('i')!;
     this.v2Ret = new ParenCrosshair(this.ctx.uiRoot);
+    this.impactFx = new ImpactFrame(this.ctx.uiRoot);
     const h = document.createElement('div');
     h.className = 'range-help';
     this.ctx.uiRoot.appendChild(h);
@@ -1684,7 +1693,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
     // ---- The lens: the sights, the launcher's, the takedown's; and the shake
     const zoom = this.launcherUp ? 14 * this.launcher.aimBlend : this.v2Up ? 8 * this.v2.aimBlend : a.zoomFov;
-    const targetFov = 74 - zoom - 10 * this.takedownCinema;
+    // (melee V3 throws the view wide as its blows land)
+    const targetFov = 74 - zoom - 10 * this.takedownCinema + this.v3.widen;
     this.hud.setCinematic(this.takedownCinema > 0.5 || this.kickV2.outside > 0.2, false);
     if (Math.abs(p.camera.fov - targetFov) > 0.01) {
       p.camera.fov = targetFov;
@@ -1729,7 +1739,20 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         this.hiddenForDraw.push(c);
       }
     }
+    // (an impact frame: only the men and Ravi left, what's near drawn flat in black or white)
+    this.impactFx.frame();
+    let stark = false;
+    if (this.impactFx.stage === 'ink' || this.impactFx.stage === 'chalk') {
+      const keep = new Set<THREE.Object3D>([cam]);
+      // (the one just hit is dead: on the corpse list by now, his limbs out from under his root)
+      const parts: THREE.Object3D[] = [];
+      for (const e of this.enemies) e.sceneParts(parts);
+      for (const e of this.corpses) e.sceneParts(parts);
+      for (const o of parts) keep.add(o);
+      stark = this.impactFx.begin(this.scene, keep);
+    }
     renderer.render(this.scene, cam);
+    if (stark) this.impactFx.end(this.scene);
     for (const c of this.hiddenForDraw) c.visible = true;
     this.hiddenForDraw.length = 0;
   }

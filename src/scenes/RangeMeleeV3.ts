@@ -32,6 +32,11 @@ const THROW: Record<'hook' | 'backfist' | 'kick' | 'uppercut', { go: number; up:
   uppercut: { go: 6.3, up: 0, on: 7, spin: 6 }
 };
 
+/** The view opened out as Ravi closes for the second blow (deg); and thrown wide when a blow lands: the first, the second. */
+const WIDEN_IN = 14;
+const WIDEN_POP = 9;
+const WIDEN_HIT = 24;
+
 /** What melee V3 needs from the range. */
 export interface V3Host {
   player: FPSPlayer;
@@ -46,6 +51,8 @@ export interface V3Host {
   spatter(point: THREE.Vector3, dir: THREE.Vector3, big: boolean): void;
   hitStop(scale: number, ms: number): void;
   shake(k: number): void;
+  /** A blow landed here (world): the impact frame — the whole of it if `big`, else the lines alone. */
+  impact(at: THREE.Vector3, big: boolean): void;
   /** The hall: x ±halfW, z back..front. */
   bounds: { halfW: number; back: number; front: number };
 }
@@ -88,6 +95,8 @@ export class RangeMeleeV3 {
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
   private eye = V();
+  /** The view thrown wide by a blow: how far (deg), from when (wall clock, ms), held how long and let back how fast. */
+  private snap = { deg: 0, at: 0, hold: 0, back: 1 };
 
   constructor(private h: V3Host) {
     this.arms = new MeleeV3Arms(h.player.camera);
@@ -100,6 +109,25 @@ export class RangeMeleeV3 {
   /** Has him (the range leaves him alone: no turning to face Ravi). */
   owns(e: Enemy): boolean {
     return e === this.victim;
+  }
+
+  /**
+   * How much wider the view is than it would be (deg): opening out as Ravi
+   * closes on him for the second blow, so he doesn't rush up the lens, and
+   * thrown out wider again the instant a blow lands, held there through the
+   * hit stop, then let back.
+   */
+  get widen(): number {
+    let w = 0;
+    const m = this.arms.current;
+    const S = m?.stepIn;
+    if (m && S && this.victim && !m.quick) {
+      const t = this.arms.time;
+      if (t > S[0] && t < m.tHit) w = smooth((t - S[0]) / (m.tHit - S[0])) * WIDEN_IN;
+    }
+    const s = (performance.now() - this.snap.at) / 1000;
+    if (this.snap.deg > 0 && s >= 0) w = Math.max(w, this.snap.deg * (s < this.snap.hold ? 1 : Math.exp(-(s - this.snap.hold) * this.snap.back)));
+    return w;
   }
 
   /** The move under way, for the tests. */
@@ -380,6 +408,10 @@ export class RangeMeleeV3 {
     this.h.shake(m.first === 'side' ? 0.65 : 0.55);
     CameraFX.kick('quad');
     this.h.hitStop(0.05, m.first === 'side' ? 85 : 75);
+    // The view thrown out, and lines in at where it landed
+    this.snap = { deg: WIDEN_POP, at: performance.now(), hold: 0.07, back: 7 };
+    e.root.updateMatrixWorld(true);
+    this.h.impact(m.first === 'side' ? this.headLocal(e, V()).applyMatrix4(e.root.matrixWorld) : CHIN.clone().applyMatrix4(e.root.matrixWorld), false);
   }
 
   private strike(m: V3Move): void {
@@ -447,7 +479,10 @@ export class RangeMeleeV3 {
     this.h.shake(kick ? 0.85 : 1);
     CameraFX.kick('quad');
     CameraFX.kick('quad');
-    this.h.hitStop(0.04, kick ? 115 : 125);
+    this.h.hitStop(0.04, 135);
+    // The impact frame, and the view thrown wide: held while the world's stopped, then let back as he goes
+    this.snap = { deg: WIDEN_HIT, at: performance.now(), hold: 0.14, back: 5 };
+    this.h.impact(at, true);
   }
 
   /** Taken through the others while he's up: they're knocked flat. */

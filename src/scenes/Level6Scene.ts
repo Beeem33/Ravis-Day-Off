@@ -13,10 +13,12 @@ import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { EmoteViewmodel } from '../entities/EmoteViewmodel';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import { KnifeThrow, SHOT } from './KnifeThrow';
 import { CaptiveHands } from '../entities/CaptiveHands';
 import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
 import { FPSHUD } from '../ui/FPSHUD';
+import { Caption } from '../ui/Caption';
 import { DialogueBox } from '../ui/DialogueBox';
 import { armWithAK } from '../entities/AkModel';
 
@@ -60,17 +62,46 @@ function karambit(): THREE.Group {
   const g = new THREE.Group();
   const grip = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.7 });
   const steel = new THREE.MeshStandardMaterial({ color: 0xc9ced3, roughness: 0.25, metalness: 0.9 });
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.026, 0.085), grip);
-  g.add(handle);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.005, 6, 16), steel);
+  // Everything flat is cut out in the knife's own plane (z along it, y the way it hooks) and given a thickness
+  const cut = (draw: (s: THREE.Shape) => void, thick: number, bevel: number, mat: THREE.Material): THREE.Mesh => {
+    const sh = new THREE.Shape();
+    draw(sh);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 14 });
+    geo.translate(0, 0, -thick / 2).rotateY(-Math.PI / 2);
+    const m = new THREE.Mesh(geo, mat);
+    g.add(m);
+    return m;
+  };
+  // The grip, cut for his fingers along the inside; a steel liner through it, and three pins
+  cut((s) => {
+    s.moveTo(-0.043, -0.009);
+    s.quadraticCurveTo(0, -0.015, 0.043, -0.01);
+    s.lineTo(0.043, 0.012);
+    for (const z of [0.022, 0, -0.022]) s.quadraticCurveTo(z + 0.011, 0.0055, z, 0.011);
+    s.lineTo(-0.043, 0.009);
+  }, 0.013, 0.0022, grip);
+  for (const z of [-0.03, 0, 0.03]) {
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.0028, 0.0028, 0.0192, 8), steel);
+    pin.rotation.z = Math.PI / 2;
+    pin.position.set(0, -0.002, z);
+    g.add(pin);
+  }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.005, 8, 20), steel);
   ring.rotation.y = Math.PI / 2;
   ring.position.set(0, 0, -0.058);
   g.add(ring);
-  const blade = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.006, 4, 16, Math.PI * 0.62), steel);
-  blade.scale.set(1, 1, 0.45);
-  blade.rotation.set(0, -Math.PI / 2, -Math.PI * 0.5);
-  blade.position.set(0, 0.045, 0.04);
-  g.add(blade);
+  // The claw: a dark flat, and the bright edge ground along the inside of the curve
+  const flat = new THREE.MeshStandardMaterial({ color: 0x8f969d, roughness: 0.35, metalness: 0.85 });
+  cut((s) => {
+    s.moveTo(0.04, -0.012);
+    s.bezierCurveTo(0.082, -0.014, 0.112, 0.036, 0.08, 0.098);
+    s.bezierCurveTo(0.088, 0.054, 0.068, 0.024, 0.04, 0.013);
+  }, 0.003, 0.0012, flat);
+  cut((s) => {
+    s.moveTo(0.044, 0.009);
+    s.bezierCurveTo(0.074, 0.02, 0.094, 0.05, 0.0815, 0.095);
+    s.bezierCurveTo(0.086, 0.054, 0.066, 0.026, 0.044, 0.0165);
+  }, 0.0046, 0.0002, steel);
   g.scale.setScalar(1.15);
   return g;
 }
@@ -118,6 +149,8 @@ export class Level6Scene extends CombatScene<Level6Data> {
   private fill!: THREE.PointLight;
   private hud!: FPSHUD;
   private dialogue!: DialogueBox;
+  /** What Sanjay whispers: not in the boss's box. */
+  private caption!: Caption;
 
   private boss!: Enemy;
   /** [his left — the one who unties Ravi, his right]. */
@@ -244,6 +277,10 @@ export class Level6Scene extends CombatScene<Level6Data> {
       }
     };
     this.hands = new CaptiveHands(this.player.camera);
+    // Sanjay at the flap and the knife he throws, for the cut
+    this.knife = karambit();
+    this.scene.add(this.knife);
+    this.film = new KnifeThrow(this.scene, L, this.knife, audio);
     // A faint warm fill from where he sits, for the cutscene. The bulb is
     // behind everyone who comes near him, and on its own it made the agent
     // untying him a black cut-out. In the scene from the first frame at zero,
@@ -296,6 +333,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 1, this.player.maxHealth);
     this.buildUI();
     this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
+    this.caption = new Caption(this.ctx.uiRoot);
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -327,6 +365,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     document.removeEventListener('keydown', this.keyHandler);
     this.hud.destroy();
     this.dialogue.destroy();
+    this.caption.destroy();
     this.flashPool.dispose();
     this.ui.remove();
     this.ctx.engine.domElement.style.filter = '';
@@ -499,6 +538,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
 
     if (this.phase === 'wake') this.updateWake();
     if (this.phase === 'cut') this.updateCut(dt);
+    const filming = this.phase === 'cut' ? this.film.shoot(this.player.camera) : 0;
     if (this.phase === 'untie') this.updateUntie(dt);
     const fillTo = this.phase === 'untie' || this.phase === 'cut' ? 2.4 : this.phase === 'talk' ? 0.7 : 0;
     this.fill.intensity += (fillTo + 2.2 * this.zoom - this.fill.intensity) * Math.min(1, dt * 2);
@@ -536,7 +576,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.drink.update(dt, this.player);
     // The push-in on Sanjay at the flap: the lens goes long while he looks back
     this.hud.setCinematic(this.takedownCinema > 0.5, false);
-    const targetFov = -10 * this.takedownCinema + 74 - A.zoomFov - 60 * this.zoom;
+    const targetFov = filming || -10 * this.takedownCinema + 74 - A.zoomFov - 60 * this.zoom;
     if (Math.abs(this.player.camera.fov - targetFov) > 0.01) {
       this.player.camera.fov = targetFov;
       this.player.camera.updateProjectionMatrix();
@@ -548,6 +588,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.updateSearch(dt);
     this.hud.setHealth(this.player.health, this.player.regenProgress);
     this.dialogue.update(dt);
+    this.caption.update(dt);
     this.updateDebris(sdt);
     this.decals.update(sdt);
     this.particles.update(sdt);
@@ -825,9 +866,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
   /** Seconds since his hands came round from behind the chair, or -1 (still behind him, cut loose or not). */
   private freeT = -1;
   private knife: THREE.Group | null = null;
-  private knifeFlown = false;
-  private peeker: Enemy | null = null;
-  private peekHolder: THREE.Group | null = null;
+  private film!: KnifeThrow;
   private cutPrompt!: HTMLElement;
   private cutBar!: HTMLElement;
   /** Seconds since the rifle went off, or -1: too slow with the rope. */
@@ -853,7 +892,6 @@ export class Level6Scene extends CombatScene<Level6Data> {
       [{ speaker: 'BOSS', text: 'Execute him for me.', pitch: BOSS_PITCH }],
       () => {
         this.bossTurn = 0;
-        this.startExecutioner();
         this.startCut();
       },
       1.1
@@ -870,46 +908,10 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.phase = 'cut';
     this.cutT = 0;
     this.cutStage = 'peek';
-    this.ctx.audio.scuff();
-    this.buildPeeker();
-    this.knife = karambit();
-    this.knife.visible = false;
-    this.scene.add(this.knife);
-    this.needsCompile = true;
-  }
-
-  /** Sanjay, lying in the corridor with his face to the flap. */
-  private buildPeeker(): void {
-    const D = this.level.exitDoor!;
-    const e = new Enemy(new THREE.Vector3(), 0, 6, { name: 'SANJAY', civilian: true });
-    e.restyleCrew({});
-    const holder = new THREE.Group();
-    holder.add(e.root);
-    this.scene.add(holder);
-    this.peeker = e;
-    this.peekHolder = holder;
-    this.posePeeker(D.flapAt);
-  }
-
-  /** Prone, head up to the flap (all of him but his face is behind the door). */
-  private peekCfg = { rx: -Math.PI / 2, ry: 0, dz: 1.6, y: 0.05, hx: 1.7, hy: 0, hz: 0, hrx: 0.3, hry: 0.95, hrz: -0.1, hlx: -0.3, hly: 0.95, hlz: -0.1 };
-  private posePeeker(at: THREE.Vector3): void {
-    const e = this.peeker!;
-    const c = this.peekCfg;
-    e.root.position.set(0, 0, 0);
-    e.root.rotation.set(c.rx, 0, 0);
-    e.pose = {
-      head: new THREE.Euler(c.hx, c.hy, c.hz),
-      // Flat on the floor, arms down by him, only his head lifted
-      handR: new THREE.Vector3(c.hrx, c.hry, c.hrz),
-      handL: new THREE.Vector3(c.hlx, c.hly, c.hlz),
-      elbow: new THREE.Vector3(0.6, -0.2, -0.8)
-    };
-    for (let i = 0; i < 4; i++) e.update(1 / 30);
-    e.root.rotation.set(c.rx, 0, 0);
-    const h = this.peekHolder!;
-    h.rotation.y = c.ry;
-    h.position.set(at.x, c.y, this.level.exitDoor!.outerZ + c.dz);
+    // (straight to the throw if he has seen it already)
+    const again = this.retry === 'cut';
+    this.film.start(again);
+    if (!again) this.caption.say('SANJAY', 'Psst! Ravi!', 1.4);
   }
 
   /** Where the knife ends up: in his hands behind the chair, the blade hooked in under the rope. */
@@ -928,25 +930,18 @@ export class Level6Scene extends CombatScene<Level6Data> {
     // what is sat in the chair is left out of that view
     L.raviSat.visible = Math.abs(this.camYaw) < 1.2;
 
-    // ---- The flap, Sanjay, and the throw
-    // (pushed up and out over his head: in, it would hide his face from the chair)
-    D.flap.rotation.x = track([[0, 0], [0.45, -1.35], [2.3, -1.35], [2.6, -0.3], [2.75, 0]], t);
-    if (this.peekHolder) this.peekHolder.visible = t < 2.5;
+    // ---- The flap, Sanjay, and the throw (KnifeThrow has the camera for most of it)
+    const film = this.film;
+    if (film.running) film.update(dt);
+    if (film.t > 2.3 && !this.beats.has('catch') && this.retry !== 'cut') {
+      this.beats.add('catch');
+      this.caption.say('SANJAY', 'Catch.', 1.1);
+    }
     const k = this.knife!;
     const rest = this.knifeRest(Level6Scene.tmpC);
-    if (t >= 1.35 && !this.knifeFlown) {
-      const u = clamp01((t - 1.35) / 0.5);
-      k.visible = true;
-      const from = Level6Scene.tmpA.copy(D.flapAt).add(Level6Scene.tmpB.set(0, 0.02, -0.05));
-      k.position.lerpVectors(from, rest, u);
-      k.position.y += Math.sin(u * Math.PI) * 0.35;
-      k.rotation.set(-u * Math.PI * 4, 0.3, 0);
-      if (u >= 1) {
-        this.knifeFlown = true;
-        audio.clink();
-      }
-    }
-    if (this.knifeFlown && this.cutStage !== 'free') {
+    // His man sets off once the knife is on its way: that's the player's clock
+    if (!this.execWalking && film.t >= SHOT.flight + 0.55) this.startExecutioner();
+    if (!film.running && this.cutStage !== 'free') {
       // In his hands behind the chair: worked back and forth under the rope,
       // where nobody in front of him can see
       const s = Math.sin(this.cutT * 26) * this.saw;
@@ -957,8 +952,10 @@ export class Level6Scene extends CombatScene<Level6Data> {
     }
 
     // The lens goes in a little on Sanjay's face in the gap
-    this.zoomTarget = this.cutStage === 'peek' && t > 0.3 && t < 1.35 ? 0.42 : 0;
-    if (this.cutStage === 'peek' && t >= 2.4) {
+    this.zoomTarget = film.running && !film.filming && film.t > 0.3 ? 0.42 : 0;
+    if (this.cutStage === 'peek' && !film.running) {
+      film.finish();
+      L.tied.visible = true;
       // Turned back round to the man coming for him: from here, it's F
       this.cutStage = 'mash';
       this.cutPrompt.classList.add('show');
@@ -1086,17 +1083,13 @@ export class Level6Scene extends CombatScene<Level6Data> {
       return [Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z))];
     };
     const D = this.level.exitDoor!;
-    const t = this.cutT;
-    // The one look back: the flap, Sanjay's face in it, and the knife on its way
+    const t = this.film.t;
+    // The one look back: the flap, and Sanjay's face in it
     if (this.cutStage === 'peek') {
-      if (t < 0.25) return [0, -0.02, 3];
-      if (t < 1.45) {
+      if (t < 0.2) return [0, -0.02, 3];
+      if (t < SHOT.flap) {
         const [y, p] = look(D.flapAt);
-        return [y, p + 0.04, 4.5];
-      }
-      if (t < 1.95) {
-        const [y, p] = look(this.knife!.position);
-        return [y, Math.max(-0.85, p), 5];
+        return [y, p + 0.04, 6];
       }
     }
     // Turned back round: eyes on the man coming for him, up to the muzzle once he's stood over him

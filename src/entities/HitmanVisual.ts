@@ -707,10 +707,11 @@ export class HitmanVisual {
    */
   /** Where one of the model's bones is in the world, as of its last pose. */
   boneWorld(name: string, out = new THREE.Vector3()): THREE.Vector3 {
-    const j = this.byName.get(name);
-    if (!j) return out.set(0, 0, 0);
-    j.bone.updateWorldMatrix(true, false);
-    return j.bone.getWorldPosition(out);
+    // (the fingers aren't joints: they hang off the hands)
+    const bone = this.byName.get(name)?.bone ?? this.fingers.find((f) => f.bone.name === name)?.bone;
+    if (!bone) return out.set(0, 0, 0);
+    bone.updateWorldMatrix(true, false);
+    return bone.getWorldPosition(out);
   }
 
   boneNear(p: THREE.Vector3): THREE.Object3D {
@@ -3888,7 +3889,9 @@ export class HitmanVisual {
   private curl(left: boolean, c: number): void {
     const k = THREE.MathUtils.clamp(c, 0, 1);
     const up = left ? this.middleUp.L : this.middleUp.R;
-    if (Math.abs(k - (left ? this.curlL : this.curlR)) < 0.004 && up === (left ? this.middleWasL : this.middleWasR) && !(left ? this.peaceUp.L : this.peaceUp.R)) return;
+    if (Math.abs(k - (left ? this.curlL : this.curlR)) < 0.004 && up === (left ? this.middleWasL : this.middleWasR) && !(left ? this.peaceUp.L : this.peaceUp.R) && !this.fingerWas[left ? 'L' : 'R'] && !this.fingerOut[left ? 'L' : 'R']) return;
+    const one = this.fingerOut[left ? 'L' : 'R'];
+    this.fingerWas[left ? 'L' : 'R'] = one;
     if (left) {
       this.curlL = k;
       this.middleWasL = up;
@@ -3902,6 +3905,10 @@ export class HitmanVisual {
       const peace = left ? this.peaceUp.L : this.peaceUp.R;
       if ((up || peace) && f.bone.name.startsWith('Middle')) f.bone.quaternion.copy(f.relax);
       else if (peace && f.bone.name.startsWith('Index')) f.bone.quaternion.copy(f.relax);
+      else if (one && f.bone.name.startsWith(one)) {
+        f.bone.quaternion.copy(f.relax);
+        if (f.bone.name.startsWith('Thumb1')) f.bone.quaternion.copy(HitmanVisual.thumbStuckUp(left ? 'L' : 'R', f.relax));
+      }
       else f.bone.quaternion.slerpQuaternions(f.relax, f.grip, k);
     }
   }
@@ -3910,6 +3917,23 @@ export class HitmanVisual {
   readonly middleUp = { L: false, R: false };
   /** Each hand's index and middle fingers out straight from a fist: a peace sign. */
   readonly peaceUp = { L: false, R: false };
+  /** The thumb's first bone turned to stand it straight up off a fist (it lies along the hand when it's only loose). */
+  private static thumbStuckUp(sd: 'L' | 'R', relax: THREE.Quaternion): THREE.Quaternion {
+    const H = HitmanVisual;
+    const had = H.thumbUpQ[sd];
+    if (had) return had;
+    const hq = H.rest.get(`Hand_${sd}`)!.modelQ;
+    const mq = hq.clone().multiply(relax);
+    const now = H.rest.get(`Thumb2_${sd}`)!.localP.clone().normalize().applyQuaternion(mq);
+    const want = H.handRest![sd].thumb.clone();
+    const turn = new THREE.Quaternion().setFromUnitVectors(now, want);
+    return (H.thumbUpQ[sd] = hq.clone().invert().multiply(turn).multiply(mq));
+  }
+  private static readonly thumbUpQ: { L?: THREE.Quaternion; R?: THREE.Quaternion } = {};
+
+  /** Any one finger of each hand held out of whatever the rest is doing: pointing, a thumbs up. */
+  readonly fingerOut: { L: 'Index' | 'Thumb' | null; R: 'Index' | 'Thumb' | null } = { L: null, R: null };
+  private readonly fingerWas: { L: 'Index' | 'Thumb' | null; R: 'Index' | 'Thumb' | null } = { L: null, R: null };
   private middleWasL = false;
   private middleWasR = false;
 

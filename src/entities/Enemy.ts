@@ -2744,6 +2744,16 @@ export class Enemy {
     this.hitman.middleUp.R = right;
   }
 
+  /** Model only: one finger of a hand held out of the fist (pointing, a thumbs up), or null. */
+  fingerOut(side: 'L' | 'R', which: 'Index' | 'Thumb' | null): void {
+    if (this.hitman) this.hitman.fingerOut[side] = which;
+  }
+
+  /** Model only: where one of the model's bones is (his hand, if he's only the block build). */
+  boneWorld(name: string, out = new THREE.Vector3()): THREE.Vector3 {
+    return this.hitman ? this.hitman.boneWorld(name, out) : this.rightHandWorld(out);
+  }
+
   flinch(strength = 1): void {
     this.flinchT = 0.4;
     this.flinchK = THREE.MathUtils.clamp(strength, 0, 1);

@@ -3,7 +3,7 @@ import type { BreakableGlass } from './BreakableGlass';
 import { Collider, Waypoint, noiseCanvas, makeTex } from './OfficeLevelBuilder';
 import { deskMonitor, deskPhone, namePlate, paperStack, fileCabinet, flowerPot, trashCan, book } from './OfficeProps';
 import { mergeStatic } from './mergeStatic';
-import { RaviVisual, type HandShape } from '../entities/RaviVisual';
+import { RaviVisual, type HandShape, type SeatPose } from '../entities/RaviVisual';
 
 export interface Level6Data {
   group: THREE.Group;
@@ -70,7 +70,7 @@ const T = 0.24;
  */
 export const BOSS_DOOR_HAZE = '#cdd1d4';
 /** His hands tied at the wrist, hanging slack over the ends of the chair's arms. */
-const TIED_HAND: HandShape = { fingers: [[40, 35, 18], [42, 38, 18], [45, 40, 20], [48, 42, 22]], thumb: [0.25, 0.2, 0.15] };
+export const TIED_HAND: HandShape = { fingers: [[40, 35, 18], [42, 38, 18], [45, 40, 20], [48, 42, 22]], thumb: [0.25, 0.2, 0.15] };
 /** Inside faces of the room: a single office, for somebody important. */
 const R = { x0: -2.5, x1: 2.5, z0: -3.0, z1: 3.0, h: 2.8 };
 /** The desk, wide and dark, its back edge towards the boss. */
@@ -91,6 +91,28 @@ const VENT = { cx: 0, w: 0.62, h: 0.44, y0: 0.05 };
  * it with its back to the wall, and behind that, low in the wall and hidden
  * from the front by the chair and the desk, is the vent he leaves by.
  */
+/**
+ * Ravi as he is tied: sat back in the chair, his arms round behind it with
+ * the wrists crossed in the rope, ankles back by the front legs. Model
+ * space: his chair at the origin, he faces +z, his right on −x.
+ */
+export function raviTied(): SeatPose {
+  const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+  return {
+    hips: V(0, 0.5, -0.07),
+    lean: [-8, 4, 5, 4, 0, 0],
+    legs: {
+      r: { ankle: V(-0.15, 0.078, 0.19), knee: V(-0.1, 0.6, 1) },
+      l: { ankle: V(0.15, 0.078, 0.19), knee: V(0.1, 0.6, 1) }
+    },
+    // Round the back posts to his wrists, crossed behind the chair (model −z)
+    arms: {
+      r: { wrist: V(-0.02, 0.61, -0.36), along: V(0.45, -0.85, -0.2), palm: V(0, 0.1, -1), elbow: V(-1, -0.2, -0.5), shape: TIED_HAND },
+      l: { wrist: V(0.02, 0.59, -0.37), along: V(-0.45, -0.85, -0.2), palm: V(0, 0.1, -1), elbow: V(1, -0.2, -0.5), shape: TIED_HAND }
+    }
+  };
+}
+
 export interface Level6BuildOptions {
   /**
    * An open doorway through the front wall (behind Ravi's chair), centred
@@ -491,7 +513,7 @@ export class Level6Builder {
     }
     // Back: two posts and slats; he faces -z, so the back is at +z
     for (const x of [-0.21, 0.21]) g.add(this.box(0.05, 0.58, 0.05, this.woodDark, x, seatY + 0.29, 0.21));
-    for (const y of [0.64, 0.8, 0.96]) g.add(this.box(0.44, 0.06, 0.03, this.woodMat, 0, y, 0.215));
+    for (const [y, h] of [[0.575, 0.1], [0.69, 0.06], [0.81, 0.06], [0.96, 0.06]]) g.add(this.box(0.44, h, 0.03, this.woodMat, 0, y, 0.215));
     // Arms
     for (const s of [-1, 1]) {
       g.add(this.box(0.06, 0.035, 0.44, this.woodMat, s * 0.25, 0.66, -0.01));
@@ -594,21 +616,7 @@ export class Level6Builder {
       const rig = RaviVisual.rig('seated');
       rig.root.rotation.y = Math.PI; // he faces −z
       body.add(rig.root);
-      // Model space from here: his chair at the origin, facing +z, his right on −x
-      const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-      rig.seat({
-        hips: V(0, 0.5, -0.07),
-        lean: [-8, 4, 5, 4, 0, 0],
-        legs: {
-          r: { ankle: V(-0.15, 0.078, 0.19), knee: V(-0.1, 0.6, 1) },
-          l: { ankle: V(0.15, 0.078, 0.19), knee: V(0.1, 0.6, 1) }
-        },
-        // Round the back posts to his wrists, crossed behind the chair (model −z)
-        arms: {
-          r: { wrist: V(-0.02, 0.61, -0.36), along: V(0.45, -0.85, -0.2), palm: V(0, 0.1, -1), elbow: V(-1, -0.2, -0.5), shape: TIED_HAND },
-          l: { wrist: V(0.02, 0.59, -0.37), along: V(-0.45, -0.85, -0.2), palm: V(0, 0.1, -1), elbow: V(1, -0.2, -0.5), shape: TIED_HAND }
-        }
-      });
+      rig.seat(raviTied());
       // The skinned arms draw from the bones wherever the meshes hang, so
       // each can live in its own tied group and share that group's fate
       for (const m of [...rig.sideMeshes('r'), ...rig.sideMeshes('l')]) tied.attach(m);

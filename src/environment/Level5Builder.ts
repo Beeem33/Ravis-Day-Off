@@ -8,6 +8,9 @@ import {
   pipeRoute, pipeClamp, pipeHanger, ductWallCollar, ductCeilingCollar, ductRiser, BREAKER_TOP, type PipeKind
 } from './MechanicalProps';
 import { mergeStatic } from './mergeStatic';
+import { floorDrain, foldedLadder, gasBottles, hoseReel, mopBucket, sackPallet, staffLockers, toolTrolley } from './BasementClutter';
+import { doorLeaf } from './WorkstationProps';
+import { airDiffuser, lightTray, smokeDetector, sprinklerHead, trimWalls } from './Trim';
 
 /** Everything the scene needs to drive one lift car. */
 export interface ElevatorCar {
@@ -464,6 +467,33 @@ export class Level5Builder {
     this.solid(0.08, 2.2, 1.5, HALL_X0 + 0.16, 0, 0, this.doorMat, { surface: 'metal', collide: false });
     this.solid(0.05, 0.05, 1.05, HALL_X0 + 0.22, 1.02, 0, this.darkMetalMat, { surface: 'metal', collide: false });
     this.endWall(HALL_X1, -HALL_HW, HALL_HW, HALL_H, this.wallMat);
+    // What the torch finds along it: skirting, the shut doors of other
+    // people's offices, and the ceiling's lights, all of them dead
+    const box = (x0: number, x1: number, z0: number, z1: number): THREE.Box3 => new THREE.Box3(new THREE.Vector3(x0, 0, z0), new THREE.Vector3(x1, HALL_H, z1));
+    const t = T / 2;
+    this.put(trimWalls([box(HALL_X0, HALL_X1, -HALL_HW - t, -HALL_HW + t), box(HALL_X0, HALL_X1, HALL_HW - t, HALL_HW + t)], { h: HALL_H }), 0, 0);
+    const face = HALL_HW - T / 2;
+    for (const [x, s] of [[3.6, 1], [8.2, -1], [12.4, 1]] as const) {
+      const shut = new THREE.Group();
+      const leaf = doorLeaf(0.94, 2.08, 0x6e5a42);
+      leaf.position.z = 0.012;
+      shut.add(leaf);
+      const frame = (w: number, h: number, px: number, y: number): void => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), this.doorMat);
+        m.position.set(px, y, 0.02);
+        shut.add(m);
+      };
+      frame(0.07, 2.16, -0.51, 1.08);
+      frame(0.07, 2.16, 0.51, 1.08);
+      frame(1.09, 0.07, 0, 2.125);
+      this.put(shut, x, s * face, s > 0 ? Math.PI : 0);
+    }
+    for (let x = 2.6; x < HALL_X1 - 1; x += 4.2) {
+      this.put(lightTray(1.2, 0.28, 0), x, 0, 0, HALL_H - 0.03);
+      this.put(sprinklerHead(), x + 1.7, -0.5, 0, HALL_H);
+    }
+    this.put(airDiffuser(), 6.9, 0.7, 0, HALL_H);
+    this.put(smokeDetector(), 11.0, 0.2, 0, HALL_H);
   }
 
   // ------------------------------------------------------------- basement
@@ -1135,6 +1165,28 @@ export class Level5Builder {
    */
   private dressBasement(): void {
     this.pipeworks();
+
+    // ---- What maintenance left, round the walls
+    const F = Math.PI;
+    this.put(toolTrolley(), 216.9, 1.98, F);
+    this.blk(216.9, 1.98, 0.8, 0.5, 0.95);
+    this.put(hoseReel(), 206.4, 1.28, F);
+    this.put(foldedLadder(), 208.2, 1.16, F);
+    this.blk(208.2, 1.18, 0.52, 0.22, 1.9);
+    this.put(mopBucket(), 200.5, -0.98, 2.2);
+    this.blk(200.5, -0.98, 0.46, 0.46, 0.5);
+    this.put(sackPallet(), 200.3, 12.68, 0);
+    this.blk(200.3, 12.68, 1.2, 1.0, 0.6);
+    this.put(toolTrolley(0x24507a), 191.42, 4.1, Math.PI / 2);
+    this.blk(191.42, 4.1, 0.5, 0.8, 0.95);
+    this.put(gasBottles(), 190.6, 10.9, 0);
+    this.blk(190.6, 10.9, 0.62, 0.34, 1.4);
+    this.put(hoseReel(), 187.9, 13.28, F);
+    this.put(staffLockers(), 160.9, 9.36, 0);
+    this.blk(160.9, 9.36, 1.06, 0.5, 1.85);
+    this.put(sackPallet(), 155.4, 14.3, 0.08);
+    this.blk(155.4, 14.3, 1.2, 1.0, 0.6);
+    for (const [x, z] of [[214.6, 0.9], [204.8, -0.3], [199.7, 6.0], [194.6, 5.4], [191.2, 12.0], [157.6, 11.4]]) this.put(floorDrain(), x, z);
 
     // ---- Lift lobby
     this.put(controlConsole(), 215.6, -1.83);

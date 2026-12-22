@@ -3,6 +3,8 @@ import type { BreakableGlass } from './BreakableGlass';
 import { Collider, Waypoint, noiseCanvas, makeTex } from './OfficeLevelBuilder';
 import { deskMonitor, deskPhone, namePlate, paperStack, fileCabinet, flowerPot, trashCan, book } from './OfficeProps';
 import { mergeStatic } from './mergeStatic';
+import { Kit, M, mug as teaMug, std } from './WorkstationProps';
+import { smokeDetector } from './Trim';
 import { RaviVisual, type HandShape, type SeatPose } from '../entities/RaviVisual';
 
 export interface Level6Data {
@@ -412,34 +414,73 @@ export class Level6Builder {
    */
   private buildDesk(): { backZ: number; frontZ: number; topY: number; halfW: number } {
     const { cx, cz, w, d, top } = DESK;
-    // The top and the front panel are real: they stop bullets and block sight
-    this.solid(w, 0.05, d, cx, top - 0.05, cz, this.woodMat, { collide: false, surface: 'wood' });
-    this.solid(w - 0.06, top - 0.13, 0.04, cx, 0.08, DESK_FRONT - 0.03, this.woodDark, {
-      collide: false,
-      occlude: true,
-      surface: 'wood'
-    });
-    for (const s of [-1, 1]) {
-      this.solid(0.46, top - 0.06, d - 0.06, cx + s * (w / 2 - 0.26), 0.01, cz, this.woodMat, {
-        collide: false,
-        surface: 'wood'
-      });
-    }
+    // The top, the front panel and the pedestals are real — they stop bullets
+    // and block sight — but plain, and never drawn: the joinery's over them
+    const plain = [
+      this.solid(w, 0.05, d, cx, top - 0.05, cz, this.woodMat, { collide: false, surface: 'wood' }),
+      this.solid(w - 0.06, top - 0.13, 0.04, cx, 0.08, DESK_FRONT - 0.03, this.woodDark, { collide: false, occlude: true, surface: 'wood' }),
+      ...[-1, 1].map((s) => this.solid(0.46, top - 0.06, d - 0.06, cx + s * (w / 2 - 0.26), 0.01, cz, this.woodMat, { collide: false, surface: 'wood' }))
+    ];
+    for (const m of plain) m.visible = false;
     this.blk(cx, cz, w, d, top);
-    const g = new THREE.Group();
-    // Trim under the top edge, and a plinth
-    g.add(this.box(w + 0.02, 0.03, d + 0.02, this.woodDark, 0, top - 0.065, 0));
-    g.add(this.box(w - 0.1, 0.08, 0.05, this.woodDark, 0, 0.04, d / 2 - 0.05));
-    // Drawers on the boss's side, brass pulls
+    const k = new Kit();
+    const wood = this.woodMat;
+    const deep = this.woodDark;
+    const gilt = this.brass;
+    // The top: an inch of it with a rounded nose, a moulding under, an inlaid line round the edge
+    k.round(w + 0.05, 0.038, d + 0.05, 0.014, wood, 0, top - 0.019, 0);
+    k.round(w + 0.015, 0.022, d + 0.015, 0.008, deep, 0, top - 0.05, 0);
+    k.round(w - 0.02, 0.03, d - 0.02, 0.01, wood, 0, top - 0.076, 0);
     for (const s of [-1, 1]) {
-      for (let i = 0; i < 3; i++) {
-        const y = 0.16 + i * 0.2;
-        g.add(this.box(0.4, 0.17, 0.012, this.woodDark, s * (w / 2 - 0.26), y, -d / 2 + 0.024));
-        g.add(this.box(0.12, 0.018, 0.02, this.brass, s * (w / 2 - 0.26), y + 0.03, -d / 2 + 0.01));
+      k.box(w - 0.08, 0.0012, 0.006, gilt, 0, top + 0.0004, s * (d / 2 - 0.045));
+      k.box(0.006, 0.0012, d - 0.09, gilt, s * (w / 2 - 0.043), top + 0.0004, 0);
+    }
+    // The visitor's side: three fielded panels between pilasters, over a plinth
+    k.box(w - 0.05, top - 0.17, 0.03, deep, 0, 0.08 + (top - 0.17) / 2, d / 2 - 0.035);
+    const pw = (w - 0.05 - 4 * 0.09) / 3;
+    for (let i = 0; i < 3; i++) {
+      const x = (i - 1) * (pw + 0.09);
+      k.box(pw, top - 0.27, 0.01, wood, x, 0.1 + (top - 0.19) / 2, d / 2 - 0.018);
+      k.round(pw - 0.09, top - 0.36, 0.022, 0.008, wood, x, 0.1 + (top - 0.19) / 2, d / 2 - 0.011);
+      for (const s of [-1, 1]) {
+        k.box(pw - 0.06, 0.006, 0.006, gilt, x, 0.1 + (top - 0.19) / 2 + s * (top - 0.33) / 2, d / 2 - 0.011);
+        k.box(0.006, top - 0.33, 0.006, gilt, x + s * (pw - 0.06) / 2, 0.1 + (top - 0.19) / 2, d / 2 - 0.011);
       }
     }
-    // The leather pad his elbows go on
-    g.add(this.box(0.96, 0.006, 0.46, new THREE.MeshLambertMaterial({ color: 0x1d3325 }), 0, top + 0.003, -0.13));
+    for (let i = 0; i < 4; i++) {
+      const x = (i - 1.5) * (pw + 0.09);
+      k.round(0.075, top - 0.2, 0.03, 0.008, wood, x, 0.1 + (top - 0.2) / 2, d / 2 - 0.01);
+      for (const e of [-0.018, 0, 0.018]) k.box(0.007, top - 0.32, 0.004, deep, x + e, 0.1 + (top - 0.2) / 2, d / 2 + 0.0055);
+      k.box(0.088, 0.028, 0.042, gilt, x, 0.112, d / 2 - 0.009);
+      k.box(0.088, 0.024, 0.042, wood, x, top - 0.112, d / 2 - 0.009);
+    }
+    // The pedestals: sides with a panel let in, three drawers with brass swan-necks and a keyhole
+    for (const s of [-1, 1]) {
+      const px = s * (w / 2 - 0.26);
+      k.box(0.46, top - 0.15, d - 0.08, wood, px, 0.07 + (top - 0.15) / 2, 0);
+      k.box(0.012, top - 0.28, d - 0.24, deep, s * (w / 2 - 0.028), 0.09 + (top - 0.18) / 2, 0);
+      k.round(0.018, top - 0.36, d - 0.34, 0.006, wood, s * (w / 2 - 0.028), 0.09 + (top - 0.18) / 2, 0);
+      k.box(0.49, 0.08, d - 0.05, deep, px, 0.04, 0);
+      k.round(0.5, 0.022, d - 0.035, 0.006, wood, px, 0.086, 0);
+      [0.19, 0.19, 0.17].forEach((h, i) => {
+        const y = 0.2 + i * 0.197;
+        k.box(0.42, h, 0.012, deep, px, y, -d / 2 + 0.037);
+        k.round(0.39, h - 0.03, 0.018, 0.006, wood, px, y, -d / 2 + 0.03);
+        for (const e of [-0.055, 0.055]) k.cyl(0.011, 0.011, 0.008, gilt, px + e, y + 0.012, -d / 2 + 0.018, Math.PI / 2, 0, 0, 12);
+        k.add(new THREE.TorusGeometry(0.055, 0.0045, 6, 16, Math.PI), gilt, px, y + 0.01, -d / 2 + 0.011, 0.15, 0, Math.PI, 1, 0.62, 1);
+        k.cyl(0.007, 0.007, 0.004, gilt, px, y + 0.055, -d / 2 + 0.019, Math.PI / 2, 0, 0, 10);
+      });
+    }
+    // The centre drawer over his knees
+    k.box(w - 1.04, 0.09, 0.02, wood, 0, top - 0.14, -d / 2 + 0.04);
+    k.cyl(0.011, 0.014, 0.02, gilt, 0, top - 0.14, -d / 2 + 0.022, Math.PI / 2, 0, 0, 12);
+    // The leather pad his elbows go on, a gilt line tooled round it, corners
+    k.round(0.96, 0.006, 0.46, 0.002, std(0x1d3325, 0.7), 0, top + 0.003, -0.13);
+    for (const s of [-1, 1]) {
+      k.box(0.9, 0.001, 0.004, gilt, 0, top + 0.0064, -0.13 + s * 0.205);
+      k.box(0.004, 0.001, 0.41, gilt, s * 0.45, top + 0.0064, -0.13);
+    }
+    const g = k.build();
     this.put(g, cx, cz);
     return { backZ: DESK_BACK, frontZ: DESK_FRONT, topY: top, halfW: w / 2 };
   }
@@ -475,18 +516,21 @@ export class Level6Builder {
     this.put(cash, 0.42, back + 0.52, 0.25, y);
     // Ashtray and a cigar laid across it, still going
     const tray = new THREE.Group();
-    tray.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.025, 16), new THREE.MeshLambertMaterial({ color: 0x3a3f45 })));
-    tray.children[0].position.y = 0.0125;
-    const cigar = this.box(0.13, 0.018, 0.018, new THREE.MeshLambertMaterial({ color: 0x4a2c16 }), 0.03, 0.03, 0);
+    {
+      const k = new Kit();
+      const glass = std(0x59636b, 0.15, 0.1);
+      k.cyl(0.07, 0.062, 0.012, glass, 0, 0.006, 0, 0, 0, 0, 24);
+      k.add(new THREE.TorusGeometry(0.066, 0.009, 8, 28), glass, 0, 0.02, 0, Math.PI / 2, 0, 0, 1, 1, 1.5);
+      k.cyl(0.05, 0.05, 0.004, std(0x77736c, 1), 0, 0.0135, 0, 0, 0, 0, 16);
+      for (let i = 0; i < 3; i++) k.cyl(0.0075, 0.0075, 0.03, std(0x4a2c16, 0.9), Math.cos(i * 2.2) * 0.028, 0.021, Math.sin(i * 2.2) * 0.028, 1.2, i, 0, 8);
+      tray.add(k.build());
+    }
+    const cigar = new Kit().cyl(0.009, 0.0095, 0.13, std(0x4a2c16, 0.85), 0.03, 0.036, 0, 0, 0, Math.PI / 2, 12).cyl(0.0102, 0.0102, 0.014, std(0xc8261c, 0.5), -0.005, 0.036, 0, 0, 0, Math.PI / 2, 12).build();
     tray.add(cigar);
-    tray.add(this.box(0.008, 0.016, 0.016, new THREE.MeshStandardMaterial({ color: 0x3a0c04, emissive: 0xff5a14, emissiveIntensity: 1.2 }), 0.098, 0.03, 0));
+    tray.add(this.box(0.008, 0.016, 0.016, new THREE.MeshStandardMaterial({ color: 0x3a0c04, emissive: 0xff5a14, emissiveIntensity: 1.2 }), 0.098, 0.036, 0));
     this.put(tray, -0.8, DESK_FRONT - 0.2, 0.3, y);
     // Mug
-    const mug = new THREE.Group();
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.04, 0.1, 14), new THREE.MeshLambertMaterial({ color: 0x8c1d1d }));
-    m.position.y = 0.05;
-    mug.add(m);
-    this.put(mug, -0.52, back + 0.16, 0, y);
+    this.put(teaMug(0x8c1d1d), -0.52, back + 0.16, 0.8, y);
     this.put(book('scamming'), 0.78, DESK_FRONT - 0.22, 0.4, y);
   }
 
@@ -636,30 +680,61 @@ export class Level6Builder {
    * face the room. Moves when he leaves, so it is not merged.
    */
   private buildBossChair(): { group: THREE.Group; collider: Collider } {
-    const g = new THREE.Group();
     const seatH = 0.45;
+    const k = new Kit();
+    const hide = this.leather;
+    const seam = std(0x170c09, 0.8);
+    const st = this.steel;
+    // The base: five cast legs tapering down to twin castors, the gas lift in its shroud
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2;
-      const arm = this.box(0.32, 0.04, 0.06, this.steel, Math.cos(a) * 0.17, 0.05, Math.sin(a) * 0.17);
-      arm.rotation.y = -a;
-      g.add(arm);
+      const c = Math.cos(a);
+      const n = Math.sin(a);
+      k.round(0.3, 0.035, 0.055, 0.012, st, c * 0.17, 0.085, n * 0.17, 0, -a, -0.1);
+      for (const e of [-1, 1]) k.cyl(0.028, 0.028, 0.018, M.black(), c * 0.31 - n * e * 0.014, 0.028, n * 0.31 + c * e * 0.014, Math.PI / 2, 0, -a + Math.PI / 2, 14);
+      k.cyl(0.012, 0.012, 0.03, st, c * 0.31, 0.062, n * 0.31, 0, 0, 0, 8);
     }
-    g.add(this.box(0.08, seatH - 0.1, 0.08, this.steel, 0, (seatH - 0.1) / 2 + 0.05, 0));
-    g.add(this.box(0.6, 0.11, 0.56, this.leather, 0, seatH - 0.055, 0));
-    // High back at +z (he sits facing -z in the chair's frame), tufted
-    const back = this.box(0.62, 0.86, 0.13, this.leather, 0, seatH + 0.47, 0.3);
-    back.rotation.x = -0.1;
-    g.add(back);
-    const roll = this.box(0.64, 0.1, 0.16, this.leather, 0, seatH + 0.92, 0.33);
-    g.add(roll);
+    k.cyl(0.045, 0.055, 0.07, st, 0, 0.105, 0, 0, 0, 0, 18);
+    k.cyl(0.032, 0.032, 0.16, M.black(), 0, 0.2, 0, 0, 0, 0, 16);
+    k.cyl(0.02, 0.02, 0.14, st, 0, 0.29, 0, 0, 0, 0, 14);
+    k.round(0.24, 0.035, 0.26, 0.01, M.black(), 0, 0.345, 0);
+    k.cyl(0.006, 0.006, 0.14, st, 0.2, 0.345, 0.03, 0, 0, Math.PI / 2, 8);
+    // The seat: two cushions deep, piped, its front edge rolled over
+    k.round(0.6, 0.06, 0.56, 0.02, seam, 0, seatH - 0.075, 0);
+    k.round(0.6, 0.085, 0.55, 0.04, hide, 0, seatH - 0.035, 0);
+    k.round(0.58, 0.075, 0.12, 0.036, hide, 0, seatH - 0.032, -0.235);
+    for (const x of [-0.1, 0.1]) k.box(0.005, 0.004, 0.42, seam, x, seatH + 0.0075, 0.02);
+    // The back at +z (he sits facing −z in the chair's frame): tufted, button
+    // by button, between two padded wings, a roll along the top
+    const tilt = 0.07;
+    const lay = (x: number, y: number, z: number): [number, number, number] => [x, seatH + 0.47 + (y - 0.47) * Math.cos(tilt) - z * Math.sin(tilt), 0.3 + (y - 0.47) * Math.sin(tilt) + z * Math.cos(tilt)];
+    k.round(0.6, 0.88, 0.075, 0.03, hide, ...lay(0, 0.47, 0.03), tilt, 0, 0);
+    for (const s of [-1, 1]) k.round(0.09, 0.84, 0.13, 0.04, hide, ...lay(s * 0.27, 0.47, 0), tilt, 0, 0);
+    for (let r = 0; r < 5; r++) {
+      const n = r % 2 ? 3 : 4;
+      const y = 0.14 + r * 0.165;
+      for (let i = 0; i < n; i++) {
+        const x = (i - (n - 1) / 2) * 0.118;
+        k.add(new THREE.SphereGeometry(0.074, 14, 10), hide, ...lay(x, y, -0.012), tilt, 0, 0, 0.92, 1.18, 0.5);
+        if (i < n - 1) k.add(new THREE.SphereGeometry(0.0095, 8, 6), seam, ...lay(x + 0.059, y, -0.04));
+      }
+    }
+    k.cyl(0.066, 0.066, 0.6, hide, ...lay(0, 0.93, -0.005), 0, 0, Math.PI / 2, 20);
+    for (const s of [-1, 1]) k.add(new THREE.SphereGeometry(0.066, 14, 10), hide, ...lay(s * 0.3, 0.93, -0.005), 0, 0, 0, 0.5, 1, 1);
+    for (let i = 0; i < 9; i++) k.add(new THREE.SphereGeometry(0.007, 6, 5), this.brass, ...lay(-0.24 + i * 0.06, 0.06, 0.07));
+    // Arms: a padded rest on a bent steel loop
     for (const s of [-1, 1]) {
-      g.add(this.box(0.09, 0.08, 0.44, this.leather, s * 0.33, seatH + 0.2, 0.0));
-      g.add(this.box(0.05, 0.18, 0.05, this.steel, s * 0.33, seatH + 0.08, 0.12));
+      k.round(0.085, 0.055, 0.42, 0.024, hide, s * 0.33, seatH + 0.205, 0.0);
+      const loop = new THREE.CatmullRomCurve3([new THREE.Vector3(s * 0.24, seatH - 0.07, 0.1), new THREE.Vector3(s * 0.33, seatH - 0.03, 0.12), new THREE.Vector3(s * 0.335, seatH + 0.1, 0.13), new THREE.Vector3(s * 0.33, seatH + 0.18, 0.05)]);
+      k.add(new THREE.TubeGeometry(loop, 14, 0.016, 8), st);
     }
+    const g = k.build();
     g.position.set(DESK.cx, 0, DESK_BACK - BOSS_BACK);
     g.rotation.y = Math.PI;
     this.group.add(g);
-    for (const o of g.children) this.shootables.push(o);
+    g.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) this.shootables.push(o);
+    });
     const collider = this.blk(DESK.cx, DESK_BACK - BOSS_BACK + 0.05, 0.66, 0.66, 1.0);
     return { group: g, collider };
   }
@@ -682,6 +757,21 @@ export class Level6Builder {
     frame.add(this.box(bar, H, 0.05, this.brass, -W / 2 - bar / 2, 0, 0.025));
     frame.add(this.box(bar, H, 0.05, this.brass, W / 2 + bar / 2, 0, 0.025));
     frame.add(this.box(W, H, 0.02, this.woodDark, 0, 0, 0.01));
+    // The frame's section: an outer lip, a hollow, a beaded inner edge; leaves at the corners
+    {
+      const k = new Kit();
+      const gold = this.brass;
+      for (const s of [-1, 1]) {
+        k.round(W + 2 * bar + 0.03, 0.022, 0.065, 0.008, gold, 0, s * (H / 2 + bar), 0.034);
+        k.round(0.022, H + 2 * bar + 0.03, 0.065, 0.008, gold, s * (W / 2 + bar), 0, 0.034);
+        for (let i = 0; i < 34; i++) k.add(new THREE.SphereGeometry(0.009, 6, 5), gold, -W / 2 + 0.018 + (i * (W - 0.036)) / 33, s * (H / 2 + 0.01), 0.052);
+        for (let i = 0; i < 26; i++) k.add(new THREE.SphereGeometry(0.009, 6, 5), gold, s * (W / 2 + 0.01), -H / 2 + 0.018 + (i * (H - 0.036)) / 25, 0.052);
+        for (const e of [-1, 1]) {
+          for (let i = 0; i < 5; i++) k.add(new THREE.SphereGeometry(0.036, 10, 7), gold, s * (W / 2 + bar / 2 - Math.max(0, i - 2) * 0.05), e * (H / 2 + bar / 2 - Math.max(0, 2 - i) * 0.05), 0.05, 0, 0, s * e * (0.785 + (i - 2) * 0.4), 1.25, 0.6, 0.45);
+        }
+      }
+      frame.add(k.build());
+    }
     // A brass plate under it
     frame.add(this.box(0.3, 0.06, 0.012, this.brass, 0, -H / 2 - bar - 0.07, 0.006));
     this.put(frame, 0, z, 0, y);
@@ -787,6 +877,32 @@ export class Level6Builder {
    */
   private dressRoom(): void {
     this.dressDesk();
+    // Skirting, a dado rail and the ceiling's angle round all four walls, broken for the doorway and the vent
+    {
+      const k = new Kit();
+      const rail = (x0: number, x1: number, z: number, n: number): void => {
+        const len = x1 - x0;
+        const x = (x0 + x1) / 2;
+        k.box(len, 0.11, 0.018, this.woodDark, x, 0.055, z + n * 0.009);
+        k.round(len, 0.018, 0.026, 0.006, this.woodMat, x, 0.115, z + n * 0.013);
+      };
+      k.round(R.x1 - R.x0, 0.05, 0.028, 0.008, this.woodMat, 0, 1.0, R.z0 + 0.014);
+      k.box(R.x1 - R.x0, 0.02, 0.034, this.woodDark, 0, 0.97, R.z0 + 0.017);
+      rail(R.x0, VENT.cx - VENT.w / 2 - 0.08, R.z0, 1);
+      rail(VENT.cx + VENT.w / 2 + 0.08, R.x1, R.z0, 1);
+      for (const s of [-1, 1]) {
+        const x = s < 0 ? R.x0 : R.x1;
+        const len = R.z1 - R.z0;
+        k.box(0.018, 0.11, len, this.woodDark, x - s * 0.009, 0.055, 0);
+        k.round(0.026, 0.018, len, 0.006, this.woodMat, x - s * 0.013, 0.115, 0);
+        k.round(0.028, 0.05, len, 0.008, this.woodMat, x - s * 0.014, 1.0, 0);
+        k.box(0.034, 0.02, len, this.woodDark, x - s * 0.017, 0.97, 0);
+        k.box(0.05, 0.05, len, this.woodDark, x - s * 0.025, R.h - 0.025, 0);
+      }
+      for (const s of [-1, 1]) k.box(R.x1 - R.x0, 0.05, 0.05, this.woodDark, 0, R.h - 0.025, s < 0 ? R.z0 + 0.025 : R.z1 - 0.025);
+      this.put(k.build(), 0, 0);
+      this.put(smokeDetector(), 1.2, 0.9, 0, R.h);
+    }
     // Filing cabinet in the back right corner, drawers to the room
     this.put(fileCabinet(0.6, 1.32, 1.0, 4), R.x1 - 0.3, R.z0 + 0.7);
     this.blk(R.x1 - 0.3, R.z0 + 0.7, 0.62, 1.02, 1.32);
@@ -819,17 +935,41 @@ export class Level6Builder {
         if (k % 9 === 0) x += 0.12;
       }
     }
+    // Its cornice and plinth, a bottle of the good stuff and two glasses, a trophy
+    {
+      const k = new Kit();
+      k.round(SW + 0.08, 0.05, SD + 0.05, 0.014, this.woodDark, 0, SH + 0.015, 0.01);
+      k.round(SW + 0.04, 0.03, SD + 0.02, 0.008, this.woodMat, 0, SH - 0.028, 0.01);
+      k.box(SW, 0.05, 0.03, this.woodDark, 0, 0.025, SD / 2 - 0.02);
+      const ty = SH + 0.04;
+      k.cyl(0.036, 0.036, 0.15, std(0x7a3a0c, 0.12, 0.05), -0.36, ty + 0.075, 0, 0, 0, 0, 16);
+      k.cyl(0.012, 0.034, 0.05, std(0x7a3a0c, 0.12, 0.05), -0.36, ty + 0.175, 0, 0, 0, 0, 16);
+      k.cyl(0.013, 0.013, 0.05, M.black(), -0.36, ty + 0.22, 0, 0, 0, 0, 12);
+      k.box(0.052, 0.07, 0.074, M.paper(), -0.36, ty + 0.07, 0);
+      for (const x of [-0.25, -0.17]) k.cyl(0.033, 0.029, 0.08, std(0xaebcc4, 0.08, 0.1), x, ty + 0.04, 0.03, 0, 0, 0, 16);
+      k.box(0.1, 0.05, 0.1, this.woodDark, 0.3, ty + 0.025, 0);
+      k.cyl(0.012, 0.03, 0.06, this.brass, 0.3, ty + 0.08, 0, 0, 0, 0, 14);
+      k.cyl(0.06, 0.018, 0.11, this.brass, 0.3, ty + 0.165, 0, 0, 0, 0, 18);
+      for (const s of [-1, 1]) k.add(new THREE.TorusGeometry(0.032, 0.006, 6, 14, Math.PI), this.brass, 0.3 + s * 0.052, ty + 0.17, 0, 0, 0, -s * Math.PI / 2);
+      shelf.add(k.build());
+    }
     this.put(shelf, R.x0 + SD / 2, -0.4, Math.PI / 2);
     this.blk(R.x0 + SD / 2, -0.4, SD, SW, SH);
 
     // A safe by the door
-    const safe = new THREE.Group();
-    safe.add(this.box(0.55, 0.62, 0.52, new THREE.MeshStandardMaterial({ color: 0x2c3036, roughness: 0.4, metalness: 0.6 }), 0, 0.31, 0));
-    const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 18), this.brass);
-    dial.rotation.x = Math.PI / 2;
-    dial.position.set(0.05, 0.38, -0.27);
-    safe.add(dial);
-    safe.add(this.box(0.03, 0.14, 0.03, this.brass, -0.14, 0.34, -0.27));
+    const sk = new Kit();
+    const plate = std(0x2c3036, 0.4, 0.6);
+    sk.round(0.55, 0.6, 0.5, 0.02, plate, 0, 0.32, 0.01);
+    sk.round(0.46, 0.5, 0.03, 0.01, std(0x353a41, 0.35, 0.6), 0, 0.32, -0.25);
+    for (const y of [0.16, 0.48]) sk.cyl(0.016, 0.016, 0.1, this.steel, 0.235, y, -0.262, 0, 0, 0, 12);
+    for (const x of [-0.2, 0.2]) for (const z of [-0.17, 0.19]) sk.cyl(0.03, 0.03, 0.03, M.black(), x, 0.012, z, 0, 0, 0, 12);
+    sk.cyl(0.055, 0.06, 0.012, this.steel, 0.05, 0.38, -0.269, Math.PI / 2, 0, 0, 28);
+    sk.cyl(0.036, 0.042, 0.03, this.brass, 0.05, 0.38, -0.286, Math.PI / 2, 0, 0, 24);
+    for (let i = 0; i < 20; i++) sk.box(0.002, 0.009, 0.002, M.paper(), 0.05 + Math.sin(i * 0.314) * 0.05, 0.38 + Math.cos(i * 0.314) * 0.05, -0.2755, 0, 0, -i * 0.314);
+    sk.cyl(0.018, 0.022, 0.03, this.brass, -0.12, 0.36, -0.278, Math.PI / 2, 0, 0, 14);
+    for (let i = 0; i < 3; i++) sk.cyl(0.007, 0.007, 0.15, this.brass, -0.12, 0.36, -0.292, 0, 0, (i / 3) * Math.PI, 8);
+    sk.box(0.12, 0.03, 0.003, this.brass, 0, 0.52, -0.2665);
+    const safe = sk.build();
     this.put(safe, R.x1 - 0.35, R.z1 - 0.45, 0);
     this.blk(R.x1 - 0.35, R.z1 - 0.45, 0.56, 0.54, 0.62);
 
@@ -846,6 +986,12 @@ export class Level6Builder {
     const hand2 = this.box(0.01, 0.13, 0.005, new THREE.MeshLambertMaterial({ color: 0x111111 }), 0, -0.05, 0.022);
     hand2.rotation.z = -0.4;
     clock.add(hand2);
+    {
+      const k = new Kit();
+      for (let i = 0; i < 12; i++) k.box(i % 3 ? 0.004 : 0.008, i % 3 ? 0.014 : 0.024, 0.002, M.black(), Math.sin(i * 0.5236) * 0.13, Math.cos(i * 0.5236) * 0.13, 0.016, 0, 0, -i * 0.5236);
+      k.cyl(0.009, 0.009, 0.012, this.brass, 0, 0, 0.022, Math.PI / 2, 0, 0, 12);
+      clock.add(k.build());
+    }
     this.put(clock, R.x1 - 0.015, -0.6, -Math.PI / 2, 2.1);
   }
 

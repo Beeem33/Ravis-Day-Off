@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { StaffSpot } from '../entities/CivilianAI';
 import { mergeStatic } from './mergeStatic';
 import { BreakableGlass } from './BreakableGlass';
 import { breakableVendingGlass, type LevelParts } from './vendingGlass';
@@ -32,6 +33,8 @@ export interface EnemySpawn {
 }
 
 export interface LevelData {
+  /** Somewhere for the staff to hide, hammer, or slide down a wall. */
+  staffSpots: StaffSpot[];
   group: THREE.Group;
   colliders: Collider[];
   /** Raycast targets for bullets (everything solid + glass + enemies get added later). */
@@ -220,6 +223,7 @@ export class OfficeLevelBuilder {
       shootables: this.shootables,
       occluders: this.occluders,
       waypoints: this.makeWaypoints(),
+      staffSpots: this.makeStaffSpots(),
       enemySpawns: [
         { pos: new THREE.Vector3(0, 0, 10.5), yaw: Math.PI },
         { pos: new THREE.Vector3(-5, 0, -8), yaw: 0 },
@@ -236,6 +240,9 @@ export class OfficeLevelBuilder {
         { pos: new THREE.Vector3(-7.5, 0, 5.5), yaw: 0.3 },
         { pos: new THREE.Vector3(6.5, 0, -6.5), yaw: -1.2 },
         { pos: new THREE.Vector3(-15, 0, -3.5), yaw: 1.4 },
+        { pos: new THREE.Vector3(1.2, 0, 8.1), yaw: 0 },
+        { pos: new THREE.Vector3(11.5, 0, 1.35), yaw: -Math.PI / 2 },
+        { pos: new THREE.Vector3(-10.6, 0, -2.2), yaw: Math.PI / 2 },
       ],
       // And the ones who were already caught
       exitPanel: this.exitPanelMat,
@@ -1401,6 +1408,23 @@ export class OfficeLevelBuilder {
   }
 
   // ------------------------------------------------------------- waypoints
+
+  private makeStaffSpots(): StaffSpot[] {
+    const at = (kind: StaffSpot['kind'], x: number, z: number, yaw: number): StaffSpot => ({ kind, pos: new THREE.Vector3(x, 0, z), yaw });
+    const out: StaffSpot[] = [];
+    // In the corner of each booth, back against its side panel, looking at the way in
+    for (const [i, cx] of [-13.5, -9.5, -5.5, -1.5].entries()) {
+      for (const s of [1, -1]) {
+        const side = i % 2 === (s > 0 ? 0 : 1) ? 1 : -1;
+        out.push(at('cover', cx + 1.12 * side, (s > 0 ? -1.9 : 2.1) - 0.34 * s, side > 0 ? Math.PI / 2 : -Math.PI / 2));
+      }
+    }
+    out.push(at('cover', -1.3, 7.95, 0), at('cover', 1.3, 7.95, 0)); // under reception
+    out.push(at('cover', 7.75, -11.2, Math.PI / 2), at('cover', -5.0, -10.9, Math.PI)); // beside the copier, against the cabinets
+    out.push(at('door', EAST_X - 0.8, 1.35, -Math.PI / 2), at('door', -17.55, 0.1, Math.PI / 2));
+    out.push(at('wall', 11.75, 6.6, Math.PI / 2), at('wall', 11.75, -5.2, Math.PI / 2), at('wall', -17.6, 3.4, -Math.PI / 2), at('wall', -17.6, 7.6, -Math.PI / 2));
+    return out;
+  }
 
   private makeWaypoints(): Waypoint[] {
     const y0 = 0;

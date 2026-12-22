@@ -16,7 +16,7 @@ import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
 import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
-import { CivilianAI } from '../entities/CivilianAI';
+import { CivilianAI, type StaffAct, type StaffWorld } from '../entities/CivilianAI';
 import { FPSHUD } from '../ui/FPSHUD';
 import { Caption } from '../ui/Caption';
 import { QuickMelee } from '../core/QuickMelee';
@@ -437,8 +437,24 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
         })
       );
     }
-    for (const civ of this.civilians) if (civ.alive) this.civAIs.push(new CivilianAI(civ, this.level.waypoints, this.level.colliders, bus));
+    // What each of them's in the middle of as the doors open, before it's whatever comes to them
+    const first: (StaffAct | undefined)[] = [undefined, undefined, undefined, 'cower', 'door', 'cower'];
+    const world: StaffWorld = {
+      spots: this.level.staffSpots,
+      threats: () => this.enemies.filter((e) => e.alive && !e.beingExecuted),
+      staff: () => this.civilians,
+      ravi: () => ({ eye: this.player.camera.getWorldPosition(this.staffEye), yaw: this.player.yaw }),
+      audio,
+      say: (who, text, secs) => this.caption.say(who, text, secs),
+      hush: this.staffHush
+    };
+    this.civilians.forEach((civ, i) => {
+      if (!civ.alive) return;
+      this.civAIs.push(new CivilianAI(civ, this.level.waypoints, this.level.colliders, bus, world, first[i]));
+    });
   }
+  private staffEye = new THREE.Vector3();
+  private staffHush = { t: 6 };
 
   /** The hallways, a frame at a time: who's in them, the water, the wiring, the doors at the end. */
   private updateHall(dt: number): void {
@@ -606,7 +622,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     enemy.flashMuzzle();
     bus.emit(Events.Sound, { position: enemy.position.clone(), radius: 25, kind: 'gunshot' });
     const muzzle = enemy.muzzleWorld();
-    const chest = victim.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+    const chest = victim.position.clone().setY(victim.headWorld().y - 0.42); // (they may be down on the floor)
     const dir = chest.clone().sub(muzzle).normalize();
     this.particles.tracer(muzzle, chest, 0xffe0b0);
     victim.die(chest, dir, this.world, 'torso');
@@ -817,11 +833,13 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     this.hud.setHealth(this.player.health, this.player.regenProgress);
 
     // Staff: run them, let the agents pick them off, pool the ones that fall
+    this.staffHush.t -= dt;
+    if (this.cleared) for (const ai of this.civAIs) if (ai.greet()) break;
     for (let i = 0; i < this.civilians.length; i++) {
       const c = this.civilians[i];
       if (!this.awake) break;
       c.update(dt);
-      if (c.alive) this.civAIs[i]?.update(dt);
+      if (c.alive) this.civAIs[i]?.update(dt); // (the living come first in both lists)
       else if (c.settled && !this.pooledCorpses.has(c)) {
         this.pooledCorpses.add(c);
         const under = this.surfaceBelow(c.corpseBase(), 3);

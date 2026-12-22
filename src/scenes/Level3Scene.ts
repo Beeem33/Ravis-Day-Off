@@ -16,9 +16,10 @@ import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
 import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
-import { CivilianAI } from '../entities/CivilianAI';
+import { CivilianAI, type StaffAct, type StaffWorld } from '../entities/CivilianAI';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
+import { Caption } from '../ui/Caption';
 import { Level3Life } from './Level3Life';
 import { PrologueScene } from './PrologueScene';
 
@@ -68,7 +69,15 @@ export class Level3Scene extends CombatScene<Level3Data> {
   private life!: Level3Life;
   /** Ducking from the impact, and how long until they run. */
   private flinching = new Map<Enemy, number>();
+  private caption!: Caption;
+  private staffEye = new THREE.Vector3();
+  /** What the staff's AIs share: the floor, who's shooting, where Ravi is. */
+  private floor!: StaffWorld;
   private staffAI = new Map<Enemy, CivilianAI>();
+  /** It's over, and they know it. */
+  private staffCalm = false;
+  /** What some of them were carrying when it started. */
+  private carried = new Map<Enemy, THREE.Object3D>();
   private greeter!: Enemy;
   private gunner: Enemy | null = null;
   private agents: Enemy[] = [];
@@ -93,12 +102,6 @@ export class Level3Scene extends CombatScene<Level3Data> {
   private clickHandler = (): void => this.onClick();
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
   private pooled = new Set<Enemy>();
-  /** Staff on their knees pleading — kept turned towards the agents. */
-  private begging = new Set<Enemy>();
-  /** Staff running with their hands clamped over their ears. */
-  private covering = new Set<Enemy>();
-  /** Staff stood watching Ravi once the floor is quiet. */
-  private staring = new Set<Enemy>();
   /** True once the bumper has gone through the wall. */
   private breached = false;
   /** Seconds of masonry still raining out of the hole. */
@@ -207,6 +210,17 @@ export class Level3Scene extends CombatScene<Level3Data> {
     // ---- Staff, going about their day. None of them know yet. In their own
     // clothes, like the call floor: no caps, whatever shirt they came in.
     this.life = new Level3Life(audio);
+    this.floor = {
+      spots: this.level.staffSpots,
+      threats: () => [...this.agents, ...(this.gunner ? [this.gunner] : [])].filter((e) => e.alive && !e.beingExecuted),
+      staff: () => this.staff,
+      ravi: () => ({ eye: this.player.camera.getWorldPosition(this.staffEye), yaw: this.player.yaw }),
+      audio,
+      say: (who, text, secs) => {
+        if (!this.dialogue.isActive && this.phase === 'play') this.caption.say(who, text, secs);
+      },
+      hush: { t: 4 }
+    };
     this.level.deskWorkers.forEach((s, i) => {
       const e = new Enemy(s.pos, s.yaw, i + 2, { name: `STAFF ${i + 1}`, civilian: true });
       e.restyleCrew({ cap: false, glasses: i % 3 === 1 });
@@ -218,17 +232,21 @@ export class Level3Scene extends CombatScene<Level3Data> {
     const cw = this.level.coolerWorker;
     const atCooler = new Enemy(cw.pos, cw.yaw, 9, { name: 'STAFF', civilian: true });
     atCooler.restyleCrew({ cap: false });
-    atCooler.holdProp(Level3Scene.paperCup(), 0.02);
+    const cup = Level3Scene.paperCup();
+    atCooler.holdProp(cup, 0.02);
+    this.carried.set(atCooler, cup);
     this.addStaff(atCooler);
     this.life.cooler(atCooler, cw.yaw);
     // A few more crossing the floor on errands, so the place looks staffed
     this.level.wanderers.forEach((w, i) => {
       const e = new Enemy(w.pos, w.yaw, i + 11, { name: 'STAFF', civilian: true });
       e.restyleCrew({ cap: false, glasses: i === 1 });
-      e.holdProp(Level3Scene.binder([0x1d3f7a, 0x8a2a22][i % 2]), 0.03);
+      const file = Level3Scene.binder([0x1d3f7a, 0x8a2a22][i % 2]);
+      e.holdProp(file, 0.03);
+      this.carried.set(e, file);
       this.addStaff(e);
-      const ai = new CivilianAI(e, this.level.waypoints, this.level.colliders, bus);
-      ai.calmDown(); // strolling, not fleeing — nothing has happened yet
+      const ai = new CivilianAI(e, this.level.waypoints, this.level.colliders, bus, this.floor);
+      ai.calmDown(); // about their work, not fleeing: nothing has happened yet
       this.staffAI.set(e, ai);
     });
 
@@ -242,6 +260,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.hud.show();
     this.buildUI();
     this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
+    this.caption = new Caption(this.ctx.uiRoot);
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -302,6 +321,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     document.removeEventListener('keydown', this.keyHandler);
     this.hud.destroy();
     this.dialogue.destroy();
+    this.caption.destroy();
     this.fadeEl?.remove();
     this.ui.remove();
     this.ctx.input.exitPointerLock();
@@ -397,7 +417,9 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.t = 0;
     this.ctx.audio.truckEngine(1);
     // Every head on the floor comes round to the north wall
-    this.life.hear(new THREE.Vector3(this.level.truckTo.x, 1.4, this.level.breachZ));
+    const noise = new THREE.Vector3(this.level.truckTo.x, 1.4, this.level.breachZ);
+    this.life.hear(noise);
+    for (const ai of this.staffAI.values()) ai.hark(noise);
   }
 
   private beat(key: string, at: number, fn: () => void): void {
@@ -442,6 +464,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
       for (const e of this.staff) {
         if (!e.alive) continue;
         this.life.flinch(e, !e.standing);
+        this.letGo(e);
         e.setWalk(0);
         this.flinching.set(e, 0.3 + Math.random() * 0.65);
       }
@@ -562,82 +585,72 @@ export class Level3Scene extends CombatScene<Level3Data> {
     }
   }
 
-  /** Panic, from whatever they were doing. Blends run so it isn't a snap. */
+  /** Whatever he was carrying, out of his hand and on to the carpet. */
+  private letGo(e: Enemy): void {
+    const o = this.carried.get(e);
+    if (!o) return;
+    this.carried.delete(e);
+    e.root.updateWorldMatrix(true, true);
+    this.scene.attach(o);
+    const size = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    const body = new CANNON.Body({ mass: 0.6, shape: new CANNON.Box(new CANNON.Vec3(Math.max(0.03, size.x * 0.7), Math.max(0.03, size.y * 0.7), Math.max(0.03, size.z * 0.7))), angularDamping: 0.3 });
+    body.position.set(o.position.x, o.position.y, o.position.z);
+    body.quaternion.set(o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w);
+    body.velocity.set((Math.random() - 0.5) * 1.6, 1.6, (Math.random() - 0.5) * 1.6);
+    body.angularVelocity.set(Math.random() * 6 - 3, Math.random() * 6 - 3, Math.random() * 6 - 3);
+    this.world.addBody(body);
+    this.addDebris(o, body);
+  }
+
+  /** Panic, from whatever they were doing. */
   private panic(e: Enemy): void {
     if (!e.alive) return;
+    const sat = !e.standing;
     this.life.release(e);
     this.flinching.delete(e);
     e.pose = null;
     e.setSitting(false);
+    this.staffAI.get(e)?.dispose();
+    // Straight down under the desk they were sat at, rooted to the spot,
+    // tripping over their own chair; most of them, off somewhere
     const roll = Math.random();
-    if (roll < 0.58) {
-      // Bolt for it
-      e.setHandsUp(true);
-      this.staffAI.set(e, new CivilianAI(e, this.level.waypoints, this.level.colliders, this.ctx.bus));
-    } else if (roll < 0.82) {
-      // On their knees, hands up, pleading. Anyone who was already walking
-      // has to lose their AI here or it keeps driving them along and they
-      // glide across the carpet in the kneel.
-      this.plant(e);
-      e.setKneeling(true);
-      e.setHandsUp(true);
-      this.begging.add(e);
-    } else {
-      // Running with their hands over their ears. Same flight as the first
-      // branch, but they are not surrendering — they are just trying not to
-      // hear it, so the hands go to the head instead of into the air.
-      const ai = new CivilianAI(e, this.level.waypoints, this.level.colliders, this.ctx.bus);
-      this.staffAI.set(e, ai);
-      e.setHandsUp(false); // the AI raises them on construction
-      e.setCoveringEars(true);
-      this.covering.add(e);
-    }
+    const first: StaffAct | undefined = sat && roll < 0.3 ? 'cower' : roll < 0.42 ? 'freeze' : roll < 0.52 ? 'stumble' : roll < 0.66 ? 'plead' : undefined;
+    this.staffAI.set(e, new CivilianAI(e, this.level.waypoints, this.level.colliders, this.ctx.bus, this.floor, first));
   }
 
   /**
-   * Pin someone where they stand. The planted poses have no walk cycle, so
-   * an AI still steering them just slides the whole pose over the floor.
-   */
-  private plant(e: Enemy): void {
-    const ai = this.staffAI.get(e);
-    if (!ai) return;
-    ai.dispose();
-    this.staffAI.delete(e);
-    e.setWalk(0);
-  }
-
-  /**
-   * The shooting is over. Everyone still alive comes out of their pose,
-   * stands up, and looks at the man who is still holding a gun.
+   * The shooting is over. Everyone still alive comes down off it: some stand
+   * and look at the man who is still holding a gun, the rest see to
+   * themselves, or each other (CivilianAI).
    */
   private standDownStaff(): void {
+    this.staffCalm = true;
     for (const e of this.staff) {
       if (!e.alive) continue;
-      this.begging.delete(e);
-      this.covering.delete(e);
-      const ai = this.staffAI.get(e);
-      // Most of them just stand and stare at Ravi; a couple go back to
-      // moving, so the floor is not a room of statues.
-      if (Math.random() < 0.78) {
-        if (ai) {
-          ai.dispose();
-          this.staffAI.delete(e);
-        }
-        e.setWalk(0);
-        this.staring.add(e);
-        // and what they do with their hands while they stare
-        this.life.aftermath(e);
-      } else if (ai) {
-        ai.calmDown();
-      } else {
-        const walk = new CivilianAI(e, this.level.waypoints, this.level.colliders, this.ctx.bus);
-        walk.calmDown();
-        this.staffAI.set(e, walk);
-      }
-      // Last, after the AI work: a fresh CivilianAI puts their hands up and
-      // pulls the panicked face back on, so the reset has to come after it.
+      this.life.release(e);
+      this.flinching.delete(e);
       e.standDown();
+      let ai = this.staffAI.get(e);
+      if (!ai) {
+        ai = new CivilianAI(e, this.level.waypoints, this.level.colliders, this.ctx.bus, this.floor);
+        this.staffAI.set(e, ai);
+      }
+      ai.calmDown('concerned');
     }
+  }
+
+  private mark: Enemy | null = null;
+  private markT = 0;
+  /** Who the gun on the truck is after: whoever's on his feet, and somebody else every few seconds. */
+  private turretMark(dt: number): Enemy | null {
+    this.markT -= dt;
+    if (this.mark?.alive && this.markT > 0) return this.mark;
+    this.markT = 2.2 + Math.random() * 2.5;
+    const up = this.staff.filter((s) => s.alive && s !== this.mark);
+    const running = up.filter((s) => this.staffAI.get(s)?.act === 'run');
+    const from = running.length ? running : up;
+    this.mark = from.length ? from[Math.floor(Math.random() * from.length)] : this.mark?.alive ? this.mark : null;
+    return this.mark;
   }
 
   private updateGunner(dt: number): void {
@@ -649,7 +662,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     }
     // Traverse the mount onto whoever he's shooting at, and keep the gunner
     // squared up behind it — he rides the ring, so the two never disagree.
-    const victim = this.staff.find((s) => s.alive);
+    const victim = this.turretMark(dt);
     const tp = victim ? victim.position : this.player.position;
     L.truck.updateMatrixWorld(true);
     const local = L.truck.worldToLocal(tp.clone());
@@ -679,7 +692,6 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.gunnerBurst -= dt;
     if (this.gunnerBurst <= 0) {
       this.gunnerBurst = 0.1;
-      const victim = this.staff.find((s) => s.alive);
       this.ctx.audio.enemyGunshot(g.position.distanceTo(this.player.position) * 0.6);
       g.flashMuzzle();
       // Rounds leave the vehicle gun, not anything in his hands
@@ -690,7 +702,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
       // He only lands one when the floor-wide execution timer says so.
       // Rolling for it every burst put six people a second on the carpet.
       if (victim && this.nextStaffKill <= 0 && this.livingStaff() > STAFF_FLOOR) {
-        const chest = victim.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+        const chest = victim.position.clone().setY(victim.headWorld().y - 0.42); // (they may be down on the floor)
         const dir = chest.clone().sub(muzzle).normalize();
         this.particles.tracer(muzzle, chest, 0xffe0b0);
         this.staffDown(victim);
@@ -702,6 +714,20 @@ export class Level3Scene extends CombatScene<Level3Data> {
         const stray = (victim ? victim.position : this.player.position)
           .clone()
           .add(new THREE.Vector3((Math.random() - 0.5) * 3, 0.9 + Math.random(), (Math.random() - 0.5) * 3));
+        // Over their heads, not through somebody who's got down and is staying down
+        const line = new THREE.Line3(muzzle, stray.clone().addScaledVector(stray.clone().sub(muzzle).normalize(), 8));
+        const near = new THREE.Vector3();
+        for (let tries = 0; tries < 4; tries++) {
+          const close = this.staff.some((s) => {
+            if (!s.alive) return false;
+            const c = s.headWorld();
+            c.y -= 0.45;
+            return line.closestPointToPoint(c, true, near).distanceTo(c) < 0.85;
+          });
+          if (!close) break;
+          stray.y += 0.9;
+          line.end.copy(stray).addScaledVector(stray.clone().sub(muzzle).normalize(), 8);
+        }
         const dir = stray.sub(muzzle).normalize();
         const end = this.castBullet(muzzle, dir, g);
         this.particles.tracer(muzzle, end, 0xffe0b0);
@@ -808,7 +834,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     agent.flashMuzzle();
     bus.emit(Events.Sound, { position: agent.position.clone(), radius: 25, kind: 'gunshot' });
     const muzzle = agent.muzzleWorld();
-    const chest = victim.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+    const chest = victim.position.clone().setY(victim.headWorld().y - 0.42); // (they may be down on the floor)
     const dir = chest.clone().sub(muzzle).normalize();
     this.particles.tracer(muzzle, chest, 0xffe0b0);
     this.staffDown(victim);
@@ -829,9 +855,6 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.life.release(victim);
     this.flinching.delete(victim);
     victim.pose = null;
-    this.begging.delete(victim);
-    this.covering.delete(victim);
-    this.staring.delete(victim);
     this.staffAI.get(victim)?.dispose();
     this.staffAI.delete(victim);
   }
@@ -1099,6 +1122,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     }
 
     this.dialogue.update(dt);
+    this.caption.update(dt);
     this.updateExit(dt);
 
     // Camera shake from the impact
@@ -1114,24 +1138,6 @@ export class Level3Scene extends CombatScene<Level3Data> {
     const canFire = this.phase === 'play' && this.player.alive && input.pointerLocked && !busy;
     this.arsenal.updateFire(dt, input, canFire, (rounds, mag, reloading) => this.hud.setAmmo(rounds, mag, reloading));
 
-    // Anyone pleading keeps facing the raid — begging at a wall reads as a
-    // bug rather than a person.
-    if (this.begging.size) {
-      const threat = this.agents.find((a) => a.alive)?.position
-        ?? (this.gunner?.alive ? this.gunner.position : this.level.truck.position);
-      for (const e of this.begging) {
-        if (e.alive) e.faceToward(threat, dt, 2.4);
-        else this.begging.delete(e);
-      }
-    }
-    // Afterwards they watch the one still holding a gun
-    if (this.staring.size) {
-      for (const e of this.staring) {
-        if (e.alive) e.faceToward(this.player.position, dt, 2.0);
-        else this.staring.delete(e);
-      }
-    }
-
     // What they're all doing with their hands
     this.life.update(dt, this.player.position, { line: this.dialogue.line, progress: this.dialogue.progress, typing: this.dialogue.typing });
     // Ducked from the impact: up and away once their nerve comes back
@@ -1142,12 +1148,14 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
     // Everyone on the floor
     let attacking = false;
+    this.floor.hush.t -= dt;
+    if (this.staffCalm) for (const ai of this.staffAI.values()) if (ai.greet()) break;
     for (const e of this.staff) {
       e.update(dt);
-      // A rooted pose has no walk cycle — running an AI over it slides the
-      // whole body across the floor without moving a leg. Nor does a duck.
-      if (e.alive && !e.rooted && !this.flinching.has(e)) this.staffAI.get(e)?.update(dt);
-      else this.poolCorpse(e);
+      if (e.alive) {
+        // (nobody goes anywhere while they're ducked from the impact)
+        if (!this.flinching.has(e)) this.staffAI.get(e)?.update(dt);
+      } else this.poolCorpse(e);
     }
     this.gunner?.update(dt);
     if (this.gunner && !this.gunner.alive) this.poolCorpse(this.gunner);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { StaffSpot } from '../entities/CivilianAI';
 import { FlickeringLight } from './FlickeringLight';
 import { BreakableGlass } from './BreakableGlass';
 import { breakableVendingGlass, type LevelParts } from './vendingGlass';
@@ -22,6 +23,8 @@ export interface Level3Data {
   shootables: THREE.Object3D[];
   occluders: THREE.Object3D[];
   waypoints: Waypoint[];
+  /** Somewhere for the staff to hide, hammer, slide down a wall, or stop for a word. */
+  staffSpots: StaffSpot[];
   glassPanes: BreakableGlass[];
   flickering: FlickeringLight[];
   playerSpawn: THREE.Vector3;
@@ -158,6 +161,7 @@ export class Level3Builder {
       shootables: this.shootables,
       occluders: this.occluders,
       waypoints: this.makeWaypoints(),
+      staffSpots: this.makeStaffSpots(),
       glassPanes: this.glassPanes,
       flickering: this.flickering,
       playerSpawn: new THREE.Vector3(HALL_X0 + 1.4, 0, 0),
@@ -1321,6 +1325,21 @@ export class Level3Builder {
   }
 
   // ------------------------------------------------------------ waypoints
+
+  private makeStaffSpots(): StaffSpot[] {
+    const at = (kind: StaffSpot['kind'], x: number, z: number, yaw: number): StaffSpot => ({ kind, pos: new THREE.Vector3(x, 0, z), yaw });
+    const out: StaffSpot[] = [];
+    // Down against a desk, beside its chair; and a place to stop at the end of one for a word
+    for (const [x, z] of [[-9.4, -5.1], [-4.2, -5.1], [-9.4, 1.2], [-4.2, 1.2], [1.0, 1.2], [-9.4, -9.4], [-4.2, -9.4]]) {
+      out.push(at('cover', x + 0.72, z - 0.62, Math.PI));
+      if (z > -9) out.push(at('desk', x - 1.35, z - 0.55, -Math.PI / 2 + 0.17));
+    }
+    for (const z of [-5.1, 1.2]) out.push(at('cover', -4.2 - 0.78, z + 0.72, 0));
+    out.push(at('cover', BR_X0 + 0.6, 3.3, 0), at('cover', 9.0, 6.6, 0), at('cover', 12.2, 3.2, Math.PI / 2)); // the breakroom: under the glass, behind the table
+    out.push(at('door', OFF_X1 - 0.65, (EXIT_Z0 + EXIT_Z1) / 2, -Math.PI / 2));
+    out.push(at('wall', OFF_X0 + 0.5, 3.4, -Math.PI / 2), at('wall', OFF_X0 + 0.6, -2.9, -Math.PI / 2), at('wall', OFF_X1 - 0.6, -1.6, Math.PI / 2), at('wall', -1.6, OFF_Z1 - 0.5, 0), at('wall', 2.6, OFF_Z1 - 0.5, 0));
+    return out;
+  }
 
   private makeWaypoints(): Waypoint[] {
     const pts: [number, number, number][] = [

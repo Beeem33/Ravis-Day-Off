@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collider } from './OfficeLevelBuilder';
 import { mergeStatic } from './mergeStatic';
+import { leafyShrub, leafyTree } from './LeafyTree';
+import { Kit } from './WorkstationProps';
 import type { CarKind, Level8Data, ParkedSlot, PileSlot } from '../scenes/Level8Contracts';
 
 // ---------------------------------------------------------------- the lot
@@ -876,7 +878,7 @@ function mats(): Mats {
     carBody: new THREE.MeshBasicMaterial({ vertexColors: true }),
     carTrim: new THREE.MeshBasicMaterial({ vertexColors: true }),
     trunk: new THREE.MeshBasicMaterial({ vertexColors: true }),
-    crown: new THREE.MeshBasicMaterial({ vertexColors: true }),
+    crown: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     skyline: new THREE.MeshBasicMaterial({ map: tiling(windowsCanvas()), vertexColors: true }),
     proxy: new THREE.MeshBasicMaterial({ visible: false })
   };
@@ -931,6 +933,7 @@ export class Level8Builder {
     this.buildKerbs();
     this.buildFacade();
     this.buildStairDoor();
+    this.buildFacadeKit();
     this.buildSigns();
     this.buildFences();
     this.buildGate();
@@ -1477,6 +1480,165 @@ export class Level8Builder {
     this.solid(0.05, 0.05, ldw - 0.4, ld.x1 - 0.12, 0.95, lz, m.frame, frameO);
   }
 
+  /**
+   * What years of tenants bolt to a building: joints between the concrete
+   * panels, rainwater pipes, blinds half down in the windows, air
+   * conditioners under them with their stains, floodlights, a vent, the
+   * alarm's bell box and the entry phone by the door, and the plant on the
+   * roof. On the path against the wall: a bench, a bin, a bike rack.
+   */
+  private buildFacadeKit(): void {
+    const m = this.m;
+    const F = L8.facade;
+    const S = F.storey;
+    const top = F.floors * S;
+    const rnd = lcg(409);
+    const wire = { collide: false, occlude: false, surface: 'metal' };
+    const flat = { collide: false, occlude: false };
+    const pale = new THREE.MeshLambertMaterial({ color: 0xb9b6a8 });
+    const case_ = new THREE.MeshLambertMaterial({ color: 0xbfc3c4 });
+    const stain = new THREE.MeshLambertMaterial({ color: 0x1b1d1e, transparent: true, opacity: 0.16, depthWrite: false });
+    // Panel joints, every 3 m or so where there's no window
+    for (const z of [-5.2, -2.2, 0.8, 10.9, 24.6, 27.6, 30.6]) this.solid(0.012, top + F.parapet, 0.025, -0.004, 0.46, z, m.frame, flat);
+    // Rainwater pipes, a hopper head under the coping and a shoe at the foot
+    for (const z of [-6.4, 32.4]) {
+      const k = new Kit();
+      k.cyl(0.055, 0.055, top + 0.4, m.galv, -0.09, (top + 0.4) / 2 + 0.25, 0, 0, 0, 0, 10);
+      k.add(new THREE.CylinderGeometry(0.17, 0.08, 0.32, 4).rotateY(Math.PI / 4), m.galv, -0.12, top + 0.78, 0);
+      for (let y = 1.2; y < top; y += 2.2) k.box(0.1, 0.05, 0.17, m.galv, -0.05, y, 0);
+      k.cyl(0.055, 0.055, 0.22, m.galv, -0.16, 0.2, 0, 0, 0, -0.9, 10);
+      this.put(k.build(), 0, z);
+    }
+    for (let f = 0; f < F.floors; f++) {
+      const ys = f * S + L8.sill;
+      const yh = f * S + L8.head;
+      for (const [a, b] of L8.windows) {
+        const n = Math.round((b - a) / 1.6);
+        const w = (b - a) / n;
+        for (let i = 0; i < n; i++) {
+          if (rnd() > 0.45) continue;
+          // A blind, let down as far as whoever sat there liked
+          const drop = (yh - ys) * (0.15 + rnd() * rnd() * 0.75);
+          const z = a + w * (i + 0.5);
+          this.solid(0.012, drop, w - 0.08, 0.139, yh - 0.05 - drop, z, pale, flat);
+          this.solid(0.02, 0.025, w - 0.07, 0.136, yh - 0.06 - drop, z, m.frame, flat);
+        }
+      }
+    }
+    // Air conditioners, on brackets under the odd window
+    for (const [f, z] of [[1, 3.4], [2, 15.4], [2, 8.4], [3, 19.6], [4, 5.2], [5, 14.4], [6, 8.0], [6, 20.6], [7, 4.4]] as const) {
+      const y = f * S + 0.16;
+      const k = new Kit();
+      k.round(0.34, 0.5, 0.82, 0.02, case_, -0.24, 0.27, 0);
+      k.cyl(0.19, 0.19, 0.012, m.frame, -0.412, 0.27, -0.12, 0, 0, Math.PI / 2, 24);
+      for (const r of [0.05, 0.1, 0.15, 0.195]) k.add(new THREE.TorusGeometry(r, 0.005, 5, 24).rotateY(Math.PI / 2), case_, -0.42, 0.27, -0.12);
+      for (let i = 0; i < 4; i++) k.box(0.008, 0.38, 0.008, case_, -0.42, 0.27, -0.12, i * 0.785);
+      for (let i = 0; i < 9; i++) k.box(0.006, 0.012, 0.18, m.frame, -0.411, 0.1 + i * 0.042, 0.27);
+      for (const s of [-1, 1]) {
+        k.box(0.4, 0.03, 0.04, m.galv, -0.2, 0, s * 0.3);
+        k.box(0.03, 0.3, 0.03, m.galv, -0.2, -0.13, s * 0.3, 0, 0, -0.85);
+      }
+      k.cyl(0.018, 0.018, 0.55, m.lampHead, -0.04, -0.15, 0.36, 0, 0, 0, 8);
+      this.put(k.build(), 0, z, 0, y);
+      // ...and what drips from it, down the wall
+      const run = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 1.5), stain);
+      run.rotation.y = -Math.PI / 2;
+      run.position.set(-0.006, y - 0.9, z + 0.3);
+      this.group.add(run);
+    }
+    // Floodlights over the path
+    for (const z of [0.6, 10.7, 13.4, 23.2, 29.4]) {
+      const k = new Kit();
+      k.box(0.05, 0.14, 0.14, m.lampHead, -0.025, 0, 0);
+      k.box(0.16, 0.03, 0.03, m.lampHead, -0.12, 0, 0);
+      k.round(0.14, 0.17, 0.26, 0.02, m.lampHead, -0.24, -0.02, 0, 0, 0, -0.5);
+      k.box(0.012, 0.13, 0.22, m.lens, -0.303, -0.056, 0, 0, 0, -0.5);
+      this.put(k.build(), 0, z, 0, z > 10 && z < 14 ? 3.0 : 3.3);
+    }
+    // By the door: the entry phone, a bell box, a louvred vent low down
+    {
+      const k = new Kit();
+      k.round(0.03, 0.24, 0.13, 0.008, m.galv, -0.015, 1.35, 0.95);
+      for (let i = 0; i < 4; i++) k.box(0.006, 0.012, 0.07, m.lampHead, -0.031, 1.42 - i * 0.02, 0.95);
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) k.box(0.008, 0.016, 0.02, m.lampHead, -0.031, 1.32 - r * 0.026, 0.92 + c * 0.03);
+      k.round(0.09, 0.3, 0.26, 0.02, m.yellow, -0.045, 3.2, -0.45);
+      k.box(0.006, 0.08, 0.2, m.lampHead, -0.092, 3.22, -0.45);
+      k.box(0.03, 0.4, 0.6, m.galv, -0.015, 0.75, -1.1);
+      for (let i = 0; i < 8; i++) k.box(0.03, 0.03, 0.54, m.galv, -0.035, 0.6 + i * 0.045, -1.1, 0, 0, 0.6);
+      this.put(k.build(), 0, L8.door.z);
+    }
+    // The bench, the bin and the bikes nobody came back for
+    {
+      const k = new Kit();
+      const plank = new THREE.MeshLambertMaterial({ color: 0x7a5a3a });
+      for (let i = 0; i < 4; i++) k.round(0.1, 0.035, 1.8, 0.01, plank, -0.7 + i * 0.12, 0.45, 0);
+      for (let i = 0; i < 3; i++) k.round(0.03, 0.1, 1.8, 0.01, plank, -0.24 + i * 0.02, 0.58 + i * 0.13, 0, 0, 0, -0.16);
+      for (const s of [-1, 1]) {
+        k.box(0.5, 0.05, 0.06, m.lampHead, -0.52, 0.415, s * 0.7);
+        k.box(0.05, 0.42, 0.06, m.lampHead, -0.7, 0.21, s * 0.7);
+        k.box(0.05, 0.9, 0.06, m.lampHead, -0.27, 0.45, s * 0.7, 0, 0, -0.1);
+        k.box(0.42, 0.035, 0.06, m.lampHead, -0.5, 0.64, s * 0.86);
+        k.box(0.035, 0.24, 0.05, m.lampHead, -0.69, 0.53, s * 0.86);
+      }
+      this.put(k.build(), 0, 25.4);
+      this.blk(-0.48, 25.4, 0.62, 1.84, 0.8);
+      const b = new Kit();
+      b.cyl(0.24, 0.21, 0.78, m.lampHead, 0, 0.42, 0, 0, 0, 0, 20);
+      for (let i = 0; i < 18; i++) b.box(0.012, 0.7, 0.03, m.frame, Math.cos((i / 18) * 6.283) * 0.236, 0.42, Math.sin((i / 18) * 6.283) * 0.236, 0, (-i / 18) * 6.283, 0);
+      b.add(new THREE.TorusGeometry(0.235, 0.022, 8, 24), m.galv, 0, 0.82, 0, Math.PI / 2);
+      b.cyl(0.2, 0.2, 0.01, m.frame, 0, 0.8, 0, 0, 0, 0, 18);
+      this.put(b.build(), -0.45, 27.1);
+      this.blk(-0.45, 27.1, 0.5, 0.5, 0.86);
+      const r = new Kit();
+      for (let i = 0; i < 4; i++) {
+        const hoop = new THREE.CubicBezierCurve3(V(-0.4, 0, 0), V(-0.4, 1.1, 0), V(0.4, 1.1, 0), V(0.4, 0, 0));
+        r.add(new THREE.TubeGeometry(hoop, 14, 0.024, 8), m.galv, 0, 0, i * 0.75);
+        for (const e of [-0.4, 0.4]) r.cyl(0.05, 0.05, 0.012, m.galv, e, 0.006, i * 0.75, 0, 0, 0, 12);
+      }
+      this.put(r.build(), -0.95, 29.2);
+      this.blk(-0.95, 30.3, 0.86, 2.35, 0.85);
+      const bike = new Kit();
+      const paint = new THREE.MeshLambertMaterial({ color: 0x2a6a8c });
+      for (const x of [-0.52, 0.52]) {
+        bike.add(new THREE.TorusGeometry(0.33, 0.017, 7, 30), m.lampHead, x, 0.35, 0);
+        for (let i = 0; i < 8; i++) bike.box(0.62, 0.003, 0.003, m.galv, x, 0.35, 0, 0, 0, (i / 8) * Math.PI);
+        bike.cyl(0.02, 0.02, 0.09, m.galv, x, 0.35, 0, Math.PI / 2, 0, 0, 8);
+      }
+      const tube = (x0: number, y0: number, x1: number, y1: number, rr = 0.015): void => {
+        bike.cyl(rr, rr, Math.hypot(x1 - x0, y1 - y0), paint, (x0 + x1) / 2, (y0 + y1) / 2, 0, 0, 0, Math.atan2(-(x1 - x0), y1 - y0), 8);
+      };
+      tube(-0.52, 0.35, -0.38, 0.98);
+      tube(-0.41, 0.84, 0.13, 0.86);
+      tube(-0.43, 0.74, 0.06, 0.32, 0.018);
+      tube(0.06, 0.32, 0.16, 0.95);
+      tube(0.52, 0.35, 0.06, 0.32, 0.011);
+      tube(0.52, 0.35, 0.13, 0.82, 0.01);
+      bike.round(0.26, 0.05, 0.13, 0.02, m.lampHead, 0.18, 0.97, 0);
+      bike.cyl(0.013, 0.013, 0.52, m.galv, -0.37, 1.02, 0, Math.PI / 2, 0, 0, 8);
+      for (const e of [-1, 1]) bike.cyl(0.017, 0.017, 0.11, m.lampHead, -0.37, 1.02, e * 0.24, Math.PI / 2, 0, 0, 8);
+      bike.cyl(0.09, 0.09, 0.008, m.galv, 0.06, 0.32, 0.05, Math.PI / 2, 0, 0, 20);
+      const b1 = bike.build();
+      b1.rotation.set(0.1, 0, 0);
+      this.put(new THREE.Group().add(b1), -0.95, 29.42);
+    }
+    // The roof: plant, a mast with its stays, a dish, the ladder over the coping
+    {
+      const roof = top + F.parapet;
+      const k = new Kit();
+      for (const [x, z, w] of [[4.5, 2, 2.6], [4.5, 22, 3.2], [5, 27, 2.2]] as const) {
+        k.round(2.2, 1.6, w, 0.05, case_, x, 0.95, z);
+        for (let i = 0; i < 8; i++) k.box(0.03, 0.05, w - 0.3, m.frame, x - 1.11, 0.45 + i * 0.13, z);
+        k.cyl(0.5, 0.5, 0.18, m.galv, x, 1.84, z, 0, 0, 0, 20);
+      }
+      k.cyl(0.04, 0.07, 7, m.galv, 3, 3.5, 12, 0, 0, 0, 8);
+      for (const y of [3.4, 4.6, 5.8]) k.box(0.02, 0.02, 1.5, m.galv, 3, y, 12);
+      for (const s of [-1, 1]) k.cyl(0.008, 0.008, 5.6, m.lampHead, 3, 2.6, 12 + s * 1.25, s * -0.46, 0, 0, 5);
+      k.add(new THREE.SphereGeometry(0.75, 20, 8, 0, Math.PI * 2, 0, 0.9), case_, 2.4, 1.4, 7.4, 0, 0, 1.9);
+      k.cyl(0.05, 0.05, 1.2, m.galv, 2.7, 0.6, 7.4, 0, 0, 0, 8);
+      this.put(k.build(), 0, 0, 0, roof);
+    }
+  }
+
   // ------------------------------------------------------------ stair door
 
   /**
@@ -1694,24 +1856,35 @@ export class Level8Builder {
   private buildLamps(): void {
     const m = this.m;
     const g = new THREE.Group();
-    const poleGeo = new THREE.CylinderGeometry(0.07, 0.11, 7.2, 8);
-    poleGeo.translate(0, 3.6, 0);
     for (const isl of ISLANDS) {
       if (isl.lamp === undefined) continue;
       const x = isl.lamp;
       const z = (isl.z0 + isl.z1) / 2;
-      const y = 0.12;
-      const pole = new THREE.Mesh(poleGeo, m.galv);
-      pole.position.set(x, y, z);
-      g.add(pole);
-      g.add(this.box(0.34, 0.5, 0.34, m.galv, x, y + 0.25, z));
-      // Two heads on the lane's islands, one on those by the south fence
+      const k = new Kit();
+      // Concrete footing, the base plate on its four bolts, a door in the pole for the wiring
+      k.cyl(0.27, 0.3, 0.5, m.kerb, 0, 0.25, 0, 0, 0, 0, 16);
+      k.box(0.34, 0.025, 0.34, m.galv, 0, 0.512, 0);
+      for (const a of [-1, 1]) for (const b of [-1, 1]) k.cyl(0.016, 0.016, 0.05, m.lampHead, a * 0.13, 0.54, b * 0.13, 0, 0, 0, 6);
+      k.cyl(0.07, 0.115, 6.7, m.galv, 0, 3.87, 0, 0, 0, 0, 12);
+      for (const y of [0.56, 2.6, 4.9]) k.cyl(0.123 - y * 0.0065, 0.126 - y * 0.0065, 0.05, m.galv, 0, y, 0, 0, 0, 0, 12);
+      k.box(0.1, 0.34, 0.03, m.lampHead, 0, 1.0, -0.098);
+      k.cyl(0.035, 0.07, 0.12, m.galv, 0, 7.26, 0, 0, 0, 0, 12);
+      // Two heads on the lane's islands, one on those by the south fence: a
+      // bent arm out to each, the head finned on top with its lens under a visor
       const arms = isl.z1 < 20 ? [-1, 1] : [-1];
       for (const s of arms) {
-        g.add(this.box(0.07, 0.07, 1.25, m.galv, x, y + 7.05, z + s * 0.62));
-        g.add(this.box(0.3, 0.14, 0.62, m.lampHead, x, y + 7.0, z + s * 1.3));
-        g.add(this.box(0.24, 0.02, 0.5, m.lens, x, y + 6.92, z + s * 1.3));
+        const bend = new THREE.CubicBezierCurve3(V(0, 6.6, 0), V(0, 7.15, s * 0.1), V(0, 7.2, s * 0.6), V(0, 7.12, s * 1.1));
+        k.add(new THREE.TubeGeometry(bend, 10, 0.036, 8), m.galv);
+        k.box(0.1, 0.06, 0.18, m.galv, 0, 7.11, s * 1.08);
+        k.round(0.32, 0.1, 0.66, 0.03, m.lampHead, 0, 7.06, s * 1.42, s * 0.05);
+        for (let i = 0; i < 6; i++) k.box(0.26, 0.05, 0.012, m.lampHead, 0, 7.13, s * (1.22 + i * 0.06), s * 0.05);
+        k.box(0.25, 0.014, 0.46, m.lens, 0, 7.004, s * 1.44, s * 0.05);
+        k.box(0.32, 0.05, 0.014, m.lampHead, 0, 6.995, s * 1.74, s * 0.05);
       }
+      k.cyl(0.028, 0.028, 0.05, m.lens, 0, 7.34, 0, 0, 0, 0, 10);
+      const post = k.build();
+      post.position.set(x, 0.12, z);
+      g.add(post);
       this.blk(x, z, 0.34, 0.34, 7.3);
     }
     this.put(g, 0, 0);
@@ -1768,43 +1941,57 @@ export class Level8Builder {
       placed++;
     }
 
-    const trunkGeo = new THREE.CylinderGeometry(0.17, 0.26, 3.0, 7);
-    trunkGeo.translate(0, 1.5, 0);
-    bakeShade(trunkGeo, sunShade);
-    const lumps: [number, number, number, number][] = [
-      [0, 4.4, 0, 1.9],
-      [0.85, 5.25, 0.35, 1.45],
-      [-0.75, 4.95, -0.45, 1.4],
-      [0.1, 5.9, -0.2, 1.1]
-    ];
-    const crownGeo = mergeGeometries(
-      lumps.map(([x, y, z, r]) => {
-        const g = new THREE.IcosahedronGeometry(r, 1);
-        g.translate(x, y, z);
-        bakeShade(g, sunShade);
-        return g;
-      }),
-      false
-    );
-    const trunks = new THREE.InstancedMesh(trunkGeo, m.trunk, spots.length);
-    const crowns = new THREE.InstancedMesh(crownGeo, m.crown, spots.length);
+    // The ones he passes or looks up at get every leaf; the rest, their shape
+    const near = spots.filter((t) => t.x > -104 && t.x < 0 && t.z > -20 && t.z < 45);
+    const far = spots.filter((t) => !near.includes(t));
     const mtx = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const p = new THREE.Vector3();
     const sc = new THREE.Vector3();
     const col = new THREE.Color();
     // Never turned: their light is baked facing the sun
-    spots.forEach((t, i) => {
-      mtx.compose(p.set(t.x, t.y, t.z), q, sc.set(t.s, t.s * (0.9 + rnd() * 0.25), t.s));
-      trunks.setMatrixAt(i, mtx);
-      crowns.setMatrixAt(i, mtx);
-      crowns.setColorAt(i, col.setHSL(0.24 + rnd() * 0.08, 0.36 + rnd() * 0.2, 0.2 + rnd() * 0.09));
-      trunks.setColorAt(i, col.setHSL(0.07 + rnd() * 0.03, 0.22 + rnd() * 0.1, 0.12 + rnd() * 0.05));
-    });
-    for (const im of [trunks, crowns]) {
-      im.frustumCulled = false;
-      this.group.add(im);
+    for (const [list, detail] of [[near, true], [far, false]] as const) {
+      const tree = leafyTree(sunShade, lcg(97), detail);
+      const trunks = new THREE.InstancedMesh(tree.trunk, m.trunk, list.length);
+      const crowns = new THREE.InstancedMesh(tree.crown, m.crown, list.length);
+      list.forEach((t, i) => {
+        mtx.compose(p.set(t.x, t.y, t.z), q, sc.set(t.s, t.s * (0.9 + rnd() * 0.25), t.s));
+        trunks.setMatrixAt(i, mtx);
+        crowns.setMatrixAt(i, mtx);
+        crowns.setColorAt(i, col.setHSL(0.24 + rnd() * 0.06, 0.4 + rnd() * 0.2, 0.2 + rnd() * 0.08));
+        trunks.setColorAt(i, col.setHSL(0.07 + rnd() * 0.03, 0.22 + rnd() * 0.1, 0.14 + rnd() * 0.05));
+      });
+      for (const im of [trunks, crowns]) {
+        im.frustumCulled = false;
+        this.group.add(im);
+      }
     }
+    this.buildShrubs();
+  }
+
+  /** Low shrubs along the islands' beds and by the building: clumps of the same leaf, no higher than a shin or a knee. */
+  private buildShrubs(): void {
+    const m = this.m;
+    const rnd = lcg(211);
+    const at: [number, number, number, number][] = [];
+    for (const isl of ISLANDS) {
+      const zc = (isl.z0 + isl.z1) / 2;
+      for (let x = isl.x0 + 0.75; x < isl.x1 - 0.6; x += 0.85 + rnd() * 0.5) {
+        if ([isl.lamp, isl.tree].some((o) => o !== undefined && Math.abs(o - x) < 0.75)) continue;
+        at.push([x, 0.1, zc + (rnd() - 0.5) * 0.7, 0.3 + rnd() * 0.16]);
+      }
+    }
+    const crown = leafyShrub(sunShade, lcg(33));
+    const inst = new THREE.InstancedMesh(crown, m.crown, at.length);
+    const mtx = new THREE.Matrix4();
+    const col = new THREE.Color();
+    at.forEach(([x, y, z, s], i) => {
+      mtx.makeScale(s * 2.6, s * (2.0 + rnd() * 0.9), s * 2.2).setPosition(x, y, z);
+      inst.setMatrixAt(i, mtx);
+      inst.setColorAt(i, col.setHSL(0.26 + rnd() * 0.07, 0.36 + rnd() * 0.16, 0.13 + rnd() * 0.06));
+    });
+    inst.frustumCulled = false;
+    this.group.add(inst);
   }
 
   // --------------------------------------------------------- backdrop cars

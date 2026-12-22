@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { Kit } from './WorkstationProps';
 
 /**
  * WellBuilder — the Maut ka Kuan: a Well of Death at a mela by day, built
@@ -421,6 +423,109 @@ export function buildWell(scene: THREE.Scene): Well {
     group.add(cable);
   }
 
+  // ---- what holds it all up: the staging under the gallery's lip, bunting, speakers, a stand for whoever's calling it
+  {
+    const k = new Kit();
+    const steel = new THREE.MeshStandardMaterial({ color: 0x55585e, roughness: 0.55, metalness: 0.6 });
+    const black = new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.75 });
+    // Tie bolts round the wall's top, between the bands, a plate to each; and the clamps the cable runs through
+    const plate = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.16, 0.03), steel, 96);
+    const nut = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 0.07, 6).rotateX(Math.PI / 2), black, 96);
+    const clamp = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.12, 0.2), steel, 48);
+    const m4 = new THREE.Matrix4();
+    const cy = prof(V_TOP).y + 1.6;
+    for (let i = 0; i < 96; i++) {
+      const a = ((i + 0.5) / 96) * Math.PI * 2;
+      m4.makeRotationY(a).setPosition(Math.sin(a) * (R - 0.04), H - 0.42, Math.cos(a) * (R - 0.04));
+      plate.setMatrixAt(i, m4);
+      m4.setPosition(Math.sin(a) * (R - 0.08), H - 0.42, Math.cos(a) * (R - 0.08));
+      nut.setMatrixAt(i, m4);
+      if (i % 2) continue;
+      m4.setPosition(Math.sin(a) * (R - 0.08), cy, Math.cos(a) * (R - 0.08));
+      clamp.setMatrixAt(i / 2, m4);
+    }
+    for (const im of [plate, nut, clamp]) {
+      im.frustumCulled = false;
+      group.add(im);
+    }
+    // Horn speakers in pairs on the gallery's posts, turned down into the drum
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const g = new Kit();
+      for (const s of [-1, 1]) {
+        g.add(new THREE.CylinderGeometry(0.34, 0.07, 0.6, 18, 1, true).rotateX(-Math.PI / 2 - 0.5), new THREE.MeshStandardMaterial({ color: 0xb9bcc0, roughness: 0.5, metalness: 0.4, side: THREE.DoubleSide }), s * 0.42, 0, -0.45, 0, s * 0.35, 0);
+        g.cyl(0.1, 0.1, 0.24, black, s * 0.33, 0.17, -0.1, Math.PI / 2 - 0.5, 0, 0, 12);
+      }
+      g.box(0.9, 0.06, 0.06, steel, 0, 0.1, -0.05);
+      const o = g.build();
+      o.position.set(Math.sin(a) * (R + 3.6), H + 4.6, Math.cos(a) * (R + 3.6));
+      o.rotation.y = a;
+      group.add(o);
+    }
+    // Bunting: pennants from post to post, over the crowd's heads
+    const cols = [0xc8261c, 0xf2c419, 0x1d5fb0, 0x2b7a3c, 0xffffff];
+    const flags = new THREE.InstancedMesh(new THREE.ConeGeometry(0.2, 0.46, 3).scale(1, -1, 0.08), new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), 6 * 22);
+    const c = new THREE.Color();
+    for (let i = 0; i < 6; i++) {
+      for (let j = 0; j < 22; j++) {
+        const u = (j + 0.5) / 22;
+        const a = ((i + u) / 6) * Math.PI * 2;
+        const rr = (R + 3.6) * (1 - 0.13 * Math.sin(u * Math.PI));
+        m4.makeRotationY(a).setPosition(Math.sin(a) * rr, H + 3.6 - Math.sin(u * Math.PI) * 0.75, Math.cos(a) * rr);
+        flags.setMatrixAt(i * 22 + j, m4);
+        flags.setColorAt(i * 22 + j, c.setHex(cols[(i + j) % cols.length]));
+      }
+    }
+    flags.frustumCulled = false;
+    group.add(flags);
+    // On the platform: the rail round its edge, the caller's crate with his microphone,
+    // tyres, a jerry can, a drum and the tools; ropes staying the pole
+    const pr = R + V_MIN - RF - 1.3;
+    const n = 20;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      k.cyl(0.028, 0.028, 0.72, steel, Math.sin(a) * pr, 0.81, Math.cos(a) * pr, 0, 0, 0, 8);
+      k.add(new THREE.SphereGeometry(0.05, 8, 6), steel, Math.sin(a) * pr, 1.18, Math.cos(a) * pr);
+    }
+    for (const y of [0.82, 1.12]) k.add(new THREE.TorusGeometry(pr, 0.02, 6, 64), new THREE.MeshStandardMaterial({ color: 0xc8261c, roughness: 0.7 }), 0, y, 0, Math.PI / 2);
+    const timber = new THREE.MeshStandardMaterial({ color: 0x8a6238, roughness: 0.9 });
+    k.box(0.7, 0.5, 0.7, timber, 1.7, 0.7, 0.6, 0, 0.3, 0);
+    for (const y of [0.52, 0.7, 0.88]) k.box(0.72, 0.02, 0.72, wood, 1.7, y, 0.6, 0, 0.3, 0);
+    k.cyl(0.014, 0.014, 1.5, black, 1.15, 1.2, 0.7, 0, 0, 0, 8);
+    k.cyl(0.15, 0.17, 0.03, black, 1.15, 0.465, 0.7, 0, 0, 0, 16);
+    k.cyl(0.028, 0.02, 0.16, black, 1.13, 1.96, 0.68, 0.9, 0, 0.3, 10);
+    const rubber = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.95 });
+    for (let i = 0; i < 3; i++) k.add(new THREE.TorusGeometry(0.27, 0.1, 10, 26), rubber, -1.6, 0.55 + i * 0.19, 0.9, Math.PI / 2);
+    k.add(new THREE.TorusGeometry(0.27, 0.1, 10, 26), rubber, -1.05, 0.8, 1.25, -0.25, 0.7, 0);
+    k.cyl(0.29, 0.29, 0.86, new THREE.MeshStandardMaterial({ color: 0x1d5fb0, roughness: 0.5, metalness: 0.3 }), -0.9, 0.88, -1.5, 0, 0, 0, 22);
+    for (const y of [0.46, 0.75, 1.02, 1.31]) k.add(new THREE.TorusGeometry(0.292, 0.012, 6, 26), steel, -0.9, y, -1.5, Math.PI / 2);
+    k.round(0.34, 0.42, 0.16, 0.03, new THREE.MeshStandardMaterial({ color: 0xa8201a, roughness: 0.5 }), 0.4, 0.66, -1.7, 0, 0.5, 0);
+    k.box(0.2, 0.03, 0.03, steel, 0.4, 0.9, -1.7, 0, 0.5, 0);
+    k.round(0.5, 0.2, 0.24, 0.02, new THREE.MeshStandardMaterial({ color: 0xc8261c, roughness: 0.45, metalness: 0.3 }), 1.4, 0.55, -1.1, 0, -0.4, 0);
+    k.cyl(0.012, 0.012, 0.36, steel, 1.4, 0.69, -1.1, 0, -0.4, Math.PI / 2, 8);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      const rope = new THREE.TubeGeometry(new THREE.LineCurve3(V(Math.sin(a) * 0.18, 7.6, Math.cos(a) * 0.18), V(Math.sin(a) * pr * 0.96, 0.5, Math.cos(a) * pr * 0.96)), 1, 0.018, 5);
+      k.add(rope, timber);
+      k.box(0.12, 0.08, 0.12, steel, Math.sin(a) * pr * 0.96, 0.49, Math.cos(a) * pr * 0.96, 0, a, 0);
+    }
+    k.cyl(0.42, 0.5, 0.16, steel, 0, 0.53, 0, 0, 0, 0, 20);
+    for (let i = 0; i < 8; i++) k.cyl(0.03, 0.03, 0.06, black, Math.sin(i * 0.785) * 0.36, 0.63, Math.cos(i * 0.785) * 0.36, 0, 0, 0, 6);
+    k.add(new THREE.SphereGeometry(0.26, 16, 12), new THREE.MeshStandardMaterial({ color: 0xd9a23a, roughness: 0.35, metalness: 0.6 }), 0, 9.6, 0);
+    group.add(k.build());
+    // Its frill of painted panels round the platform's side
+    const pan = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.3, 0.03), new THREE.MeshStandardMaterial({ roughness: 0.7 }), 40);
+    for (let i = 0; i < 40; i++) {
+      const a = ((i + 0.5) / 40) * Math.PI * 2;
+      const rr = R + V_MIN - RF - 0.87;
+      m4.makeRotationY(a).setPosition(Math.sin(a) * rr, 0.22, Math.cos(a) * rr);
+      pan.setMatrixAt(i, m4);
+      pan.setColorAt(i, c.setHex(i % 2 ? 0xf2c419 : 0xf2efe6));
+    }
+    pan.frustumCulled = false;
+    group.add(pan);
+  }
+
   // ---- banners on the rail, facing in
   const banners: [string[], string, string, string][] = [
     [['MAUT KA KUAN', 'मौत का कुआँ'], '#c8261c', '#ffe9a8', '#f2c419'],
@@ -442,17 +547,33 @@ export function buildWell(scene: THREE.Scene): Well {
   const N = 330;
   const shirts = [0xd12f2f, 0xf2c419, 0x2e86c1, 0xffffff, 0x27ae60, 0xe67e22, 0x8e44ad, 0xf8a5c2, 0x1abc9c, 0xc0392b, 0x34495e, 0xf5f0e1];
   const skins = [0x8d5524, 0xa86b3c, 0x6f4422, 0xc58c5c, 0x5a3a22];
-  const bodyG = new THREE.BoxGeometry(0.46, 0.7, 0.28);
-  bodyG.translate(0, 1.05, 0);
-  const legG = new THREE.BoxGeometry(0.4, 0.72, 0.24);
-  legG.translate(0, 0.36, 0);
-  const headG = new THREE.SphereGeometry(0.13, 10, 8);
-  headG.translate(0, 1.58, 0);
-  const armG = new THREE.BoxGeometry(0.1, 0.6, 0.1);
-  armG.translate(0, 0.3, 0);
+  // (torso: shoulders into waist, and a neck; legs: two, apart, with shoes; arms: elbow and fist)
+  const join = (...g: THREE.BufferGeometry[]): THREE.BufferGeometry => mergeGeometries(g.map((x) => (x.index ? x.toNonIndexed() : x)), false)!;
+  const bodyG = join(
+    new THREE.CylinderGeometry(0.2, 0.165, 0.56, 10).scale(1.12, 1, 0.7).translate(0, 1.0, 0),
+    new THREE.SphereGeometry(0.2, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1.2, 0.75, 0.72).translate(0, 1.27, 0)
+  );
+  const legG = join(
+    ...[-1, 1].flatMap((s) => [
+      new THREE.CylinderGeometry(0.092, 0.066, 0.74, 7).translate(s * 0.1, 0.4, 0),
+      new THREE.BoxGeometry(0.1, 0.07, 0.25).translate(s * 0.1, 0.035, 0.04)
+    ])
+  );
+  const headG = join(
+    new THREE.SphereGeometry(0.118, 12, 9).scale(0.9, 1.14, 1).translate(0, 1.6, 0),
+    new THREE.CylinderGeometry(0.05, 0.06, 0.14, 8).translate(0, 1.44, 0)
+  );
+  const armG = join(
+    new THREE.CylinderGeometry(0.043, 0.055, 0.32, 7).translate(0, 0.15, 0),
+    new THREE.CylinderGeometry(0.034, 0.042, 0.28, 7).translate(0, 0.42, 0.02),
+    new THREE.SphereGeometry(0.05, 7, 5).translate(0, 0.59, 0.03)
+  );
+  const hairG = new THREE.SphereGeometry(0.126, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.52).scale(0.92, 1.12, 1.02).rotateX(-0.42).translate(0, 1.615, -0.012);
   const body = new THREE.InstancedMesh(bodyG, new THREE.MeshStandardMaterial({ roughness: 0.9 }), N);
   const legs = new THREE.InstancedMesh(legG, new THREE.MeshStandardMaterial({ color: 0x2b2d3a, roughness: 0.9 }), N);
   const heads = new THREE.InstancedMesh(headG, new THREE.MeshStandardMaterial({ roughness: 0.8 }), N);
+  const hair = new THREE.InstancedMesh(hairG, new THREE.MeshStandardMaterial({ roughness: 0.85 }), N);
+  const hairs = [0x14100d, 0x1b1511, 0x2a1c12, 0x3a3a3c, 0x120e0c, 0xc8261c, 0xf2efe6];
   const arms = new THREE.InstancedMesh(armG, new THREE.MeshStandardMaterial({ roughness: 0.9 }), N * 2);
   const people: { a: number; r: number; ph: number; rate: number; hype: number; s: number }[] = [];
   const col = new THREE.Color();
@@ -467,8 +588,9 @@ export function buildWell(scene: THREE.Scene): Well {
     arms.setColorAt(i * 2 + 1, col);
     col.setHex(skins[(i * 7) % skins.length]);
     heads.setColorAt(i, col);
+    hair.setColorAt(i, col.setHex(hairs[(i * 5) % hairs.length]));
   }
-  for (const im of [body, legs, heads, arms]) {
+  for (const im of [body, legs, heads, hair, arms]) {
     im.frustumCulled = false;
     group.add(im);
   }
@@ -605,6 +727,7 @@ export function buildWell(scene: THREE.Scene): Well {
       body.setMatrixAt(i, m4);
       legs.setMatrixAt(i, m4);
       heads.setMatrixAt(i, m4);
+      hair.setMatrixAt(i, m4);
       for (const s of [-1, 1]) {
         // (from straight up: waving high over their heads, or down at their sides and now and then a fist up)
         const up = p.hype > 0.35 ? 0.35 + Math.sin(t * p.rate * 1.3 + p.ph + s) * 0.3 : Math.PI - 0.25 - Math.max(0, Math.sin(t * 2 + p.ph)) * 1.5;
@@ -615,7 +738,7 @@ export function buildWell(scene: THREE.Scene): Well {
         arms.setMatrixAt(i * 2 + (s > 0 ? 1 : 0), m4);
       }
     });
-    for (const im of [body, legs, heads, arms]) im.instanceMatrix.needsUpdate = true;
+    for (const im of [body, legs, heads, hair, arms]) im.instanceMatrix.needsUpdate = true;
     void one;
     // The bulbs chasing round
     const k = Math.floor(t * 6);

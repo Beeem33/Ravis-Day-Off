@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { leafyTree } from './LeafyTree';
 import type { Lane, Road, RoadId, RoadSample, StreetBlocker, StreetData } from '../scenes/StreetContracts';
 
 // ---------------------------------------------------------------- the street
@@ -2088,7 +2089,7 @@ function mats(): Mats {
     }),
     skyline: new THREE.MeshBasicMaterial({ map: winTex, vertexColors: true }),
     trunk: new THREE.MeshBasicMaterial({ vertexColors: true }),
-    crown: new THREE.MeshBasicMaterial({ vertexColors: true }),
+    crown: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     stripes: new THREE.MeshLambertMaterial({ map: once(stripesCanvas()) }),
     sky: new THREE.MeshBasicMaterial({ map: once(skyCanvas()), side: THREE.BackSide, fog: false, depthWrite: false }),
     sun: new THREE.MeshBasicMaterial({
@@ -2754,15 +2755,33 @@ export class StreetBuilder {
   private streetLamp(f: RoadSample, side: 1 | -1): void {
     const g = this.props;
     const b = pt(f, side * 11.9, WALK);
-    cylY(g, b[0], b[1], b[2], 0.13, 0.08, 8.6, 8, C.galv);
-    cylY(g, b[0], b[1], b[2], 0.2, 0.2, 0.5, 8, C.galv);
-    const top = pt(f, side * 11.9, WALK + 8.45);
-    const end = pt(f, side * 9.7, WALK + 8.75);
-    beam(g, top, end, 0.09, 0.09, C.galv);
-    const h = pt(f, side * 9.3, WALK + 8.7);
+    // The base: a flange on its bolts, a flared skirt, the wiring's door, a collar
+    boxAt(g, b[0], b[1], b[2], 0, 0.46, 0.03, 0.46, C.galv);
+    for (const e of [-1, 1]) for (const o of [-1, 1]) cylY(g, b[0] + e * 0.18, b[1] + 0.03, b[2] + o * 0.18, 0.022, 0.022, 0.05, 6, C.dark);
+    cylY(g, b[0], b[1] + 0.03, b[2], 0.21, 0.15, 0.62, 12, C.galv);
+    cylY(g, b[0], b[1] + 0.65, b[2], 0.17, 0.17, 0.05, 12, C.galv);
+    cylY(g, b[0], b[1] + 0.7, b[2], 0.125, 0.075, 7.8, 12, C.galv);
+    cylY(g, b[0], b[1] + 8.5, b[2], 0.09, 0.03, 0.12, 10, C.galv);
     const yaw = yawOf(f.tangent);
-    boxAt(g, h[0], h[1] - 0.09, h[2], yaw, 0.9, 0.18, 0.36, C.dark);
-    boxAt(g, h[0], h[1] - 0.12, h[2], yaw, 0.7, 0.04, 0.26, C.lens);
+    {
+      const d = pt(f, side * 11.72, WALK + 0.22);
+      boxAt(g, d[0], d[1], d[2], yaw, 0.03, 0.34, 0.14, C.dark);
+    }
+    // The arm out over the road, bent up from the pole, with a stay under it
+    let from = pt(f, side * 11.9, WALK + 8.05);
+    for (let i = 1; i <= 6; i++) {
+      const u = i / 6;
+      const to = pt(f, side * (11.9 - 2.25 * u), WALK + 8.05 + 0.75 * Math.sin((u * Math.PI) / 2));
+      beam(g, from, to, 0.08, 0.08, C.galv);
+      from = to;
+    }
+    beam(g, pt(f, side * 11.85, WALK + 7.4), pt(f, side * 10.7, WALK + 8.46), 0.035, 0.035, C.galv);
+    // The head: a tapered housing, its lens, the sensor on top
+    const h = pt(f, side * 9.3, WALK + 8.7);
+    boxAt(g, h[0], h[1] - 0.09, h[2], yaw, 0.9, 0.13, 0.36, C.dark);
+    boxAt(g, h[0], h[1] + 0.04, h[2], yaw, 0.62, 0.06, 0.24, C.dark);
+    boxAt(g, h[0], h[1] - 0.125, h[2], yaw, 0.7, 0.04, 0.27, C.lens);
+    cylY(g, h[0], h[1] + 0.1, h[2], 0.035, 0.035, 0.07, 8, C.lens);
   }
 
   /** A signal mast on the corner, its arm over the lanes, two heads and the street's name. */
@@ -4228,6 +4247,8 @@ export class StreetBuilder {
   private buildTrees(): void {
     const rnd = lcg(53);
     const spots = this.treeSpots;
+    // Those along the pavements, a car's width from his window: every leaf
+    const kerbside = spots.length;
     // Out in the fields: off the roads, out of the yards and the airfield
     const bb = this.routeBounds();
     const want = Math.round(((bb.x1 - bb.x0 + 1200) * (bb.z1 - bb.z0 + 1200)) / 9000);
@@ -4249,41 +4270,46 @@ export class StreetBuilder {
       }
     }
 
-    const trunkGeo = new THREE.CylinderGeometry(0.17, 0.26, 3.0, 7);
-    trunkGeo.translate(0, 1.5, 0);
-    bakeShade(trunkGeo);
-    const lumps: [number, number, number, number][] = [
-      [0, 4.4, 0, 1.9],
-      [0.85, 5.25, 0.35, 1.45],
-      [-0.75, 4.95, -0.45, 1.4],
-      [0.1, 5.9, -0.2, 1.1]
-    ];
-    const crownGeo = mergeGeometries(
-      lumps.map(([x, y, z, r]) => {
-        const g = new THREE.IcosahedronGeometry(r, 1);
-        g.translate(x, y, z);
-        bakeShade(g);
-        return g;
-      }),
-      false
-    );
-    const trunks = new THREE.InstancedMesh(trunkGeo, this.m.trunk, spots.length);
-    const crowns = new THREE.InstancedMesh(crownGeo, this.m.crown, spots.length);
     const mtx = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const p = new THREE.Vector3();
     const sc = new THREE.Vector3();
     const col = new THREE.Color();
-    spots.forEach((t, i) => {
-      mtx.compose(p.set(t.x, t.y, t.z), q, sc.set(t.s, t.s * (0.9 + rnd() * 0.25), t.s));
-      trunks.setMatrixAt(i, mtx);
-      crowns.setMatrixAt(i, mtx);
-      crowns.setColorAt(i, col.setHSL(0.24 + rnd() * 0.08, 0.36 + rnd() * 0.2, 0.2 + rnd() * 0.09));
-      trunks.setColorAt(i, col.setHSL(0.07 + rnd() * 0.03, 0.22 + rnd() * 0.1, 0.12 + rnd() * 0.05));
-    });
-    for (const im of [trunks, crowns]) {
-      im.frustumCulled = false;
-      this.group.add(im);
+    // Three and a half thousand of them: a mesh to each square of the map, so
+    // the ones behind him and off to the side aren't drawn
+    const shade = (nx: number, ny: number, nz: number): number => 0.56 + 0.44 * Math.max(0, nx * SUN_DIR.x + ny * SUN_DIR.y + nz * SUN_DIR.z) + 0.1 * ny;
+    const plant = (list: typeof spots, near: boolean, cell: number): void => {
+      const tree = leafyTree(shade, lcg(97), near);
+      const cells = new Map<string, typeof spots>();
+      for (const t of list) {
+        const key = `${Math.floor(t.x / cell)},${Math.floor(t.z / cell)}`;
+        const c = cells.get(key);
+        if (c) c.push(t);
+        else cells.set(key, [t]);
+      }
+      for (const c of cells.values()) {
+        const trunks = new THREE.InstancedMesh(tree.trunk, this.m.trunk, c.length);
+        const crowns = new THREE.InstancedMesh(tree.crown, this.m.crown, c.length);
+        c.forEach((t, i) => {
+          mtx.compose(p.set(t.x, t.y, t.z), q, sc.set(t.s, t.s * (0.9 + rnd() * 0.25), t.s));
+          trunks.setMatrixAt(i, mtx);
+          crowns.setMatrixAt(i, mtx);
+          crowns.setColorAt(i, col.setHSL(0.24 + rnd() * 0.07, 0.38 + rnd() * 0.2, 0.2 + rnd() * 0.09));
+          trunks.setColorAt(i, col.setHSL(0.07 + rnd() * 0.03, 0.22 + rnd() * 0.1, 0.13 + rnd() * 0.05));
+        });
+        for (const im of [trunks, crowns]) {
+          im.computeBoundingSphere();
+          this.group.add(im);
+        }
+      }
+    };
+    plant(spots.slice(0, kerbside), true, 120);
+    plant(spots.slice(kerbside), false, 420);
+    // The kerbside ones stand in square pits, an iron grating round each
+    const g = this.props;
+    for (const t of spots.slice(0, kerbside)) {
+      for (const [dx, dz, w, d] of [[0, -0.62, 1.4, 0.16], [0, 0.62, 1.4, 0.16], [-0.62, 0, 0.16, 1.1], [0.62, 0, 0.16, 1.1]]) boxAt(g, t.x + dx, t.y, t.z + dz, 0, w, 0.025, d, C.dark);
+      for (let i = 0; i < 5; i++) for (const e of [-1, 1]) boxAt(g, t.x + e * 0.42, t.y, t.z - 0.44 + i * 0.22, 0, 0.26, 0.02, 0.05, C.dark);
     }
   }
 

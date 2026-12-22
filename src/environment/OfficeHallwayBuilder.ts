@@ -1503,7 +1503,7 @@ export class OfficeHallwayBuilder {
       m.position.copy(c);
     }
     const occ = new Set(this.occluders);
-    this.shootables = mergeStatic(this.group, roots, this.shootables, { cell: 9 });
+    this.shootables = mergeStatic(this.group, roots, this.shootables, { cell: 20 });
     // (vision tests want the walls: the folded pieces made of them stand in for the ones that went)
     this.occluders = occ.size ? this.group.children.filter((c) => (c as THREE.Mesh).isMesh && (c as THREE.Mesh).material === this.M.wall) : [];
   }

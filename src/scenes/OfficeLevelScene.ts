@@ -20,6 +20,7 @@ import { CivilianAI, type StaffAct, type StaffWorld } from '../entities/Civilian
 import { FPSHUD } from '../ui/FPSHUD';
 import { Caption } from '../ui/Caption';
 import { QuickMelee } from '../core/QuickMelee';
+import { Vending } from '../core/Vending';
 import { OfficeHallwayBuilder, HALL, type HallwayData } from '../environment/OfficeHallwayBuilder';
 import { HallStaff } from './HallStaff';
 import { HallAmbush } from './HallAmbush';
@@ -472,6 +473,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     if (!h || this.through) return;
     // (its wall and doors are the end of the last hallway: drawn from the corner on)
     this.level.group.visible = this.awake || p.z < 2.6;
+    Vending.show(this.level.group.visible);
     const { audio } = this.ctx;
     const eye = this.player.eyePosition();
     this.hallStaff!.update(dt, eye, this.player.yaw);

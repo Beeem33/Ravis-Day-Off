@@ -480,6 +480,11 @@ export class Vending {
     Vending.drawScreen(m);
   }
 
+  /** Draw the machines or don't, for a level that hides the part of itself they stand in. */
+  static show(on: boolean): void {
+    for (const m of Vending.machines) m.vm.group.visible = on;
+  }
+
   /** The machine's little display: his credits, the price. */
   private static drawScreen(m: Placed): void {
     const key = `${Vending.credits}|${Vending.menu?.m === m ? 1 : 0}`;

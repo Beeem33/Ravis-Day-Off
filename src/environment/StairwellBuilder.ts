@@ -4,6 +4,9 @@ import { type Collider, type Waypoint, noiseCanvas, makeTex } from './OfficeLeve
 import { mergeStatic } from './mergeStatic';
 import { rubble, cable, warningSign } from './MechanicalProps';
 import { rubblePile, scatteredPaper, fireAlarm } from './OfficeProps';
+import { foldedLadder, hoseReel, mopBucket } from './BasementClutter';
+import { fireExtinguisher } from './Dressing';
+import { Kit, M, std } from './WorkstationProps';
 
 // ---------------------------------------------------------------- the shaft
 //
@@ -163,6 +166,7 @@ export class StairwellBuilder {
   private broken!: THREE.MeshLambertMaterial;
   private nosing!: THREE.MeshLambertMaterial;
   private steel!: THREE.MeshLambertMaterial;
+  private handrail = new THREE.MeshLambertMaterial({ color: 0x6b4526 });
   private rust!: THREE.MeshLambertMaterial;
   private char!: THREE.MeshLambertMaterial;
   private door!: THREE.MeshLambertMaterial;
@@ -502,7 +506,10 @@ export class StairwellBuilder {
       const z = flight === 'A' ? ZA : ZB;
       let run: number[] = [];
       const flush = (): void => {
-        if (run.length >= 2) this.rail(f, flight, run[0], run[run.length - 1], z);
+        if (run.length >= 2) {
+          this.rail(f, flight, run[0], run[run.length - 1], z);
+          this.wallRail(f, flight, run[0], run[run.length - 1]);
+        }
         run = [];
       };
       for (let i = 0; i < SW.steps; i++) {
@@ -516,7 +523,10 @@ export class StairwellBuilder {
         this.blk(x0, top, z - 0.05, x0 + RUN, top + RAIL_H, z + 0.05);
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.035, RAIL_H, 0.035), this.steel);
         post.position.set(x0 + RUN / 2, top + RAIL_H / 2, z);
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.012, 0.09), this.steel);
+        foot.position.set(x0 + RUN / 2, top + 0.006, z);
         this.add(post);
+        this.add(foot);
       }
       flush();
     }
@@ -531,6 +541,30 @@ export class StairwellBuilder {
     const ya = (flight === 'A' ? stepA(f, i0) : stepB(f, i0)) + RAIL_H;
     const yb = (flight === 'A' ? stepA(f, i1) : stepB(f, i1)) + RAIL_H;
     this.bar(new THREE.Vector3(xa, ya, z), new THREE.Vector3(xb, yb, z), 0.025, this.steel);
+    // Two lighter bars under it, and a rounded end to it top and bottom
+    for (const d of [0.34, 0.67]) this.bar(new THREE.Vector3(xa, ya - d, z), new THREE.Vector3(xb, yb - d, z), 0.011, this.steel);
+    for (const [x, y] of [[xa, ya], [xb, yb]]) {
+      const end = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), this.steel);
+      end.position.set(x, y, z);
+      this.add(end);
+    }
+  }
+
+  /** The handrail on the wall's side of a run of steps: a wooden rail on steel brackets. */
+  private wallRail(f: number, flight: 'A' | 'B', i0: number, i1: number): void {
+    const n = flight === 'A' ? 1 : -1;
+    const wall = flight === 'A' ? 0 : SW.z1;
+    const at = (i: number): THREE.Vector3 =>
+      new THREE.Vector3(flight === 'A' ? XA + (i + 0.5) * RUN : XB - (i + 0.5) * RUN, (flight === 'A' ? stepA(f, i) : stepB(f, i)) + 0.92, wall + n * 0.085);
+    this.bar(at(i0), at(i1), 0.024, this.handrail);
+    const k = new Kit();
+    for (let i = i0; i <= i1; i += 3) {
+      const p = at(i);
+      k.cyl(0.036, 0.036, 0.008, this.steel, p.x, p.y - 0.08, wall + n * 0.004, Math.PI / 2, 0, 0, 14);
+      k.cyl(0.008, 0.008, 0.085, this.steel, p.x, p.y - 0.08, wall + n * 0.045, Math.PI / 2, 0, 0, 8);
+      k.cyl(0.008, 0.008, 0.07, this.steel, p.x, p.y - 0.05, wall + n * 0.085, 0, 0, 0, 8);
+    }
+    this.put(k.build(), 0, 0, 0);
   }
 
   private endRail(x: number, y: number, z0: number, z1: number): void {
@@ -543,11 +577,53 @@ export class StairwellBuilder {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.035, RAIL_H, 0.035), this.steel);
       post.position.set(0, RAIL_H / 2, z - (z1 - z0) / 2);
       g.add(post);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.012, 0.09), this.steel);
+      foot.position.set(0, 0.006, post.position.z);
+      g.add(foot);
     }
+    for (const h of [0.33, 0.66]) {
+      const mid = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.022, z1 - z0), this.steel);
+      mid.position.set(0, h, 0);
+      g.add(mid);
+    }
+    // The toe board, so nothing's kicked over the edge onto whoever's below
+    const toe = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.12, z1 - z0), this.nosing);
+    toe.position.set(0, 0.075, 0);
+    g.add(toe);
     this.put(g, x, y, (z0 + z1) / 2);
   }
 
   // ----------------------------------------------------------------- doors
+
+  /** A fire door on the wall at x = 0, facing +X: its frame, leaf, wired glass, push bar, closer, hinges and kick plate. */
+  private fireDoor(glass: THREE.Material): THREE.Group {
+    const k = new Kit();
+    const st = this.steel;
+    for (const s of [-1, 1]) k.box(0.09, 2.2, 0.06, st, 0.045, 1.1, s * 0.53);
+    k.box(0.09, 0.06, 1.12, st, 0.045, 2.17, 0);
+    k.box(0.05, 2.1, 1.0, this.door, 0.045, 1.05, 0);
+    // The leaf's edge reveal and a pressed panel under the glass
+    k.box(0.004, 1.98, 0.006, M.black(), 0.071, 1.05, -0.485);
+    k.box(0.004, 1.98, 0.006, M.black(), 0.071, 1.05, 0.485);
+    k.round(0.01, 0.5, 0.74, 0.004, this.door, 0.073, 0.58, 0);
+    k.box(0.006, 0.24, 0.92, st, 0.074, 0.15, 0);
+    for (const y of [0.06, 0.24]) for (const z of [-0.42, 0, 0.42]) k.cyl(0.008, 0.008, 0.004, M.black(), 0.078, y, z, 0, 0, Math.PI / 2, 8);
+    // The vision panel, with its bead and the wire in it
+    k.box(0.012, 0.56, 0.28, st, 0.074, 1.45, -0.22);
+    k.box(0.008, 0.5, 0.22, glass, 0.079, 1.45, -0.22);
+    for (let i = 1; i < 8; i++) k.box(0.002, 0.0025, 0.22, st, 0.0835, 1.2 + i * 0.0625, -0.22);
+    for (let i = 1; i < 4; i++) k.box(0.002, 0.5, 0.0025, st, 0.0835, 1.45, -0.33 + i * 0.055);
+    // The push bar on its two boxes, a lever's plate behind it
+    for (const s of [-1, 1]) k.round(0.07, 0.13, 0.06, 0.01, st, 0.1, 1.0, s * 0.39);
+    k.cyl(0.018, 0.018, 0.72, std(0xb02a1c, 0.45), 0.13, 1.0, 0, Math.PI / 2, 0, 0, 12);
+    k.box(0.004, 0.12, 0.44, std(0x1f7a3a, 0.6), 0.0735, 1.2, 0.2);
+    k.box(0.002, 0.03, 0.34, M.paper(), 0.0765, 1.2, 0.2);
+    // The closer at the head and its arm; three hinges
+    k.round(0.055, 0.06, 0.24, 0.01, st, 0.1, 2.03, 0.28);
+    k.box(0.012, 0.014, 0.3, st, 0.135, 2.075, 0.14, 0, 0.16, 0);
+    for (const y of [0.25, 1.05, 1.9]) k.cyl(0.012, 0.012, 0.11, st, 0.088, y, 0.505, 0, 0, 0, 10);
+    return k.build();
+  }
 
   private buildDoors(): void {
     const win = new THREE.MeshLambertMaterial({ color: 0x1a1f22 });
@@ -555,16 +631,7 @@ export class StairwellBuilder {
       const y = floorY(f);
       if (f === 6) continue; // the landing is gone and the door with it
       if (f !== OPEN) {
-        const g = new THREE.Group();
-        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.04, 2.2, 1.12), this.steel);
-        frame.position.set(0.02, 1.1, 0);
-        const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.1, 1.0), this.door);
-        leaf.position.set(0.05, 1.05, 0);
-        const glass = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.5, 0.22), win);
-        glass.position.set(0.085, 1.45, -0.22);
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.8), this.steel);
-        bar.position.set(0.12, 1.0, 0);
-        g.add(frame, leaf, glass, bar);
+        const g = this.fireDoor(win);
         this.put(g, 0, y, 4.0);
       }
       const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), floorSignMat(f === 0 ? 'G' : String(f + 1)));
@@ -584,7 +651,8 @@ export class StairwellBuilder {
     this.add(car);
     // The fifth floor's door, blown off its hinges: the corridor behind it burning
     const y5 = floorY(OPEN);
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.06, 2.0), this.door);
+    const leaf = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.06, 2.0), this.door));
+    leaf.add(new Kit().box(0.92, 0.006, 0.24, this.steel, 0, 0.033, 0.85).round(0.74, 0.01, 0.5, 0.004, this.door, 0, 0.032, 0.42).box(0.28, 0.012, 0.56, this.steel, -0.22, 0.032, -0.45).box(0.22, 0.014, 0.5, this.char, -0.22, 0.034, -0.45).cyl(0.018, 0.018, 0.5, std(0xb02a1c, 0.45), 0.08, 0.075, 0.02, 0, 0.1, Math.PI / 2 - 0.12, 10).build());
     leaf.rotation.set(0.05, 0.4, 0.12);
     this.put(new THREE.Group().add(leaf), 0.95, y5 + 0.05, 4.6);
     this.solid(-2.6, y5 - 0.3, 3.2, -T, y5, 4.8, this.char);
@@ -867,6 +935,44 @@ export class StairwellBuilder {
       const y = floorY(f);
       this.put(scatteredPaper(4, 0.7), 1.0, y, 1.4 + (f % 3) * 2.0, f * 0.7);
       if (f % 2 === 0) this.put(rubble(0.5, 70 + f), 1.6, y, 6.8, f);
+    }
+    // Hose reels, extinguishers, and the caretaker's bits and pieces, all on the walls clear of the way down
+    for (const f of [8, 7, 5, 3, 2, 1]) this.put(hoseReel(), 0, floorY(f) - 0.1, 7.3, WEST);
+    for (const f of [8, 7, 5, 4, 3, 2, 1, 0]) this.put(fireExtinguisher(), 0, floorY(f), 5.55, WEST);
+    this.put(mopBucket(), 0.32, floorY(8), 7.7, 0.6);
+    this.blk(0.1, floorY(8), 7.5, 0.55, floorY(8) + 0.5, 7.92);
+    this.put(foldedLadder(), 1.5, floorY(1), SW.z1 - 0.13, SOUTH);
+    this.blk(1.25, floorY(1), SW.z1 - 0.26, 1.75, floorY(1) + 1.9, SW.z1);
+    // Conduit up the wall beside the doors, a junction box each floor, a spur to the lamp and the alarm
+    {
+      const k = new Kit();
+      const pvc = std(0xb9b7ae, 0.6);
+      k.cyl(0.014, 0.014, floorY(SW.storeys) + 3.6, pvc, 0.018, (floorY(SW.storeys) + 3.6) / 2, 6.15, 0, 0, 0, 8);
+      for (let f: number = 0; f <= SW.storeys; f++) {
+        const y = floorY(f);
+        k.round(0.05, 0.13, 0.13, 0.008, pvc, 0.025, y + 2.75, 6.15);
+        k.cyl(0.01, 0.01, 0.2, pvc, 0.018, y + 2.75, 6.03, Math.PI / 2, 0, 0, 8);
+        for (const d of [0.6, 1.7, 3.7]) k.box(0.026, 0.016, 0.05, this.steel, 0.013, y + d, 6.15);
+        // Brackets for the risers
+        for (const d of [0.7, 2.3]) {
+          k.box(0.26, 0.03, 0.03, this.steel, 0.13, y + d, 0.16);
+          k.add(new THREE.TorusGeometry(0.076, 0.01, 6, 18), this.steel, 0.16, y + d, 0.16, Math.PI / 2);
+          k.box(0.26, 0.03, 0.03, this.steel, SW.x1 - 0.13, y + d, SW.z1 - 0.16);
+          k.add(new THREE.TorusGeometry(0.076, 0.01, 6, 18), this.steel, SW.x1 - 0.16, y + d, SW.z1 - 0.16, Math.PI / 2);
+        }
+        // A valve on the wet riser
+        if (f % 2 === 0) {
+          k.cyl(0.04, 0.04, 0.12, this.rust, 0.29, y + 1.1, 0.16, 0, 0, Math.PI / 2, 12);
+          k.add(new THREE.TorusGeometry(0.075, 0.011, 7, 20), std(0xb02a1c, 0.45), 0.37, y + 1.1, 0.16, 0, Math.PI / 2, 0);
+          for (let i = 0; i < 3; i++) k.box(0.01, 0.15, 0.012, std(0xb02a1c, 0.45), 0.37, y + 1.1, 0.16, (i / 3) * Math.PI);
+        }
+        if (f === 6) continue;
+        // The lamps: a cast back, a wire guard over the glass
+        k.round(0.03, 0.2, 0.42, 0.01, this.steel, 0.012, y + 2.75, 5.8);
+        for (let i = 0; i < 5; i++) k.add(new THREE.TorusGeometry(0.085, 0.004, 5, 12, Math.PI), this.steel, 0.02, y + 2.75, 5.64 + i * 0.08, 0, 0, -Math.PI / 2, 1, 0.75, 1);
+        k.box(0.006, 0.006, 0.36, this.steel, 0.084, y + 2.75, 5.8);
+      }
+      this.put(k.build(), 0, 0, 0);
     }
     for (const f of [8, 4, 0]) this.put(fireAlarm(), 0.02, floorY(f) + 1.35, 6.6, WEST);
     const lamp = new THREE.MeshStandardMaterial({ color: 0x777777, emissive: 0xfff3dc, emissiveIntensity: 1.3 });

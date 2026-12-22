@@ -1,12 +1,10 @@
 import * as THREE from 'three';
-import type { AudioManager } from '../core/AudioManager';
-import { CameraFX } from '../core/CameraFX';
+import type { AudioManager } from './AudioManager';
+import { CameraFX } from './CameraFX';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import type { Enemy } from '../entities/Enemy';
 import type { FPSPlayer } from '../entities/FPSPlayer';
 import { MEET, MeleeV3Arms, MOVES, QUICK, mirrorMove, type V3Move } from '../entities/MeleeV3Arms';
-import type { BloodDecalSystem } from '../fx/BloodDecalSystem';
-import type { ParticleManager } from '../fx/ParticleManager';
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const clamp = THREE.MathUtils.clamp;
@@ -42,22 +40,31 @@ const WIDEN_IN = 14;
 const WIDEN_POP = 9;
 const WIDEN_HIT = 24;
 
-/** What melee V3 needs from the range. */
+/** What melee V3 needs of the level it's in (QuickMelee makes one of these out of any scene). */
 export interface V3Host {
   player: FPSPlayer;
   audio: AudioManager;
-  particles: ParticleManager;
-  decals: BloodDecalSystem;
   colliders(): Collider[];
-  /** The standing dummies nothing else has hold of. */
+  /** The men on their feet he might hit: not the staff, not a boss who can't be hit. */
   free(): Enemy[];
-  /** Kill him (no bullet wound: a fist), the range's way. */
+  /** Can he be taken off his feet and carried about? If not (the General; a man on a rope, at a mounted gun, on his knees) he's just hit where he is. */
+  carries(e: Enemy): boolean;
+  /** A wall (or anything a fist won't go through) between two places on the floor. */
+  walled(a: THREE.Vector3, b: THREE.Vector3): boolean;
+  /** Kill him (no bullet wound: a fist), the level's way. */
   kill(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string, impulse: number): void;
+  /** One he can't pick up, hit where he stands. */
+  jab(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string): void;
+  /** Ravi has him: whatever he was in the middle of, he isn't now. */
+  grabbed(e: Enemy): void;
   spatter(point: THREE.Vector3, dir: THREE.Vector3, big: boolean): void;
+  /** The wall that way, if there's one within `far`: where, and which way it faces. */
+  surface(from: THREE.Vector3, dir: THREE.Vector3, far: number): { point: THREE.Vector3; normal: THREE.Vector3 } | null;
+  /** Blood thrown out off a wall he's hit; and the mark left on it. */
+  splat(at: THREE.Vector3, normal: THREE.Vector3, along: THREE.Vector3): void;
+  teeth(at: THREE.Vector3, dir: THREE.Vector3): void;
   hitStop(scale: number, ms: number): void;
   shake(k: number): void;
-  /** The hall: x ±halfW, z back..front. */
-  bounds: { halfW: number; back: number; front: number };
 }
 
 interface Flyer {
@@ -68,19 +75,23 @@ interface Flyer {
 }
 
 /**
- * MELEE V3, the range's (H, with V on). Ravi steps in and uppercuts a man
- * off his feet; while he's up there he goes along with Ravi — walk, run,
- * turn, he hangs in front of him — and before he comes down the second blow
- * sends him off the way it was thrown: a hook or a haymaker off to the
- * side and back, or a front kick straight on. A few metres, tumbling, and anyone
- * he meets goes down with him; if he reaches a wall he leaves a mark on it.
+ * MELEE V3: the quick attack (H), in every level. Ravi steps in and uppercuts
+ * a man off his feet (or hooks him into a flip); while he's up there he goes
+ * along with Ravi — walk, run, turn, he hangs in front of him — and before he
+ * comes down the second blow sends him off the way it was thrown: a hook or a
+ * haymaker off to the side and back, or a front kick straight on. A few
+ * metres, tumbling, and anyone he meets goes down with him; if he reaches a
+ * wall he leaves a mark on it.
  *
- * Nobody in reach: just the uppercut, at the air.
+ * Somebody who can't be picked up (the General) takes the one punch where he
+ * stands. Nobody in reach: just the uppercut, at the air.
  */
-export class RangeMeleeV3 {
+export class MeleeV3 {
   readonly arms: MeleeV3Arms;
   private victim: Enemy | null = null;
   private from = { p: V(), yaw: 0 };
+  /** One who can't be picked up: hit where he is. */
+  private jabbed: Enemy | null = null;
   private lunge = 0;
   private popped = false;
   private flying = false;
@@ -109,9 +120,9 @@ export class RangeMeleeV3 {
     return this.arms.busy;
   }
 
-  /** Has him (the range leaves him alone: no turning to face Ravi). */
-  owns(e: Enemy): boolean {
-    return e === this.victim;
+  /** The man he's got, till the second blow. */
+  get held(): Enemy | null {
+    return this.victim;
   }
 
   /**
@@ -141,9 +152,14 @@ export class RangeMeleeV3 {
   /** H: who, and how. */
   start(): boolean {
     if (this.arms.busy) return false;
-    const target = this.pick(REACH);
+    return this.startOn(this.pick(REACH));
+  }
+
+  /** The same, on a man of the level's choosing (whoever has just been shoved off him), or at the air. */
+  startOn(target: Enemy | null): boolean {
+    if (this.arms.busy) return false;
     let m: V3Move;
-    if (target) {
+    if (target && this.h.carries(target)) {
       let i = Math.floor(Math.random() * MOVES.length);
       if (i === this.lastMove) i = (i + 1 + Math.floor(Math.random() * (MOVES.length - 1))) % MOVES.length;
       this.lastMove = i;
@@ -162,15 +178,22 @@ export class RangeMeleeV3 {
     this.swished = false;
     this.struck = false;
     this.victim = m.quick ? null : target;
+    this.jabbed = m.quick ? target : null;
     this.lunge = 0;
+    const p = this.h.player;
+    if (this.jabbed) {
+      const d = Math.hypot(this.jabbed.position.x - p.position.x, this.jabbed.position.z - p.position.z);
+      this.lunge = clamp((d - 0.95) * 0.8, 0, 1.0);
+    }
     if (this.victim) {
       const e = this.victim;
+      this.h.grabbed(e);
+      e.hold = { pose: null, walk: 0, run: false };
       this.from.p.copy(e.position);
       this.from.yaw = e.yaw;
       e.root.updateMatrixWorld(true);
       this.headC.copy(HEAD).sub(e.root.worldToLocal(e.headWorld()));
       // A step in to meet him: a far one is half gone for, half dragged in
-      const p = this.h.player;
       const d = Math.hypot(e.position.x - p.position.x, e.position.z - p.position.z);
       this.lunge = clamp((d - (m.meet?.[1] ?? MEET)) * 0.6, 0, 1.0);
     }
@@ -180,17 +203,29 @@ export class RangeMeleeV3 {
 
   /** Test hook: a move by name ('hook', 'haymaker-m', 'kick', 'uppercut'…) on the nearest man in reach. */
   playNamed(name: string): boolean {
-    const all = [...MOVES, ...QUICK];
-    const m = all.find((x) => x.name === name) ?? all.map(mirrorMove).find((x) => x.name === name);
-    return !!m && this.play(m, m.quick ? null : this.pick(REACH));
+    return this.playOn(name, this.pick(REACH));
   }
 
-  /** Anyone it had let go of, and the arms put away (the range cleared, the scene left). */
+  /** A move by name, on a man the level names. */
+  playOn(name: string, target: Enemy | null): boolean {
+    const all = [...MOVES, ...QUICK];
+    const m = all.find((x) => x.name === name) ?? all.map(mirrorMove).find((x) => x.name === name);
+    return !!m && this.play(m, m.quick ? null : target);
+  }
+
+  /** Anyone it had let go of, and the arms put away (Ravi's down, a cutscene has him, the scene's left). */
   abort(): void {
     const e = this.victim;
     this.victim = null;
+    this.jabbed = null;
     if (e?.alive) this.letGo(e);
     this.arms.stop();
+  }
+
+  /** Gone for good (the scene has). */
+  dispose(): void {
+    this.reset();
+    this.arms.root.removeFromParent();
   }
 
   reset(): void {
@@ -207,7 +242,7 @@ export class RangeMeleeV3 {
     const t0 = this.arms.time;
     this.arms.advance(dt);
     const m = this.arms.current;
-    if (!m || !this.victim) return;
+    if (!m || (!this.victim && !this.jabbed)) return;
     const t1 = this.arms.time;
     const p = this.h.player;
     const f = p.forwardDir();
@@ -218,7 +253,7 @@ export class RangeMeleeV3 {
     }
     // The dash in to the second blow, while he hangs there (eased as his drift in is)
     const S = m.stepIn;
-    if (S && this.popped && t0 < S[1] && t1 > S[0]) {
+    if (S && this.victim && this.popped && t0 < S[1] && t1 > S[0]) {
       const k = smooth(clamp((t1 - S[0]) / (S[1] - S[0]), 0, 1)) - smooth(clamp((t0 - S[0]) / (S[1] - S[0]), 0, 1));
       p.shove(f.x * S[2] * k, f.z * S[2] * k, this.h.colliders());
     }
@@ -280,7 +315,7 @@ export class RangeMeleeV3 {
       const d = to.length();
       if (d > reach) continue;
       const ang = d > 0.25 ? Math.acos(clamp(to.normalize().dot(fwd), -1, 1)) : 0;
-      if (ang > CONE) continue;
+      if (ang > CONE || this.h.walled(p.position, e.position)) continue;
       // Nearest, and the one he's looking at
       const score = d + ang * 1.6;
       if (score < bestScore) {
@@ -313,7 +348,8 @@ export class RangeMeleeV3 {
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       e.yaw = this.from.yaw + dy * k;
       e.root.rotation.set(0, e.yaw, 0, 'YXZ');
-      this.keepIn(e);
+      e.hold!.walk = 0;
+      if (k > 0.5) this.keepIn(e, e.position);
       return;
     }
     // Up: his head (or the middle of him) where the move has it, in Ravi's frame — so wherever Ravi goes, he goes
@@ -338,17 +374,58 @@ export class RangeMeleeV3 {
     // (twisted round on himself, tipped back, and turned over sideways about his own front-to-back line)
     e.root.rotation.set(f.tilt, face + f.turn, f.roll, 'YXZ');
     e.position.copy(want).sub(local.applyEuler(e.root.rotation));
-    this.keepIn(e);
+    this.keepIn(e, want);
     this.airborne(e, t - m.tPop, f.tuck, m.first === 'side' ? m.openSide : 0);
     // Run into somebody with him: they go down
     if (Math.hypot(this.headVel.x, this.headVel.z) > 5.5) this.sweep(e, this.headVel);
   }
 
-  private keepIn(e: Enemy): void {
-    const b = this.h.bounds;
-    e.position.x = clamp(e.position.x, -b.halfW + 0.45, b.halfW - 0.45);
-    e.position.z = clamp(e.position.z, b.back + 0.45, b.front - 0.45);
-    e.position.y = Math.max(0, e.position.y);
+  /**
+   * On this side of the walls, and over the floor: the middle of him (`mid`,
+   * world) taken no further out from Ravi than there's room for, and the
+   * whole of him moved by as much.
+   */
+  private keepIn(e: Enemy, mid: THREE.Vector3): void {
+    const p = this.h.player.position;
+    e.position.y = Math.max(p.y, e.position.y);
+    const dx = mid.x - p.x;
+    const dz = mid.z - p.z;
+    const R = 0.3;
+    const y0 = p.y + 0.95;
+    const y1 = p.y + 1.8;
+    let k = 1;
+    for (const c of this.h.colliders()) {
+      if (c.disabled) continue;
+      const b = c.box;
+      if (b.max.y < y0 || b.min.y > y1) continue;
+      if (b.min.x - R > Math.max(p.x, mid.x) || b.max.x + R < Math.min(p.x, mid.x)) continue;
+      if (b.min.z - R > Math.max(p.z, mid.z) || b.max.z + R < Math.min(p.z, mid.z)) continue;
+      // Where the line out to him goes into the box (grown by his half-width)
+      let t0 = 0;
+      let t1 = 1;
+      let miss = false;
+      for (const [o, d, lo, hi] of [
+        [p.x, dx, b.min.x - R, b.max.x + R],
+        [p.z, dz, b.min.z - R, b.max.z + R]
+      ]) {
+        if (Math.abs(d) < 1e-6) {
+          if (o < lo || o > hi) miss = true;
+          continue;
+        }
+        const a = (lo - o) / d;
+        const z = (hi - o) / d;
+        t0 = Math.max(t0, Math.min(a, z));
+        t1 = Math.min(t1, Math.max(a, z));
+      }
+      if (miss || t0 > t1) continue;
+      k = Math.min(k, t0);
+    }
+    if (k >= 1) return;
+    // (never right on top of Ravi: a hand's breadth into the wall behind him instead)
+    const d = Math.hypot(dx, dz);
+    k = Math.max(k, Math.min(1, 0.42 / Math.max(0.01, d)));
+    e.position.x -= dx * (1 - k);
+    e.position.z -= dz * (1 - k);
   }
 
   /**
@@ -363,11 +440,12 @@ export class RangeMeleeV3 {
     const mix = (a: THREE.Vector3, b: THREE.Vector3) => a.lerp(b, k);
     // (the legs: kicking, or still and drawn up)
     const curled = k > 0.5;
-    e.setWalk(curled ? 0 : 1);
-    e.setRun(!curled);
     // (a hook rolls his head over the way it went: + about his own Z takes the top of it to Ravi's right)
     const back = aside ? 0.1 : 0.15 + 0.55 * snap;
-    e.pose = {
+    const hold = e.hold!;
+    hold.walk = curled ? 0 : 1;
+    hold.run = !curled;
+    e.pose = hold.pose = {
       // (tucked: arms wrapped round his shins)
       handR: mix(V(0.3 + w(0, 9), 1.56 + 0.12 * snap + w(1, 11), 0.06 + 0.08 * snap), V(0.12, 0.84, -0.4)),
       handL: mix(V(-0.32 + w(2, 10), 1.52 + 0.14 * snap + w(3, 8), 0.1 + 0.08 * snap), V(-0.12, 0.82, -0.4)),
@@ -386,23 +464,26 @@ export class RangeMeleeV3 {
   }
 
   private letGo(e: Enemy): void {
+    e.hold = null;
     e.pose = null;
     e.slingWeapon(false);
     e.setWalk(0);
     e.setRun(false);
     e.root.rotation.set(0, e.yaw, 0, 'XYZ');
-    e.position.y = 0;
+    e.position.y = Math.min(this.from.p.y, this.h.player.position.y);
   }
 
   // ------------------------------------------------------------- the blows
 
   /** The first blow lands: his head goes back (or sideways), he's off his feet. (At the air: nothing.) */
   private pop(m: V3Move): void {
+    if (m.quick) {
+      this.jab(m);
+      return;
+    }
     const e = this.victim;
-    if (m.quick || !e) return;
+    if (!e) return;
     const { audio } = this.h;
-    e.setWalk(1);
-    e.setRun(true);
     e.flinch(1);
     // (his rifle onto his back: it isn't swung up at Ravi with his arms)
     e.slingWeapon(true);
@@ -413,6 +494,28 @@ export class RangeMeleeV3 {
     CameraFX.kick('quad');
     this.h.hitStop(0.05, m.first === 'side' ? 85 : 75);
     // The view thrown out
+    this.snap = { deg: WIDEN_POP, at: performance.now(), hold: 0.07, back: 7 };
+  }
+
+  /** The one punch, on somebody who stays where he is. */
+  private jab(m: V3Move): void {
+    const e = this.jabbed;
+    this.jabbed = null;
+    const p = this.h.player;
+    if (!e?.alive || Math.hypot(e.position.x - p.position.x, e.position.z - p.position.z) > REACH) return;
+    const fwd = p.forwardDir();
+    const right = V(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
+    const side = m.first === 'side';
+    const dir = fwd.clone().multiplyScalar(side ? 0.5 : 0.7).addScaledVector(right, side ? m.openSide : 0).add(V(0, side ? 0.15 : 0.7, 0)).normalize();
+    const at = e.headWorld().addScaledVector(fwd, -0.1);
+    // (up at a giant's ribs, not his chin: as high as a fist goes)
+    at.y = Math.min(at.y, this.eye.y + 0.1);
+    this.h.jab(e, at, dir, at.y < e.headWorld().y - 0.25 ? 'torso' : 'head');
+    this.h.audio.punchImpact(true);
+    this.h.spatter(at, dir, false);
+    this.h.shake(0.6);
+    CameraFX.kick('quad');
+    this.h.hitStop(0.05, 80);
     this.snap = { deg: WIDEN_POP, at: performance.now(), hold: 0.07, back: 7 };
   }
 
@@ -445,7 +548,11 @@ export class RangeMeleeV3 {
     e.ragdollFromPose = true;
     e.ragdollKeepBends = true;
     this.h.kill(e, at, dir, kick ? 'torso' : 'head', 1.5);
-    if (e.alive) return;
+    if (e.alive) {
+      this.letGo(e);
+      return;
+    }
+    e.hold = null;
     e.unleash(1.3, 15);
     // What he had from going along with Ravi, too
     const carried = V(this.headVel.x, 0, this.headVel.z);
@@ -477,7 +584,7 @@ export class RangeMeleeV3 {
       audio.neckCrack();
       // (an uppercut throws it up past the top of his head: well out ahead of Ravi, who may be walking on into it)
       const out = at.clone().addScaledVector(go, upper ? 0.3 : 0.22).addScaledVector(fwd, upper ? 0.5 : 0.3);
-      this.h.particles.concreteChips(out, dir, 0xefe8d4);
+      this.h.teeth(out, dir);
       this.h.spatter(out, dir, false);
     }
     this.h.shake(kick ? 0.85 : 1);
@@ -492,7 +599,7 @@ export class RangeMeleeV3 {
   private sweep(held: Enemy, v: THREE.Vector3): void {
     const mid = V(0, 1.0, 0).applyMatrix4(held.root.matrixWorld);
     for (const o of this.h.free()) {
-      if (o === held || !o.alive || o.beingExecuted) continue;
+      if (o === held || !o.alive || o.beingExecuted || !this.h.carries(o)) continue;
       const oc = o.position.clone().add(V(0, 1.0, 0));
       if (oc.distanceTo(mid) > 1.0) continue;
       this.bowl(o, oc, v, 0.5);
@@ -516,7 +623,6 @@ export class RangeMeleeV3 {
   // ------------------------------------------------------------- in the air
 
   private updateFlyers(dt: number): void {
-    const b = this.h.bounds;
     const pp = this.h.player.position;
     for (let i = this.flyers.length - 1; i >= 0; i--) {
       const f = this.flyers[i];
@@ -532,7 +638,7 @@ export class RangeMeleeV3 {
       // Into the others on the way: they go down with him
       if (speed > 3.5)
         for (const o of this.h.free()) {
-          if (f.hit.has(o) || !o.alive || o.beingExecuted) continue;
+          if (f.hit.has(o) || !o.alive || o.beingExecuted || !this.h.carries(o)) continue;
           const oc = o.position.clone().add(V(0, 1.0, 0));
           if (oc.distanceTo(at) > 0.95) continue;
           f.hit.add(o);
@@ -541,26 +647,24 @@ export class RangeMeleeV3 {
           for (const [, rb] of f.e.ragdollParts()) rb.velocity.scale(0.75, rb.velocity);
         }
       // A wall: he leaves a mark on it
-      if (!f.wall && speed > 4) {
-        let n: THREE.Vector3 | null = null;
-        const m = 0.55;
-        if (at.x > b.halfW - m) n = V(-1, 0, 0);
-        else if (at.x < -b.halfW + m) n = V(1, 0, 0);
-        else if (at.z < b.back + m) n = V(0, 0, 1);
-        else if (at.z > b.front - m) n = V(0, 0, -1);
-        if (n) {
+      if (!f.wall && speed > 4 && this.nearWall(at)) {
+        const hit = this.h.surface(at, V(v.x, 0, v.z).normalize(), 0.75);
+        if (hit && Math.abs(hit.normal.y) < 0.5) {
           f.wall = true;
-          const on = at.clone();
-          if (n.x) on.x = -n.x * b.halfW + n.x * 0.01;
-          else on.z = n.z > 0 ? b.back + 0.01 : b.front - 0.01;
-          const tang = v.clone().addScaledVector(n, -v.dot(n));
-          this.h.decals.place('blood', on, n, 1.2 + Math.random() * 0.4, tang.lengthSq() > 0.01 ? tang : undefined, 1.5);
-          this.h.particles.bloodSpray(on.clone().addScaledVector(n, 0.2), n, true, 0.02);
+          const on = hit.point;
+          const tang = v.clone().addScaledVector(hit.normal, -v.dot(hit.normal));
+          this.h.splat(on, hit.normal, tang);
           this.h.audio.bodyThud(on.distanceTo(pp));
           this.h.audio.punchImpact(true);
           this.h.shake(clamp(0.5 - on.distanceTo(pp) * 0.02, 0.1, 0.5));
         }
       }
     }
+  }
+
+  /** Something solid within reach of him (the cheap test, before anything's cast). */
+  private nearWall(at: THREE.Vector3): boolean {
+    for (const c of this.h.colliders()) if (!c.disabled && at.y > c.box.min.y && at.y < c.box.max.y && c.box.distanceToPoint(at) < 0.6) return true;
+    return false;
   }
 }

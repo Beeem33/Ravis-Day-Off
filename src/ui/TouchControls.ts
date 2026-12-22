@@ -13,7 +13,7 @@ import { Controls, keyName } from '../core/Controls';
  *  - left of the screen: a floating stick → W A S D (pushed to the rim: sprint)
  *  - drag anywhere else: look (the mouse delta)
  *  - FIRE / AIM → left / right mouse button (FIRE can be dragged to look too)
- *  - JUMP, CROUCH, RELOAD, USE, KNIFE, KICK, HEAL, FLIP, TABLET → their keys
+ *  - JUMP, CROUCH, RELOAD, USE, KNIFE, KICK, MELEE, HEAL, FLIP, TABLET → their keys
  *  - SWAP → a notch of the wheel; ⏸ → letting go of the mouse (the pause menu)
  *
  * "Pointer lock" on a phone is emulated by InputManager: when the game has it,
@@ -45,6 +45,7 @@ const BUTTONS: Btn[] = [
   { id: 'use', label: 'USE', key: 'interact', playOnly: true, cls: 'tc-use' },
   { id: 'knife', label: 'KNIFE', key: 'takedown', playOnly: true, cls: 'tc-knife' },
   { id: 'kick', label: 'KICK', key: 'kick', playOnly: true, cls: 'tc-kick' },
+  { id: 'melee', label: 'MELEE', key: 'melee', playOnly: true, cls: 'tc-melee' },
   { id: 'swap', label: 'SWAP', playOnly: true, cls: 'tc-swap tc-small' },
   { id: 'heal', label: 'HEAL', key: 'drink', playOnly: true, cls: 'tc-heal tc-small' },
   { id: 'tablet', label: 'MAP', key: 'tablet', playOnly: true, cls: 'tc-tablet tc-small' },
@@ -89,6 +90,7 @@ const CSS = `
   .tc-use { right: calc(110px + env(safe-area-inset-right)); bottom: 166px; }
   .tc-knife { right: calc(40px + env(safe-area-inset-right)); bottom: 206px; width: 52px; height: 52px; font-size: 10px; }
   .tc-kick { right: calc(182px + env(safe-area-inset-right)); bottom: 136px; width: 52px; height: 52px; font-size: 10px; }
+  .tc-melee { right: calc(110px + env(safe-area-inset-right)); bottom: 236px; width: 56px; height: 56px; font-size: 10px; }
   .tc-pause { top: 10px; right: calc(12px + env(safe-area-inset-right)); width: 44px; padding: 0; }
   .tc-skip { top: 10px; right: calc(66px + env(safe-area-inset-right)); }
   .tc-layer.play .tc-skip { display: none; }

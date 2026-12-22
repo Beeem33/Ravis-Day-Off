@@ -1060,6 +1060,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
    * crouched behind it, nearly all of it.
    */
   protected enemyFire(enemy: Enemy): void {
+    if (enemy.hold) return; // (in the air off Ravi's fist)
     const { audio, bus } = this.ctx;
     const player = this.player;
     const dist = player.position.distanceTo(enemy.position);

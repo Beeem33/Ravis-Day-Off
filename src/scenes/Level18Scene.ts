@@ -2916,6 +2916,13 @@ export class Level18Scene extends CombatScene<Level18Data> {
     return true;
   }
 
+  /** (not one on a rope) */
+  protected canCarry(e: Enemy): boolean {
+    if (!super.canCarry(e)) return false;
+    if (this.swingers.some((w) => w.g?.e === e && w.phase !== 'wait' && w.phase !== 'run' && w.phase !== 'done')) return false;
+    return !this.rappellers.some((r) => r.g.e === e && r.on);
+  }
+
   protected killEnemy(
     enemy: Enemy,
     point: THREE.Vector3,

@@ -2190,6 +2190,7 @@ export class HQScene extends CombatScene<HQData> {
    * their fire at the end.
    */
   protected enemyFire(enemy: Enemy): void {
+    if (enemy.hold) return; // (in the air off Ravi's fist)
     const { audio, bus } = this.ctx;
     const player = this.player;
     const dist = player.position.distanceTo(enemy.position);
@@ -3004,6 +3005,11 @@ export class HQScene extends CombatScene<HQData> {
     if (byPlayer) this.ctx.bus.emit(Events.HitMarker, { lethal: true });
     const by = byPlayer ? 'RAVI' : 'THE CREW';
     this.ctx.bus.emit(Events.EnemyKilled, { name: enemy.name, remaining: 0, headshot, by });
+  }
+
+  /** (not one on a jetpack) */
+  protected canCarry(e: Enemy): boolean {
+    return super.canCarry(e) && !this.jetOf.has(e);
   }
 
   private kickTarget(): Enemy | null {

@@ -227,8 +227,8 @@ export class EnemyAI {
 
   update(dt: number): void {
     const enemy = this.enemy;
-    // Dead, or in Ravi's arms with a knife coming
-    if (!enemy.alive || enemy.beingExecuted) {
+    // Dead, in Ravi's arms with a knife coming, or in the air off his fist
+    if (!enemy.alive || enemy.beingExecuted || enemy.hold) {
       // Grabbed while down behind something: up out of the crouch for the knife
       if (enemy.alive && this.posed) {
         this.posed = false;

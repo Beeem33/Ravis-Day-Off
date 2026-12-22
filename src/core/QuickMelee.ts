@@ -2,37 +2,35 @@ import * as THREE from 'three';
 import type { InputManager } from './InputManager';
 import type { AudioManager } from './AudioManager';
 import type { GameEngine } from './GameEngine';
-import { CameraFX } from './CameraFX';
-import { QuickMeleeArms, MOVES, MOVE_NAMES, IMPACT_T, type MoveDef } from '../entities/QuickMeleeArms';
+import type { Collider } from '../environment/OfficeLevelBuilder';
 import type { Enemy } from '../entities/Enemy';
+import type { FPSPlayer } from '../entities/FPSPlayer';
+import type { BloodDecalSystem } from '../fx/BloodDecalSystem';
+import type { ParticleManager } from '../fx/ParticleManager';
+import { CameraFX } from './CameraFX';
+import { MeleeV3 } from './MeleeV3';
 
 /**
- * The quick attack, in every level Ravi is on foot with a gun: H throws a
- * slash or a punch, picked at random — no lock-on, no lunge, just the swing.
- * Whoever is standing in front of him and within an arm and a blade's reach
- * when it passes through the middle of his view takes it: they're thrown the
- * way the blow was going (the far side for a hook, up for an uppercut, down
- * for a hammer fist) and go down a ragdoll, bleeding.
+ * The quick attack (H), in every level Ravi is on foot with a gun: melee V3
+ * (see MeleeV3 for the moves). Whoever is in front of him and in reach is
+ * knocked up off his feet, goes along with him for a moment, and is sent off
+ * by a hook, a haymaker, an uppercut or a boot.
  *
  * Nothing per level: the engine hands this module each frame's scene, it
  * finds the enemies in it by their hitboxes, and the kill goes through the
  * level's own killEnemy (its scoring, its win conditions) like a drop kick's.
- * A level with fists of its own (the fight on the beach) opts out with a
- * static `noQuickMelee`.
+ * A level says who can't be picked up with `canCarry`; one with fists of its
+ * own (the fight on the beach), or nobody to hit, opts out with a static
+ * `noQuickMelee`.
  */
 
-/** What it needs of a scene (CombatScene has all of it). */
+/** What it needs of a scene (CombatScene has all of it; the rest of the methods are its protected ones). */
 interface Host {
   scene?: THREE.Scene;
-  player?: {
-    alive: boolean;
-    cinematic: boolean;
-    camera: THREE.PerspectiveCamera;
-    position: THREE.Vector3;
-    eyePosition(): THREE.Vector3;
-    forwardDir(out?: THREE.Vector3): THREE.Vector3;
-  };
-  world?: unknown;
+  player?: FPSPlayer;
+  level?: { colliders?: Collider[]; shootables?: THREE.Object3D[] };
+  particles?: ParticleManager;
+  decals?: BloodDecalSystem;
   killEnemy?: (
     e: Enemy,
     point: THREE.Vector3,
@@ -43,29 +41,31 @@ interface Host {
     impulse?: number,
     opts?: { wound?: boolean; keepWeapon?: boolean }
   ) => void;
+  absorbHit?: (e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null, part: string) => boolean;
+  canCarry?: (e: Enemy) => boolean;
+  onTakedownStart?: (e: Enemy) => void;
   spatter?: (point: THREE.Vector3, dir: THREE.Vector3, big: boolean) => void;
   wallBetween?: (a: THREE.Vector3, b: THREE.Vector3) => boolean;
 }
 
-/** How far it reaches (to the middle of a man), and how wide. */
-const REACH = 2.5;
-const CONE = Math.cos(THREE.MathUtils.degToRad(52));
-/** How hard they're thrown (m/s, every part of them). */
-const THROW = 10;
+const NONE: Collider[] = [];
 
 export class QuickMelee {
   private static input: InputManager | null = null;
   private static audio: AudioManager | null = null;
   private static engine: GameEngine | null = null;
-  private static arms: QuickMeleeArms | null = null;
-  private static move: MoveDef | null = null;
-  private static t = -1;
-  private static struck = false;
-  private static last = -1;
+  /** The fists in this scene (built with it, so their shaders are warmed with the level's). */
+  static v3: MeleeV3 | null = null;
+  private static host: Host | null = null;
+  private static camera: THREE.Camera | null = null;
   private static hidden: THREE.Object3D[] = [];
   /** Real-time end of the hit-stop (performance.now ms), or 0. */
   private static stopUntil = 0;
   private static stopScale = 1;
+  /** Everyone in the scene, looked up again a few times a second at most. */
+  private static people: Enemy[] = [];
+  private static peopleAt = -1;
+  private static ray = new THREE.Raycaster();
 
   static init(engine: GameEngine, input: InputManager, audio: AudioManager): void {
     QuickMelee.engine = engine;
@@ -74,154 +74,158 @@ export class QuickMelee {
   }
 
   static onSceneChange(): void {
-    QuickMelee.end();
-    QuickMelee.arms?.dispose();
-    QuickMelee.arms = null;
-    QuickMelee.stopUntil = 0;
+    QuickMelee.v3?.dispose();
+    QuickMelee.v3 = null;
+    QuickMelee.host = null;
+    QuickMelee.camera = null;
+    QuickMelee.people = [];
+    QuickMelee.peopleAt = -1;
+    CameraFX.widen = 0;
+    if (QuickMelee.input) QuickMelee.input.meleeBlock = false;
+    QuickMelee.endStop(true);
   }
 
-  /** True while a swing is on (the scene's guns are held off for it). */
+  /** True while a move is on (the scene's guns are held off for it). */
   static get busy(): boolean {
-    return QuickMelee.t >= 0;
+    return !!QuickMelee.v3?.busy;
+  }
+
+  private static fits(h: Host, sceneObj: object): boolean {
+    const p = h.player;
+    if (!p || !p.camera || typeof h.killEnemy !== 'function' || !h.scene) return false;
+    return !(sceneObj.constructor as { noQuickMelee?: boolean }).noQuickMelee;
   }
 
   private static usable(h: Host, sceneObj: object): boolean {
-    const p = h.player;
-    if (!p || !p.camera || typeof h.killEnemy !== 'function' || !h.scene) return false;
-    if ((sceneObj.constructor as { noQuickMelee?: boolean }).noQuickMelee) return false;
+    if (!QuickMelee.fits(h, sceneObj)) return false;
     // A scene throwing its own quick melee just now (the range's MELEE V2) has H to itself
     if ((sceneObj as { ownQuickMelee?: boolean }).ownQuickMelee) return false;
-    return p.alive && !p.cinematic;
+    return h.player!.alive && !h.player!.cinematic;
   }
 
-  /** Before the scene's own update: the key (it clears the frame's presses at the end of its update). */
-  static preUpdate(sceneObj: object | null): void {
+  /** The fists for this scene's camera. */
+  private static ready(h: Host): MeleeV3 {
+    if (QuickMelee.v3 && QuickMelee.camera === h.player!.camera && QuickMelee.host === h) return QuickMelee.v3;
+    QuickMelee.v3?.dispose();
+    QuickMelee.host = h;
+    QuickMelee.camera = h.player!.camera;
+    QuickMelee.v3 = new MeleeV3({
+      player: h.player!,
+      audio: QuickMelee.audio!,
+      colliders: () => h.level?.colliders ?? NONE,
+      free: () => QuickMelee.free(h),
+      carries: (e) => !e.general && (h.canCarry?.call(h, e) ?? true),
+      walled: (a, b) => !!h.wallBetween?.call(h, a, b),
+      kill: (e, point, dir, part, impulse) => h.killEnemy!.call(h, e, point, dir, true, false, part, impulse, { wound: false }),
+      jab: (e, point, dir, part) => {
+        if (h.absorbHit?.call(h, e, point, dir, null, part)) return;
+        h.killEnemy!.call(h, e, point, dir, true, false, part, 1.5, { wound: false });
+        if (!e.alive) e.launch(dir.clone().multiplyScalar(7).setY(Math.max(2.4, dir.y * 6)));
+      },
+      grabbed: (e) => h.onTakedownStart?.call(h, e),
+      spatter: (point, dir, big) => h.spatter?.call(h, point, dir, big),
+      surface: (from, dir, far) => {
+        const r = QuickMelee.ray;
+        r.set(from, dir);
+        r.far = far;
+        const hit = r.intersectObjects(h.level?.shootables ?? [], false).find((x) => !x.object.userData.enemy && !x.object.userData.glass && !x.object.userData.noDecal);
+        if (!hit) return null;
+        return { point: hit.point, normal: (hit.face?.normal ?? new THREE.Vector3(0, 0, 1)).clone().transformDirection(hit.object.matrixWorld) };
+      },
+      splat: (at, n, along) => {
+        h.decals?.place('blood', at.clone().addScaledVector(n, 0.01), n, 1.2 + Math.random() * 0.4, along.lengthSq() > 0.01 ? along : undefined, 1.5);
+        h.particles?.bloodSpray(at.clone().addScaledVector(n, 0.2), n, true, h.player!.position.y + 0.02);
+      },
+      teeth: (at, dir) => h.particles?.concreteChips(at, dir, 0xefe8d4),
+      hitStop: (scale, ms) => QuickMelee.hitStop(scale, ms),
+      shake: (k) => CameraFX.jolt(k)
+    });
+    return QuickMelee.v3;
+  }
+
+  /** Before the scene's own update: the key (it clears the frame's presses at the end of its update), and his step in. */
+  static preUpdate(dt: number, sceneObj: object | null): void {
     const input = QuickMelee.input;
     if (!sceneObj || !input) return;
     const h = sceneObj as Host;
+    if (!QuickMelee.fits(h, sceneObj)) return;
+    const v3 = QuickMelee.ready(h);
     if (!QuickMelee.usable(h, sceneObj)) {
-      if (QuickMelee.t >= 0) QuickMelee.end();
+      if (v3.busy) {
+        v3.abort();
+        input.meleeBlock = false;
+      }
       return;
     }
-    if (QuickMelee.t < 0 && input.wasPressed('KeyH') && !input.weaponsBlocked && !input.vendBlock && input.pointerLocked) QuickMelee.start(h);
-    input.meleeBlock = QuickMelee.t >= 0;
+    if (!v3.busy && input.wasPressed('KeyH') && !input.weaponsBlocked && !input.vendBlock && input.pointerLocked) v3.start();
+    v3.step(dt);
+    input.meleeBlock = v3.busy;
   }
 
-  private static start(h: Host): void {
-    const cam = h.player!.camera;
-    if (!QuickMelee.arms || QuickMelee.arms.camera !== cam) {
-      QuickMelee.arms?.dispose();
-      QuickMelee.arms = new QuickMeleeArms(cam);
-    }
-    // Never the same one twice running
-    let i = Math.floor(Math.random() * MOVE_NAMES.length);
-    if (i === QuickMelee.last) i = (i + 1 + Math.floor(Math.random() * (MOVE_NAMES.length - 1))) % MOVE_NAMES.length;
-    QuickMelee.last = i;
-    QuickMelee.move = MOVES[MOVE_NAMES[i]];
-    QuickMelee.arms.play(QuickMelee.move);
-    QuickMelee.t = 0;
-    QuickMelee.struck = false;
-    if (QuickMelee.move.knife) QuickMelee.audio?.knifeSlash();
-    else QuickMelee.audio?.punchSwish();
-  }
-
-  private static end(): void {
-    QuickMelee.t = -1;
-    QuickMelee.move = null;
-    QuickMelee.arms?.stop();
-    if (QuickMelee.input) QuickMelee.input.meleeBlock = false;
-  }
-
-  /** After the scene's update: the swing, and what it catches. */
-  static update(dt: number, sceneObj: object | null): void {
-    // The hit-stop runs on the wall clock and gives back the speed it took
-    const eng = QuickMelee.engine;
-    if (QuickMelee.stopUntil && eng && performance.now() >= QuickMelee.stopUntil) {
-      if (eng.timeScale === QuickMelee.stopScale) eng.timeScale = 1;
-      QuickMelee.stopUntil = 0;
-    }
-    if (QuickMelee.t < 0 || !sceneObj) return;
+  /** A level's own doing: Ravi goes straight into a move (by name, or any) on this man, wherever he's looking. */
+  static on(sceneObj: object, e: Enemy, move?: string): boolean {
     const h = sceneObj as Host;
-    QuickMelee.t += dt;
-    if (!QuickMelee.struck && QuickMelee.t >= IMPACT_T) {
-      QuickMelee.struck = true;
-      QuickMelee.strike(h);
-    }
-    QuickMelee.arms?.update(dt);
-    if (!QuickMelee.arms?.busy) QuickMelee.end();
+    if (!QuickMelee.fits(h, sceneObj)) return false;
+    const v3 = QuickMelee.ready(h);
+    v3.abort();
+    const ok = move ? v3.playOn(move, e) : v3.startOn(e);
+    if (QuickMelee.input) QuickMelee.input.meleeBlock = ok;
+    return ok;
   }
 
-  /** Everyone in the arc in front of him, nearest first (two at most). */
-  private static targets(h: Host): Enemy[] {
-    const p = h.player!;
-    const eye = p.eyePosition();
-    const fwd = p.forwardDir(new THREE.Vector3()).setY(0).normalize();
-    const found = new Set<Enemy>();
-    h.scene!.traverse((o) => {
-      const e = o.userData.enemy as Enemy | undefined;
-      if (e && !found.has(e)) found.add(e);
-    });
-    const hits: { e: Enemy; d: number }[] = [];
-    for (const e of found) {
-      if (!e.alive || e.beingExecuted || e.civilian || e.boss) continue;
-      if (!e.root.visible) continue;
-      const to = e.position.clone().sub(p.position);
-      if (Math.abs(to.y) > 1.4) continue;
-      to.y = 0;
-      const d = to.length();
-      if (d > REACH) continue;
-      if (d > 0.25 && to.normalize().dot(fwd) < CONE) continue;
-      const chest = e.position.clone().setY(e.position.y + 1.25);
-      if (h.wallBetween?.call(h, eye, chest)) continue;
-      hits.push({ e, d });
-    }
-    hits.sort((a, b) => a.d - b.d);
-    return hits.slice(0, 2).map((x) => x.e);
+  /** After the scene's update: the view, the arms, the man in the air, the blows. */
+  static update(dt: number, sceneObj: object | null): void {
+    QuickMelee.endStop(false);
+    const v3 = QuickMelee.v3;
+    if (!sceneObj || !v3 || QuickMelee.host !== (sceneObj as Host)) return;
+    v3.pose(dt);
+    CameraFX.widen = v3.widen;
   }
 
-  private static strike(h: Host): void {
-    const m = QuickMelee.move;
-    if (!m) return;
-    const victims = QuickMelee.targets(h);
-    if (!victims.length) return;
-    const cam = h.player!.camera;
-    cam.updateMatrixWorld(true);
-    // The throw, out of camera space and levelled to his heading: sideways and up/down stay what they were
-    const yaw = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, new THREE.Euler().setFromQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y, 0));
-    const push = m.push.clone().applyQuaternion(yaw).normalize();
-    for (const e of victims) {
-      const at = e.position.clone();
-      at.y += m.part === 'head' ? 1.62 : 1.25;
-      // die() takes the blow at the part, the throw comes from launch(); a downward blow still lifts him a little off his feet first
-      h.killEnemy!.call(h, e, at, push.clone(), true, false, m.part, 1.5, { wound: false });
-      const v = push.clone().multiplyScalar(THROW);
-      if (v.y < 0) v.y = 1.2;
-      else v.y = Math.max(v.y, 2.6) + (m.push.y > 0.6 ? 3.5 : 0);
-      e.launch(v);
-      // Blood out along the blow, and on whatever's behind him
-      h.spatter?.call(h, at, push.clone(), m.knife);
-      if (m.knife) h.spatter?.call(h, at.clone().add(new THREE.Vector3(0, -0.15, 0)), push.clone().add(new THREE.Vector3(0, 0.3, 0)).normalize(), true);
+  /** The men in the scene who might be hit: on their feet, seen, not the staff, not the boss. */
+  private static free(h: Host): Enemy[] {
+    const now = performance.now();
+    if (QuickMelee.peopleAt < 0 || now - QuickMelee.peopleAt > 300) {
+      QuickMelee.peopleAt = now;
+      const found = new Set<Enemy>();
+      h.scene!.traverse((o) => {
+        const e = o.userData.enemy as Enemy | undefined;
+        if (e) found.add(e);
+      });
+      QuickMelee.people = [...found];
     }
-    if (m.knife) QuickMelee.audio?.bladeHit();
-    else QuickMelee.audio?.punchImpact(m.part === 'head');
-    CameraFX.kick('shotgun');
-    // A beat of hit-stop: the world near enough still for a breath, then on
+    return QuickMelee.people.filter((e) => e.alive && !e.beingExecuted && !e.civilian && !e.boss && e.root.visible);
+  }
+
+  /** The world near enough still for a breath: on the wall clock, and only if nothing else has hold of the speed. */
+  private static hitStop(scale: number, ms: number): void {
     const eng = QuickMelee.engine;
-    if (eng && eng.timeScale === 1) {
-      QuickMelee.stopScale = 0.08;
-      eng.timeScale = QuickMelee.stopScale;
-      QuickMelee.stopUntil = performance.now() + 70;
-    }
+    if (!eng) return;
+    if (QuickMelee.stopUntil) {
+      if (eng.timeScale !== QuickMelee.stopScale) return;
+    } else if (eng.timeScale !== 1) return;
+    QuickMelee.stopScale = scale;
+    eng.timeScale = scale;
+    QuickMelee.stopUntil = performance.now() + ms;
   }
 
-  /** Just before the frame's drawn: the gun (and anything else he's holding) out of sight for the swing. */
+  /** Give back the speed it took. */
+  private static endStop(now: boolean): void {
+    const eng = QuickMelee.engine;
+    if (!QuickMelee.stopUntil || !eng || (!now && performance.now() < QuickMelee.stopUntil)) return;
+    if (eng.timeScale === QuickMelee.stopScale) eng.timeScale = 1;
+    QuickMelee.stopUntil = 0;
+  }
+
+  /** Just before the frame's drawn: the gun (and anything else he's holding) out of sight for the move. */
   static beforeRender(sceneObj: object | null): void {
     QuickMelee.hidden.length = 0;
-    if (QuickMelee.t < 0 || !sceneObj || !QuickMelee.arms) return;
+    const v3 = QuickMelee.v3;
+    if (!v3?.busy || !sceneObj) return;
     const cam = (sceneObj as Host).player?.camera;
     if (!cam) return;
     for (const c of cam.children) {
-      if (c === QuickMelee.arms.root || !c.visible || (c as THREE.Light).isLight) continue;
+      if (c === v3.arms.root || !c.visible || (c as THREE.Light).isLight) continue;
       c.visible = false;
       QuickMelee.hidden.push(c);
     }

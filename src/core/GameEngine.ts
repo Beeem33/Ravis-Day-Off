@@ -248,7 +248,7 @@ export class GameEngine {
         return; // card only until then
       }
       if (this.scene) {
-        QuickMelee.preUpdate(this.scene);
+        QuickMelee.preUpdate(dt * this.timeScale, this.scene);
         Vending.preUpdate(this.scene);
         this.scene.update(dt * this.timeScale, this.elapsed);
         this.scene.afterUpdate?.(dt * this.timeScale);

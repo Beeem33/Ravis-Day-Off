@@ -543,6 +543,14 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     );
   }
 
+  /**
+   * Whether melee V3 can take him off his feet: the same, bar anyone at a
+   * mounted gun. A level adds its own (a man on a rope, one in the air).
+   */
+  protected canCarry(e: Enemy): boolean {
+    return this.canStagger(e) && !e.gunner;
+  }
+
   private staggerDeaths(): RangeDeaths {
     if (!this.staggers) {
       // eslint-disable-next-line @typescript-eslint/no-this-alias
@@ -677,6 +685,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   protected enemyAim = 1;
 
   protected enemyFire(enemy: Enemy): void {
+    if (enemy.hold) return; // (in the air off Ravi's fist)
     const { audio, bus } = this.ctx;
     const player = this.player;
     const dist = player.position.distanceTo(enemy.position);
@@ -809,7 +818,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     let best: Enemy | null = null;
     let bestD = 2.3;
     for (const e of candidates) {
-      if (!e.alive || e.beingExecuted || e.civilian) continue;
+      if (!e.alive || e.beingExecuted || e.hold || e.civilian) continue;
       const to = e.position.clone().sub(this.player.position);
       if (Math.abs(to.y) > 1.2) continue;
       to.y = 0;
@@ -1004,7 +1013,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     let best: Enemy | null = null;
     let bestD = 2.6;
     for (const e of candidates) {
-      if (!e.alive || e.beingExecuted) continue;
+      if (!e.alive || e.beingExecuted || e.hold) continue;
       const to = e.position.clone().sub(this.player.position);
       if (Math.abs(to.y) > 1.2) continue; // same floor only
       to.y = 0;

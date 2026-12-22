@@ -358,7 +358,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
   private updateCivilianHunt(dt: number): void {
     for (let i = 0; i < this.enemies.length; i++) {
       const enemy = this.enemies[i];
-      if (!enemy.alive || enemy.beingExecuted) continue;
+      if (!enemy.alive || enemy.beingExecuted || enemy.hold) continue;
       const busyWithPlayer = this.ais[i].state === 'attack';
       let timer = this.civShotTimers.get(enemy) ?? 3 + Math.random() * 5;
       timer -= dt;
@@ -652,7 +652,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     let best: Enemy | null = null;
     let bestD = 2.3;
     for (const e of this.enemies) {
-      if (!e.alive || e.beingExecuted) continue;
+      if (!e.alive || e.beingExecuted || e.hold) continue;
       const to = e.position.clone().sub(this.player.position);
       if (Math.abs(to.y) > 1.2) continue; // same floor only
       to.y = 0;

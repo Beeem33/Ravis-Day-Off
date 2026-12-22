@@ -16,7 +16,7 @@ import { DropKickViewmodel } from '../entities/DropKickViewmodel';
 import { DropKickV2 } from '../entities/DropKickV2';
 import { QuickMeleeV2Arms, CUTS, CUT_IMPACT_T, type CutDef } from '../entities/QuickMeleeV2Arms';
 import { RangeMeleeReact } from './RangeMeleeReact';
-import { RangeMeleeV3 } from './RangeMeleeV3';
+import { QuickMelee } from '../core/QuickMelee';
 import { GrenadeThrow, Grenades } from '../entities/Grenades';
 import { DualUziViewmodel, type UziSide } from '../entities/DualUzis';
 import { LauncherViewmodel } from '../entities/LauncherViewmodel';
@@ -96,9 +96,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private cutStruck = false;
   private cutLast = -1;
   private reacts!: RangeMeleeReact;
-  /** V: melee V3 — uppercut (or hook him into a tucked flip) off his feet, he hangs there going along with Ravi, then a hook, a haymaker, an uppercut or a front kick sends him off (RangeMeleeV3). */
-  private meleeV3Mode = false;
-  private v3!: RangeMeleeV3;
   /** A hit-stop's end (performance.now ms), and the speed it set. */
   private stopUntil = 0;
   private stopScale = 1;
@@ -198,9 +195,14 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     return this.dropKick.engaged || this.kickV2.engaged;
   }
 
-  /** QuickMelee stands down while MELEE V2 or V3 is on: H is the range's then. */
+  /** QuickMelee (melee V3) stands down while MELEE V2 is on: H is the range's then. */
   get ownQuickMelee(): boolean {
-    return this.meleeV2Mode || this.cutT >= 0 || this.meleeV3Mode || !!this.v3?.busy;
+    return this.meleeV2Mode || this.cutT >= 0;
+  }
+
+  /** (nor one something of the range's has hold of) */
+  protected canCarry(e: Enemy): boolean {
+    return super.canCarry(e) && this.free().includes(e);
   }
 
   // -------------------------------------------------------------- the hall
@@ -436,24 +438,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       owned: (e) => this.blaster.owns(e),
       groan: (k) => audio.groan(k)
     });
-    // Melee V3 (H, with V on)
-    this.v3 = new RangeMeleeV3({
-      player: this.player,
-      audio,
-      particles: this.particles,
-      decals: this.decals,
-      colliders: () => this.level.colliders,
-      free: () => this.free(),
-      kill: (e, point, dir, part, impulse) => {
-        this.hp.delete(e);
-        this.killEnemy(e, point, dir, true, part === 'head', part, impulse, { wound: false });
-      },
-      spatter: (point, dir, big) => this.spatter(point, dir, big),
-      hitStop: (k, ms) => this.hitStop(k, ms),
-      shake: (k) => (this.shake = Math.max(this.shake, k)),
-      bounds: { halfW: HALF_W, back: BACK, front: FRONT }
-    });
-
     // The Uzis (5)
     this.uzis = new DualUziViewmodel(this.player.camera);
     this.scene.add(this.uzis.heat.smoke);
@@ -599,7 +583,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
               { label: 'SLOW DEATH', code: 'KeyY', keep: true, on: () => this.slowDeaths },
               { label: 'KICK V2', code: 'KeyZ', keep: true, on: () => this.kickV2Mode },
               { label: 'MELEE V2', code: 'KeyO', keep: true, on: () => this.meleeV2Mode },
-              { label: 'MELEE V3', code: 'KeyV', keep: true, on: () => this.meleeV3Mode },
               { label: 'CLEAR', code: 'KeyK' },
               { label: 'RESET', code: 'KeyP' },
               { label: 'HELP', code: 'KeyI', on: () => !this.help.classList.contains('min') }
@@ -705,7 +688,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
         `MELEE V2: knife cuts, a fall for each (${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
-        `MELEE V3: uppercut him up or hook him into a flip, then punch or kick him away (${this.meleeV3Mode ? 'ON' : 'OFF'})\n` +
+        `MELEE: V3, the game's: up off his feet, then a punch or a kick sends him off\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
       return;
     }
@@ -719,10 +702,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
       `<b>Y</b>  slow deaths: 2 in 5 clutch the wound, stagger, drop (an arm or leg: every one, slower); V2 leg off: crawl (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
-      `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee\n` +
+      `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee (V3): up off his feet, along with you, then a hook, an uppercut or a kick sends him off\n` +
       `<b>Z</b>  drop kick V2: full body, tuck and fire (now: ${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
-      `<b>O</b>  quick melee V2: knife cuts, a fall for each (now: ${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
-      `<b>V</b>  melee V3: H uppercuts him into the air, or hooks him into a tucked flip (he comes along with you), then a hook, a haymaker, an uppercut or a front kick sends him off (now: ${this.meleeV3Mode ? 'ON' : 'OFF'})\n\n` +
+      `<b>O</b>  quick melee V2: knife cuts, a fall for each (now: ${this.meleeV2Mode ? 'ON' : 'OFF'})\n\n` +
       `${count}</span>`;
   }
 
@@ -778,7 +760,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.deaths.reset();
     this.blood.reset();
     this.reacts.reset();
-    this.v3.reset();
+    QuickMelee.v3?.reset();
     for (const e of [...this.enemies, ...this.corpses]) this.dropBody(e);
     this.gore.reset();
     this.enemies = [];
@@ -788,12 +770,12 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
   /** The dummies nothing else has hold of: the knife's and the boot's to take. */
   private free(): Enemy[] {
-    return this.enemies.filter((e) => !this.blaster.owns(e) && !this.deaths.has(e) && !this.reacts.has(e) && !this.v3.owns(e));
+    return this.enemies.filter((e) => !this.blaster.owns(e) && !this.deaths.has(e) && !this.reacts.has(e) && !e.hold);
   }
 
   private updateDummies(dt: number): void {
     for (const e of this.enemies) {
-      if (e.alive && !e.beingExecuted && !this.blaster.owns(e) && !this.deaths.has(e) && !this.reacts.has(e) && !this.v3.owns(e)) e.faceToward(this.player.position, dt, 3);
+      if (e.alive && !e.beingExecuted && !this.blaster.owns(e) && !this.deaths.has(e) && !this.reacts.has(e) && !e.hold) e.faceToward(this.player.position, dt, 3);
       e.update(dt);
     }
     // The dead moved on to the corpse list; settled ones get their pool
@@ -824,6 +806,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     opts: { wound?: boolean; keepWeapon?: boolean } = {}
   ): void {
     if (!enemy.alive) return;
+    this.hp.delete(enemy);
     const { audio, bus } = this.ctx;
     // Already dying on his feet (a slow death, or going down off the knife): this finishes him where he is
     if (this.deaths.has(enemy) || this.reacts.has(enemy)) {
@@ -1466,7 +1449,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.topUp();
 
     // ---- The range's own keys
-    if (free && !this.inTakedown && !this.kicking && !this.v3.busy) {
+    if (free && !this.inTakedown && !this.kicking && !QuickMelee.busy) {
       if (input.wasPressed('KeyN')) {
         const at = this.aimPoint();
         if (at && this.spawnDummy(at)) audio.uiBeep(true);
@@ -1502,14 +1485,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       }
       if (input.wasPressed('KeyO') && this.cutT < 0) {
         this.meleeV2Mode = !this.meleeV2Mode;
-        if (this.meleeV2Mode) this.meleeV3Mode = false;
         audio.uiBeep(this.meleeV2Mode);
-        this.updateHelp();
-      }
-      if (input.wasPressed('KeyV') && this.cutT < 0) {
-        this.meleeV3Mode = !this.meleeV3Mode;
-        if (this.meleeV3Mode) this.meleeV2Mode = false;
-        audio.uiBeep(this.meleeV3Mode);
         this.updateHelp();
       }
       if (input.wasPressed('KeyL') && !a.reloading && !a.owns('quad')) {
@@ -1533,7 +1509,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (a.pressureOn) a.pressure = Arsenal.PRESSURE_MAX;
 
     // ---- The knife takedown (F)
-    const busyHands = this.drink.engaged || this.kicking || this.nadeVm.busy || this.cutT >= 0 || this.v3.busy;
+    const busyHands = this.drink.engaged || this.kicking || this.nadeVm.busy || this.cutT >= 0 || QuickMelee.busy;
     this.stepTakedown(dt, this.free(), free && !a.reloading && this.uzis.reloadT < 0 && !busyHands && !this.launcherUp, (on) => this.hud.setTakedownHint(on));
 
     // ---- A grenade (T)
@@ -1547,7 +1523,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (input.wasPressed('KeyG') && free && !this.inTakedown && !busyHands && !a.reloading && this.uzis.reloadT < 0) this.drink.start();
     if (!p.alive || this.inTakedown) this.drink.abort();
     // ---- The drop kick (Q)
-    if (input.wasPressed('KeyQ') && free && !this.inTakedown && !this.drink.engaged && !this.nadeVm.busy && !a.reloading && p.grounded && !this.kicking && this.cutT < 0 && !this.v3.busy) {
+    if (input.wasPressed('KeyQ') && free && !this.inTakedown && !this.drink.engaged && !this.nadeVm.busy && !a.reloading && p.grounded && !this.kicking && this.cutT < 0 && !QuickMelee.busy) {
       if (this.kickV2Mode ? this.kickV2.start(p.yaw) : this.dropKick.start()) {
         p.cinematic = true;
         p.aiming = false;
@@ -1570,11 +1546,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (this.meleeV2Mode && this.cutT < 0 && input.wasPressed('KeyH') && free && !input.weaponsBlocked && !input.vendBlock && !this.inTakedown && !busyHands) this.startCut();
     if (this.cutT >= 0) this.updateCut(dt);
     if (this.meleeV2Mode) input.meleeBlock = this.cutT >= 0;
-    // ---- Melee V3 (H, with V on): hold him up, carry him, swipe him off
-    if (this.meleeV3Mode && !this.v3.busy && input.wasPressed('KeyH') && free && !input.weaponsBlocked && !input.vendBlock && !this.inTakedown && !busyHands) this.v3.start();
-    if (!p.alive && this.v3.busy) this.v3.abort();
-    this.v3.step(dt);
-    if (this.meleeV3Mode || this.v3.busy) input.meleeBlock = this.v3.busy;
     this.endHitStop();
 
     // ---- The launcher (4) and Prototype V2 (7), and back off them to a gun (1-3), the Uzis (5) or the arms (6)
@@ -1684,8 +1655,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
     // ---- The lens: the sights, the launcher's, the takedown's; and the shake
     const zoom = this.launcherUp ? 14 * this.launcher.aimBlend : this.v2Up ? 8 * this.v2.aimBlend : a.zoomFov;
-    // (melee V3 throws the view wide as its blows land)
-    const targetFov = 74 - zoom - 10 * this.takedownCinema + this.v3.widen;
+    const targetFov = 74 - zoom - 10 * this.takedownCinema;
     this.hud.setCinematic(this.takedownCinema > 0.5 || this.kickV2.outside > 0.2, false);
     if (Math.abs(p.camera.fov - targetFov) > 0.01) {
       p.camera.fov = targetFov;
@@ -1697,8 +1667,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       p.camera.position.y += (Math.random() - 0.5) * this.shake * 0.06;
       this.shake = Math.max(0, this.shake - dt * 3);
     }
-    // (melee V3 turns the view with the body, and lays its arms and the man in them, once the camera's set)
-    this.v3.pose(dt);
 
     // ---- The dummies and the world
     this.deaths.update(dt);
@@ -1722,10 +1690,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     const cam = this.player.camera;
     const out = this.kickV2.outside > 0.05;
     const cutting = this.cutT >= 0;
-    const grabbing = this.v3.busy;
-    if (out || cutting || grabbing) {
+    if (out || cutting) {
       for (const c of cam.children) {
-        if (!c.visible || (c as THREE.Light).isLight || (cutting && !out && c === this.cutArms.root) || (grabbing && !out && c === this.v3.arms.root)) continue;
+        if (!c.visible || (c as THREE.Light).isLight || (cutting && !out && c === this.cutArms.root)) continue;
         c.visible = false;
         this.hiddenForDraw.push(c);
       }

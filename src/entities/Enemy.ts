@@ -125,6 +125,11 @@ export class Enemy {
   private turret = false;
   /** In Ravi's grip for a knife takedown: rifle gone, fighting the hold, then the knife. */
   beingExecuted = false;
+  /**
+   * Off his feet in front of Ravi's fists (melee V3): his AI stands down, and
+   * whatever the level goes on asking of him, this is how he's held.
+   */
+  hold: { pose: Enemy['pose']; walk: number; run: boolean } | null = null;
   private struggleTime = 0;
   // ---- Takedown reaction, reset by beginExecution
   /** Ravi's arms this frame in the body's own frame: two points along the forearm that has him, and the knife wrist. */
@@ -1656,6 +1661,11 @@ export class Enemy {
     if (Array.isArray(mats)) mats[5] = Enemy.faceWorried;
   }
 
+  /** Manning a mounted gun (setTurretGunner). */
+  get gunner(): boolean {
+    return this.turret;
+  }
+
   /**
    * Man a mounted gun. The rifle goes away entirely and both arms come up
    * onto the spade grips in front — the weapon they are firing belongs to
@@ -2139,6 +2149,7 @@ export class Enemy {
   private aimTarget = 0;
 
   faceToward(target: THREE.Vector3, dt: number, turnRate = 7): void {
+    if (this.hold) return;
     const desired = Math.atan2(-(target.x - this.position.x), -(target.z - this.position.z));
     let diff = desired - this.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
@@ -2447,6 +2458,13 @@ export class Enemy {
   }
 
   update(dt: number): void {
+    const h = this.hold;
+    if (h && this.living) {
+      this.pose = h.pose;
+      this.aimTarget = 0;
+      this.walkSpeed = h.walk;
+      this.runTarget = h.run ? 1 : 0;
+    }
     this.animate(dt);
     // The model is posed off the rig once the rig is done for the frame,
     // takedown and cutscene poses included. Dead, updateDead does it.

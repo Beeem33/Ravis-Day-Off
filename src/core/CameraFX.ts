@@ -35,6 +35,8 @@ interface Tracked {
 export class CameraFX {
   /** The player's chosen field of view (degrees, vertical). */
   static fov = BASE_FOV;
+  /** Thrown wider still, by a blow of melee V3's (deg). */
+  static widen = 0;
   private static players = new WeakMap<THREE.Camera, Tracked>();
   private static trauma = 0;
   private static kickTarget = 0;
@@ -57,6 +59,11 @@ export class CameraFX {
     CameraFX.kickTarget = Math.min(0.06, CameraFX.kickTarget + KICK[kind]);
   }
 
+  /** A blow, his or landing on him: `k` 0..1. */
+  static jolt(k: number): void {
+    CameraFX.trauma = Math.min(1, CameraFX.trauma + k * 0.55);
+  }
+
   /** Wrap the renderer once: every render through a tracked camera gets the effects. */
   static install(renderer: THREE.WebGLRenderer): void {
     const r = renderer as THREE.WebGLRenderer & { __camFx?: boolean };
@@ -72,7 +79,7 @@ export class CameraFX {
       }
       CameraFX.step(p);
       const fov0 = cam.fov;
-      cam.fov = THREE.MathUtils.clamp(fov0 + (CameraFX.fov - BASE_FOV) + RUN_FOV * CameraFX.run, 20, 140);
+      cam.fov = THREE.MathUtils.clamp(fov0 + (CameraFX.fov - BASE_FOV) + RUN_FOV * CameraFX.run + CameraFX.widen, 20, 140);
       cam.updateProjectionMatrix();
       CameraFX.saved.copy(cam.quaternion);
       const s = CameraFX.trauma * CameraFX.trauma;

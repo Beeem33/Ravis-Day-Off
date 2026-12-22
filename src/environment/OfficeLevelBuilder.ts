@@ -3,6 +3,8 @@ import { mergeStatic } from './mergeStatic';
 import { BreakableGlass } from './BreakableGlass';
 import { breakableVendingGlass, type LevelParts } from './vendingGlass';
 import { FlickeringLight } from './FlickeringLight';
+import { doorLeaf } from './WorkstationProps';
+import { wallBoard } from './Dressing';
 import {
   officeChair, trashCan, scatteredPaper, vendingMachine, sodaCan,
   fileCabinet, book, spilledCoffee, chipsBox, wallArt, flowerPot, paperStack, coffeeTable
@@ -51,6 +53,8 @@ export interface LevelData {
   exitPanelLight: THREE.PointLight;
   /** Step in here, once the floor is clear, to move on. */
   exitTrigger: THREE.Box3;
+  /** The doors in off the hallways: two leaves to turn about y, and what blocks the way while they're shut. */
+  entryDoor: { leaves: THREE.Object3D[]; collider: Collider };
 }
 
 // ---------------------------------------------------------------- textures
@@ -192,6 +196,7 @@ export class OfficeLevelBuilder {
   private stickyMats!: THREE.MeshLambertMaterial[];
   private exitPanelMat!: THREE.MeshStandardMaterial;
   private exitPanelLight!: THREE.PointLight;
+  private entryDoor!: LevelData['entryDoor'];
 
   /** The collections a shared prop helper needs to register things into. */
   private parts(): LevelParts {
@@ -235,6 +240,7 @@ export class OfficeLevelBuilder {
       // And the ones who were already caught
       exitPanel: this.exitPanelMat,
       exitPanelLight: this.exitPanelLight,
+      entryDoor: this.entryDoor,
       exitTrigger: new THREE.Box3(
         new THREE.Vector3(EAST_X - 1.3, 0, EXIT_Z0 + 0.1),
         new THREE.Vector3(EAST_X - 0.05, 2.2, EXIT_Z1 - 0.1)
@@ -465,7 +471,7 @@ export class OfficeLevelBuilder {
     this.slab(-18.4, EAST_X, -12.4, 12.4, WALL_H, this.ceilMat);
 
     this.wallX(-18.3, EAST_X - 0.1, -12.3, 0, WALL_H); // north
-    this.wallXDoor(-18.3, EAST_X - 0.1, 12.3, 0, WALL_H, -2, 2); // south + entrance
+    this.wallX(-18.3, EAST_X - 0.1, 12.3, 0, WALL_H); // south
     // West wall, split round the door Ravi came in by from the call floor
     this.wallZ(-12.3, ENTRY_Z0, -18.3, 0, WALL_H);
     this.wallZ(ENTRY_Z1, 12.3, -18.3, 0, WALL_H);
@@ -480,20 +486,12 @@ export class OfficeLevelBuilder {
       collide: false
     });
     this.buildExitDoor();
-    // Entrance glass doors (breakable) in the south gap
-    this.glass('x', -2, -0.05, 12.3, 0, 2.1);
-    this.glass('x', 0.05, 2, 12.3, 0, 2.1);
   }
 
   /**
-   * The way out to the next level: a service door in the east wall with a
-   * status panel over it. The panel is red — locked — until the last
-   * intruder on the floor is down, then it turns green.
-   */
-  /**
-   * The door Ravi came through from the intro floor, standing shut behind
-   * the spawn. Solid — there is no going back, and without it the level
-   * opened onto a blank stretch of wall where a door plainly should be.
+   * The double doors in off the back corridors (OfficeHallwayBuilder): shut,
+   * till the scene pushes them open for him, and shut again behind him.
+   * Each leaf hangs on its own jamb; turn the pivots about y.
    */
   private buildEntryDoor(): void {
     const cz = (ENTRY_Z0 + ENTRY_Z1) / 2;
@@ -502,17 +500,32 @@ export class OfficeLevelBuilder {
       this.solid(0.3, 2.3, 0.1, -18.28, 0, z, this.darkMetalMat, { surface: 'metal', collide: false });
     }
     this.solid(0.3, 0.1, w, -18.28, 2.3, cz, this.darkMetalMat, { surface: 'metal', collide: false });
-    const leaf = this.solid(0.1, 2.25, w - 0.08, -18.13, 0, cz, this.deskMat, { surface: 'wood' });
-    leaf.userData.surface = 'wood';
-    // Lever handle and a kick plate, so it reads as a door rather than a panel
-    this.solid(0.07, 0.26, 0.07, -18.04, 1.02, cz + w / 2 - 0.26, this.darkMetalMat, {
-      surface: 'metal', occlude: false, collide: false
+    const lw = w / 2 - 0.055;
+    const leaves = [-1, 1].map((s) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(-18.2, 0.01, cz + s * (w / 2 - 0.05));
+      const leaf = doorLeaf(lw, 2.26, 0x7d674c, -s);
+      leaf.position.set(0, 0, -s * (lw / 2));
+      pivot.add(leaf);
+      this.group.add(pivot);
+      leaf.traverse((c) => {
+        if (!(c as THREE.Mesh).isMesh) return;
+        c.userData.surface = 'wood';
+        this.shootables.push(c);
+        this.occluders.push(c); // (nobody sees through it, open or shut)
+      });
+      return pivot;
     });
-    this.solid(0.03, 0.3, w - 0.24, -18.06, 0.06, cz, this.darkMetalMat, {
-      surface: 'metal', occlude: false, collide: false
-    });
+    const collider: Collider = { box: new THREE.Box3(new THREE.Vector3(-18.28, 0, ENTRY_Z0), new THREE.Vector3(-18.1, 2.3, ENTRY_Z1)) };
+    this.colliders.push(collider);
+    this.entryDoor = { leaves, collider };
   }
 
+  /**
+   * The way out to the next level: a service door in the east wall with a
+   * status panel over it. The panel is red — locked — until the last
+   * intruder on the floor is down, then it turns green.
+   */
   private buildExitDoor(): void {
     const cz = (EXIT_Z0 + EXIT_Z1) / 2;
     const w = EXIT_Z1 - EXIT_Z0;
@@ -873,7 +886,7 @@ export class OfficeLevelBuilder {
     // Reception: the house and the car, the two things the floor is sold on
     hang('house', -5.6, 1.95, SOUTH, Math.PI);
     hang('newcar', 5.4, 2.0, SOUTH, Math.PI);
-    hang('together', 8.8, 1.95, SOUTH, Math.PI); // lobby, east of the doors
+    hang('together', 8.8, 1.95, SOUTH, Math.PI); // lobby, east end
     // Down the west strip
     hang('house', WEST, 1.95, 3.4, Math.PI / 2);
     hang('dial', WEST, 2.0, -3.2, Math.PI / 2);
@@ -1216,8 +1229,9 @@ export class OfficeLevelBuilder {
   /**
    * The east half of the floor and the lobby were carpet and nothing else.
    * A break-out corner off the cubicle exit, a waiting area by the doors, a
-   * coffee point and a bank of files on the east wall, the company's mat at
-   * the entrance. All of it clear of the patrol routes (the links between
+   * coffee point and a bank of files on the east wall, the company's mat
+   * inside the doors, the league table on the south wall where the glass
+   * entrance used to be. All of it clear of the patrol routes (the links between
    * waypoints), the spawns and the exit trigger.
    */
   private buildLounges(): void {
@@ -1257,7 +1271,7 @@ export class OfficeLevelBuilder {
     bk.rotation.y = 1.1;
     this.group.add(bk);
 
-    // The entrance mat
+    // The mat inside the doors off the hallways
     {
       const c = document.createElement('canvas');
       c.width = 256;
@@ -1279,13 +1293,54 @@ export class OfficeLevelBuilder {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 8;
       const mat = new THREE.Mesh(
-        new THREE.PlaneGeometry(3.2, 1.6),
+        new THREE.PlaneGeometry(1.8, 0.9),
         new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
       );
       mat.rotation.x = -Math.PI / 2;
-      mat.rotation.z = Math.PI; // reads from inside the doors
-      mat.position.set(0, 0.006, 11.2);
+      mat.rotation.z = -Math.PI / 2; // reads as he comes in
+      mat.position.set(-17.25, 0.006, 0.1);
       this.group.add(mat);
+    }
+
+    // South wall: a sofa for whoever's waiting to be told off, and the reason why over it
+    this.sofa(0, 11.72, Math.PI, 2.6, 0x6a4038);
+    {
+      const c = document.createElement('canvas');
+      c.width = 768;
+      c.height = 384;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#f4f3ee';
+      g.fillRect(0, 0, 768, 384);
+      g.fillStyle = '#16304e';
+      g.fillRect(0, 0, 768, 62);
+      g.fillStyle = '#fff';
+      g.font = 'bold 34px Arial';
+      g.fillText('CALL FLOOR 2 — THIS WEEK', 24, 43);
+      const rows: [string, number, string][] = [['RAVI', 212, '#2f8a4a'], ['PRIYA', 131, '#2f6f9e'], ['SANJAY', 118, '#2f6f9e'], ['DEV', 84, '#d8a13a'], ['FARAH', 79, '#d8a13a'], ['ANIL', 12, '#b4463c']];
+      rows.forEach(([n, v, col], i) => {
+        const y = 106 + i * 44;
+        g.fillStyle = '#23262c';
+        g.font = 'bold 24px Arial';
+        g.fillText(n, 24, y);
+        g.fillStyle = '#d9d7cf';
+        g.fillRect(150, y - 22, 500, 26);
+        g.fillStyle = col;
+        g.fillRect(150, y - 22, (500 * v) / 220, 26);
+        g.fillStyle = '#23262c';
+        g.fillText(`${v}%`, 670, y);
+      });
+      g.strokeStyle = '#c62828';
+      g.lineWidth = 5;
+      g.beginPath();
+      g.ellipse(80, 318, 74, 24, -0.05, 0, Math.PI * 2);
+      g.stroke();
+      g.fillStyle = '#c62828';
+      g.font = 'italic bold 22px Arial';
+      g.fillText('see me  — Mgmt', 330, 366);
+      const board = wallBoard(c, 2.4, 1.2);
+      board.position.set(0, 1.75, 12.18);
+      board.rotation.y = Math.PI;
+      this.group.add(board);
     }
 
     // Coffee point on the east wall, north of the lobby picture

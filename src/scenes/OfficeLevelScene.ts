@@ -18,11 +18,23 @@ import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
 import { CivilianAI } from '../entities/CivilianAI';
 import { FPSHUD } from '../ui/FPSHUD';
+import { Caption } from '../ui/Caption';
+import { QuickMelee } from '../core/QuickMelee';
+import { OfficeHallwayBuilder, HALL, type HallwayData } from '../environment/OfficeHallwayBuilder';
+import { HallStaff } from './HallStaff';
+import { HallAmbush } from './HallAmbush';
 
 /**
  * OfficeLevelScene — the playable shift. Owns the level, the player, all
  * intruders + their AI, the physics world for ragdolls, and the shared
  * ballistics pipeline (spread, piercing, glass, gore, tracers).
+ *
+ * It opens in the back corridors (OfficeHallwayBuilder): the wrecked tiled
+ * hallways, the staff hiding in the rooms off them (HallStaff), the man in
+ * the store cupboard who teaches him the melee key (HallAmbush). The call
+ * floor beyond is asleep and undrawn till its doors open for him, and once
+ * he's in, the doors shut and the hallways are gone. A restart after that
+ * starts at the doors.
  */
 export class OfficeLevelScene extends CombatScene<LevelData> {
   private lights!: LightBudget;
@@ -67,8 +79,34 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
   private banner: HTMLElement | null = null;
   private fadeEl: HTMLElement | null = null;
 
-  constructor(ctx: GameContext) {
+  // ---- The hallways he comes in by
+  private hall: HallwayData | null = null;
+  private hallStaff: HallStaff | null = null;
+  private ambush: HallAmbush | null = null;
+  private caption!: Caption;
+  /** The call floor's doors: 0 shut .. 1 open, and which way they're going. */
+  private doorK = 0;
+  private doorWant = 0;
+  /** Its people are up and about (the doors have opened, or he started there). */
+  private awake = false;
+  /** He's through, the doors are shut behind him, and the hallways aren't drawn any more. */
+  private through = false;
+  private ambient: { light: THREE.Light; full: number }[] = [];
+  private pour: { set(k: number): void; stop(): void } | null = null;
+  private spitT = 2;
+  private farT = 4;
+  private squelchT = 0;
+  private hallT = 0;
+
+  /** He got to the call floor this run: a restart puts him back there, not at the far end of the hallways. */
+  static reached = false;
+
+  constructor(
+    ctx: GameContext,
+    private readonly from: 'hall' | 'floor' = 'hall'
+  ) {
     super(ctx);
+    if (from === 'hall') OfficeLevelScene.reached = false;
   }
 
   /**
@@ -115,12 +153,26 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     // Twenty-odd lamps, a dozen real lights handed to the nearest (see LightBudget)
     this.lights = new LightBudget(this.scene, 12);
     this.lights.adopt(this.level.group, () => 0, new Set([this.level.exitPanelLight]));
+    // The lights that are left belong to the scene, not the room: the room's
+    // hidden while he's in the hallways, and the number of lights showing
+    // must never change (every material would compile again)
+    const rest: THREE.Light[] = [];
+    this.level.group.traverse((o) => {
+      if ((o as THREE.Light).isLight) rest.push(o as THREE.Light);
+    });
+    for (const l of rest) {
+      this.scene.attach(l);
+      if (!(l as THREE.PointLight).isPointLight) this.ambient.push({ light: l, full: l.intensity });
+    }
+    if (this.from === 'hall') this.buildHall();
     // Cologne: on the filing bank in the back office
     Colognes.place(this.scene, 'scam', new THREE.Vector3(-8.9, 1.3205, -8.4), Math.PI / 2, () => (this.player && this.player.alive && !this.player.cinematic ? this.player.camera : null));
 
     this.world = this.createPhysicsWorld(this.level.colliders);
 
-    this.player = new FPSPlayer(this.level.playerSpawn, this.level.playerSpawnYaw, input, audio, bus);
+    this.player = this.hall
+      ? new FPSPlayer(this.hall.spawn, this.hall.spawnYaw, input, audio, bus)
+      : new FPSPlayer(this.level.playerSpawn, this.level.playerSpawnYaw, input, audio, bus);
 
     // Dead: he goes over as a ragdoll and the gun in his hands drops
 
@@ -254,17 +306,6 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       this.scene.add(enemy.root);
       this.enemies.push(enemy);
       for (const part of enemy.parts) this.level.shootables.push(part);
-      this.ais.push(
-        new EnemyAI(enemy, {
-          player: this.player,
-          waypoints: this.level.waypoints,
-          occluders: this.level.occluders,
-          colliders: this.level.colliders,
-          bus,
-          audio,
-          enemyFire: (e) => this.enemyFire(e)
-        })
-      );
     });
     this.remaining = this.enemies.length;
 
@@ -274,12 +315,14 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       this.scene.add(civ.root);
       this.civilians.push(civ);
       for (const part of civ.parts) this.level.shootables.push(part);
-      this.civAIs.push(new CivilianAI(civ, this.level.waypoints, this.level.colliders, bus));
     });
     this.spawnCorpses();
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, this.remaining, this.player.maxHealth);
     this.hud.show();
+    this.caption = new Caption(this.ctx.uiRoot);
+    if (this.hall) this.peopleHall(this.hall);
+    else this.wakeFloor();
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -308,6 +351,9 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     document.removeEventListener('keydown', this.keyHandler);
     window.removeEventListener('beforeunload', this.unloadGuard);
     this.hud.destroy();
+    this.caption.destroy();
+    this.ambush?.dispose();
+    this.pour?.stop();
     this.banner?.remove();
     this.fadeEl?.remove();
     this.ctx.input.exitPointerLock();
@@ -316,6 +362,155 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       const mesh = o as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
     });
+  }
+
+  // ------------------------------------------------------------ the hallways
+
+  /** Put the hallways on to the level: their walls, targets and lamps in with the room's. */
+  private buildHall(): void {
+    const h = new OfficeHallwayBuilder().build();
+    this.hall = h;
+    this.scene.add(h.group);
+    this.level.colliders.push(...h.colliders);
+    this.level.shootables.push(...h.shootables);
+    this.level.occluders.push(...h.occluders);
+    this.level.glassPanes.push(...h.glassPanes);
+    this.level.flickering.push(...h.flickering);
+    this.lights.adopt(h.group, () => 1);
+    this.level.group.visible = false;
+  }
+
+  private peopleHall(h: HallwayData): void {
+    const { audio, input } = this.ctx;
+    this.hallStaff = new HallStaff(this.scene, h, audio, (who, text, secs) => this.caption.say(who, text, secs));
+    for (const e of this.hallStaff.people) for (const part of e.parts) this.level.shootables.push(part);
+    // What the one in the hallway has lost
+    const dev = h.staff.find((s) => s.job === 'wounded');
+    if (dev) {
+      const under = this.surfaceBelow(dev.pos.clone().add(new THREE.Vector3(0.1, 0.3, -0.25)), 2);
+      if (under) this.decals.place('pool', under.point, under.normal, undefined, undefined, 1, under.object);
+    }
+    this.ambush = new HallAmbush({
+      scene: this.scene,
+      player: this.player,
+      audio,
+      input,
+      hall: h,
+      ui: this.ctx.uiRoot,
+      shootables: () => this.level.shootables,
+      ready: () => this.player.grounded && !this.takedown && !this.dropKick.engaged && !QuickMelee.busy && input.pointerLocked,
+      strike: (e) => {
+        if (!QuickMelee.on(this, e, Math.random() < 0.5 ? 'hook' : 'haymaker')) {
+          const at = e.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+          this.killEnemy(e, at, this.player.forwardDir().clone(), true, false, 'head', 1.6, { wound: false });
+        }
+      },
+      caught: () => this.caption.hush(),
+      after: () => {
+        this.caption.tip('H', 'MELEE — GET CLOSE TO ANYONE AND HIT IT', 'MELEE', 7);
+        this.farT = 1.2;
+      }
+    });
+    for (const e of [...this.enemies, ...this.civilians]) e.root.visible = false;
+    this.pour = audio.rainLoop();
+    this.showBanner('GET TO THE CALL FLOOR');
+  }
+
+  /** The call floor comes to life: whoever's on it starts doing something about it. */
+  private wakeFloor(): void {
+    if (this.awake) return;
+    this.awake = true;
+    OfficeLevelScene.reached = true;
+    const { bus, audio } = this.ctx;
+    this.level.group.visible = true;
+    for (const e of [...this.enemies, ...this.civilians]) e.root.visible = true;
+    for (const enemy of this.enemies) {
+      this.ais.push(
+        new EnemyAI(enemy, {
+          player: this.player,
+          waypoints: this.level.waypoints,
+          occluders: this.level.occluders,
+          colliders: this.level.colliders,
+          bus,
+          audio,
+          enemyFire: (e) => this.enemyFire(e)
+        })
+      );
+    }
+    for (const civ of this.civilians) if (civ.alive) this.civAIs.push(new CivilianAI(civ, this.level.waypoints, this.level.colliders, bus));
+  }
+
+  /** The hallways, a frame at a time: who's in them, the water, the wiring, the doors at the end. */
+  private updateHall(dt: number): void {
+    const p = this.player.position;
+    // How bright the place is by itself: less out here
+    const lit = this.hall && !this.through ? THREE.MathUtils.clamp((p.x + 21.5) / 4, 0, 1) : 1;
+    for (const a of this.ambient) a.light.intensity = a.full * (0.82 + 0.18 * lit);
+    // The doors
+    this.doorK += THREE.MathUtils.clamp(this.doorWant - this.doorK, -dt * 2.6, dt * 2.2);
+    const swing = this.doorK * this.doorK * (3 - 2 * this.doorK) * 1.75;
+    this.level.entryDoor.leaves[0].rotation.y = swing;
+    this.level.entryDoor.leaves[1].rotation.y = -swing;
+    this.level.entryDoor.collider.disabled = this.doorK > 0.55;
+    const h = this.hall;
+    if (!h || this.through) return;
+    // (its wall and doors are the end of the last hallway: drawn from the corner on)
+    this.level.group.visible = this.awake || p.z < 2.6;
+    const { audio } = this.ctx;
+    const eye = this.player.eyePosition();
+    this.hallStaff!.update(dt, eye, this.player.yaw);
+    for (const l of h.leaks) l.update(dt, eye, audio);
+    const pour = Math.min(...h.leaks.filter((l) => l.kind === 'stream').map((l) => Math.hypot(l.at.x - p.x, l.at.z - p.z)));
+    this.pour?.set(0.5 * Math.max(0, 1 - pour / 9));
+    h.swing.rotation.z = 0.07 * Math.sin((this.hallT += dt) * 1.3);
+    // Through the wet
+    this.squelchT -= dt;
+    if (this.squelchT <= 0 && this.player.grounded && (this.player.bob.amount > 0.3) && h.leaks.some((l) => l.radius > 0 && Math.hypot(l.at.x - p.x, l.at.z - p.z) < l.radius * 0.8)) {
+      this.squelchT = 0.34;
+      audio.drip(0);
+      audio.drip(1.5);
+    }
+    // The cable ends
+    this.spitT -= dt;
+    if (this.spitT <= 0) {
+      this.spitT = 0.7 + Math.random() * 3.4;
+      const s = h.sparks[Math.floor(Math.random() * h.sparks.length)];
+      const d = s.distanceTo(eye);
+      if (d < 16) {
+        this.particles.electricSparks(s, 7 + Math.floor(Math.random() * 8));
+        audio.electricCrackle(d);
+      }
+    }
+    // What's going on beyond the doors, before he gets there
+    if (!this.awake) {
+      this.farT -= dt;
+      if (this.farT <= 0) {
+        this.farT = 2.5 + Math.random() * 6;
+        const d = Math.max(9, 30 + (p.x + 18.4) * -0.3);
+        const n = 1 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < n; i++) window.setTimeout(() => !this.awake && audio.npcPistol(d + 6), i * 210);
+        if (Math.random() < 0.35) audio.enemyShout(d);
+      }
+      // Up to the doors, with nobody on his back
+      if (p.x > -20.7 && p.z < HALL.C.z1 && !this.ambush!.active) {
+        this.wakeFloor();
+        this.doorWant = 1;
+        audio.doorOpen();
+        this.hud.setCinematic(false, false);
+        this.showBanner('CLEAR THE CALL FLOOR');
+      }
+    } else if (p.x > -16.9) {
+      // In: they swing to behind him, and that's the hallways done with
+      this.doorWant = 0;
+      if (this.doorK <= 0.001) {
+        this.through = true;
+        h.group.visible = false;
+        for (const e of [...this.hallStaff!.people, this.ambush!.enemy]) e.root.visible = false;
+        this.pour?.stop();
+        this.pour = null;
+        audio.stairDoorBang();
+      }
+    } else if (this.doorWant === 0 && this.doorK < 0.5) this.doorWant = 1;
   }
 
   /**
@@ -449,7 +644,8 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     }
 
     // ---- Knife takedown: F next to an enemy grabs him, blade does the rest
-    const tdTarget = this.takedown ? null : this.takedownTarget();
+    const jumped = !!this.ambush?.active;
+    const tdTarget = this.takedown || jumped ? null : this.takedownTarget();
     this.hud.setTakedownHint(!!tdTarget && input.pointerLocked);
     if (
       tdTarget &&
@@ -483,7 +679,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     // busy (the knife, a can, the floor) and whatever was held drops out of frame.
     this.arsenal.preUpdate(dt, input, {
       canSwitch: this.player.alive && !this.over,
-      busy: inTakedown || this.drink.engaged || this.dropKick.engaged
+      busy: inTakedown || jumped || this.drink.engaged || this.dropKick.engaged
     });
     const switching = this.arsenal.switching;
     const reloading = this.arsenal.reloading;
@@ -496,11 +692,12 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       input.pointerLocked &&
       !reloading &&
       !inTakedown &&
+      !jumped &&
       !this.over
     ) {
       this.emote.toggle();
     }
-    if (reloading || inTakedown || !this.player.alive) this.emote.cancel();
+    if (reloading || inTakedown || jumped || !this.player.alive) this.emote.cancel();
     this.arsenal.hideSupportHand = this.emote.engaged;
 
     // ---- Deadbull on G. Not a cutscene: he keeps his feet and the mouse the
@@ -511,6 +708,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       this.player.alive &&
       input.pointerLocked &&
       !inTakedown &&
+      !jumped &&
       !this.over &&
       !reloading &&
       !this.dropKick.engaged
@@ -519,7 +717,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       // the right, and with the gun stowed there is nothing for it to do.
       this.drink.start();
     }
-    if (!this.player.alive || inTakedown) this.drink.abort();
+    if (!this.player.alive || inTakedown || jumped) this.drink.abort();
 
     // ---- Drop kick on Q. It plays whether or not anyone is in front of him:
     // a move that silently does nothing when you misjudge the range just
@@ -529,6 +727,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       this.player.alive &&
       input.pointerLocked &&
       !inTakedown &&
+      !jumped &&
       !this.over &&
       !reloading &&
       !this.drink.engaged &&
@@ -551,7 +750,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     this.runKick(this.dropKick, dt);
     this.dropKick.update(dt);
     // Both hands are busy — or holding a drink — so nothing else can happen
-    const busy = inTakedown || this.drink.engaged || this.dropKick.engaged;
+    const busy = inTakedown || jumped || this.drink.engaged || this.dropKick.engaged;
 
     // Aim down sights on right mouse (sprinting drops the aim)
     const aiming =
@@ -563,7 +762,11 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       !switching &&
       !busy;
     this.player.aiming = aiming;
+    this.ambush?.update(dt);
     this.player.update(dt, this.level.colliders);
+    this.updateHall(dt);
+    this.updateAmbusher(dt);
+    this.caption.update(dt);
     // Layered on after player.update so the leap and the landing ride on top
     // of the ordinary eye position instead of being overwritten by it
     this.dropKick.applyCamera(this.player);
@@ -575,7 +778,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     // …and a longer lens for the takedown, which the HUD letterboxes to match
     const targetFov = 74 - this.arsenal.zoomFov - 10 * this.takedownVm.cinema;
     // Halfway, so the bars' own slide lands in step with the lens
-    this.hud.setCinematic(this.takedownVm.cinema > 0.5, false);
+    this.hud.setCinematic(this.takedownVm.cinema > 0.5 || jumped, false);
     if (Math.abs(this.player.camera.fov - targetFov) > 0.01) {
       this.player.camera.fov = targetFov;
       this.player.camera.updateProjectionMatrix();
@@ -591,6 +794,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     // Enemies + AI
     let anyAttacking = false;
     for (let i = 0; i < this.enemies.length; i++) {
+      if (!this.awake) break;
       this.enemies[i].update(dt);
       if (this.enemies[i].alive) {
         // A man being executed has no AI any more — only the struggle
@@ -615,6 +819,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     // Staff: run them, let the agents pick them off, pool the ones that fall
     for (let i = 0; i < this.civilians.length; i++) {
       const c = this.civilians[i];
+      if (!this.awake) break;
       c.update(dt);
       if (c.alive) this.civAIs[i]?.update(dt);
       else if (c.settled && !this.pooledCorpses.has(c)) {
@@ -623,7 +828,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
         if (under) this.decals.place('pool', under.point, under.normal, undefined, undefined, 1, under.object);
       }
     }
-    if (!this.over) this.updateCivilianHunt(dt);
+    if (!this.over && this.awake) this.updateCivilianHunt(dt);
     this.checkExit(dt);
 
     for (const f of this.level.flickering) f.update(dt);
@@ -701,6 +906,22 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     // (No camera shake — the fight reads through the arms, the view stays steady.)
   }
 
+  /** The man out of the cupboard: his body, the hands on him, and where he ends up. */
+  private updateAmbusher(dt: number): void {
+    const a = this.ambush;
+    if (!a || this.through || a.state === 'wait') return;
+    const e = a.enemy;
+    e.update(dt * a.slow);
+    a.late(dt);
+    if (!e.alive && e.settled && !this.pooledCorpses.has(e)) {
+      this.pooledCorpses.add(e);
+      const at = e.corpseBase();
+      const under = this.surfaceBelow(at, 3);
+      if (under) this.decals.place('pool', under.point, under.normal, undefined, undefined, 1, under.object);
+      this.ctx.audio.bodyThud(this.player.position.distanceTo(at));
+    }
+  }
+
   protected killEnemy(
     enemy: Enemy,
     point: THREE.Vector3,
@@ -731,7 +952,8 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       return;
     }
 
-    this.remaining--;
+    // The man in the hallway isn't one of the floor's
+    if (enemy !== this.ambush?.enemy) this.remaining--;
     if (byPlayer) {
       audio.killConfirm();
       bus.emit(Events.HitMarker, { lethal: true });

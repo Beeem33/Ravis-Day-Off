@@ -261,7 +261,7 @@ bus.on(Events.RestartLevel3, () => {
   engine.setScene(new Level3Scene(ctx), 'LEVEL 3 — THE OTHER FLOOR');
 });
 bus.on(Events.RestartLevel, () => {
-  engine.setScene(new OfficeLevelScene(ctx), 'LEVEL 2 — RAVI-CALL SYSTEMS');
+  engine.setScene(new OfficeLevelScene(ctx, OfficeLevelScene.reached ? 'floor' : 'hall'), 'LEVEL 2 — RAVI-CALL SYSTEMS');
 });
 bus.on(Events.ReturnToMenu, () => {
   engine.setScene(new MainMenuScene(ctx));

@@ -154,7 +154,7 @@ function rng(seed: number): () => number {
 // ------------------------------------------------------------------ canvases
 
 /** Cream stone, 60 cm tiles: a soft cloud through each, a vein or two, the grout. */
-function marbleCanvas(): HTMLCanvasElement {
+export function marbleCanvas(): HTMLCanvasElement {
   const r = rng(7);
   return cv(512, 512, (g) => {
     for (let ty = 0; ty < 2; ty++)

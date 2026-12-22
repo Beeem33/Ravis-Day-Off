@@ -23,6 +23,9 @@ interface Rocket {
   dir: THREE.Vector3;
   speed: number;
   age: number;
+  /** Seconds of fuel; and gone quietly at the end of it (out of sight, up in the sky). */
+  life: number;
+  quiet: boolean;
 }
 
 /** Where a flight a→b first meets something: how far along it (0..1), and whether that was Ravi himself. */
@@ -89,12 +92,12 @@ export class Rockets {
       scene.add(im);
     }
     for (let i = 0; i < POOL; i++) {
-      this.list.push({ alive: false, pos: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1), speed: 0, age: 0 });
+      this.list.push({ alive: false, pos: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1), speed: 0, age: 0, life: LIFE, quiet: false });
     }
   }
 
-  /** Away it goes, from `pos` along `dir` (unit) at `speed` m/s. With every one in the air, the oldest goes off early. */
-  fire(pos: THREE.Vector3, dir: THREE.Vector3, speed: number): void {
+  /** Away it goes, from `pos` along `dir` (unit) at `speed` m/s. With every one in the air, the oldest goes off early. `upAndAway`: gone from sight after that many seconds, without going off. */
+  fire(pos: THREE.Vector3, dir: THREE.Vector3, speed: number, upAndAway = 0): void {
     let i = this.list.findIndex((r) => !r.alive);
     if (i < 0) {
       i = 0;
@@ -107,6 +110,8 @@ export class Rockets {
     r.dir.copy(dir).normalize();
     r.speed = speed;
     r.age = 0;
+    r.life = upAndAway || LIFE;
+    r.quiet = upAndAway > 0;
     this.place(i);
   }
 
@@ -135,7 +140,13 @@ export class Rockets {
         continue;
       }
       r.pos.copy(b);
-      if (r.age > LIFE) {
+      if (r.age > r.life && r.quiet) {
+        r.alive = false;
+        this.bodies.setMatrixAt(i, PARK);
+        this.flames.setMatrixAt(i, PARK);
+        continue;
+      }
+      if (r.age > r.life) {
         this.burst(i, r.pos, false);
         continue;
       }

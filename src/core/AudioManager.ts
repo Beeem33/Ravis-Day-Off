@@ -4398,6 +4398,17 @@ export class AudioManager {
     this.burst(out, { D: 0.75, type: 'bandpass', f: 2600, f1: 900, q: 0.9, gain: 0.55, attack: 0.02 });
   }
 
+  /** One coming down out of the sky: the whistle of it, dropping, and the air tearing just before it lands. */
+  rocketWhistle(dist: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const d = this.far(dist);
+    const out = this.place(ctx, d, this.atten(d, 60) * 0.5, 0.2);
+    const f = 1500 + Math.random() * 500;
+    this.partial(out, { D: 0.9, type: 'sine', f, f1: f * 0.36, glide: 0.85, gain: 0.16, attack: 0.25 });
+    this.burst(out, { D: 0.9, type: 'bandpass', f: 2400, f1: 700, q: 1.4, gain: 0.3, attack: 0.5 });
+  }
+
   /**
    * Something going up — a rocket's warhead on a car or the ground: the
    * crack of it, a boom that drops away under hearing, the blast tearing

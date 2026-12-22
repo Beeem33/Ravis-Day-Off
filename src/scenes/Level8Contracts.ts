@@ -217,8 +217,21 @@ export type GeneralEvent =
   | { type: 'rocketWarn'; from: THREE.Vector3; to: THREE.Vector3 }
   /** One rocket away, from `pos` along `dir` (unit) at `speed` m/s. */
   | { type: 'rocket'; pos: THREE.Vector3; dir: THREE.Vector3; speed: number }
-  /** A rocket sweep or a rush (and the run back) is over: back to the cars. */
+  /** The launcher turned up at the sky and emptied: `count` rockets are coming down round Ravi, in this shape. */
+  | { type: 'rain'; pattern: RainPattern; count: number }
+  /** One of them going up. */
+  | { type: 'rocketUp'; pos: THREE.Vector3; dir: THREE.Vector3; speed: number }
+  /** Both fists going up over his head, `count` times: a shockwave along the ground from each. */
+  | { type: 'slamWarn'; count: number }
+  | { type: 'slam'; pos: THREE.Vector3 }
+  /** A laser on Ravi; and set where it is, a moment before the salvo goes down it. */
+  | { type: 'lockWarn' }
+  | { type: 'locked' }
+  /** A special is over: back to the cars. */
   | { type: 'specialDone' };
+
+/** The shapes the rockets come down in (RocketRain). */
+export type RainPattern = 'chase' | 'scatter' | 'creep' | 'ring';
 
 /**
  * The ground a charge will cover, for the scene to paint on the lot: from
@@ -290,6 +303,8 @@ export interface IGeneral {
   readonly vulnerable: boolean;
   /** Is he holding a car right now (its id), or -1. */
   readonly holding: number;
+  /** The laser off his launcher: where from and where to, and whether it's stopped following Ravi. Null when it's off. */
+  readonly laser: { from: THREE.Vector3; to: THREE.Vector3; locked: boolean } | null;
   /** The charge he is lining up or making, or null. */
   readonly chargeLine: ChargeLine | null;
   update(dt: number): void;

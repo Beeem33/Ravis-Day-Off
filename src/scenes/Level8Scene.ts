@@ -18,11 +18,13 @@ import { Enemy } from '../entities/Enemy';
 import { CarSystem } from '../entities/CarSystem';
 import { General } from '../entities/General';
 import { Rockets } from '../entities/Rockets';
+import { RAIN_RADIUS, RocketRain } from '../entities/RocketRain';
+import { Shockwaves } from '../fx/Shockwave';
 import { RaviVisual, HAND, type RaviRig } from '../entities/RaviVisual';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { swatTruck } from '../environment/OfficeProps';
-import type { CarRig, CivicRig, GeneralEvent, GeneralWorld, Level8Data } from './Level8Contracts';
+import type { CarRig, CivicRig, GeneralEvent, GeneralWorld, Level8Data, RainPattern } from './Level8Contracts';
 import { track, clamp01, smooth, yawPitchTo, wrapAngle, alongPath, pathLength } from './cutscene';
 
 /** The cannon world's gravity (CombatScene.createPhysicsWorld): the thrown cars fly under it. */
@@ -77,6 +79,18 @@ const ROCKET_CORE = 1.8;
 const RUSH_DAMAGE = 3;
 const RUSH_SHOVE = 6;
 
+/** The rings off his fists: this fast along the ground, and as far as this. */
+const WAVE_SPEED = 17;
+const WAVE_REACH = 46;
+/** Rockets that come in bunches: this long between any two hurting him. */
+const BLAST_GRACE = 0.6;
+const RAIN_TELLS: Record<RainPattern, string> = {
+  chase: 'ROCKETS COMING DOWN — KEEP MOVING',
+  scatter: 'ROCKETS COMING DOWN — STAY OUT OF THE RINGS',
+  creep: 'ROCKETS COMING DOWN — FIND THE GAP IN THE ROWS',
+  ring: 'ROCKETS COMING DOWN — GET OUT OF THE CIRCLE'
+};
+
 /** The boss running for his car. Enemy has no run, so the walk is driven faster, with a longer stride. */
 const BOSS_SPEED = 7;
 /** How near the Civic's door Ravi has to be to get in. */
@@ -116,6 +130,11 @@ export class Level8Scene extends CombatScene<Level8Data> {
   private cars!: CarSystem;
   private general!: General;
   private rockets!: Rockets;
+  /** The ones that went up, coming down; the rings off his fists; the laser before a salvo. */
+  private rain!: RocketRain;
+  private waves!: Shockwaves;
+  private laser!: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  private laserDot!: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   /** The ground a charge will run over, painted on the lot (General.chargeLine). */
   private chargeLine!: THREE.Mesh;
   private chargeMat!: THREE.MeshBasicMaterial;
@@ -341,6 +360,23 @@ export class Level8Scene extends CombatScene<Level8Data> {
     // His rockets in the air, and what they do going off
     this.rockets = new Rockets(this.scene, this.particles, (a, b) => this.rocketHit(a, b));
     this.rockets.onBurst = (pos, dir, direct) => this.onRocketBurst(pos, dir, direct);
+    this.rain = new RocketRain(this.scene, this.rockets, {
+      ravi: () => ({ pos: this.player.position, vel: this.raviVel }),
+      from: () => this.general.enemy.position,
+      arena: this.level.arena,
+      whistle: (d) => audio.rocketWhistle(d)
+    });
+    this.waves = new Shockwaves(this.scene, WAVE_SPEED);
+    this.waves.onPass = (at, r0, r1) => this.onWave(at, r0, r1);
+    const red = (opacity: number): THREE.MeshBasicMaterial =>
+      new THREE.MeshBasicMaterial({ color: 0xff1808, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false });
+    this.laser = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5), red(0.75));
+    this.laserDot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), red(0.95));
+    for (const m of [this.laser, this.laserDot]) {
+      m.visible = false;
+      m.frustumCulled = false;
+      this.scene.add(m);
+    }
     // The line a charge will run down, painted on the lot ahead of him
     this.chargeTex = chargeLineTexture();
     this.chargeMat = new THREE.MeshBasicMaterial({
@@ -396,6 +432,12 @@ export class Level8Scene extends CombatScene<Level8Data> {
     this.cars.dispose();
     this.general.dispose();
     this.rockets.dispose();
+    this.rain.dispose();
+    this.waves.dispose();
+    for (const m of [this.laser, this.laserDot]) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
     this.chargeLine.geometry.dispose();
     this.chargeMat.dispose();
     this.chargeTex.dispose();
@@ -1028,6 +1070,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
         break;
       case 'rocketWarn':
         // The launcher off his back: get behind something
+        this.salvo = false;
         audio.giantRoar(0.5, dist);
         if (this.phase === 'fight') this.setObjective('ROCKETS — GET BEHIND A CAR');
         break;
@@ -1041,8 +1084,48 @@ export class Level8Scene extends CombatScene<Level8Data> {
         this.flashPool.flash(e.pos, 12);
         break;
       }
+      case 'rain': {
+        // Up they go; the rings come up on the ground once the last of them's nearly away
+        this.rain.start(e.pattern, e.count, e.count * 0.05 + 0.35, 1.45 - 0.12 * this.general.phase);
+        audio.giantRoar(0.7, dist);
+        this.raining = true;
+        if (this.phase === 'fight') this.setObjective(RAIN_TELLS[e.pattern]);
+        break;
+      }
+      case 'rocketUp': {
+        this.rockets.fire(e.pos, e.dir, e.speed, 1.5);
+        audio.rocketLaunch(e.pos.distanceTo(me));
+        this.particles.muzzleFlash(e.pos, e.dir);
+        // The back-blast off the ground behind him
+        this.particles.exhaust(Level8Scene.tmpA.copy(e.pos).addScaledVector(e.dir, -1.8), Level8Scene.tmpB.copy(e.dir).negate());
+        this.flashPool.flash(e.pos, 10);
+        if (dist < 30) this.addShake(0.12);
+        break;
+      }
+      case 'lockWarn':
+        this.salvo = true;
+        audio.giantRoar(0.4, dist);
+        if (this.phase === 'fight') this.setObjective('HE\'S GOT A LASER ON YOU — MOVE WHEN IT STOPS');
+        break;
+      case 'locked':
+        audio.uiBeep(false);
+        break;
+      case 'slamWarn':
+        audio.giantRoar(0.8, dist);
+        if (this.phase === 'fight') this.setObjective(e.count > 1 ? `JUMP THE SHOCKWAVES — ${e.count} OF THEM` : 'JUMP THE SHOCKWAVE');
+        break;
+      case 'slam': {
+        const d = e.pos.distanceTo(me);
+        audio.stomp(d);
+        audio.stomp(d + 6);
+        this.particles.dust(e.pos, 5, 2.5);
+        this.cars.blast(e.pos, 7);
+        this.addShake(Math.max(0.5, 1.3 * (1 - d / 45)));
+        this.waves.send(e.pos, WAVE_REACH);
+        break;
+      }
       case 'specialDone':
-        if (this.phase === 'fight') this.setObjective(this.fightObjective);
+        if (this.phase === 'fight' && !this.raining) this.setObjective(this.fightObjective);
         break;
       case 'charge':
         audio.giantRoar(0.8, dist);
@@ -1141,22 +1224,94 @@ export class Level8Scene extends CombatScene<Level8Data> {
     this.cars.blast(pos, 3);
     this.addShake(dist < 5 ? 1.3 : Math.max(0, 1 - dist / 30) * 0.8);
     if (this.phase !== 'fight' || !this.player.alive) return;
+    // Out of the sky there are a lot of them, each marked: less off any one, and no further out than its ring
+    // (and off his salvo too: they come in bunches, so one bunch is one hit)
+    const fell = dir.y < -0.75;
+    const bunch = fell || this.salvo;
+    if (bunch && this.blastGrace > 0) return;
     if (direct) {
-      this.hurtRavi(ROCKET_DIRECT);
+      this.blastGrace = BLAST_GRACE;
+      this.hurtRavi(bunch ? 2 : ROCKET_DIRECT);
       this.startShove(Level8Scene.tmpA.copy(dir).setY(0), 3);
       return;
     }
     const chest = this.player.eyePosition(Level8Scene.tmpB);
     chest.y -= this.player.crouching ? 0.3 : 0.45;
     const d = pos.distanceTo(chest);
-    if (d > ROCKET_SPLASH) return;
+    if (d > ROCKET_SPLASH || (fell && Math.hypot(pos.x - me.x, pos.z - me.z) > RAIN_RADIUS)) return;
     // Behind a car — or a lamp post's footing — it all goes into that
     if (!this.cars.clearLine(Level8Scene.tmpA.copy(pos).setY(pos.y + 0.35), chest)) return;
-    this.hurtRavi(d < ROCKET_CORE ? 2 : 1);
+    this.blastGrace = BLAST_GRACE;
+    this.hurtRavi(d < ROCKET_CORE && !fell ? 2 : 1);
     const away = Level8Scene.tmpA.copy(me).sub(pos).setY(0);
     if (away.lengthSq() < 1e-4) away.copy(dir).setY(0);
     this.startShove(away, 2.2);
   }
+
+  private raviVel = new THREE.Vector3();
+  private raviWas = new THREE.Vector3();
+
+  /** Everything of his that's under way by itself: the rockets, the ones still to land, the shockwaves, the laser. */
+  private updateAttacks(dt: number): void {
+    if (dt > 0) {
+      const v = Level8Scene.tmpA.copy(this.player.position).sub(this.raviWas).divideScalar(dt).setY(0);
+      if (v.length() > 12) v.setScalar(0); // (put somewhere, not run there)
+      this.raviVel.lerp(v, Math.min(1, dt * 8));
+      this.raviWas.copy(this.player.position);
+    }
+    if (this.phase !== 'fight') {
+      // It's over: nothing more comes down
+      if (this.rain.falling) this.rain.clear();
+      this.waves.clear();
+    }
+    this.rockets.update(dt);
+    this.rain.update(dt);
+    if (this.raining && !this.rain.falling) {
+      this.raining = false;
+      if (this.phase === 'fight') this.setObjective(this.fightObjective);
+    }
+    this.waves.update(dt);
+    const L = this.phase === 'fight' ? this.general.laser : null;
+    this.laser.visible = this.laserDot.visible = !!L;
+    if (!L) return;
+    const to = Level8Scene.tmpA.copy(L.to);
+    // (it stops short of him: right up at his eye it would be all he saw)
+    to.addScaledVector(Level8Scene.tmpB.copy(L.from).sub(to).normalize(), 1.5);
+    const len = to.distanceTo(L.from);
+    this.laser.position.copy(L.from);
+    this.laser.lookAt(to);
+    // Set, it doubles and flickers: that's when to go
+    const w = L.locked ? 0.035 + 0.02 * Math.sin(this.t * 60) : 0.014;
+    this.laser.scale.set(w, w, len);
+    this.laser.material.opacity = L.locked ? 1 : 0.6;
+    this.laserDot.position.copy(to);
+    this.laserDot.scale.setScalar(L.locked ? 0.8 : 0.5);
+  }
+
+  /** A front of a shockwave going by: anyone it reaches with his feet on the ground is thrown. */
+  private onWave(at: THREE.Vector3, r0: number, r1: number): void {
+    const me = this.player.position;
+    const d = Math.hypot(me.x - at.x, me.z - at.z);
+    // Dirt thrown up where it is, off in his direction
+    if (Math.random() < 0.6) {
+      const a = Math.atan2(me.z - at.z, me.x - at.x) + (Math.random() - 0.5) * 0.9;
+      this.particles.dust(Level8Scene.tmpC.set(at.x + Math.cos(a) * r1, 0.1, at.z + Math.sin(a) * r1), 0.9, 0.35);
+    }
+    if (d < r0 - 0.2 || d > r1 + 0.2 || this.waveHit > 0) return;
+    this.addShake(0.5);
+    if (this.phase !== 'fight' || !this.player.alive) return;
+    // Over it, or stood up on something
+    if (!this.player.grounded || me.y > 0.5) return;
+    this.waveHit = 0.5;
+    this.hurtRavi(1);
+    this.startShove(Level8Scene.tmpA.copy(me).sub(at).setY(0), 4);
+  }
+  private waveHit = 0;
+  /** Seconds before another out of the same bunch can hurt him; and whether what's coming flat is a salvo or the sweep. */
+  private blastGrace = 0;
+  private salvo = false;
+  /** The rain outlasts the General's part in it: the objective stays till it's down. */
+  private raining = false;
 
   /**
    * The ground he is about to run over, painted on the lot as a band of
@@ -1530,6 +1685,8 @@ export class Level8Scene extends CombatScene<Level8Data> {
     // ---- Where the camera is, before the player's update writes it
     if (this.phase === 'opening') this.openingPose(dt);
     this.applyShove(dt);
+    if (this.waveHit > 0) this.waveHit -= dt;
+    if (this.blastGrace > 0) this.blastGrace -= dt;
     this.player.update(dt, this.level.colliders);
     this.keepInArena();
     this.dropKick.applyCamera(this.player);
@@ -1542,7 +1699,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
     else if (this.phase === 'won') this.updateWon(dt);
     else if (this.phase === 'outro') this.updateOutro(dt);
     this.general.update(dt);
-    this.rockets.update(dt);
+    this.updateAttacks(dt);
     this.updateChargeLine();
     this.applyShot();
     this.applyShake(dt);

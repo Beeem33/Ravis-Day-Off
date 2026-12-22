@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Enemy } from './Enemy';
-import type { ChargeLine, GeneralAction, GeneralEvent, GeneralWorld, IGeneral, ThrowKind } from '../scenes/Level8Contracts';
+import type { ChargeLine, GeneralAction, GeneralEvent, GeneralWorld, IGeneral, RainPattern, ThrowKind } from '../scenes/Level8Contracts';
 
 /**
  * THE GENERAL — commander of the POLICE FORCE, about 3.2 m of him, waiting
@@ -104,6 +104,26 @@ const SWEEP_MAX = 3.4;
  * he is down behind takes it.
  */
 const ROCKET_AT_H = 0.6;
+/** What he does between the cars, in turn; the rush and the slam only at a Ravi near enough, or the next one goes instead. */
+type Special = 'rain' | 'rush' | 'salvo' | 'rockets' | 'slam';
+const SPECIALS: readonly Special[] = ['rain', 'slam', 'rockets', 'rush', 'salvo'];
+/** Rockets sent up for a rain of them, by phase, a new one this often; and the launcher's pitch for it. */
+const RAIN_COUNT: Record<1 | 2 | 3, number> = { 1: 14, 2: 20, 3: 28 };
+const RAIN_EVERY = 0.085;
+const RAIN_PITCH = 1.22;
+const RAIN_PATTERNS: Record<1 | 2 | 3, readonly RainPattern[]> = { 1: ['chase', 'scatter'], 2: ['creep', 'scatter', 'ring'], 3: ['ring', 'creep', 'chase', 'scatter'] };
+/** The laser on Ravi for this long before a salvo, still for the last part of it; and the salvo. */
+const LOCK_TIME: Record<1 | 2 | 3, number> = { 1: 1.7, 2: 1.45, 3: 1.2 };
+const LOCK_HOLD = 0.45;
+const SALVO_COUNT: Record<1 | 2 | 3, number> = { 1: 4, 2: 5, 3: 6 };
+const SALVO_EVERY = 0.11;
+const SALVO_SPEED = 62;
+/** Both fists into the ground: how many times by phase, only with Ravi this near; the fists land this far in. */
+const SLAMS: Record<1 | 2 | 3, number> = { 1: 1, 2: 2, 3: 3 };
+const SLAM_RANGE = 42;
+const SLAM_UP = 0.78;
+const SLAM_HIT = 0.9;
+const SLAM_TIME = 1.45;
 /** The rush: only at Ravi this near; the line shows this long before he goes, still for the last part of it. */
 const RUSH_RANGE = 60;
 const RUSH_PAW = 1.5;
@@ -320,6 +340,10 @@ type Act =
   | 'shoulder'
   | 'barrage'
   | 'unshoulder'
+  | 'rain'
+  | 'lock'
+  | 'salvo'
+  | 'slam'
   | 'return'
   | 'death';
 
@@ -360,7 +384,10 @@ export class General implements IGeneral {
   /** Beating his chest, or staggered, or roaring as a phase goes: hit him now. */
   get vulnerable(): boolean {
     if (this.dying) return false;
-    return this.act === 'pound' || this.act === 'stagger' || this.act === 'skid' || (this.act === 'roar' && this.phaseShow);
+    return this.act === 'pound' || this.act === 'stagger' || this.act === 'skid' || (this.act === 'roar' && this.phaseShow) || this.act === 'rain';
+  }
+  get laser(): { from: THREE.Vector3; to: THREE.Vector3; locked: boolean } | null {
+    return this.laserOn ? this.laserLine : null;
   }
   get holding(): number {
     return this.carHeld;
@@ -487,7 +514,14 @@ export class General implements IGeneral {
 
   // ---- The specials: the rocket sweep, and the rush and the run back
   private throwsSince = 0;
-  private nextSpecial: 'rockets' | 'rush' = 'rockets';
+  private specialI = 0;
+  /** What the launcher's coming up for; which shape the next rain falls in; and the laser. */
+  private aimFor: 'sweep' | 'rain' | 'salvo' = 'sweep';
+  private rainI = 0;
+  private laserOn = false;
+  private readonly laserLine = { from: new THREE.Vector3(), to: new THREE.Vector3(), locked: false };
+  private slamsLeft = 0;
+  private slammed = false;
   private rushing = false;
   private readonly home = new THREE.Vector3();
   private lineShown = false;
@@ -754,7 +788,7 @@ export class General implements IGeneral {
     // (a run, a sweep and the run home play out first)
     if (!this.tgtAlive) {
       const a = this.act;
-      const busy = a === 'roar' || a === 'stagger' || a === 'stomp' || a === 'charge' || a === 'skid' || a === 'return' || a === 'barrage' || a === 'unshoulder';
+      const busy = a === 'roar' || a === 'stagger' || a === 'stomp' || a === 'charge' || a === 'skid' || a === 'return' || a === 'barrage' || a === 'unshoulder' || a === 'rain' || a === 'salvo' || a === 'slam';
       if (!this.gloated && !busy) this.decide();
       return;
     }
@@ -887,17 +921,71 @@ export class General implements IGeneral {
         this.stepReturn(dt);
         break;
       case 'shoulder': {
-        // Round to where the sweep starts while he gets it up
+        // Round to where the sweep starts while he gets it up (or to Ravi)
         const p = this.enemy.position;
-        const err = this.turnToward(p.x - Math.sin(this.sweepFrom) * 10, p.z - Math.cos(this.sweepFrom) * 10, dt, 2.4, 5);
+        const sweep = this.aimFor === 'sweep';
+        const err = this.turnToward(sweep ? p.x - Math.sin(this.sweepFrom) * 10 : this.tgtPos.x, sweep ? p.z - Math.cos(this.sweepFrom) * 10 : this.tgtPos.z, dt, 2.4, 5);
         if (Math.abs(err) > 0.3) {
           this.walkW = 0.32;
           this.cadence = this.cadenceFor(t.walk) * 1.4;
         }
-        this.aimAt(dt);
+        if (this.aimFor === 'rain') this.aimPitch += (RAIN_PITCH - this.aimPitch) * Math.min(1, dt * 5);
+        else this.aimAt(dt);
         if (this.actT >= this.actDur) this.endAct();
         break;
       }
+      case 'rain':
+        // Emptied at the sky, a wobble on it, turning slowly after Ravi
+        this.turnToward(this.tgtPos.x, this.tgtPos.z, dt, 0.5, 2);
+        this.aimPitch += (RAIN_PITCH + 0.05 * Math.sin(this.actT * 9) - this.aimPitch) * Math.min(1, dt * 6);
+        this.rocketT -= dt;
+        while (this.rocketT <= 0 && this.rocketN < RAIN_COUNT[this._phase]) {
+          this.rocketT += RAIN_EVERY;
+          const e = this.enemy;
+          const c = Math.cos(this.aimPitch);
+          _c.set(-Math.sin(e.yaw) * c, Math.sin(this.aimPitch), -Math.cos(e.yaw) * c);
+          this.launch(_c.x + (Math.random() - 0.5) * 0.16, _c.y, _c.z + (Math.random() - 0.5) * 0.16, 'rocketUp', 46);
+        }
+        if (this.actT >= this.actDur) this.endAct();
+        break;
+      case 'lock': {
+        // The laser on him, following; then still, and that's where it goes
+        const L = this.laserLine;
+        const was = L.locked;
+        L.locked = this.actT > this.actDur - LOCK_HOLD;
+        if (!L.locked) {
+          this.turnToward(this.tgtPos.x, this.tgtPos.z, dt, 2.8, 9);
+          this.aimAt(dt);
+          const want = _a.copy(this.tgtPos);
+          want.y += 0.95;
+          L.to.lerp(want, Math.min(1, dt * 9));
+        } else if (!was) this.emit({ type: 'locked' });
+        this.laserOn = true;
+        if (this.actT >= this.actDur) this.endAct();
+        break;
+      }
+      case 'salvo':
+        this.rocketT -= dt;
+        while (this.rocketT <= 0 && this.rocketN < SALVO_COUNT[this._phase]) {
+          this.rocketT += SALVO_EVERY;
+          const m = this.tube(this.rocketN);
+          const aim = _a.copy(this.laserLine.to).setY(ROCKET_AT_H + 0.1);
+          this.scatter(aim, 0.5);
+          aim.sub(m).normalize();
+          this.launch(aim.x, aim.y, aim.z, 'rocket', SALVO_SPEED);
+        }
+        if (this.actT >= this.actDur) this.endAct();
+        break;
+      case 'slam':
+        if (this.actT < SLAM_UP) this.turnToward(this.tgtPos.x, this.tgtPos.z, dt, 1.8, 4);
+        if (!this.slammed && this.actT >= SLAM_HIT) {
+          this.slammed = true;
+          const f = this.enemy.forwardDir(_a);
+          const p = this.enemy.position;
+          this.emit({ type: 'slam', pos: new THREE.Vector3(p.x + f.x * 0.62 * S, 0, p.z + f.z * 0.62 * S) });
+        }
+        if (this.actT >= this.actDur) this.endAct();
+        break;
       case 'barrage': {
         // Swinging round with the sweep, a rocket away every beat
         const e = this.enemy;
@@ -981,8 +1069,37 @@ export class General implements IGeneral {
       case 'shoulder':
         this.rocketT = 0;
         this.rocketN = 0;
-        this.begin('barrage', this.sweepDur, 0.2);
+        if (this.aimFor === 'rain') {
+          const n = RAIN_COUNT[this._phase];
+          const ps = RAIN_PATTERNS[this._phase];
+          this.emit({ type: 'rain', pattern: ps[this.rainI++ % ps.length], count: n });
+          this.begin('rain', n * RAIN_EVERY + 0.3, 0.2);
+        } else if (this.aimFor === 'salvo') {
+          this.laserLine.to.copy(this.tgtPos);
+          this.laserLine.to.y += 0.95;
+          this.laserLine.locked = false;
+          this.emit({ type: 'lockWarn' });
+          this.begin('lock', LOCK_TIME[this._phase], 0.2);
+        } else this.begin('barrage', this.sweepDur, 0.2);
         return;
+      case 'lock':
+        this.laserOn = false;
+        this.rocketT = 0;
+        this.rocketN = 0;
+        this.begin('salvo', SALVO_COUNT[this._phase] * SALVO_EVERY + 0.35, 0.05);
+        return;
+      case 'rain':
+      case 'salvo':
+        this.begin('unshoulder', UNSHOULDER_TIME, 0.25);
+        return;
+      case 'slam':
+        if (--this.slamsLeft > 0 && this.tgtAlive) {
+          this.beginSlam();
+          return;
+        }
+        this.throwsSince = 0;
+        this.emit({ type: 'specialDone' });
+        break;
       case 'barrage':
         this.begin('unshoulder', UNSHOULDER_TIME, 0.25);
         return;
@@ -1054,19 +1171,10 @@ export class General implements IGeneral {
       this.beginStomp();
       return;
     }
-    // Every few cars, something else: the rockets, or a rush at him — the
-    // two in turn, but a rush only at a Ravi near enough to reach
+    // Every few cars, something else
     if (!this.scriptedThrow && this.throwsSince >= THROWS_PER_SPECIAL[this._phase]) {
       this.throwsSince = 0;
-      if (this.nextSpecial === 'rush' && this.flatDist(this.tgtPos) <= RUSH_RANGE) {
-        this.nextSpecial = 'rockets';
-        this.rushing = true;
-        this.home.copy(this.enemy.position);
-        this.beginPaw();
-      } else {
-        this.nextSpecial = 'rush';
-        this.beginRockets();
-      }
+      this.beginSpecial();
       return;
     }
     // Hidden from him behind the rows: a few strides along his ground to
@@ -1124,6 +1232,43 @@ export class General implements IGeneral {
       }
     }
     return best;
+  }
+
+  /** The next of the things he does between cars. */
+  private beginSpecial(): void {
+    const d = this.flatDist(this.tgtPos);
+    let s: Special = 'rain';
+    for (let i = 0; i < SPECIALS.length; i++) {
+      s = SPECIALS[this.specialI++ % SPECIALS.length];
+      if ((s === 'rush' && d > RUSH_RANGE) || (s === 'slam' && d > SLAM_RANGE)) continue;
+      break;
+    }
+    switch (s) {
+      case 'rush':
+        this.rushing = true;
+        this.home.copy(this.enemy.position);
+        this.beginPaw();
+        return;
+      case 'rockets':
+        this.aimFor = 'sweep';
+        this.beginRockets();
+        return;
+      case 'slam':
+        this.slamsLeft = SLAMS[this._phase];
+        this.emit({ type: 'slamWarn', count: this.slamsLeft });
+        this.beginSlam();
+        return;
+      default:
+        this.aimFor = s;
+        this.begin('shoulder', SHOULDER_TIME, 0.3);
+        this.enemy.poseCurl = 1;
+    }
+  }
+
+  private beginSlam(): void {
+    this.slammed = false;
+    this.begin('slam', SLAM_TIME, 0.22);
+    this.enemy.poseCurl = 1;
   }
 
   private stompReady(): boolean {
@@ -1628,8 +1773,10 @@ export class General implements IGeneral {
   /** Whatever special he was in the middle of, he isn't now: no line on the ground, the launcher back over his shoulder. */
   private endSpecial(): void {
     const a = this.act;
-    const was = this.rushing || a === 'shoulder' || a === 'barrage' || a === 'unshoulder' || a === 'return';
+    const was = this.rushing || a === 'shoulder' || a === 'barrage' || a === 'unshoulder' || a === 'return' || a === 'rain' || a === 'lock' || a === 'salvo' || a === 'slam';
     this.rushing = false;
+    this.laserOn = false;
+    this.slamsLeft = 0;
     this.lineShown = false;
     if (was) this.emit({ type: 'specialDone' });
   }
@@ -1723,8 +1870,7 @@ export class General implements IGeneral {
     const p = e.position;
     const fx = -Math.sin(e.yaw);
     const fz = -Math.cos(e.yaw);
-    const i = this.rocketN++ % 4;
-    const m = new THREE.Vector3((i & 1 ? 1 : -1) * 0.05, (i & 2 ? 1 : -1) * 0.05, -0.5).applyMatrix4(this.launcher.matrix);
+    const m = this.tube(this.rocketN++);
     _c.set(fx, 0, fz);
     const d = THREE.MathUtils.clamp(this.flatDist(this.tgtPos), 6, Math.max(6, this.toEdge(p, _c, 0.3)));
     const aim = _a.set(p.x + fx * d, ROCKET_AT_H, p.z + fz * d);
@@ -1732,6 +1878,18 @@ export class General implements IGeneral {
     const dir = aim.sub(m).normalize();
     this.recoil = 1;
     this.emit({ type: 'rocket', pos: m, dir: dir.clone(), speed: ROCKET_SPEED });
+  }
+
+  /** The mouth of the next of the launcher's four tubes. */
+  private tube(n: number): THREE.Vector3 {
+    const i = n % 4;
+    return new THREE.Vector3((i & 1 ? 1 : -1) * 0.05, (i & 2 ? 1 : -1) * 0.05, -0.5).applyMatrix4(this.launcher.matrix);
+  }
+
+  /** One away along (x, y, z), from the next tube. */
+  private launch(x: number, y: number, z: number, type: 'rocket' | 'rocketUp', speed: number): void {
+    this.recoil = 1;
+    this.emit({ type, pos: this.tube(this.rocketN++), dir: new THREE.Vector3(x, y, z).normalize(), speed });
   }
 
   /**
@@ -1744,7 +1902,7 @@ export class General implements IGeneral {
     const a = this.act;
     const u = this.actDur > 0 && this.actDur < Infinity ? clamp01(this.actT / this.actDur) : 0;
     if (a === 'shoulder') this.lnch = seg(u, 0.25, 0.75);
-    else if (a === 'barrage') this.lnch = 1;
+    else if (a === 'barrage' || a === 'rain' || a === 'lock' || a === 'salvo') this.lnch = 1;
     else if (a === 'unshoulder') this.lnch = 1 - seg(u, 0.05, 0.6);
     else this.lnch = Math.max(0, this.lnch - dt * 3);
     const chest = this.enemy.chest;
@@ -1761,6 +1919,7 @@ export class General implements IGeneral {
       m.compose(_p1, _q1, _s1.setScalar(S));
     }
     this.launcher.matrixWorldNeedsUpdate = true;
+    if (this.laserOn) this.laserLine.from.set(0.09, 0, -0.5).applyMatrix4(m);
   }
 
   /** The launcher on his right shoulder for shape `o`, aimed by aimPitch: world position and rotation. */
@@ -1974,8 +2133,14 @@ export class General implements IGeneral {
         break;
       case 'shoulder':
       case 'barrage':
+      case 'rain':
+      case 'lock':
+      case 'salvo':
       case 'unshoulder':
         this.rocketShape(o);
+        break;
+      case 'slam':
+        this.slamShape(o);
         break;
       case 'death':
         this.deathShape(o);
@@ -2378,6 +2543,54 @@ export class General implements IGeneral {
       o.headP = lerp(this.lookP - 0.15, o.headP, r);
       o.roar = lerp(0.95, o.roar, r);
     }
+  }
+
+  /**
+   * Both fists clasped up over his head, right back on his heels with it;
+   * then the whole of him comes down behind them into the ground, and he
+   * stays bent over it a moment before he straightens.
+   */
+  private slamShape(o: Shape): void {
+    const t = this.actT;
+    o.twist = 0;
+    o.carPitch = 0;
+    o.liftL = 0;
+    o.headY = this.lookY * 0.5;
+    o.headR = 0;
+    if (t < SLAM_UP) {
+      const k = smooth(t / (SLAM_UP * 0.8));
+      const shake = t > SLAM_UP * 0.7 ? 0.012 * Math.sin(t * 60) : 0;
+      o.stance = 0.8;
+      o.crouch = 0.3 * Math.sin(Math.PI * Math.min(1, k * 1.05)) + 0.04;
+      o.liftR = 0.35 * k;
+      o.lean = -0.3 * Math.sin(Math.PI * k) + 0.3 * k;
+      o.arms(lerp(0.5, 0.1, k), lerp(1.1, 1.98, k) + shake, lerp(-0.35, 0.1, k));
+      o.elbow.set(1, 0.1, -0.2);
+      o.headP = lerp(this.lookP, 0.32, k);
+      o.roar = 0.3 + 0.6 * k;
+      return;
+    }
+    const k = easeIn((t - SLAM_UP) / (SLAM_HIT - SLAM_UP));
+    const r = smooth((t - SLAM_HIT - 0.12) / (SLAM_TIME - SLAM_HIT - 0.12));
+    if (r <= 0) {
+      o.stance = 0.8 + 0.1 * k;
+      o.crouch = lerp(0.04, 0.85, k);
+      o.liftR = 0.35 * (1 - k);
+      o.lean = lerp(0.3, -1.0, k);
+      o.arms(lerp(0.1, 0.17, k), lerp(1.98, 0.1, k), lerp(0.1, -0.62, k) - 0.18 * Math.sin(Math.PI * k));
+      o.elbow.set(1, 0.1, -0.2 + 0.4 * k);
+      o.headP = lerp(0.32, 0.45, k);
+      o.roar = 0.95;
+      return;
+    }
+    this.idleShape(o);
+    o.crouch = lerp(0.85, o.crouch, r);
+    o.stance = lerp(0.9, o.stance, r);
+    o.lean = lerp(-1.0, o.lean, r);
+    o.hR.set(lerp(0.17, o.hR.x, r), lerp(0.1, o.hR.y, r), lerp(-0.62, o.hR.z, r));
+    o.hL.set(-o.hR.x, o.hR.y, o.hR.z);
+    o.headP = lerp(0.45, o.headP, r);
+    o.roar = lerp(0.9, o.roar, r);
   }
 
   /** Rocked back on his heels: chest and head thrown back, arms flung out, a stumbling step, then himself again. */

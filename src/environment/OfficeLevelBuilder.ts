@@ -4,11 +4,13 @@ import { mergeStatic } from './mergeStatic';
 import { BreakableGlass } from './BreakableGlass';
 import { breakableVendingGlass, type LevelParts } from './vendingGlass';
 import { FlickeringLight } from './FlickeringLight';
-import { doorLeaf } from './WorkstationProps';
+import { coffeeMachine, doorLeaf, flatMonitor, keyboardSet, mfp, mug, towerCase } from './WorkstationProps';
+import { airDiffuser, lightTray, smokeDetector, sprinklerHead, trimWalls } from './Trim';
+import { baseUnits, cubicleFrame, deskFan, deskModel, receptionFront, sofaModel } from './OfficeModels';
 import { wallBoard } from './Dressing';
 import {
   officeChair, trashCan, scatteredPaper, vendingMachine, sodaCan,
-  fileCabinet, book, spilledCoffee, chipsBox, wallArt, flowerPot, paperStack, coffeeTable
+  fileCabinet, book, spilledCoffee, chipsBox, wallArt, flowerPot, paperStack, coffeeTable, deskPhone, waterCooler
 } from './OfficeProps';
 
 /**
@@ -179,6 +181,8 @@ function normalizeSlabUVs(geo: THREE.BoxGeometry, w: number, d: number): void {
 export class OfficeLevelBuilder {
   private group = new THREE.Group();
   private colliders: Collider[] = [];
+  /** Every wall as it was built, for the trim. */
+  private walls: THREE.Box3[] = [];
   private shootables: THREE.Object3D[] = [];
   private occluders: THREE.Object3D[] = [];
   private glassPanes: BreakableGlass[] = [];
@@ -194,7 +198,6 @@ export class OfficeLevelBuilder {
   private screenMat!: THREE.MeshBasicMaterial;
   private paperMat!: THREE.MeshLambertMaterial;
   private plasticMat!: THREE.MeshLambertMaterial;
-  private beigeMat!: THREE.MeshLambertMaterial;
   private accentMats!: THREE.MeshLambertMaterial[];
   private stickyMats!: THREE.MeshLambertMaterial[];
   private exitPanelMat!: THREE.MeshStandardMaterial;
@@ -215,6 +218,9 @@ export class OfficeLevelBuilder {
     this.buildDebris();
     this.buildLighting();
     this.buildLounges();
+    // Skirting, the ceiling angle and sockets, off the walls as built (both
+    // doors have frames of their own)
+    this.group.add(trimWalls(this.walls, { h: WALL_H, bare: () => true }));
     this.foldDressing();
 
     return {
@@ -275,7 +281,6 @@ export class OfficeLevelBuilder {
     this.screenMat = new THREE.MeshBasicMaterial({ map: makeTex(spreadsheetCanvas()) });
     this.paperMat = new THREE.MeshLambertMaterial({ color: 0xe9e7dd });
     this.plasticMat = new THREE.MeshLambertMaterial({ color: 0x24272c });
-    this.beigeMat = new THREE.MeshLambertMaterial({ color: 0xc8c2ad }); // old office plastic
     this.accentMats = [0xb4463c, 0x2f6f9e, 0x3f8a55, 0xd8a13a, 0x7a4f8c].map(
       (c) => new THREE.MeshLambertMaterial({ color: c })
     );
@@ -358,6 +363,7 @@ export class OfficeLevelBuilder {
     if (opts.pierce) mesh.userData.pierce = true;
     this.group.add(mesh);
     this.shootables.push(mesh);
+    if (mat === this.wallMat) this.walls.push(new THREE.Box3(new THREE.Vector3(x - w / 2, y, z - d / 2), new THREE.Vector3(x + w / 2, y + h, z + d / 2)));
     if (opts.occlude !== false) this.occluders.push(mesh);
     if (opts.collide !== false) {
       const collider: Collider = {
@@ -548,9 +554,12 @@ export class OfficeLevelBuilder {
       surface: 'wood', occlude: false
     });
     leaf.userData.surface = 'wood';
+    const panels = doorLeaf(w - 0.06, 2.2, 0x8a7358);
+    panels.position.set(EAST_X - 0.255, 0, cz);
+    this.group.add(panels);
     this.solid(0.06, 0.26, 0.06, (EAST_X - 0.3), 1.0, cz - w / 2 + 0.28, this.darkMetalMat, {
       surface: 'metal', occlude: false, collide: false
-    }); // handle
+    }).visible = false; // handle (the leaf's own lever is what shows)
 
     // Status panel above the door
     this.exitPanelMat = new THREE.MeshStandardMaterial({
@@ -574,7 +583,10 @@ export class OfficeLevelBuilder {
     this.solid(4.6, 1.1, 0.9, 0, 0, 7, this.deskMat, { surface: 'wood' });
     this.solid(0.9, 1.1, 1.8, -2.3, 0, 7.6, this.deskMat, { surface: 'wood' });
     this.solid(0.9, 1.1, 1.8, 2.3, 0, 7.6, this.deskMat, { surface: 'wood' });
-    this.screen(0.6, 0.4, 0.5, 1.35, 6.9, Math.PI);
+    const counter = receptionFront(4.6, 1.1);
+    counter.position.set(0, 0, 7);
+    this.group.add(counter);
+    this.screen(0.6, 0.4, 0.5, 1.4, 6.9, Math.PI);
     // "RAVI-CALL SYSTEMS" over reception, lettered both sides, hung on rods
     this.companySign(0, 2.42, 6.2);
 
@@ -585,12 +597,22 @@ export class OfficeLevelBuilder {
     }
 
     // Back office (z -12..-3, x -9..12): copier, file cabinets, desks
-    this.solid(1.5, 1.15, 0.8, 6.5, 0, -11.4, this.darkMetalMat, { surface: 'metal' }); // copier
+    this.solid(1.5, 1.15, 0.8, 6.5, 0, -11.4, this.darkMetalMat, { surface: 'metal' }).visible = false; // copiers
+    for (const dx of [-0.39, 0.39]) {
+      const m = mfp();
+      m.position.set(6.5 + dx, 0, -11.44);
+      m.rotation.y = Math.PI;
+      this.group.add(m);
+    }
     this.cabinet(0.6, 1.5, 2.4, -5.0, 0, -11.85, Math.PI / 2); // bank on the north wall, drawers south
     this.cabinet(0.6, 1.3, 1.6, -8.9, 0, -8.4, Math.PI, 3); // short bank, drawers east
     this.deskCluster(-1.5, -10.5, 0);
     this.deskCluster(2.5, -6.2, Math.PI / 2);
-    this.solid(0.5, 1.1, 0.5, 11.2, 0, -10.5, this.darkMetalMat, { surface: 'metal', occlude: false }); // water cooler
+    this.solid(0.5, 1.1, 0.5, 11.2, 0, -10.5, this.darkMetalMat, { surface: 'metal', occlude: false }).visible = false;
+    const cooler = waterCooler();
+    cooler.position.set(11.2, 0, -10.5);
+    cooler.rotation.y = -Math.PI / 2;
+    this.group.add(cooler);
 
   }
 
@@ -605,7 +627,14 @@ export class OfficeLevelBuilder {
     this.solid(0.08, panelH, 1.8, cx + 1.5, 0, cz, this.cubicleMat, { surface: 'cubicle', pierce: true });
     // Desk slab along the back
     const deskZ = cz + 0.55 * s;
-    this.solid(2.7, 0.72, 0.6, cx, 0, deskZ, this.deskMat, { surface: 'wood', occlude: false });
+    this.solid(2.7, 0.72, 0.6, cx, 0, deskZ, this.deskMat, { surface: 'wood', occlude: false }).visible = false;
+    const desk = deskModel(2.7, 0.6, 0.72);
+    desk.position.set(cx, 0, deskZ);
+    desk.rotation.y = s > 0 ? Math.PI : 0;
+    this.group.add(desk);
+    const frame = cubicleFrame(3.0, 1.8, panelH, 0.9 * s);
+    frame.position.set(cx, 0, cz);
+    this.group.add(frame);
     // Monitor, offset along the desk — the workstation is built around it.
     // The occupant sits 0.85 back from it along -s, so the panel has to turn
     // through 180 to look at them; at `facing` it showed them its back.
@@ -645,10 +674,14 @@ export class OfficeLevelBuilder {
     const awayFromSeat = sx > 0 ? -1 : 1;
 
     // Keyboard + mouse in front of the monitor
-    this.prop(g, 0.44, 0.022, 0.15, sx, top, near, this.plasticMat, jitter(0.25));
-    this.prop(g, 0.062, 0.028, 0.095, sx + 0.34, top, near + 0.02, this.plasticMat, jitter(0.5));
-    // Tower on the floor, tucked under the far end of the desk
-    this.prop(g, 0.2, 0.44, 0.46, awayFromSeat * (halfW - 0.35), 0, 0.05, this.beigeMat);
+    const put = (o: THREE.Object3D, x: number, y: number, z: number, yaw = 0): void => {
+      o.position.set(x, y, z);
+      o.rotation.y = yaw;
+      g.add(o);
+    };
+    put(keyboardSet(1), sx, top, near + 0.02, jitter(0.12));
+    // Tower on the floor, under the desk, clear of the drawers
+    put(towerCase(), awayFromSeat * (halfW - 0.66), 0, 0.02, Math.PI / 2);
 
     // Loose sheets, plus a stack of printouts
     for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) {
@@ -661,7 +694,7 @@ export class OfficeLevelBuilder {
 
     // Mug, pen cup, desk phone, letter tray — each desk gets its own mix
     if (Math.random() < 0.8) {
-      this.cyl(g, 0.042, 0.1, sx - 0.36 + jitter(0.1), top, near + jitter(0.08), this.pick(this.accentMats));
+      put(mug(this.pick(this.accentMats).color.getHex()), sx - 0.36 + jitter(0.1), top, near + jitter(0.08), Math.random() * 6);
     }
     if (Math.random() < 0.6) {
       const px = THREE.MathUtils.clamp(sx + 0.5, -halfW + 0.1, halfW - 0.1);
@@ -672,9 +705,9 @@ export class OfficeLevelBuilder {
     }
     if (Math.random() < 0.65) {
       const px = awayFromSeat * (0.7 + Math.random() * 0.3);
-      this.prop(g, 0.17, 0.05, 0.21, px, top, far, this.beigeMat);
-      this.prop(g, 0.16, 0.045, 0.06, px, top + 0.05, far - 0.06, this.beigeMat); // handset
+      put(deskPhone(), px, top, far - 0.05, Math.PI + jitter(0.4));
     }
+    if (Math.random() < 0.3) put(deskFan(), THREE.MathUtils.clamp(sx - 0.55, -halfW + 0.12, halfW - 0.12), top, far - 0.02, 0.5 + jitter(0.5));
     // Stacking letter tray: base shelf, a wad of paper, upper shelf
     if (Math.random() < 0.5) {
       const px = awayFromSeat * (halfW - 0.2);
@@ -717,46 +750,24 @@ export class OfficeLevelBuilder {
     g.position.set(cx, 0, cz);
     g.rotation.y = rot;
     this.group.add(g);
+    // (apart from the desk itself, which is folded with the rest of the dressing)
+    const shells = new THREE.Group();
+    shells.position.copy(g.position);
+    shells.rotation.y = rot;
+    this.group.add(shells);
 
     const W = 2.4;
     const D = 1.1;
     const TOP = 0.72;
-    // Worktop with a slight overhang, on a darker edge band
-    const desk = new THREE.Mesh(new THREE.BoxGeometry(W, 0.05, D), this.deskMat);
-    desk.position.y = TOP - 0.025;
-    desk.userData.surface = 'wood';
-    g.add(desk);
-    this.shootables.push(desk);
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(W + 0.03, 0.022, D + 0.03), this.darkMetalMat);
-    lip.position.y = TOP - 0.055;
-    g.add(lip);
-    // Modesty panel across the back, set in from the edge
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(W - 0.2, 0.42, 0.03), this.deskMat);
-    panel.position.set(0, 0.4, -D / 2 + 0.13);
-    panel.userData.surface = 'wood';
-    g.add(panel);
-    this.shootables.push(panel);
-    // Drawer pedestal under the far end: three fronts with chrome pulls
-    const pedX = W / 2 - 0.36;
-    const ped = new THREE.Mesh(new THREE.BoxGeometry(0.58, TOP - 0.09, D - 0.16), this.deskMat);
-    ped.position.set(pedX, (TOP - 0.09) / 2 + 0.04, 0);
-    ped.userData.surface = 'wood';
-    g.add(ped);
-    this.shootables.push(ped);
-    for (let i = 0; i < 3; i++) {
-      const dy = 0.13 + i * 0.185;
-      const front = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.16, 0.02), this.plasticMat);
-      front.position.set(pedX, dy, (D - 0.16) / 2 + 0.015);
-      g.add(front);
-      const pull = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.02, 0.022), this.darkMetalMat);
-      pull.position.set(pedX, dy + 0.048, (D - 0.16) / 2 + 0.032);
-      g.add(pull);
-    }
-    // Legs on the open end
-    for (const lz of [-1, 1]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, TOP - 0.06, 0.06), this.darkMetalMat);
-      leg.position.set(-W / 2 + 0.1, (TOP - 0.06) / 2, lz * (D / 2 - 0.13));
-      g.add(leg);
+    g.add(deskModel(W, D, TOP));
+    // What stops a bullet: the top, the modesty panel and the drawers, plain
+    for (const [w, h, d, x, y, z] of [[W, 0.05, D, 0, TOP - 0.025, 0], [W - 0.2, 0.42, 0.03, 0, 0.4, -D / 2 + 0.05], [0.42, TOP - 0.09, D - 0.16, W / 2 - 0.26, (TOP - 0.09) / 2 + 0.04, 0]]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.deskMat);
+      m.position.set(x, y, z);
+      m.visible = false;
+      m.userData.surface = 'wood';
+      shells.add(m);
+      this.shootables.push(m);
     }
 
     // World-space collider (rot is 0 or 90°, so swap extents)
@@ -778,7 +789,10 @@ export class OfficeLevelBuilder {
       cx + seatX * cr + monZ * sr, 0.95, cz - seatX * sr + monZ * cr,
       rot
     );
-    g.add(this.deskClutter(1.2, seatX));
+    // (its clutter's laid out for somebody sat on -Z: turned round, he's on +Z)
+    const clutter = this.deskClutter(1.2, -seatX);
+    clutter.rotation.y = Math.PI;
+    g.add(clutter);
 
     // Task chair pulled out from the working side, and a bin beside it
     const chair = officeChair();
@@ -805,27 +819,10 @@ export class OfficeLevelBuilder {
    * `y` is the centre of the panel; the base lands 0.055 below it.
    */
   private screen(w: number, h: number, x: number, y: number, z: number, yaw: number): void {
-    const g = new THREE.Group();
+    const g = flatMonitor(this.screenMat, w, h, h / 2 + 0.055);
     g.position.set(x, y, z);
     g.rotation.y = yaw;
     this.group.add(g);
-
-    // Shell — slightly larger than the picture, giving the bezel
-    const shell = new THREE.Mesh(new THREE.BoxGeometry(w + 0.045, h + 0.045, 0.042), this.plasticMat);
-    shell.position.z = -0.022;
-    g.add(shell);
-    // Glowing face, just proud of the shell front so it never z-fights
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.screenMat);
-    face.position.z = 0.0015;
-    g.add(face);
-
-    const bottom = -h / 2;
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.05), this.darkMetalMat);
-    neck.position.set(0, bottom - 0.0225, -0.02);
-    g.add(neck);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.014, 0.13), this.darkMetalMat);
-    base.position.set(0, bottom - 0.048, -0.02);
-    g.add(base);
   }
 
   /**
@@ -923,7 +920,7 @@ export class OfficeLevelBuilder {
     potAt('tall', 3.2, 0, 6.2, true);
     potAt('tall', -3.2, 0, 6.2, true);
     potAt('tall', 10.6, 0, 10.6, true);
-    potAt('bushy', 2.1, 1.1, 7.2); // on the reception counter
+    potAt('bushy', 2.1, 1.145, 7.2); // on the reception counter
     // One at the far end of the west strip, and one nobody has watered
     potAt('tall', -17.4, 0, 1.2, true);
     potAt('dying', -16.2, 0, -7.4, true);
@@ -1016,7 +1013,7 @@ export class OfficeLevelBuilder {
     // ...and standing on desks and counters
     for (const [x, y, z] of [
       [-13.1, 0.72, -1.35], [-9.1, 0.72, -1.35], [-5.1, 0.72, 1.55], [-1.1, 0.72, -1.35],
-      [0.9, 1.1, 7.05], [-2.1, 0.72, -10.3], [2.9, 0.72, -6.5], [-5.0, 1.5, -11.85],
+      [0.9, 1.145, 7.05], [-2.1, 0.72, -10.3], [2.9, 0.72, -6.5], [-5.0, 1.5, -11.85],
     ] as const) {
       const can = sodaCan();
       can.position.set(x, y, z);
@@ -1058,7 +1055,7 @@ export class OfficeLevelBuilder {
       this.group.add(b);
     };
     chipsAt(7.1, 0, -11.2, true); // by the back-office machine
-    chipsAt(-0.3, 0, 7.05); // reception desk
+    chipsAt(-0.3, 1.145, 7.05); // reception desk
     chipsAt(-3.6, 0, 0.9, true); // cubicle aisle
   }
 
@@ -1079,6 +1076,9 @@ export class OfficeLevelBuilder {
       );
       fix.position.set(x, y + 0.12, z);
       g.add(fix);
+      const tray = lightTray(1.2, 0.28, 0.045);
+      tray.position.copy(fix.position);
+      g.add(tray);
       this.mountFixture(x, z, y + 0.155, this.groundCeilingY(x, z)); // fixture box: centered y+0.12, 0.07 tall
     };
 
@@ -1108,6 +1108,16 @@ export class OfficeLevelBuilder {
 
     // Ground east corridor — flickering (dark hallway)
     this.addFlickering(9.5, 2.8, -3, 8, 10);
+
+    const up = (o: THREE.Object3D, x: number, z: number): void => {
+      o.position.set(x, WALL_H, z);
+      g.add(o);
+    };
+    for (let x = -16; x < 11; x += 3.6) for (const z of [-10, -6.2, -1.6, 2.4, 6.6, 10]) up(sprinklerHead(), x, z);
+    for (const [x, z] of [[-13.2, -7.6], [-3.4, -10.2], [4.2, -4.4], [-9.6, 4.6], [2.8, 9.6], [9.4, 5.2], [-14.6, 8.4]] as const) {
+      up(airDiffuser(), x, z);
+      up(smokeDetector(), x + 1.2, z + 0.4);
+    }
 
   }
 
@@ -1169,35 +1179,10 @@ export class OfficeLevelBuilder {
 
   /** A sofa along X, seat facing +Z at yaw 0. Quarter turns only (for the collider). */
   private sofa(x: number, z: number, yaw: number, len: number, color: number): void {
-    const fabric = new THREE.MeshLambertMaterial({ color });
-    const dark = new THREE.MeshLambertMaterial({ color: new THREE.Color(color).multiplyScalar(0.72) });
-    const g = new THREE.Group();
+    const g = sofaModel(len, color);
     g.position.set(x, 0, z);
     g.rotation.y = yaw;
     this.group.add(g);
-    const add = (w: number, h: number, d: number, px: number, py: number, pz: number, m: THREE.Material): void => {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-      b.position.set(px, py + h / 2, pz);
-      b.userData.surface = 'wood';
-      g.add(b);
-    };
-    add(len, 0.3, 0.82, 0, 0.08, 0, dark); // base
-    add(len - 0.36, 0.5, 0.2, 0, 0.38, -0.31, fabric); // back
-    for (const sx of [-1, 1]) add(0.18, 0.56, 0.82, sx * (len / 2 - 0.09), 0.08, 0, dark); // arms
-    const n = Math.max(2, Math.round((len - 0.36) / 0.62));
-    const cw = (len - 0.36) / n;
-    for (let i = 0; i < n; i++) {
-      const c = new THREE.Mesh(new THREE.BoxGeometry(cw - 0.03, 0.13, 0.6), fabric);
-      c.position.set(-len / 2 + 0.18 + cw * (i + 0.5), 0.445, 0.08);
-      c.rotation.x = -0.03;
-      g.add(c);
-    }
-    for (const sx of [-1, 1])
-      for (const sz of [-1, 1]) {
-        const f = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.06), this.darkMetalMat);
-        f.position.set(sx * (len / 2 - 0.1), 0.04, sz * 0.33);
-        g.add(f);
-      }
     const swap = Math.abs(Math.sin(yaw)) > 0.5;
     const hw = (swap ? 0.82 : len) / 2;
     const hd = (swap ? len : 0.82) / 2;
@@ -1254,9 +1239,9 @@ export class OfficeLevelBuilder {
     mags.position.set(4.8, 0.43, 4.1);
     mags.rotation.y = 0.4;
     this.group.add(mags);
-    const mug = sodaCan();
-    mug.position.set(5.3, 0.43, 4.35);
-    this.group.add(mug);
+    const can = sodaCan();
+    can.position.set(5.3, 0.43, 4.35);
+    this.group.add(can);
     const fern = flowerPot('tall');
     fern.position.set(6.7, 0, 5.6);
     this.group.add(fern);
@@ -1352,26 +1337,21 @@ export class OfficeLevelBuilder {
 
     // Coffee point on the east wall, north of the lobby picture
     const counterX = EAST_X - 0.1 - 0.11 - 0.32;
-    this.solid(0.64, 0.9, 2.0, counterX, 0, 4.4, this.deskMat, { surface: 'wood', occlude: false });
-    const top = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.04, 2.06), this.darkMetalMat);
-    top.position.set(counterX, 0.92, 4.4);
-    this.group.add(top);
-    const machine = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.36), this.plasticMat);
-    body.position.y = 0.25;
-    machine.add(body);
-    const spout = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.1), this.darkMetalMat);
-    spout.position.set(-0.2, 0.32, 0);
-    machine.add(spout);
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.03, 0.08), new THREE.MeshBasicMaterial({ color: 0x3aff7a }));
-    led.position.set(-0.205, 0.42, 0.08);
-    machine.add(led);
-    machine.position.set(counterX, 0.94, 3.8);
+    this.solid(0.64, 0.9, 2.0, counterX, 0, 4.4, this.deskMat, { surface: 'wood', occlude: false }).visible = false;
+    const units = baseUnits(2.0, 0.64);
+    units.position.set(counterX, 0, 4.4);
+    units.rotation.y = Math.PI / 2;
+    units.scale.y = 0.94 / 0.91;
+    this.group.add(units);
+    const machine = coffeeMachine();
+    machine.position.set(counterX + 0.08, 0.94, 3.8);
+    machine.rotation.y = -Math.PI / 2;
     this.group.add(machine);
     for (const [mz, col] of [[4.5, 0x2f6f9e], [4.7, 0xb4463c], [4.9, 0xe8e6de]] as const) {
-      const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.1, 12), new THREE.MeshLambertMaterial({ color: col }));
-      mug.position.set(counterX - 0.1, 0.99, mz);
-      this.group.add(mug);
+      const cup = mug(col);
+      cup.position.set(counterX - 0.1, 0.94, mz);
+      cup.rotation.y = mz * 3;
+      this.group.add(cup);
     }
     const cb = chipsBox();
     cb.position.set(counterX, 0.94, 5.15);

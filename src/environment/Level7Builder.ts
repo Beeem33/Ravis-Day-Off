@@ -6,6 +6,10 @@ import {
   deskMonitor, pcTower, deskPhone, wallArt, vent, fireAlarm, roomSign, toiletStall, STALL_D,
   bathroomVanity, mirrorPanel, vendingMachine, rubblePile, officeDesk
 } from './OfficeProps';
+import { airDiffuser, lightTray, smokeDetector, sprinklerHead, trimWalls } from './Trim';
+import { liftDoors } from './OfficeModels';
+import { doorLeaf } from './WorkstationProps';
+import { fireExtinguisher } from './Dressing';
 import { rubble, cable } from './MechanicalProps';
 import { mergeStatic } from './mergeStatic';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -148,6 +152,8 @@ export interface Level7Data {
 export class Level7Builder {
   private group = new THREE.Group();
   private colliders: Collider[] = [];
+  /** Every painted wall as it was built, for the trim. */
+  private walls: THREE.Box3[] = [];
   private shootables: THREE.Object3D[] = [];
   private occluders: THREE.Object3D[] = [];
   private dressing: THREE.Object3D[] = [];
@@ -191,6 +197,9 @@ export class Level7Builder {
     this.buildHall();
     this.buildLighting();
     this.buildOutside();
+    // Skirting, casings, switches and sockets, off the walls as built (the
+    // stairwell's door has its own frame)
+    this.put(trimWalls(this.walls, { h: H, bare: (x, z) => Math.abs(x - L7.exitDoor.x) < 0.1 && Math.abs(z - L7.eastCorridor.z1) < 0.1 }), 0, 0);
     this.shootables = mergeStatic(this.group, this.dressing, this.shootables);
     this.mergeShell();
 
@@ -324,6 +333,9 @@ export class Level7Builder {
     this.group.add(mesh);
     this.shootables.push(mesh);
     this.shell.push(mesh);
+    if (mat === this.wallMat || mat === this.coreMat) {
+      this.walls.push(new THREE.Box3(new THREE.Vector3(x - w / 2, y, z - d / 2), new THREE.Vector3(x + w / 2, y + h, z + d / 2)));
+    }
     if (opts.occlude !== false) this.occluders.push(mesh);
     if (opts.collide !== false) {
       this.colliders.push({
@@ -1001,21 +1013,16 @@ export class Level7Builder {
    * vending machine and the restroom door opposite.
    */
   private buildTopCorridor(): void {
-    const z = L7.topCorridor.z1 - T / 2 - 0.02;
+    const z = L7.topCorridor.z1 - T / 2;
     for (const x of [21.6, 24.6]) {
-      const lift = new THREE.Group();
-      lift.add(this.box(1.5, 2.3, 0.06, this.frameMat, 0, 1.15, 0));
-      const leaf = this.box(0.62, 2.12, 0.04, this.steel, -0.32, 1.06, -0.04);
-      const leaf2 = this.box(0.62, 2.12, 0.04, this.steel, 0.32, 1.06, -0.04);
-      if (x === 24.6) leaf2.rotation.y = 0.12; // pried at
-      lift.add(leaf, leaf2);
-      lift.add(this.box(0.6, 0.18, 0.03, new THREE.MeshStandardMaterial({ color: 0x110805, emissive: 0xff5a1a, emissiveIntensity: 1.1 }), 0, 2.48, -0.03));
-      lift.add(this.box(0.1, 0.24, 0.03, this.steel, 0.98, 1.2, -0.03));
+      const lift = liftDoors(x === 24.6);
       this.put(lift, x, z, 0);
     }
-    this.put(roomSign('LIFTS', 'OUT OF SERVICE'), 23.1, z - 0.02, Math.PI, 2.2);
+    this.put(roomSign('LIFTS', 'OUT OF SERVICE'), 23.1, z - 0.03, Math.PI, 2.2);
     // The restroom door, propped open
-    const d = this.box(1.0, 2.1, 0.05, new THREE.MeshLambertMaterial({ color: 0x7a6a56 }), 0.5, 1.05, 0);
+    const d = doorLeaf(1.0, 2.1, 0x7a6a56);
+    d.rotation.y = Math.PI / 2;
+    d.position.x = 0.5;
     const hinge = new THREE.Group().add(d);
     hinge.rotation.y = -1.9;
     this.put(new THREE.Group().add(hinge), L7.restroomDoor.x - 0.62, -0.02, 0);
@@ -1040,7 +1047,10 @@ export class Level7Builder {
     for (const dx of [-w / 2, w / 2]) this.solid(0.1, 2.25, 0.12, x + dx, 0, face - 0.06, this.darkMetal, { surface: 'metal', collide: false });
     this.solid(w + 0.1, 0.1, 0.12, x, 2.25, face - 0.06, this.darkMetal, { surface: 'metal', collide: false });
     this.solid(w - 0.06, 2.2, 0.07, x, 0, face - 0.05, this.steel, { surface: 'metal' });
-    this.solid(w * 0.7, 0.06, 0.06, x, 1.02, face - 0.12, this.darkMetal, { surface: 'metal', occlude: false, collide: false });
+    const leaf = doorLeaf(w - 0.06, 2.2, 0x6d737a);
+    leaf.scale.x = 1.7;
+    this.put(leaf, x, face - 0.05, Math.PI / 2);
+    this.solid(w * 0.7, 0.06, 0.06, x, 1.02, face - 0.13, this.darkMetal, { surface: 'metal', occlude: false, collide: false });
     this.put(roomSign('STAIRWELL B', 'ALL FLOORS — GARAGE'), x, face - 0.1, Math.PI, 2.45);
     // The mag-lock panel: red until security releases it
     this.exitPanel = new THREE.MeshStandardMaterial({ color: 0x2a0a0a, emissive: 0xff2b1c, emissiveIntensity: 1.6 });
@@ -1058,13 +1068,7 @@ export class Level7Builder {
     exitSign.position.set(x, 2.72, face - 0.05);
     this.group.add(exitSign);
     // An extinguisher on the wall, and the alarm beacon that is going off
-    const ext = new THREE.Group();
-    const red = new THREE.MeshLambertMaterial({ color: 0xb4161a });
-    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.5, 12), red);
-    can.position.y = 0.25;
-    ext.add(can);
-    ext.add(this.box(0.05, 0.08, 0.05, this.darkMetal, 0, 0.54, 0));
-    this.put(ext, EC.x1 - T / 2 - 0.1, 9.5, 0, 0.4);
+    this.put(fireExtinguisher(), EC.x1 - T / 2, 9.5, -Math.PI / 2);
     this.alarmMat = new THREE.MeshStandardMaterial({ color: 0x300404, emissive: 0xff1a12, emissiveIntensity: 0.4 });
     const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.12, 12), this.alarmMat);
     beacon.position.set(EC.x1 - T / 2 - 0.08, 2.6, 7.0);
@@ -1310,7 +1314,15 @@ export class Level7Builder {
       this.group.add(l);
       const fix = this.box(1.2, 0.07, 0.3, new THREE.MeshStandardMaterial({ color: 0x999999, emissive: 0xfff6e0, emissiveIntensity: 1.4 }), x, H - 0.05, z);
       this.group.add(fix);
+      this.put(lightTray(1.2, 0.3, 0.05), x, z, 0, H - 0.05);
     };
+    const O = L7.office;
+    const near = (x: number, z: number): boolean => x > L7.hole.x0 - 0.5 && x < L7.hole.x1 + 0.5 && z > L7.hole.z0 - 0.5 && z < L7.hole.z1 + 0.5;
+    for (let x = O.x0 + 2; x < O.x1; x += 3.4) for (let z = O.z0 + 2.4; z < O.z1; z += 3.9) if (!near(x, z)) this.put(sprinklerHead(), x, z, 0, H);
+    for (const [x, z] of [[3.2, 6.4], [14.6, 9.4], [5.6, 17.2], [13.2, 18.4], [20.6, 1.4], [27.6, 2.6], [29.9, 6.4], [20.6, 20.2], [13.0, 26.2], [18.2, 30.2]] as const) {
+      this.put(airDiffuser(), x, z, 0, H);
+      this.put(smokeDetector(), x + 1.1, z + 0.5, 0, H);
+    }
     // The office: two still working, one sputtering, one hanging by a wire
     panel(4.5, 4.0);
     panel(12.5, 4.5);

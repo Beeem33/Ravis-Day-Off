@@ -10,6 +10,9 @@ import {
   bathroomVanity, mirrorPanel, waterCooler, fridge, roomSign, deskMonitor,
   namePlate, deskPhone, pcTower, toiletStall, deskWithReturn, STALL_W, STALL_D
 } from './OfficeProps';
+import { airDiffuser, lightTray, smokeDetector, sprinklerHead, trimWalls } from './Trim';
+import { baseUnits } from './OfficeModels';
+import { doorLeaf } from './WorkstationProps';
 import { Collider, Waypoint, EnemySpawn, noiseCanvas, ceilingTileCanvas, makeTex } from './OfficeLevelBuilder';
 
 export interface Level4Data {
@@ -156,7 +159,6 @@ export class Level4Builder {
   private stallMat!: THREE.MeshLambertMaterial;
   private stallDoorMat!: THREE.MeshLambertMaterial;
   private counterMat!: THREE.MeshLambertMaterial;
-  private worktopMat!: THREE.MeshLambertMaterial;
   private mazeDoor!: THREE.Mesh;
   private mazeDoorPivot!: THREE.Group;
   private exitPanel!: THREE.MeshStandardMaterial;
@@ -172,6 +174,8 @@ export class Level4Builder {
   /** How many colliders are walls rather than furniture. */
   private wallColliders = 0;
   private dressingBoxes: THREE.Box3[] = [];
+  /** Every wall as it was built, for the trim. */
+  private walls: THREE.Box3[] = [];
   private mountProbes: { pos: THREE.Vector3; yaw: number }[] = [];
 
   /** The collections a shared prop helper needs to register things into. */
@@ -264,7 +268,6 @@ export class Level4Builder {
     this.stallMat = new THREE.MeshLambertMaterial({ color: 0x9aa7ad });
     this.stallDoorMat = new THREE.MeshLambertMaterial({ color: 0xa8b4b9 });
     this.counterMat = new THREE.MeshLambertMaterial({ color: 0x8a7457 });
-    this.worktopMat = new THREE.MeshLambertMaterial({ color: 0x2f333a });
   }
 
   // --------------------------------------------------------------- helpers
@@ -288,14 +291,9 @@ export class Level4Builder {
     this.group.add(mesh);
     this.shootables.push(mesh);
     if (opts.occlude !== false) this.occluders.push(mesh);
-    if (opts.collide !== false) {
-      this.colliders.push({
-        box: new THREE.Box3(
-          new THREE.Vector3(x - w / 2, y, z - d / 2),
-          new THREE.Vector3(x + w / 2, y + h, z + d / 2)
-        )
-      });
-    }
+    const box = new THREE.Box3(new THREE.Vector3(x - w / 2, y, z - d / 2), new THREE.Vector3(x + w / 2, y + h, z + d / 2));
+    if (mat === this.wallMat) this.walls.push(box);
+    if (opts.collide !== false) this.colliders.push({ box });
     return mesh;
   }
 
@@ -409,24 +407,17 @@ export class Level4Builder {
       box: new THREE.Box3(new THREE.Vector3(X0 + 0.02, 0, -1.0), new THREE.Vector3(X0 + 0.22, 2.15, 1.0))
     };
     this.colliders.push(this.mazeDoorCollider);
-    // A lever handle on each face, near the free edge — hung on the hinge with
-    // the leaf, so they swing with it (they used to be stood in the doorway,
-    // left behind in mid-air when it opened)
-    for (const sx of [1, -1]) {
-      const rose = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.06), this.darkMetalMat);
-      rose.position.set(sx * 0.06, 1.0, 1.66);
-      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.05, 8), this.darkMetalMat);
-      neck.rotation.z = Math.PI / 2;
-      neck.position.set(sx * 0.09, 1.04, 1.66);
-      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.13), this.darkMetalMat);
-      lever.position.set(sx * 0.115, 1.04, 1.61);
-      for (const m of [rose, neck, lever]) {
-        m.userData.surface = 'metal';
-        m.castShadow = true;
-        this.mazeDoorPivot.add(m);
-        this.shootables.push(m);
-      }
-    }
+    // The leaf proper — panels, kick plates, a lever each side — hung on the
+    // hinge with it (the plain slab's inside, and is what the scene knows)
+    this.mazeDoor.scale.x = 0.4;
+    const leaf = doorLeaf(1.92, 2.15, 0x7d6a52);
+    leaf.position.z = 0.96;
+    leaf.traverse((m) => {
+      if (!(m as THREE.Mesh).isMesh) return;
+      m.userData.surface = 'wood';
+      this.shootables.push(m);
+    });
+    this.mazeDoorPivot.add(leaf);
   }
 
   /**
@@ -447,6 +438,9 @@ export class Level4Builder {
     }
     this.solid(0.12, 0.1, w + 0.1, face - 0.06, 2.25, 0, this.darkMetalMat, { surface: 'metal', collide: false });
     this.solid(0.07, 2.2, w - 0.06, face - 0.05, 0, 0, this.deskMat, { surface: 'wood' });
+    const leaf = doorLeaf(w - 0.06, 2.2, 0x7d6a52);
+    leaf.position.set(face - 0.065, 0, 0);
+    this.group.add(leaf);
     // Push bar across the leaf
     this.solid(0.06, 0.06, w * 0.7, face - 0.12, 1.02, 0, this.darkMetalMat, {
       surface: 'metal',
@@ -607,6 +601,7 @@ export class Level4Builder {
       const fix = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.07, 0.26), mat);
       fix.position.set(x, H - 0.08, z);
       this.group.add(fix);
+      this.fitting(lightTray(1.1, 0.26), x, z, H - 0.08);
     };
 
     // Approach corridor
@@ -630,6 +625,31 @@ export class Level4Builder {
     ] as const) {
       lamp(x, z, 4.2, 8);
     }
+    // Between the lamps: sprinklers, the odd detector and air diffuser
+    for (const x of [-37.5, -34.5, -29.5, -26]) this.fitting(sprinklerHead(), x, 0, H);
+    this.fitting(smokeDetector(), -33.2, 0.7, H);
+    this.fitting(airDiffuser(), -29.2, -1.1, H);
+    for (const z of [H_NORTH, H_MAIN, H_SOUTH]) {
+      for (const x of [-19, -15, -11, -7, -3, 1, 5, 8]) this.fitting(sprinklerHead(), x, z, H);
+      for (const x of [-17, 1.6]) this.fitting(smokeDetector(), x, z + 0.6, H);
+      for (const x of [-10.9, 6.6]) this.fitting(airDiffuser(), x, z - 0.5, H);
+    }
+    for (const x of [V_WEST, V_MID, V_EAST]) {
+      for (const z of [-9, -4, 3, 8.6]) this.fitting(sprinklerHead(), x, z, H);
+      this.fitting(airDiffuser(), x + 0.4, -5.4, H);
+    }
+    for (const [x, z] of [[-16.2, -3.2], [-9.4, -7.6], [-11.4, 7.6], [-1, -3.4], [5.4, -3.2], [-0.6, 7.6], [6, 6.4]] as const) {
+      this.fitting(airDiffuser(), x, z, H);
+      this.fitting(sprinklerHead(), x + 1.2, z + 0.4, H);
+      this.fitting(smokeDetector(), x - 1.1, z + 0.3, H);
+    }
+  }
+
+  /** Something small on the ceiling: folded with the dressing. */
+  private fitting(o: THREE.Object3D, x: number, z: number, y: number): void {
+    o.position.set(x, y, z);
+    o.userData.trim = true;
+    this.group.add(o);
   }
 
   // ------------------------------------------------------------- waypoints
@@ -960,13 +980,7 @@ export class Level4Builder {
 
   /** Counter run: cupboards over, worktop under, and something on it. */
   private kitchenRun(x: number, z: number, yaw: number): void {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.86, 0.6), this.counterMat);
-    base.position.set(0, 0.43, 0);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(2.66, 0.05, 0.64), this.worktopMat);
-    top.position.set(0, 0.885, 0);
-    const run = new THREE.Group();
-    run.add(base, top);
-    this.prop(run, x, z, yaw);
+    this.prop(baseUnits(2.6), x, z, yaw);
     const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
     this.block(x, z, Math.abs(fwd.z) > 0.5 ? 2.66 : 0.64, Math.abs(fwd.z) > 0.5 ? 0.64 : 2.66, 0.92);
     const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
@@ -1002,7 +1016,15 @@ export class Level4Builder {
     // Bucketed by what a material looks like, not which object it is: every
     // prop builds its own copy of the same wood, and keyed on the instance
     // this floor came out as six hundred merged meshes instead of a few dozen.
-    this.shootables = mergeStatic(this.group, roots, this.shootables);
+    // Skirting, casings and the rest of the joinery, off the walls as built
+    // (the way in and the way out have frames of their own)
+    const trim = trimWalls(this.walls, { h: H, bare: (x, z) => Math.abs(z) < 0.1 && (x < X0 + 1 || x > X1 - 1) });
+    trim.traverse((m) => {
+      if ((m as THREE.Mesh).isMesh) this.shootables.push(m);
+    });
+    this.group.add(trim);
+    const fittings = this.group.children.filter((o) => o.userData.trim);
+    this.shootables = mergeStatic(this.group, [...roots, trim, ...fittings], this.shootables);
   }
 
   private buildDressing(): void {

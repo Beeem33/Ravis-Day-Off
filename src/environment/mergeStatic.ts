@@ -26,6 +26,50 @@ function materialKey(m: THREE.Material): string {
   ].join('|');
 }
 
+/** One prop's run of triangles in a folded mesh, and the box round it. */
+interface Piece {
+  first: number;
+  count: number;
+  box: THREE.Box3;
+}
+
+const inverse = new THREE.Matrix4();
+const local = new THREE.Ray();
+const A = new THREE.Vector3();
+const B = new THREE.Vector3();
+const C = new THREE.Vector3();
+const at3 = new THREE.Vector3();
+
+/**
+ * Have rays tried only on the pieces of a folded mesh whose boxes they go
+ * through. A bucket is one mesh the size of the level, so three's own test
+ * was of every triangle in it for every pellet; this way what a shot costs
+ * is the few props in its way, however finely the rest of the floor is made.
+ */
+function raycastByPiece(mesh: THREE.Mesh, pieces: Piece[]): void {
+  const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+  mesh.raycast = (raycaster, intersects): void => {
+    const side = (mesh.material as THREE.Material).side;
+    inverse.copy(mesh.matrixWorld).invert();
+    local.copy(raycaster.ray).applyMatrix4(inverse);
+    for (const p of pieces) {
+      if (!local.intersectsBox(p.box)) continue;
+      for (let i = p.first; i < p.first + p.count; i += 3) {
+        A.fromBufferAttribute(pos, i);
+        B.fromBufferAttribute(pos, i + 1);
+        C.fromBufferAttribute(pos, i + 2);
+        const hit = side === THREE.BackSide ? local.intersectTriangle(C, B, A, true, at3) : local.intersectTriangle(A, B, C, side === THREE.FrontSide, at3);
+        if (!hit) continue;
+        const point = at3.clone().applyMatrix4(mesh.matrixWorld);
+        const distance = raycaster.ray.origin.distanceTo(point);
+        if (distance < raycaster.near || distance > raycaster.far) continue;
+        const normal = new THREE.Triangle(A, B, C).getNormal(new THREE.Vector3());
+        intersects.push({ distance, point, object: mesh, face: { a: i, b: i + 1, c: i + 2, normal, materialIndex: 0 }, faceIndex: i / 3 });
+      }
+    }
+  };
+}
+
 /**
  * Fold static dressing into one mesh per material, in place.
  *
@@ -102,6 +146,15 @@ export function mergeStatic(
       continue;
     }
     const mesh = new THREE.Mesh(one, mat);
+    let first = 0;
+    const pieces: Piece[] = flat.map((g) => {
+      const count = g.attributes.position.count;
+      g.computeBoundingBox();
+      const piece = { first, count, box: g.boundingBox!.clone() };
+      first += count;
+      return piece;
+    });
+    raycastByPiece(mesh, pieces);
     // (the surface most of its pieces were: a bucket of desk wood still sounds like wood when it's shot)
     const votes = new Map<string, number>();
     for (const e of entries) {

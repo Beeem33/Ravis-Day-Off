@@ -4,6 +4,9 @@ import { mergeStatic } from './mergeStatic';
 import { FlickeringLight } from './FlickeringLight';
 import { Collider, Waypoint, EnemySpawn, noiseCanvas, ceilingTileCanvas, spreadsheetCanvas, makeTex } from './OfficeLevelBuilder';
 import { officeChair, trashCan, sodaCan, paperStack, fileCabinet, book, spilledCoffee, chipsBox, flowerPot, printer, wallArt, deskPhone } from './OfficeProps';
+import { airDiffuser, lightTray, smokeDetector, sprinklerHead, trimWalls } from './Trim';
+import { deskModel } from './OfficeModels';
+import { doorLeaf, flatMonitor, keyboardSet, towerCase, waterCoolerDetailed } from './WorkstationProps';
 import { blindWindow, wallBoard, wallClock, coatStand, fireExtinguisher, rug } from './Dressing';
 import { shelfUnit, shelfTops, cleanerJug, sprayBottle, cardboardBox, rollPack, mopBucket, broom, paintCan } from './Level13Props';
 
@@ -82,6 +85,8 @@ const VEST_Z = -4.7; // back wall of the closet
 export class IntroOfficeBuilder {
   private group = new THREE.Group();
   private colliders: Collider[] = [];
+  /** Every wall as it was built, for the trim. */
+  private walls: THREE.Box3[] = [];
   private shootables: THREE.Object3D[] = [];
   private occluders: THREE.Object3D[] = [];
   private glassPanes: BreakableGlass[] = [];
@@ -174,6 +179,9 @@ export class IntroOfficeBuilder {
     this.buildCorridor();
     this.buildLighting();
     this.buildDressing();
+    // Skirting, casings, switches and sockets, off the walls as built (the
+    // closet's door has its own frame, and there's nothing painted in there)
+    this.group.add(trimWalls(this.walls, { h: WALL_H, bare: (_, z) => z < Z0 + 0.1, skip: (w) => w.min.z < Z0 - T }));
     this.foldDressing();
 
     return {
@@ -320,6 +328,7 @@ export class IntroOfficeBuilder {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(x, y + h / 2, z);
     mesh.userData.surface = opts.surface ?? 'concrete';
+    if (mat === this.wallMat && w > 0.1) this.walls.push(new THREE.Box3(new THREE.Vector3(x - w / 2, y, z - d / 2), new THREE.Vector3(x + w / 2, y + h, z + d / 2)));
     if (opts.pierce) mesh.userData.pierce = true;
     this.group.add(mesh);
     this.shootables.push(mesh);
@@ -376,25 +385,14 @@ export class IntroOfficeBuilder {
     this.colliders.push({ box, glass: pane });
   }
 
-  /** Monitor: solid shell, glowing face, neck and base. */
+  /** Monitor, its glowing face centred at x, y, z and its foot .055 below the bottom of it. Returns the face. */
   private screen(w: number, h: number, x: number, y: number, z: number, yaw: number, mat?: THREE.Material): THREE.Mesh {
-    const g = new THREE.Group();
+    const look = mat ?? this.screenMat;
+    const g = flatMonitor(look, w, h, h / 2 + 0.055);
     g.position.set(x, y, z);
     g.rotation.y = yaw;
     this.group.add(g);
-    const shell = new THREE.Mesh(new THREE.BoxGeometry(w + 0.045, h + 0.045, 0.042), this.plasticMat);
-    shell.position.z = -0.022;
-    g.add(shell);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat ?? this.screenMat);
-    face.position.z = 0.0015;
-    g.add(face);
-    const bottom = -h / 2;
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.05), this.darkMetalMat);
-    neck.position.set(0, bottom - 0.0225, -0.02);
-    g.add(neck);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.014, 0.13), this.darkMetalMat);
-    base.position.set(0, bottom - 0.048, -0.02);
-    g.add(base);
+    const face = g.children.find((o) => (o as THREE.Mesh).material === look) as THREE.Mesh;
     return face;
   }
 
@@ -628,16 +626,22 @@ export class IntroOfficeBuilder {
     const deskZ = Z0 + 0.72;
     const front = deskZ + 0.4; // edge nearest Ravi
     const back = deskZ - 0.4; // edge against the wall
-    this.solid(2.6, 0.72, 0.8, -5, 0, deskZ, this.deskMat, { surface: 'wood', occlude: false });
+    this.solid(2.6, 0.72, 0.8, -5, 0, deskZ, this.deskMat, { surface: 'wood', occlude: false }).visible = false;
     // Monitor stands ON the desk: screen() drops its base 0.055 below the
     // panel, so the panel centre has to sit that far above the desktop.
     this.ravisScreen = this.screen(0.66, 0.44, -5, 0.72 + 0.055 + 0.22, back + 0.16, 0, this.newsMat);
     const desk = new THREE.Group();
     this.group.add(desk);
     // Keyboard and mouse in front of the screen, between it and Ravi
-    this.prop(desk, 0.44, 0.022, 0.15, -5, 0.72, front - 0.16, this.plasticMat, 0.05);
-    this.prop(desk, 0.062, 0.028, 0.095, -4.6, 0.72, front - 0.14, this.plasticMat);
-    this.prop(desk, 0.2, 0.44, 0.46, -6.2, 0, deskZ, this.darkMetalMat); // tower under the desk
+    const top = deskModel(2.6, 0.8, 0.72);
+    top.position.set(-5, 0, deskZ);
+    const keys = keyboardSet(-1);
+    keys.position.set(-5, 0.72, front - 0.15);
+    keys.rotation.y = Math.PI + 0.03;
+    const pc = towerCase(); // under the desk
+    pc.position.set(-5.95, 0, deskZ + 0.02);
+    pc.rotation.y = -Math.PI / 2;
+    desk.add(top, keys, pc);
 
     // The pistol itself, lying on the desk. Ravi reaches out and takes this
     // one — the viewmodel picks up from exactly where it sits.
@@ -657,7 +661,7 @@ export class IntroOfficeBuilder {
     can.position.set(-4.46, 0.72, deskZ - 0.22);
     this.group.add(can);
     const bin = trashCan();
-    bin.position.set(-3.95, 0, deskZ + 0.15);
+    bin.position.set(-3.42, 0, deskZ + 0.1); // at the end of the desk
     this.group.add(bin);
 
     // His chair, rolled aside — he's on his feet at the desk, not in it
@@ -776,13 +780,20 @@ export class IntroOfficeBuilder {
   private buildFloor(): void {
     // Her desk, against the south wall and clear of the sightline
     const dz = Z1 - 0.7;
-    this.solid(2.2, 0.72, 0.8, 4.0, 0, dz, this.deskMat, { surface: 'wood', occlude: false });
+    this.solid(2.2, 0.72, 0.8, 4.0, 0, dz, this.deskMat, { surface: 'wood', occlude: false }).visible = false;
     this.screen(0.55, 0.35, 4.0, 0.72 + 0.055 + 0.175, dz + 0.16, Math.PI); // back of her desk, facing north
     const d = new THREE.Group();
     this.group.add(d);
-    this.prop(d, 0.44, 0.022, 0.15, 4.0, 0.72, dz - 0.28, this.plasticMat, -0.06);
-    this.prop(d, 0.062, 0.028, 0.095, 4.38, 0.72, dz - 0.26, this.plasticMat);
-    this.prop(d, 0.2, 0.44, 0.46, 3.1, 0, dz, this.darkMetalMat);
+    const top = deskModel(2.2, 0.8, 0.72);
+    top.position.set(4.0, 0, dz);
+    top.rotation.y = Math.PI;
+    const keys = keyboardSet(1);
+    keys.position.set(4.0, 0.72, dz - 0.26);
+    keys.rotation.y = -0.03;
+    const pc = towerCase();
+    pc.position.set(4.84, 0, dz);
+    pc.rotation.y = Math.PI / 2;
+    d.add(top, keys, pc);
     const pap = paperStack(6);
     pap.position.set(4.78, 0.72, dz - 0.08);
     pap.rotation.y = -0.4;
@@ -847,9 +858,15 @@ export class IntroOfficeBuilder {
       surface: 'wood', occlude: false, collide: false
     });
     leaf.userData.surface = 'wood';
+    // (the plain slab is only its middle: the panels and levers are hung on it)
+    leaf.geometry = new THREE.BoxGeometry(0.04, 2.19, 1.69);
+    const panels = doorLeaf(1.7, 2.2, 0x8a7358);
+    panels.position.y = -1.1;
+    leaf.add(panels);
     const handle = this.solid(0.06, 0.26, 0.06, X1 - 0.26, 1.0, 0.6, this.darkMetalMat, {
       surface: 'metal', occlude: false, collide: false
     });
+    handle.visible = false;
     this.exitDoor.push(leaf, handle);
 
     const sign = new THREE.Mesh(
@@ -865,27 +882,10 @@ export class IntroOfficeBuilder {
 
   /** Water cooler: base cabinet, spigots, and the blue bottle on top. */
   private waterCooler(x: number, z: number): void {
-    this.solid(0.42, 1.02, 0.42, x, 0, z, this.coolerMat, { surface: 'metal', occlude: false });
-    // Spigots and a drip tray on the front (facing +Z, into the corridor)
-    const g = new THREE.Group();
-    this.group.add(g);
-    for (const [dx, col] of [[-0.08, 0x2f6f9e], [0.08, 0xb4463c]] as const) {
-      const tap = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.05), new THREE.MeshLambertMaterial({ color: col }));
-      tap.position.set(x + dx, 0.78, z + 0.22);
-      g.add(tap);
-    }
-    this.prop(g, 0.24, 0.02, 0.06, x, 0.6, z + 0.21, this.darkMetalMat); // drip tray
-
-    // The bottle — a tapered cylinder of blue water with a neck
-    const bottle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.20, 0.46, 14),
-      new THREE.MeshLambertMaterial({ color: 0x7fc4e8, transparent: true, opacity: 0.72 })
-    );
-    bottle.position.set(x, 1.28, z);
-    this.group.add(bottle);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 0.14, 12), this.coolerMat);
-    neck.position.set(x, 1.02, z);
-    this.group.add(neck);
+    this.solid(0.42, 1.02, 0.42, x, 0, z, this.coolerMat, { surface: 'metal', occlude: false }).visible = false;
+    const cooler = waterCoolerDetailed();
+    cooler.position.set(x, 0, z);
+    this.group.add(cooler);
     // Collider covers the bottle too, so you can't walk through it
     this.colliders.push({
       box: new THREE.Box3(
@@ -912,6 +912,9 @@ export class IntroOfficeBuilder {
       );
       fix.position.set(x, 2.92, z);
       g.add(fix);
+      const tray = lightTray(1.2, 0.28);
+      tray.position.set(x, 2.92, z);
+      g.add(tray);
       // Short canopy up to the tile, so nothing floats
       const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.045, 0.16), this.darkMetalMat);
       canopy.position.set(x, 2.9775, z);
@@ -923,6 +926,13 @@ export class IntroOfficeBuilder {
     addLight(3.0, -1.4, 8); // over the floor, where it happens
     addLight(3.0, 1.6, 8);
     addLight(11.0, 0, 6, 9); // corridor
+    const up = (o: THREE.Object3D, x: number, z: number): void => {
+      o.position.set(x, WALL_H, z);
+      g.add(o);
+    };
+    for (const [x, z] of [[-7.6, 1.4], [-4.4, 0.6], [-2.2, -1.6], [1.0, 0.2], [4.9, -0.4], [6.2, 1.9], [9.8, 0], [12.4, 0]] as const) up(sprinklerHead(), x, z);
+    for (const [x, z] of [[-5.0, 1.9], [0.6, -1.7], [5.2, 1.2], [12.2, 0.7]] as const) up(smokeDetector(), x, z);
+    for (const [x, z] of [[-4.2, -1.9], [1.2, 1.8], [5.4, -1.8], [9.7, -0.8]] as const) up(airDiffuser(), x, z);
 
     // One dying tube over the corridor, for mood on the walk out
     this.flickering.push(new FlickeringLight(g, new THREE.Vector3(8.6, 2.8, 0), 7, 8));

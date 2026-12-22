@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lightTray } from './Trim';
 
 /**
  * FlickeringLight — a fluorescent tube fixture whose PointLight sputters:
@@ -33,6 +34,7 @@ export class FlickeringLight {
     });
     this.fixture = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.07, 0.28), this.tubeMat);
     this.fixture.position.copy(position).add(new THREE.Vector3(0, 0.08, 0));
+    this.fixture.add(lightTray(1.2, 0.28, 0.045));
     parent.add(this.fixture);
 
     this.stateTimer = 1 + Math.random() * 4;

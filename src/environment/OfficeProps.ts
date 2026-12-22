@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { pottedPlant } from './Foliage';
+import { binModel, cabinetModel, chairModel, cupboardModel, deskModel, fridgeModel, microwaveModel, monitorModel, phoneModel, pullStation, returnDeskModel, roundTable, stackChair, vanityModel } from './OfficeModels';
+import { mfp, towerCase, waterCoolerDetailed } from './WorkstationProps';
 
 /**
  * OfficeProps — shared set-dressing built from primitives, used by both
@@ -32,88 +34,12 @@ const MAT = {
  * to draw. `seatH` is the top of the seat cushion.
  */
 export function officeChair(seatH = 0.46, fabric: THREE.Material = MAT.fabric): THREE.Group {
-  const g = new THREE.Group();
-  const baseY = 0.045;
-
-  // Five-star base: tapered arms out to a castor each
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.035, 0.055), MAT.midPlastic);
-    arm.position.set(Math.cos(a) * 0.15, baseY, Math.sin(a) * 0.15);
-    arm.rotation.y = -a;
-    g.add(arm);
-    const castor = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.022, 10), MAT.darkPlastic);
-    castor.rotation.z = Math.PI / 2;
-    castor.position.set(Math.cos(a) * 0.28, 0.028, Math.sin(a) * 0.28);
-    g.add(castor);
-  }
-  // Hub + gas cylinder
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.05, 12), MAT.midPlastic);
-  hub.position.y = baseY + 0.03;
-  g.add(hub);
-  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, seatH - 0.16, 10), MAT.chrome);
-  cyl.position.y = (seatH - 0.16) / 2 + 0.08;
-  g.add(cyl);
-
-  // Seat: cushion with a slight lip, on a plastic pan
-  const pan = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.03, 0.42), MAT.darkPlastic);
-  pan.position.y = seatH - 0.075;
-  g.add(pan);
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.075, 0.44), fabric);
-  seat.position.y = seatH - 0.037;
-  g.add(seat);
-
-  // Back: reclined, on a short spine
-  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.05), MAT.darkPlastic);
-  spine.position.set(0, seatH + 0.08, 0.19);
-  spine.rotation.x = -0.18;
-  g.add(spine);
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.5, 0.07), fabric);
-  back.position.set(0, seatH + 0.29, 0.235);
-  back.rotation.x = -0.14;
-  g.add(back);
-  const lumbar = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.04), MAT.darkPlastic);
-  lumbar.position.set(0, seatH + 0.12, 0.2);
-  lumbar.rotation.x = -0.14;
-  g.add(lumbar);
-
-  // Armrests
-  for (const side of [-1, 1]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.16, 0.035), MAT.darkPlastic);
-    post.position.set(side * 0.24, seatH + 0.06, 0.05);
-    g.add(post);
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.03, 0.22), MAT.darkPlastic);
-    pad.position.set(side * 0.24, seatH + 0.15, 0.02);
-    g.add(pad);
-  }
-  return g;
+  return chairModel(seatH, fabric);
 }
 
 /** Round mesh-style waste bin with a bit of rubbish poking out. */
 export function trashCan(): THREE.Group {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.36, 14, 1, true), MAT.binGrey);
-  body.position.y = 0.18;
-  body.material.side = THREE.DoubleSide;
-  g.add(body);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.012, 6, 16), MAT.midPlastic);
-  rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.36;
-  g.add(rim);
-  const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.02, 14), MAT.darkPlastic);
-  bottom.position.y = 0.01;
-  g.add(bottom);
-  // Crumpled paper, just over the rim
-  for (let i = 0; i < 3; i++) {
-    const ball = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.045 + Math.random() * 0.02, 0),
-      i % 2 ? MAT.paper : MAT.paperDim
-    );
-    ball.position.set((Math.random() - 0.5) * 0.14, 0.35 + Math.random() * 0.05, (Math.random() - 0.5) * 0.14);
-    ball.rotation.set(Math.random(), Math.random(), Math.random());
-    g.add(ball);
-  }
-  return g;
+  return binModel();
 }
 
 let deadbullMat: THREE.MeshLambertMaterial | null = null;
@@ -1514,36 +1440,7 @@ export function coffeeTable(): THREE.Group {
 
 /** Office laser printer on a stand: paper tray, output shelf, control panel. */
 export function printer(): THREE.Group {
-  const g = new THREE.Group();
-  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.62, 0.6), lam(0x33383f));
-  stand.position.y = 0.31;
-  g.add(stand);
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.52, 0.64), lam(0xd7d9d4));
-  body.position.y = 0.88;
-  g.add(body);
-  // Output shelf, scooped out of the top
-  const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.03, 0.44), lam(0xb9bcb7));
-  shelf.position.set(0, 1.15, -0.04);
-  g.add(shelf);
-  const stack = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.02, 0.29), MAT.paper);
-  stack.position.set(0.02, 1.175, -0.06);
-  g.add(stack);
-  // Paper tray sticking out the front (-Z)
-  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.09, 0.16), lam(0xc3c6c1));
-  tray.position.set(0, 0.72, -0.36);
-  g.add(tray);
-  // Control panel, and a green ready lamp
-  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.03), MAT.darkPlastic);
-  panel.position.set(0.22, 1.03, -0.33);
-  panel.rotation.x = -0.5;
-  g.add(panel);
-  const lamp = new THREE.Mesh(
-    new THREE.BoxGeometry(0.03, 0.02, 0.01),
-    new THREE.MeshStandardMaterial({ color: 0x0a2a12, emissive: 0x35ff6a, emissiveIntensity: 1.4 })
-  );
-  lamp.position.set(0.15, 1.0, -0.34);
-  g.add(lamp);
-  return g;
+  return mfp();
 }
 
 /** Ceiling or wall air vent: louvred grille in a frame. */
@@ -1574,47 +1471,16 @@ export function vent(w = 0.6, h = 0.34): THREE.Group {
 
 /** Wall fire alarm: red pull station with a white bar. Purely scenery. */
 export function fireAlarm(): THREE.Group {
-  const g = new THREE.Group();
-  const box = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.19, 0.05), lam(0xb01c14));
-  g.add(box);
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.045, 0.02), lam(0xf0efe9));
-  bar.position.set(0, -0.02, 0.033);
-  g.add(bar);
-  const lens = new THREE.Mesh(
-    new THREE.BoxGeometry(0.06, 0.03, 0.02),
-    new THREE.MeshStandardMaterial({ color: 0x3a0a08, emissive: 0xff3020, emissiveIntensity: 0.5 })
-  );
-  lens.position.set(0, 0.062, 0.033);
-  g.add(lens);
-  return g;
+  return pullStation();
 }
 
 /** Breakroom table with four chairs round it. */
 export function breakTable(): THREE.Group {
   const g = new THREE.Group();
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.05, 20), lam(0xb9a888));
-  top.position.y = 0.73;
-  g.add(top);
-  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.7, 10), MAT.chrome);
-  col.position.y = 0.35;
-  g.add(col);
-  const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.38, 0.03, 16), MAT.midPlastic);
-  foot.position.y = 0.015;
-  g.add(foot);
+  g.add(roundTable());
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + 0.4;
-    const c = new THREE.Group();
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, 0.4), lam(0x46505c));
-    seat.position.y = 0.45;
-    c.add(seat);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.42, 0.05), lam(0x46505c));
-    back.position.set(0, 0.68, 0.19);
-    c.add(back);
-    for (const [lx, lz] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]] as const) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.45, 0.03), MAT.midPlastic);
-      leg.position.set(lx, 0.225, lz);
-      c.add(leg);
-    }
+    const c = stackChair();
     c.position.set(Math.cos(a) * 1.02, 0, Math.sin(a) * 1.02);
     c.rotation.y = -a + Math.PI / 2;
     g.add(c);
@@ -1684,36 +1550,7 @@ export function snack(kind: 'nutbar' | 'gumdrops' | 'cakes' | 'jerky'): THREE.Gr
  * the bank runs along Z and yaw pi turns the drawers to face +X.
  */
 export function fileCabinet(w = 0.6, h = 1.5, d = 2.4, drawers = 4): THREE.Group {
-  const g = new THREE.Group();
-  const shell = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lam(0x3c4148));
-  shell.position.y = h / 2;
-  g.add(shell);
-  // Top lip
-  const top = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.025, d + 0.03), lam(0x2c3138));
-  top.position.y = h + 0.008;
-  g.add(top);
-  // Kick plate
-  const kick = new THREE.Mesh(new THREE.BoxGeometry(w - 0.06, 0.07, d - 0.06), lam(0x22262b));
-  kick.position.y = 0.035;
-  g.add(kick);
-  // Drawer fronts down the long face (-X side), each with a handle
-  const gap = 0.012;
-  const usable = h - 0.11;
-  const dh = usable / drawers - gap;
-  for (let i = 0; i < drawers; i++) {
-    const y = 0.08 + dh / 2 + i * (dh + gap);
-    const front = new THREE.Mesh(new THREE.BoxGeometry(0.02, dh, d - 0.07), lam(0x474d55));
-    front.position.set(-w / 2 - 0.008, y, 0);
-    g.add(front);
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.022, d * 0.34), MAT.chrome);
-    handle.position.set(-w / 2 - 0.026, y + dh * 0.28, 0);
-    g.add(handle);
-    // Label holder
-    const label = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.035, 0.14), lam(0xd8d5c8));
-    label.position.set(-w / 2 - 0.022, y - dh * 0.22, -d * 0.3);
-    g.add(label);
-  }
-  return g;
+  return cabinetModel(w, h, d, drawers);
 }
 
 /**
@@ -1990,53 +1827,7 @@ export function vendingMachine(): THREE.Group {
 
 /** Countertop microwave: door with a window, handle, keypad, vents. */
 export function microwave(): THREE.Group {
-  const g = new THREE.Group();
-  const W = 0.52;
-  const H = 0.31;
-  const D = 0.38;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), lam(0xd3d6d1));
-  body.position.y = H / 2;
-  g.add(body);
-  // Door on the front (-Z), with a dark mesh window
-  const door = new THREE.Mesh(new THREE.BoxGeometry(W * 0.68, H - 0.03, 0.02), lam(0xc4c8c3));
-  door.position.set(-W * 0.14, H / 2, -D / 2 - 0.012);
-  g.add(door);
-  const win = new THREE.Mesh(new THREE.BoxGeometry(W * 0.5, H - 0.11, 0.014), lam(0x14181b));
-  win.position.set(-W * 0.14, H / 2 + 0.015, -D / 2 - 0.024);
-  g.add(win);
-  const meshFront = new THREE.Mesh(
-    new THREE.PlaneGeometry(W * 0.46, H - 0.13),
-    new THREE.MeshLambertMaterial({ color: 0x2e3438 })
-  );
-  meshFront.position.set(-W * 0.14, H / 2 + 0.015, -D / 2 - 0.032);
-  meshFront.rotation.y = Math.PI;
-  g.add(meshFront);
-  // Handle
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, H - 0.08, 0.03), lam(0x8f959b));
-  handle.position.set(W * 0.16, H / 2, -D / 2 - 0.04);
-  g.add(handle);
-  // Keypad and display
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(W * 0.2, H - 0.05, 0.015), lam(0x2c3138));
-  pad.position.set(W * 0.34, H / 2, -D / 2 - 0.014);
-  g.add(pad);
-  const disp = new THREE.Mesh(
-    new THREE.BoxGeometry(W * 0.16, 0.035, 0.01),
-    new THREE.MeshStandardMaterial({ color: 0x0a1a10, emissive: 0x35d86a, emissiveIntensity: 1.0 })
-  );
-  disp.position.set(W * 0.34, H * 0.78, -D / 2 - 0.024);
-  g.add(disp);
-  for (let i = 0; i < 8; i++) {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.022, 0.01), lam(0x9aa1a8));
-    b.position.set(W * 0.29 + (i % 2) * 0.045, H * 0.6 - Math.floor(i / 2) * 0.045, -D / 2 - 0.023);
-    g.add(b);
-  }
-  // Cooling vents down the side
-  for (let i = 0; i < 5; i++) {
-    const v = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, D * 0.5), lam(0xa8aca7));
-    v.position.set(W / 2 + 0.004, H * 0.3 + i * 0.032, 0.02);
-    g.add(v);
-  }
-  return g;
+  return microwaveModel();
 }
 
 /** Stainless sink set into a run of counter: bowl, mixer tap, dirty plates. */
@@ -2103,20 +1894,7 @@ export function kitchenSink(): THREE.Group {
 
 /** A run of wall cupboards above a counter. */
 export function wallCupboards(width = 1.8): THREE.Group {
-  const g = new THREE.Group();
-  const doors = Math.max(2, Math.round(width / 0.6));
-  const carcass = new THREE.Mesh(new THREE.BoxGeometry(width, 0.6, 0.34), lam(0x9a8a70));
-  g.add(carcass);
-  const dw = (width - 0.04) / doors;
-  for (let i = 0; i < doors; i++) {
-    const door = new THREE.Mesh(new THREE.BoxGeometry(dw - 0.02, 0.56, 0.02), lam(0xb0a086));
-    door.position.set(-width / 2 + 0.02 + dw / 2 + i * dw, 0, -0.18);
-    g.add(door);
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.1, 0.012), MAT.chrome);
-    handle.position.set(door.position.x + dw / 2 - 0.06, -0.18, -0.2);
-    g.add(handle);
-  }
-  return g;
+  return cupboardModel(width);
 }
 
 // ---------------------------------------------------------------- washrooms
@@ -2190,32 +1968,7 @@ export function toiletPaper(spare = false): THREE.Group {
  * wall side.
  */
 export function bathroomVanity(width = 1.6, basins = 2): THREE.Group {
-  const g = new THREE.Group();
-  const counter = new THREE.Mesh(new THREE.BoxGeometry(width, 0.06, 0.52), lam(0x3b3f45));
-  counter.position.set(0, 0.85, 0);
-  g.add(counter);
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(width - 0.06, 0.79, 0.46), lam(0x6d5f4c));
-  cab.position.set(0, 0.43, -0.02);
-  g.add(cab);
-  const steel = new THREE.MeshStandardMaterial({ color: 0xb8bdc2, roughness: 0.3, metalness: 0.8 });
-  for (let i = 0; i < basins; i++) {
-    const x = basins === 1 ? 0 : -width / 2 + width * ((i + 0.5) / basins);
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.11, 0.13, 16, 1, true), ceramic);
-    bowl.position.set(x, 0.82, 0.02);
-    g.add(bowl);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.02, 16), ceramic);
-    base.position.set(x, 0.762, 0.02);
-    g.add(base);
-    // Tap: a riser and a spout reaching out over the basin
-    const riser = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.15, 8), steel);
-    riser.position.set(x, 0.95, -0.17);
-    g.add(riser);
-    const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.15, 8), steel);
-    spout.rotation.x = Math.PI / 2;
-    spout.position.set(x, 1.02, -0.11);
-    g.add(spout);
-  }
-  return g;
+  return vanityModel(width, basins);
 }
 
 /**
@@ -2250,84 +2003,19 @@ export function mirrorPanel(w = 1.5, h = 0.9): THREE.Group {
 
 /** Bottled water cooler: jug, body, two taps and a drip tray. */
 export function waterCooler(): THREE.Group {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.92, 0.34), lam(0xd8dade));
-  body.position.y = 0.46;
-  g.add(body);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 0.1, 14), lam(0xc9ccd1));
-  neck.position.y = 0.96;
-  g.add(neck);
-  // The jug, upended into the top
-  const jug = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.15, 0.13, 0.42, 16),
-    new THREE.MeshLambertMaterial({ color: 0x6fa8c8, transparent: true, opacity: 0.65 })
-  );
-  jug.position.y = 1.21;
-  g.add(jug);
-  const jugNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.09, 12), lam(0x8fc2dd));
-  jugNeck.position.y = 0.98;
-  g.add(jugNeck);
-  const taps: [number, number][] = [
-    [-0.07, 0x3f6ea8],
-    [0.07, 0xa8443f]
-  ];
-  for (const [x, c] of taps) {
-    const tap = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 0.06), lam(c));
-    tap.position.set(x, 0.7, 0.19);
-    g.add(tap);
-  }
-  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, 0.1), MAT.steel);
-  tray.position.set(0, 0.56, 0.2);
-  g.add(tray);
-  return g;
+  return waterCoolerDetailed();
 }
 
 /** Kitchen fridge, door on +Z. */
 export function fridge(): THREE.Group {
-  const g = new THREE.Group();
-  const shell = new THREE.MeshStandardMaterial({ color: 0xc6cace, roughness: 0.42, metalness: 0.45 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.72, 0.66), shell);
-  body.position.y = 0.86;
-  g.add(body);
-  // The seam between freezer and fridge, with a handle on each
-  const seam = new THREE.Mesh(new THREE.BoxGeometry(0.69, 0.015, 0.02), lam(0x8c9196));
-  seam.position.set(0, 1.24, 0.335);
-  g.add(seam);
-  for (const y of [1.36, 0.86]) {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.26, 8), MAT.chrome);
-    handle.position.set(0.26, y, 0.35);
-    g.add(handle);
-  }
-  return g;
+  return fridgeModel();
 }
 
 // ------------------------------------------------------------------ office
 
 /** Plain office desk: top, modesty panel and a pedestal of drawers. */
 export function officeDesk(w = 1.5): THREE.Group {
-  const g = new THREE.Group();
-  const wood = lam(0x7d6a52);
-  const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, 0.75), wood);
-  top.position.y = 0.72;
-  g.add(top);
-  const modesty = new THREE.Mesh(new THREE.BoxGeometry(w - 0.12, 0.4, 0.03), lam(0x6b5a45));
-  modesty.position.set(0, 0.5, -0.33);
-  g.add(modesty);
-  const ped = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.68, 0.6), wood);
-  ped.position.set(w / 2 - 0.26, 0.34, 0);
-  g.add(ped);
-  for (let i = 0; i < 3; i++) {
-    const pull = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.02), MAT.steel);
-    pull.position.set(w / 2 - 0.26, 0.15 + i * 0.2, 0.31);
-    g.add(pull);
-  }
-  const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.7, 0.06), MAT.midPlastic);
-  leg.position.set(-w / 2 + 0.08, 0.35, 0.3);
-  g.add(leg);
-  const leg2 = leg.clone();
-  leg2.position.z = -0.3;
-  g.add(leg2);
-  return g;
+  return deskModel(w);
 }
 
 const signMats = new Map<string, THREE.MeshLambertMaterial>();
@@ -2487,26 +2175,7 @@ function comicCover(): THREE.MeshLambertMaterial {
 
 /** Desk monitor on a stand — dark, because nothing on this floor has power. */
 export function deskMonitor(): THREE.Group {
-  const g = new THREE.Group();
-  const foot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.015, 0.14), MAT.darkPlastic);
-  foot.position.y = 0.008;
-  g.add(foot);
-  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, 0.04), MAT.darkPlastic);
-  stem.position.y = 0.09;
-  g.add(stem);
-  const shell = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.33, 0.035), MAT.darkPlastic);
-  shell.position.y = 0.33;
-  g.add(shell);
-  const face = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.48, 0.29),
-    new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.18, metalness: 0.5 })
-  );
-  face.position.set(0, 0.33, 0.019);
-  g.add(face);
-  const kb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.15), MAT.darkPlastic);
-  kb.position.set(0, 0.01, 0.28);
-  g.add(kb);
-  return g;
+  return monitorModel();
 }
 
 /**
@@ -2582,41 +2251,12 @@ export function namePlate(name: string, role = ''): THREE.Group {
 
 /** Desk phone with a handset across the cradle. */
 export function deskPhone(): THREE.Group {
-  const g = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.22), MAT.darkPlastic);
-  base.position.y = 0.025;
-  base.rotation.x = -0.12;
-  g.add(base);
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.008, 0.09), lam(0x4a5058));
-  pad.position.set(0.04, 0.055, 0.05);
-  g.add(pad);
-  const handset = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.21), MAT.midPlastic);
-  handset.position.set(-0.065, 0.07, 0);
-  g.add(handset);
-  for (const z of [-0.085, 0.085]) {
-    const ear = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.035, 0.05), MAT.midPlastic);
-    ear.position.set(-0.065, 0.055, z);
-    g.add(ear);
-  }
-  return g;
+  return phoneModel();
 }
 
 /** Tower unit, for under a desk. */
 export function pcTower(): THREE.Group {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.44, 0.46), lam(0x2f343a));
-  body.position.y = 0.22;
-  g.add(body);
-  const face = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.4, 0.42), lam(0x3d434a));
-  face.position.set(0.105, 0.22, 0);
-  g.add(face);
-  const bay = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.03, 0.3), lam(0x22262b));
-  bay.position.set(0.113, 0.36, 0);
-  g.add(bay);
-  const led = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.012, 0.012), lam(0x1b3a1f));
-  led.position.set(0.113, 0.29, 0.12);
-  g.add(led);
-  return g;
+  return towerCase();
 }
 
 /** Interior width of one cubicle, and how far it projects from the wall. */
@@ -2699,46 +2339,5 @@ export function toiletStall(ajar = 0.5): THREE.Group {
  * 1.5m slab does not. `side` is which way the return goes, +1 for right.
  */
 export function deskWithReturn(w = 1.85, retLen = 1.15, side: 1 | -1 = 1): THREE.Group {
-  const g = new THREE.Group();
-  const wood = lam(0x7d6a52);
-  const dark = lam(0x6b5a45);
-  const D = 0.85;
-
-  const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, D), wood);
-  top.position.y = 0.735;
-  g.add(top);
-  const modesty = new THREE.Mesh(new THREE.BoxGeometry(w - 0.14, 0.44, 0.03), dark);
-  modesty.position.set(0, 0.5, -D / 2 + 0.05);
-  g.add(modesty);
-
-  // The return, running forward from one end
-  const rx = side * (w / 2 - D / 2);
-  const ret = new THREE.Mesh(new THREE.BoxGeometry(D, 0.05, retLen), wood);
-  ret.position.set(rx, 0.735, D / 2 + retLen / 2 - 0.02);
-  g.add(ret);
-  const retPanel = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.44, retLen - 0.1), dark);
-  retPanel.position.set(rx + side * (D / 2 - 0.05), 0.5, D / 2 + retLen / 2 - 0.02);
-  g.add(retPanel);
-
-  // Pedestal of drawers under the main run, at the far end from the return
-  const px = -side * (w / 2 - 0.24);
-  const ped = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.68, D - 0.12), wood);
-  ped.position.set(px, 0.34, 0);
-  g.add(ped);
-  for (let i = 0; i < 3; i++) {
-    const pull = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.02, 0.02), MAT.steel);
-    pull.position.set(px, 0.16 + i * 0.2, D / 2 - 0.07);
-    g.add(pull);
-  }
-  // Legs where there is no pedestal
-  for (const [lx, lz] of [
-    [side * (w / 2 - 0.07), D / 2 - 0.08],
-    [side * (w / 2 - 0.07), -D / 2 + 0.08],
-    [rx + side * (D / 2 - 0.07), D / 2 + retLen - 0.12]
-  ] as const) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.71, 0.06), MAT.midPlastic);
-    leg.position.set(lx, 0.355, lz);
-    g.add(leg);
-  }
-  return g;
+  return returnDeskModel(w, retLen, side);
 }

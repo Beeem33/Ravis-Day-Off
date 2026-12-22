@@ -28,7 +28,7 @@ export function std(color: number, roughness = 0.7, metalness = 0, extra: THREE.
   return m;
 }
 
-const M = {
+export const M = {
   frame: () => std(0x34383e, 0.5, 0.6),
   steel: () => std(0x9aa0a8, 0.35, 0.8),
   black: () => std(0x17181b, 0.55),

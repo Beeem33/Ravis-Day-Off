@@ -4559,6 +4559,7 @@ export class HitmanVisual {
       else if (one && f.bone.name.startsWith(one)) {
         f.bone.quaternion.copy(f.relax);
         if (f.bone.name.startsWith('Thumb1')) f.bone.quaternion.copy(HitmanVisual.thumbStuckUp(left ? 'L' : 'R', f.relax));
+        else if (one === 'Thumb') f.bone.quaternion.slerp(HitmanVisual.rest.get(f.bone.name)?.localQ ?? f.relax, 0.8);
       }
       else if (k > 1) f.bone.quaternion.slerpQuaternions(f.grip, f.fist, k - 1);
       else f.bone.quaternion.slerpQuaternions(f.relax, f.grip, k);
@@ -4577,7 +4578,8 @@ export class HitmanVisual {
     const hq = H.rest.get(`Hand_${sd}`)!.modelQ;
     const mq = hq.clone().multiply(relax);
     const now = H.rest.get(`Thumb2_${sd}`)!.localP.clone().normalize().applyQuaternion(mq);
-    const want = H.handRest![sd].thumb.clone();
+    // (a little on toward the fingers: pulled right back it draws the web of the hand out to a point)
+    const want = H.handRest![sd].thumb.clone().addScaledVector(H.handRest![sd].down, 0.42).addScaledVector(H.handRest![sd].palm, 0.12).normalize();
     const turn = new THREE.Quaternion().setFromUnitVectors(now, want);
     return (H.thumbUpQ[sd] = hq.clone().invert().multiply(turn).multiply(mq));
   }

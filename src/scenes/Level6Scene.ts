@@ -929,7 +929,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     // ---- The flap, Sanjay, and the throw (KnifeThrow has the camera for most of it)
     const film = this.film;
     if (film.running) film.update(dt);
-    if (film.t > 2.3 && !this.beats.has('catch') && this.retry !== 'cut') {
+    if (film.t > SHOT.throw - 0.45 && !this.beats.has('catch') && this.retry !== 'cut') {
       this.beats.add('catch');
       this.caption.say('SANJAY', 'Catch.', 1.1);
     }

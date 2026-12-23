@@ -341,9 +341,9 @@ export class Level6Builder {
     const leafMat = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.55, metalness: 0.45 });
     // The leaf, built round a dog flap low in its middle (somebody's idea of
     // a joke, years ago, that nobody ever took out)
-    const FW = 0.3;
-    const FY0 = 0.06;
-    const FY1 = 0.33;
+    const FW = 0.42;
+    const FY0 = 0.05;
+    const FY1 = 0.39;
     const cxl = -lw / 2;
     const leafParts: [number, number, number, number][] = [
       // [x centre, width, y0, y1]
@@ -362,7 +362,7 @@ export class Level6Builder {
     const panel = new THREE.MeshStandardMaterial({ color: 0x41474e, roughness: 0.6, metalness: 0.4 });
     for (const z of [-0.047, 0.002]) {
       pivot.add(this.box(lw - 0.2, 0.78, 0.004, panel, cxl, 1.55, z));
-      pivot.add(this.box(lw - 0.2, 0.48, 0.004, panel, cxl, 0.64, z));
+      pivot.add(this.box(lw - 0.2, 0.44, 0.004, panel, cxl, 0.67, z));
     }
     // The flap: a black rubber-edged frame round the hole, and the flap itself
     // hung from its top edge

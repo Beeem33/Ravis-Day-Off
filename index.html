@@ -390,6 +390,12 @@
       opacity: 0; transition: opacity 0.35s, transform 0.35s; text-shadow: 0 0 8px rgba(0,0,0,0.9);
     }
     .pro-tip.show { opacity: 1; }
+    .pro-shout {
+      position: absolute; transform: translate(-50%, -100%); color: #fff; font-weight: bold; letter-spacing: 3px; white-space: nowrap; pointer-events: none;
+      text-shadow: 0 0 3px #000, 0 2px 8px rgba(0,0,0,0.95); opacity: 0; transition: opacity 0.12s;
+    }
+    .pro-shout.show { opacity: 1; animation: pro-shout 0.09s linear infinite alternate; }
+    @keyframes pro-shout { from { margin-left: -2px; } to { margin-left: 2px; } }
     .pro-tip.done { opacity: 0; transform: translateX(-50%) translateY(8px); }
     .pro-tip .k {
       display: inline-block; min-width: 30px; padding: 5px 8px 3px; border: 1px solid #ffd85e; border-bottom-width: 3px;

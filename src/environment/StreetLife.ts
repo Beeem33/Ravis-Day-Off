@@ -138,6 +138,8 @@ export class StreetLife {
   private people: Person[] = [];
   /** 0..1: how hard a wind's blowing down the street (toward +z) for them to lean into. */
   wind = 0;
+  /** Nothing new down the near side of the road: there's somebody in it. */
+  quiet = false;
   private cars: { g: THREE.Group; x: number; dir: number; speed: number; z: number; wait: number }[] = [];
   private t = 0;
   // The skeleton every person is posed on in turn
@@ -305,6 +307,7 @@ export class StreetLife {
     this.people.forEach((p, i) => this.pose(p, i));
     for (const m of this.parts.values()) m.instanceMatrix.needsUpdate = true;
     for (const c of this.cars) {
+      if (this.quiet && c.dir < 0 && Math.abs(c.z) > 55) c.wait = Math.max(c.wait, 1 + Math.random() * 3);
       if (c.wait > 0) {
         c.wait -= dt;
         c.g.visible = false;

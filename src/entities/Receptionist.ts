@@ -37,15 +37,18 @@ export const RECEPTION_LOOKS: ReceptionistLook[] = [
   { skin: 0xb97a52, hair: 0x1c100b, hairLight: 0x5a3422, style: 'ponytail', bikini: 0x0aa5a0, trim: 0xf6e27a, iris: 0x5a3a1c, lips: 0x9c4a48, headset: 0x1b1c1f, nails: 0xf4f0ee }
 ];
 
+/** Her elbows at the desk: a little out from her sides. */
+const ELBOW = (): THREE.Vector3 => V(0.75, -1, 0.3);
 /** Typing with nothing moving: the pose she's sculpted in. */
 const STILL = (): Pose => ({
   handR: V(0.13, 0.825, -0.4), handL: V(-0.13, 0.825, -0.4), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0),
-  curl: 0.3, shift: V(0, 0, -0.03), head: new THREE.Euler(0, 0, 0)
+  curl: 0.3, shift: V(0, 0, -0.03), head: new THREE.Euler(0, 0, 0), elbow: ELBOW()
 });
 /** And stood up: what her body on its feet is sculpted in (one skin can't do both: it'd fold up at the hips). */
-const ON_FEET = (): Pose => ({ ...STILL(), handR: V(0.15, 1.0, -0.36), handL: V(-0.15, 1.0, -0.36), shift: V(0, 0, 0) });
-/** Her collarbones, against the model's: narrower. */
-const SHOULDERS = -0.03;
+const ON_FEET = (): Pose => ({ ...STILL(), handR: V(0.29, 0.93, -0.17), handL: V(-0.29, 0.93, -0.17), shift: V(0, 0, 0), elbow: V(1, -0.6, 0.3) });
+/** Her collarbones, against the model's: narrower, and sloping down to the shoulder. */
+const SHOULDERS = -0.024;
+const DROP = 0.026;
 /** The chair's seat, under her. */
 const SEAT = 0.485;
 
@@ -143,8 +146,8 @@ function sculptBody(h: HitmanVisual, bones: THREE.Bone[], upright = false): Made
   // (stood up, in the model's rest frame; x is mirrored)
   const bust = egg(at(0.064, 1.262, -0.074, -0.12, -0.24), 0.057, 0.060, 0.056);
   const bustTop = limb(V(0.07, 1.35, -0.045), V(0.066, 1.275, -0.082), 0.026, 0.042);
-  const trap = limb(V(0.024, 1.438, 0.022), V(0.125, 1.402, 0.012), 0.016, 0.03);
-  const collar = limb(V(0.016, 1.408, -0.036), V(0.118, 1.418, -0.012), 0.0065, 0.0075);
+  const trap = limb(V(0.022, 1.446, 0.02), V(0.13, 1.383, 0.008), 0.021, 0.036);
+  const collar = limb(V(0.016, 1.404, -0.037), V(0.122, 1.404, -0.016), 0.006, 0.0065);
   const blade = egg(at(0.075, 1.3, 0.066, 0, 0.3), 0.045, 0.07, 0.02);
   const groove = limb(V(0, 1.02, 0.098), V(0, 1.36, 0.108), 0.018, 0.016);
   const midline = limb(V(0, 1.1, -0.086), V(0, 1.2, -0.1), 0.009, 0.009);
@@ -175,8 +178,10 @@ function sculptBody(h: HitmanVisual, bones: THREE.Bone[], upright = false): Made
     const mid = J(`Middle1_${sd}`);
     const along = mid.clone().sub(w).normalize();
     const pull = (p: THREE.Vector3, k: number): THREE.Vector3 => p.clone().lerp(w, k);
-    const upper = limb(s, e, 0.041, 0.0325, 0.002);
-    const cap = egg(new THREE.Matrix4().setPosition(s.clone().addScaledVector(e.clone().sub(s).normalize(), 0.012)), 0.046, 0.05, 0.046);
+    const upper = limb(s, e, 0.0375, 0.0305, 0.0015);
+    // (the shoulder's muscle: long, and drawn down into the arm, not a ball on the end of it)
+    const down = e.clone().sub(s).normalize();
+    const cap = limb(s.clone().addScaledVector(down, 0.004), s.clone().addScaledVector(down, 0.075), 0.04, 0.0355);
     const mus = e.clone().lerp(w, 0.24);
     const fore = limb(e, w, 0.0315, 0.0205);
     const belly = limb(e.clone().lerp(w, 0.06), mus.clone().lerp(w, 0.25), 0.033, 0.029);
@@ -262,7 +267,9 @@ function sculptBody(h: HitmanVisual, bones: THREE.Bone[], upright = false): Made
       if (da > 0.12) continue;
       // Melted into the shoulder, not into her side
       const off = Math.hypot(x - a.s.x, y - a.s.y, z - a.s.z);
-      d = smin(d, da, 0.052 - 0.046 * ramp(0.045, 0.125, off));
+      // (over the top of it, more than under the arm)
+      const over = ramp(a.s.y - 0.05, a.s.y + 0.02, y);
+      d = smin(d, da, 0.03 + 0.045 * over - (0.024 + 0.045 * over) * ramp(0.05, 0.14, off));
     }
     return d;
   };
@@ -293,7 +300,9 @@ function sculptBody(h: HitmanVisual, bones: THREE.Bone[], upright = false): Made
     let left = 1;
     const c = core(x, y, z);
     for (const a of arms) {
-      const k = ramp(0.016, -0.02, a.shaft(x, y, z) - c) * left;
+      // (over the top of the shoulder the two share it; under the arm her side stays where it is)
+      const over = ramp(a.s.y - 0.045, a.s.y + 0.025, y);
+      const k = ramp(0.008 + 0.024 * over, -0.016 - 0.02 * over, a.shaft(x, y, z) - c) * left;
       if (k <= 0) continue;
       left -= k;
       const t = a.armLine(x, y, z);
@@ -384,8 +393,9 @@ function sculptBody(h: HitmanVisual, bones: THREE.Bone[], upright = false): Made
   const neckTop = sat(V(0, 1.545, 0.01)).y;
   const wristPast = (x: number, y: number, z: number): number => Math.max(...arms.map((a) => (a.shaft(x, y, z) < 0.03 && Math.hypot(x - a.w.x, y - a.w.y, z - a.w.z) < 0.16 ? a.armLine(x, y, z) : 0)));
   const far = arms.reduce((m, a) => Math.min(m, a.w.z), 0);
+  const wide = arms.reduce((m, a) => Math.max(m, Math.abs(a.e.x), Math.abs(a.w.x)), 0.24) + 0.06;
   add(
-    skinOf(all, new THREE.Box3(V(-0.3, 0.01, Math.min(far - 0.05, legs[0].ankle.z - 0.22)), V(0.3, neckTop, 0.2)), 0.0098),
+    skinOf(all, new THREE.Box3(V(-wide, 0.01, Math.min(far - 0.05, legs[0].ankle.z - 0.22)), V(wide, neckTop, 0.2)), 0.0098),
     (x, y, z) => wristPast(x, y, z) < 0.9,
     null
   );
@@ -448,7 +458,7 @@ function sculptBody(h: HitmanVisual, bones: THREE.Bone[], upright = false): Made
   for (const s of [-1, 1]) {
     // From the top of each cup up over the shoulder to the back of the neck
     const strap = [V(0.063, 1.345, -1), V(0.058, 1.375, -1), V(0.052, 1.4, -1)].map((p) => onSkin(V(s * p.x, p.y, 0.01), V(s * p.x, p.y, -1), 0.0012));
-    for (const [x, y, z] of [[0.052, 1.435, 0.005], [0.046, 1.452, 0.03], [0.026, 1.458, 0.055], [0.002, 1.458, 0.062]]) strap.push(onSkin(V(0, y - 0.03, 0.012), V(s * x * 4, y - 0.03 + (y - 1.41) * 2.4, 0.012 + (z - 0.012) * 4), 0.0012));
+    for (const [x, y, z] of [[0.05, 1.45, -0.012], [0.047, 1.466, 0.02], [0.028, 1.472, 0.05], [0.002, 1.472, 0.06]]) strap.push(onSkin(V(0, y - 0.03, 0.012), V(s * x * 4, y - 0.03 + (y - 1.41) * 2.4, 0.012 + (z - 0.012) * 4), 0.0012));
     string(strap, 0.0024);
     // Each hip's tie: two strings round from the front and the back, a bow, its ends hanging
     const knot = onSkin(V(0, 0.935, 0.005), V(s, 0.935, 0.005), 0.003);
@@ -991,9 +1001,9 @@ export type StandAct = 'listen' | 'hip' | 'hair' | 'wave' | 'laugh' | 'lean' | '
 /** A pose with everything in it, so any one can turn into any other. */
 type Held = Required<Pick<Pose, 'handR' | 'handL' | 'palmR' | 'thumbR' | 'palmL' | 'thumbL' | 'elbowR' | 'elbowL' | 'shift' | 'curl' | 'lean' | 'twist'>>;
 const held = (o: Partial<Held>): Held => ({
-  // (by default one hand on the desk, the other on her arm)
-  handR: V(-0.06, 1.13, -0.2), handL: V(-0.27, 0.87, -0.3), palmR: V(-0.35, -0.25, 0.9), thumbR: V(-0.3, 0.95, 0.1), palmL: V(0, -1, 0), thumbL: V(1, 0, -0.4),
-  elbowR: V(0.35, -1, 0.5), elbowL: V(1.2, -0.6, 0.6), shift: V(0, 0, 0), curl: 0.35, lean: 0, twist: 0, ...o
+  // (by default one hand on the desk, the other on her hip)
+  handR: V(0.27, 0.87, -0.3), handL: V(-0.13, 1.0, -0.03), palmR: V(0, -1, 0), thumbR: V(-1, 0, -0.4), palmL: V(1, 0, 0.1), thumbL: V(0, 0.5, 0.86),
+  elbowR: V(1.2, -0.6, 0.6), elbowL: V(1, -0.2, 0.5), shift: V(0, 0, 0), curl: 0.35, lean: 0, twist: 0, ...o
 });
 
 export class Receptionist {
@@ -1029,7 +1039,7 @@ export class Receptionist {
     e.setHair(null);
     const h = (this.h = e.visual);
     if (h) {
-      h.broadenShoulders(SHOULDERS);
+      h.broadenShoulders(SHOULDERS, DROP);
       // Sat typing, dead still: what she's sculpted round
       e.pose = STILL();
       for (let i = 0; i < 3; i++) e.update(0.001);
@@ -1189,20 +1199,20 @@ export class Receptionist {
     const s = Math.sin(t * 2.4 + this.phase);
     switch (act) {
       case 'push':
-        return held({ elbowR: V(1.2, -0.6, 0.6), handR: V(0.24, 0.84, -0.38), handL: V(-0.24, 0.84, -0.38), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.1 });
+        return held({ elbowL: V(1.2, -0.6, 0.6), handR: V(0.24, 0.84, -0.38), handL: V(-0.24, 0.84, -0.38), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.1 });
       case 'lean':
-        return held({ elbowR: V(1.2, -0.6, 0.6), handR: V(0.3, 0.86, -0.38), handL: V(-0.3, 0.86, -0.38), palmR: V(0, -1, 0), thumbR: V(-1, 0, -0.4), palmL: V(0, -1, 0), thumbL: V(1, 0, -0.4), curl: 0.08, lean: -0.13 });
+        return held({ elbowL: V(1.2, -0.6, 0.6), handR: V(0.3, 0.86, -0.38), handL: V(-0.3, 0.86, -0.38), palmR: V(0, -1, 0), thumbR: V(-1, 0, -0.4), palmL: V(0, -1, 0), thumbL: V(1, 0, -0.4), curl: 0.08, lean: -0.13 });
       case 'hip':
-        return held({ handR: V(0.13, 1.0, -0.03), palmR: V(-1, 0, 0.1), thumbR: V(0, 0.5, 0.86), elbowR: V(1, -0.2, 0.5), handL: V(-0.27, 0.87, -0.3), palmL: V(0, -1, 0), thumbL: V(1, 0, -0.4), curl: 0.25, twist: 0.1 });
+        return held({ handR: V(0.13, 1.0, -0.03), palmR: V(-1, 0, 0.1), thumbR: V(0, 0.5, 0.86), elbowR: V(1, -0.2, 0.5), elbowL: V(1.2, -0.6, 0.6), handL: V(-0.27, 0.87, -0.3), palmL: V(0, -1, 0), thumbL: V(1, 0, -0.4), curl: 0.25, twist: 0.1 });
       case 'hair':
-        return held({ handR: V(0.13, 1.44 + 0.025 * s, -0.09), palmR: V(-0.6, 0, 0.8), thumbR: V(0, 1, 0), elbowR: V(0.9, -1, 0), curl: 0.45, twist: -0.06 });
+        return held({ handR: V(0.13, 1.47 + 0.025 * s, -0.1), palmR: V(-0.8, 0, 0.6), thumbR: V(0, 1, 0), elbowR: V(1, -0.45, -0.25), curl: 0.45, twist: -0.06 });
       case 'laugh':
-        return held({ handR: V(0.035, 1.47, -0.2), palmR: V(-0.25, 0.1, 1), thumbR: V(-0.8, 0.6, 0), elbowR: V(0.7, -1, 0.1), curl: 0.3, lean: -0.07 + 0.02 * Math.sin(t * 11), shift: V(0, 0.006 * Math.sin(t * 11), 0) });
+        return held({ handR: V(0.035, 1.47, -0.2), palmR: V(-0.25, 0.1, 1), thumbR: V(-0.8, 0.6, 0), elbowR: V(1, -0.75, 0), curl: 0.3, lean: -0.07 + 0.02 * Math.sin(t * 11), shift: V(0, 0.006 * Math.sin(t * 11), 0) });
       case 'wave':
         return held({ handR: V(0.2 + 0.05 * Math.sin(t * 9), 1.48, -0.2), palmR: V(0, 0.05, -1), thumbR: V(-1, 0.1, 0), elbowR: V(0.6, -1, 0), curl: 0.05 });
       default:
         // Talking with one hand, when it's her talking
-        return speaking ? held({ handR: V(0.1 + 0.03 * s, 1.1 + 0.04 * Math.sin(t * 3.1), -0.3), palmR: V(-0.55, 0.7, 0.1), thumbR: V(0.3, 0.5, -0.8), curl: 0.25 }) : held({});
+        return speaking ? held({ handR: V(0.2 + 0.03 * s, 1.12 + 0.04 * Math.sin(t * 3.1), -0.3), palmR: V(-0.55, 0.7, 0.1), thumbR: V(0.3, 0.5, -0.8), elbowR: V(1, -0.8, 0.3), curl: 0.25 }) : held({});
     }
   }
 
@@ -1250,7 +1260,7 @@ export class Receptionist {
       handR: V(0.09 + 0.025 * Math.sin(t * 2.1 + ph), 0.93 + 0.03 * Math.sin(t * 2.9 + ph), -0.49),
       palmR: V(-0.72, -0.66, -0.2), thumbR: V(-0.6, 0.5, -0.62),
       curl: 0.25,
-      elbow: V(0.18, -1, 0.35)
+      elbow: ELBOW()
     };
     type.elbow = hand.elbow;
     const pose = mixPose(type, hand, g);

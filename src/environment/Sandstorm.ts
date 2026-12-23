@@ -142,6 +142,9 @@ export class Sandstorm {
   readonly group = new THREE.Group();
   /** 0..1: how hard it's blowing this moment. */
   gust = 0.6;
+  /** 0..1: a lull on this side of the street, the air clearing as far as the road. */
+  lull = 0;
+  private clear = 0;
   private t = Math.random() * 60;
   private uT = { value: 0 };
   private uGust = { value: 1 };
@@ -253,7 +256,10 @@ export class Sandstorm {
     this.gust = 0.62 + 0.2 * Math.sin(t * 0.43) + 0.14 * Math.sin(t * 0.71 + 1.3) + 0.08 * Math.sin(t * 1.27);
     this.uT.value = t;
     this.uGust.value = 0.55 + 0.55 * this.gust;
-    for (const c of this.curtains) c.m.uniforms.amount.value = c.base * (0.72 + 0.5 * this.gust + 0.12 * Math.sin(t * 0.31 + c.ph));
+    this.clear += (this.lull - this.clear) * Math.min(1, dt * 0.7);
+    this.curtains.forEach((c, i) => {
+      c.m.uniforms.amount.value = c.base * (0.72 + 0.5 * this.gust + 0.12 * Math.sin(t * 0.31 + c.ph)) * (i > 1 ? 1 - 0.75 * this.clear : 1);
+    });
     for (const l of this.loose) {
       const p = l.o.position;
       const v = l.v * (0.55 + 0.6 * this.gust);

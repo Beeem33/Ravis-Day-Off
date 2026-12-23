@@ -15,6 +15,7 @@ import { PrologueRager, RAGE_HOLD } from './PrologueRager';
 import type { VoicePlayer } from '../core/AudioManager';
 import { Receptionist, RECEPTION_LOOKS, type StandAct } from '../entities/Receptionist';
 import { Sandstorm } from '../environment/Sandstorm';
+import { PrologueStreet } from './PrologueStreet';
 import { StreetLife } from '../environment/StreetLife';
 import { foldRig } from '../environment/mergeStatic';
 import { doneInPose, Flurry, listTexture, PaperDesk, rowPose, shoutPose, throwPose } from './CallFloorChaos';
@@ -155,6 +156,9 @@ export class PrologueScene extends CombatScene<PrologueData> {
   private street!: StreetLife;
   /** And what's blowing down it. */
   private storm!: Sandstorm;
+  /** The three it's got the better of. */
+  private blown!: PrologueStreet;
+  private shoutEl!: HTMLElement;
   private wind: { set(k: number): void; stop(): void } | null = null;
   private dialogue!: DialogueBox;
   private room: { set(k: number): void; stop(): void } | null = null;
@@ -224,6 +228,8 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.scene.add(this.street.group);
     this.storm = new Sandstorm(this.level.street.x0, 32);
     this.scene.add(this.storm.group);
+    this.blown = new PrologueStreet(this.level.street.x0, this.staff(V(this.level.street.x0 + 2, 0, -30), Math.PI, 1207, 'STREET'), audio);
+    this.scene.add(this.blown.group);
     this.colliders = [...this.level.colliders, ...this.intro.colliders];
     // The side door in the office is shut this morning
     this.colliders.push({ box: new THREE.Box3(V(2.45, 0, -3.15), V(3.95, 2.25, -2.85)) });
@@ -276,6 +282,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.ui.remove();
     this.lamps.dispose();
     this.street.dispose();
+    this.blown.dispose();
     this.ctx.input.exitPointerLock();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -543,9 +550,33 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.moving = false;
   }
 
+  /** When each open gate's to shut. */
+  private gateShut = new Map<Gate, number>();
+
   private openGate(g: Gate, closeAfter: number): void {
     g.target = 1;
-    if (closeAfter > 0) setTimeout(() => (g.target = 0), closeAfter * 1000);
+    this.gateShut.set(g, this.t + closeAfter);
+  }
+
+  /**
+   * The gates only want a badge on the way in. Coming back out to the lobby
+   * they open by themselves as he walks up to them, and shut behind him; and
+   * neither way does one shut on him.
+   */
+  private updateGates(): void {
+    const r = this.ravi;
+    const L = this.level;
+    // (heading out: that way he's going, or that way he's looking)
+    const out = -Math.sin(this.player.yaw) > 0.25;
+    for (const g of [L.gates.a, L.gates.b]) {
+      const from = r.x - (g.mouth.x - 1.2);
+      const lane = Math.abs(r.z - g.mouth.z) < 0.72;
+      if (out && lane && from < 0.1 && from > -2.4) {
+        if (g.target === 0) this.ctx.audio.gateOpen();
+        this.openGate(g, 0.5);
+      }
+      if (g.target > 0 && this.t > (this.gateShut.get(g) ?? 0) && !(lane && Math.abs(from) < 0.8)) g.target = 0;
+    }
   }
 
   /** Maheer, a frame: on to the next stop if he can, or stood waiting for Ravi. */
@@ -873,12 +904,14 @@ export class PrologueScene extends CombatScene<PrologueData> {
       <div class="intro-letterbox open"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
       <div class="pro-tip"></div>
+      <div class="pro-shout"></div>
       <div class="intro-fade" style="opacity:1"></div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
     this.bars = el.querySelector('.intro-letterbox')!;
     this.tipEl = el.querySelector('.pro-tip')!;
+    this.shoutEl = el.querySelector('.pro-shout')!;
     this.objective = el.querySelector('.intro-objective')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
   }
@@ -950,11 +983,12 @@ export class PrologueScene extends CombatScene<PrologueData> {
     // The gates
     const g = this.nearGate();
     if (g && g.target === 0 && r.x > L.gates.a.mouth.x - 1.5) {
-      if (!this.tipsDone.has('badge') || this.tip === null) this.showTip('badge');
+      this.showTip('badge');
       if (this.ctx.input.wasPressed('KeyE') && locked) {
         this.ctx.audio.gateOpen();
         this.openGate(g, 3.5);
-        this.finishTip('badge');
+        if (this.tipsDone.has('badge')) this.showTip(null);
+        else this.finishTip('badge');
       }
     } else if (this.tip === 'badge' && !g) this.showTip(null);
     // Sprint, through the corridor
@@ -1035,6 +1069,36 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.setObjective('FOLLOW MAHEER');
   }
 
+  /** The people the storm's got hold of, and what the one at the doors is shouting. */
+  private updateBlown(dt: number): void {
+    const seen = this.ravi.x > 44;
+    this.blown.group.visible = seen;
+    if (seen) {
+      const cam = this.player.camera;
+      const q = cam.getWorldQuaternion(new THREE.Quaternion());
+      this.blown.update(dt, {
+        eye: cam.getWorldPosition(new THREE.Vector3()),
+        forward: V(0, 0, -1).applyQuaternion(q),
+        right: V(1, 0, 0).applyQuaternion(q),
+        inside: this.ravi.x > this.level.gates.a.mouth.x - 1 && !this.leaving,
+        gust: this.storm.gust
+      });
+      const s = this.blown.shout;
+      const at = s ? s.at.clone().project(cam) : null;
+      const on = !!at && at.z < 1 && Math.abs(at.x) < 1.05;
+      this.shoutEl.classList.toggle('show', on);
+      if (on) {
+        this.shoutEl.textContent = s!.text;
+        this.shoutEl.style.left = `${(at!.x * 0.5 + 0.5) * 100}%`;
+        this.shoutEl.style.top = `${Math.max(6, (0.5 - at!.y * 0.5) * 100)}%`;
+        this.shoutEl.style.fontSize = `${THREE.MathUtils.clamp(150 / s!.at.distanceTo(this.player.eyePosition()), 15, 40)}px`;
+      }
+    } else {
+      this.blown.hide();
+      this.shoutEl.classList.remove('show');
+    }
+  }
+
   /** The gate lane he's standing at (lobby side, within reach of its reader), if any. */
   private nearGate(): Gate | null {
     const r = this.ravi;
@@ -1055,6 +1119,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
   private updateWorld(dt: number): void {
     const L = this.level;
     // Gates: the flaps fold back into the cabinets
+    this.updateGates();
     for (const g of [L.gates.a, L.gates.b]) {
       g.open += (g.target - g.open) * Math.min(1, dt * 7);
       for (const f of g.flaps) f.scale.z = Math.max(0.06, 1 - g.open);
@@ -1179,10 +1244,13 @@ export class PrologueScene extends CombatScene<PrologueData> {
     // The street's only seen from the lobby and the corridor up to it
     this.street.setVisible(this.ravi.x > 44);
     this.street.wind = 0.7 + 0.4 * this.storm.gust;
+    this.street.quiet = this.blown.inRoad;
+    this.storm.lull = this.blown.inRoad ? 1 : 0;
     this.street.update(dt);
     const near = this.ravi.x - 60;
     this.storm.group.visible = this.ravi.x > 44;
     if (this.ravi.x > 44) this.storm.update(dt);
+    this.updateBlown(dt);
     // (louder by the glass, gone by the time they're through to the back)
     this.wind?.set(this.leaving ? 0 : THREE.MathUtils.clamp(near / 34, 0, 1) ** 1.5 * (0.45 + 0.6 * this.storm.gust));
     this.updateWorld(dt);

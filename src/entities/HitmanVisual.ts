@@ -1706,15 +1706,17 @@ export class HitmanVisual {
    * moving the bone moves every vertex hung on it — the whole arm — and the
    * cloth between it and the chest stretches across the gap.
    */
-  broadenShoulders(d: number): void {
+  broadenShoulders(d: number, drop = 0): void {
     const H = HitmanVisual;
     this.armShift = { L: new THREE.Vector3(), R: new THREE.Vector3() };
     for (const sd of ['L', 'R'] as const) {
       const j = this.byName.get(`UpperArm_${sd}`)!;
       const r = j.rest;
-      this.armShift[sd].copy(r.modelP).sub(H.rest.get(`Shoulder_${sd}`)!.modelP).setLength(d);
+      const clav = H.rest.get(`Shoulder_${sd}`)!;
+      this.armShift[sd].copy(r.modelP).sub(clav.modelP).setLength(d);
+      this.armShift[sd].y -= drop;
       // A rest of his own: the shared one is every agent's
-      const localP = r.localP.clone().setLength(r.localP.length() + d);
+      const localP = r.localP.clone().setLength(r.localP.length() + d).add(new THREE.Vector3(0, -drop, 0).applyQuaternion(clav.modelQ.clone().invert()));
       j.rest = { localQ: r.localQ, localP, modelQ: r.modelQ, modelP: r.modelP.clone().add(this.armShift[sd]) };
       j.bone.position.copy(localP);
     }

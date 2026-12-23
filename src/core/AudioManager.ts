@@ -1739,6 +1739,101 @@ export class AudioManager {
     };
   }
 
+  /** A fist on a glass door, from the other side of it: the pane booming, the frame and its handles rattling. */
+  glassPound(dist: number, pan = 0, strength = 1): void {
+    if (!this.ctx) return;
+    const a = this.atten(dist, 30);
+    if (a <= 0.02) return;
+    const out = this.place(this.ctx, dist, 1.15 * a * strength, 0.28, pan);
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    for (const [f0, f1, D, g] of [[118, 64, 0.26, 0.6], [236, 190, 0.13, 0.22]] as const) {
+      const o = ctx.createOscillator();
+      o.frequency.setValueAtTime(f0 * (0.95 + Math.random() * 0.1), t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + D);
+      const e = ctx.createGain();
+      e.gain.setValueAtTime(0.0001, t);
+      e.gain.exponentialRampToValueAtTime(g, t + 0.005);
+      e.gain.exponentialRampToValueAtTime(0.0001, t + D);
+      o.connect(e).connect(out);
+      o.start(t);
+      o.stop(t + D + 0.03);
+    }
+    this.burst(out, { D: 0.05, type: 'bandpass', f: 760, q: 1.2, gain: 0.4, attack: 0.002 });
+    for (let i = 0; i < 4; i++) this.burst(out, { at: 0.03 + i * 0.034 + Math.random() * 0.01, D: 0.03, type: 'bandpass', f: 2300 + Math.random() * 900, q: 5, gain: 0.16 * (1 - i * 0.2), attack: 0.002 });
+  }
+
+  /**
+   * Somebody screaming out in the storm, through the glass. 'help' is the
+   * word: a breath of H, the vowel, the L closing over it, and the lips
+   * shutting on the P; 'aah' just goes on for `D` seconds, falling away.
+   */
+  stormScream(kind: 'help' | 'aah', dist: number, pan = 0, base = 210, D = 0.75): void {
+    if (!this.ctx) return;
+    const a = this.atten(dist, 60);
+    if (a <= 0.02) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const out = this.place(ctx, dist, 0.95 * a, 0.3, pan);
+    const thru = ctx.createBiquadFilter();
+    thru.type = 'lowpass';
+    thru.frequency.value = 2900;
+    thru.connect(out);
+    const help = kind === 'help';
+    const h = help ? 0.07 : 0.02;
+    const end = t + h + D;
+    const amp = ctx.createGain();
+    amp.gain.setValueAtTime(0.0001, t);
+    amp.gain.setValueAtTime(0.0001, t + h * 0.6);
+    amp.gain.exponentialRampToValueAtTime(0.55, t + h + 0.05);
+    amp.gain.setValueAtTime(0.55, t + h + D * 0.62);
+    if (help) {
+      amp.gain.exponentialRampToValueAtTime(0.26, end - 0.05);
+      amp.gain.exponentialRampToValueAtTime(0.0001, end);
+    } else amp.gain.exponentialRampToValueAtTime(0.0001, end);
+    amp.connect(thru);
+    // [at the start, held, closing on the L]
+    const bands: [number, number, number, number, number][] = help
+      ? [[560, 640, 420, 5, 1], [1700, 1780, 980, 7, 0.75], [2550, 2600, 2650, 8, 0.35]]
+      : [[760, 860, 700, 5, 1], [1250, 1320, 1120, 6, 0.8], [2700, 2750, 2600, 8, 0.35]];
+    const throat = ctx.createGain();
+    for (const [f0, f1, f2, q, g] of bands) {
+      const b = ctx.createBiquadFilter();
+      b.type = 'bandpass';
+      b.Q.value = q;
+      b.frequency.setValueAtTime(f0, t);
+      b.frequency.linearRampToValueAtTime(f1, t + h + 0.08);
+      b.frequency.setValueAtTime(f1, t + h + D * 0.6);
+      b.frequency.linearRampToValueAtTime(f2, t + h + D * 0.86);
+      const e = ctx.createGain();
+      e.gain.value = g;
+      throat.connect(b).connect(e).connect(amp);
+    }
+    const vib = ctx.createOscillator();
+    vib.frequency.value = 7.2;
+    const deep = ctx.createGain();
+    deep.gain.value = base * 0.06;
+    vib.connect(deep);
+    vib.start(t);
+    vib.stop(end + 0.05);
+    for (const detune of [-8, 7]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.detune.value = detune;
+      o.frequency.setValueAtTime(base * 1.25, t);
+      o.frequency.exponentialRampToValueAtTime(base * 1.95, t + h + 0.12);
+      o.frequency.exponentialRampToValueAtTime(base * 1.75, t + h + D * 0.6);
+      o.frequency.exponentialRampToValueAtTime(base * (help ? 1.3 : 0.95), end);
+      deep.connect(o.frequency);
+      o.connect(throat);
+      o.start(t);
+      o.stop(end + 0.05);
+    }
+    this.burst(thru, { D: 0.12, type: 'bandpass', f: 1500, q: 0.8, gain: 0.25, attack: 0.02 });
+    this.burst(thru, { at: h, D: D * 0.9, type: 'bandpass', f: 1900, q: 0.8, gain: 0.09, attack: 0.05 });
+    if (help) this.burst(thru, { at: h + D + 0.05, D: 0.06, type: 'bandpass', f: 900, q: 0.7, gain: 0.3, attack: 0.002 });
+  }
+
   /** A sheet of paper snatched up by a draught, or off a pile. */
   paperFlick(dist = 0): void {
     if (!this.ctx) return;

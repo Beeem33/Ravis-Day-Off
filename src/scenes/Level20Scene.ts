@@ -77,6 +77,12 @@ const BLOW: Record<Attack, { wind: number; strike: number; dmg: number }> = {
   cross: { wind: 0.36, strike: 0.13, dmg: 4.4 },
   hook: { wind: 0.42, strike: 0.16, dmg: 6 }
 };
+/**
+ * Covering up costs him: stamina a second for holding it, and for every blow
+ * taken on it; `wait` seconds after his arms come down it starts back, at
+ * `regain` a second. Out of it, he can't till it's back to `back`.
+ */
+const BLOCK = { hold: 0.24, hit: 0.13, wait: 0.5, regain: 0.38, back: 0.4 };
 /** Ravi's: [to the body, to the head]. */
 const RAVI_DMG = { l: [1.6, 2.6], r: [2.6, 4.2] } as const;
 
@@ -135,6 +141,13 @@ export class Level20Scene implements GameScene {
   private yaw = Math.PI / 2;
   private pitch = 0;
   private hp = MAX_HP;
+  /** What he's got left in his arms for covering up (0..1): goes as he holds them up and with every blow on them; back once they're down. */
+  private stamina = 1;
+  /** Run right out: his guard's gone till he's got some of it back. */
+  private spent = false;
+  private sinceBlock = 9;
+  private stamEl!: HTMLElement;
+  private stamFill!: HTMLElement;
   private stepAcc = 0;
   private bobT = 0;
   /** A blow taken: the head knocked (camera offset and its spring). */
@@ -525,6 +538,13 @@ export class Level20Scene implements GameScene {
         .l20-prompt { position:absolute; left:50%; bottom:24%; transform:translateX(-50%); color:#fff; font-size:26px; letter-spacing:3px; text-shadow:0 2px 6px #000, 0 0 2px #000;
           opacity:0; transition:opacity .25s; white-space:nowrap; }
         .l20-prompt b { display:inline-block; min-width:30px; padding:2px 8px; margin-right:10px; border:2px solid #ffd54a; border-radius:5px; color:#ffd54a; }
+        .l20-stam { position:absolute; left:50%; bottom:31%; width:230px; margin-left:-115px; opacity:0; transition:opacity .18s; }
+        .l20-stam span { display:block; margin-bottom:5px; text-align:center; color:#fff; font-size:13px; letter-spacing:4px; text-shadow:0 1px 4px #000, 0 0 2px #000; }
+        .l20-stam div { height:9px; background:rgba(8,10,14,.62); border:1px solid rgba(255,255,255,.55); border-radius:2px; overflow:hidden; box-shadow:0 2px 8px rgba(0,0,0,.45); }
+        .l20-stam i { display:block; height:100%; width:100%; background:#ffc93c; transform-origin:0 50%; }
+        .l20-stam.low i { background:#ff7a2e; }
+        .l20-stam.spent i { background:#d8302a; }
+        .l20-stam.spent span { color:#ff6a5e; }
         .l20-credits { position:absolute; inset:0; background:#000; overflow:hidden; display:none; color:#e8e4dc; text-align:center; font-family: 'Courier New', monospace; }
         .l20-roll { position:absolute; left:0; right:0; top:0; }
         .l20-roll h1 { font-family: Impact, 'Arial Black', sans-serif; font-size:72px; letter-spacing:8px; margin:0 0 10px; color:#fff; }
@@ -538,6 +558,7 @@ export class Level20Scene implements GameScene {
       <div class="l20-dizzy"></div>
       <div class="l20-big"></div>
       <div class="l20-prompt"><b>F</b>SAND IN HIS EYES</div>
+      <div class="l20-stam"><span>STAMINA</span><div><i></i></div></div>
       <div class="l20-sub"></div>
       <div class="l20-fade"></div>
       <div class="l20-credits"><div class="l20-roll">
@@ -568,6 +589,8 @@ export class Level20Scene implements GameScene {
     this.fadeEl = q('.l20-fade');
     this.dizzyEl = q('.l20-dizzy');
     this.promptEl = q('.l20-prompt');
+    this.stamEl = q('.l20-stam');
+    this.stamFill = q('.l20-stam i');
     this.creditsEl = q('.l20-credits');
     this.rollEl = q('.l20-roll');
   }
@@ -815,6 +838,8 @@ export class Level20Scene implements GameScene {
   private startFight(fromCheckpoint: boolean): void {
     this.phase = 'fight';
     this.t = 0;
+    this.stamina = 1;
+    this.spent = false;
     this.letterbox.classList.remove('open');
     this.view = this.cam;
     if (this.rig) this.rig.root.visible = false;
@@ -855,7 +880,7 @@ export class Level20Scene implements GameScene {
     const rt = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const want = fw.multiplyScalar(f).addScaledVector(rt, s);
     if (want.lengthSq() > 1) want.normalize();
-    const blocking = input.rightHeld;
+    const blocking = this.updateStamina(dt, input.rightHeld);
     want.multiplyScalar((f < 0 ? 2.8 : 3.4) * (blocking ? 0.55 : 1));
     this.vel.lerp(want, Math.min(1, dt * 12));
     this.pos.addScaledVector(this.vel, dt);
@@ -893,6 +918,35 @@ export class Level20Scene implements GameScene {
     this.hud.setHealth(Math.ceil(this.hp));
     this.hud.setBoss('THE BOSS', this.bHp / BOSS_HP);
     if (!input.pointerLocked && input.mouseHeld) input.requestPointerLock();
+  }
+
+  /** Only for covering up: whether he can (he's asking to if `held`), and the bar for it, there only while it matters. */
+  private updateStamina(dt: number, held: boolean): boolean {
+    if (this.spent && this.stamina >= BLOCK.back) this.spent = false;
+    const blocking = held && !this.spent;
+    if (blocking) {
+      this.sinceBlock = 0;
+      this.stamina = Math.max(0, this.stamina - BLOCK.hold * dt);
+      if (this.stamina <= 0) this.guardGone();
+    } else {
+      this.sinceBlock += dt;
+      if (this.sinceBlock > BLOCK.wait) this.stamina = Math.min(1, this.stamina + BLOCK.regain * dt);
+    }
+    const el = this.stamEl;
+    el.style.opacity = blocking || this.stamina < 1 ? '1' : '0';
+    el.classList.toggle('spent', this.spent);
+    el.classList.toggle('low', !this.spent && this.stamina < 0.3);
+    this.stamFill.style.transform = `scaleX(${this.stamina.toFixed(3)})`;
+    return blocking && !this.spent;
+  }
+
+  /** Nothing left to hold them up with: his arms drop. */
+  private guardGone(): void {
+    this.stamina = 0;
+    this.spent = true;
+    this.arms.blocking = false;
+    this.arms.knock(V(0, -0.08, 0.08), 0.8);
+    this.ctx.audio.effortGrunt(0.6);
   }
 
   private throwPunch(sd: 'l' | 'r'): void {
@@ -1477,7 +1531,11 @@ export class Level20Scene implements GameScene {
     this.knockV.add(V((Math.random() - 0.5) * 3, 1.2, (Math.random() - 0.5) * 2).multiplyScalar(k));
     this.vel.addScaledVector(d, 2.2 * k);
     this.arms.knock(V(0, -0.05, 0.12), k);
-    if (!blocked) {
+    if (blocked) {
+      // Every one he takes on his arms takes it out of them
+      this.stamina -= BLOCK.hit;
+      if (this.stamina <= 0) this.guardGone();
+    } else {
       this.hitBlur = Math.min(1.5, this.hitBlur + 1);
       bus.emit(Events.PlayerDamaged, { health: this.hp, maxHealth: MAX_HP });
       if (Math.random() < 0.5) audio.groan(0.6);
@@ -2702,6 +2760,7 @@ export class Level20Scene implements GameScene {
         this.updateCredits(dt);
         break;
     }
+    if (this.phase !== 'fight') this.stamEl.style.opacity = '0';
     if (this.phase !== 'credits') {
       this.updateCrowd(dt);
       const bdt = dt * this.slow;

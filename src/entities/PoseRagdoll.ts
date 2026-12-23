@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { addLimbContacts } from './LimbContacts';
 import type { Enemy } from './Enemy';
 
 /**
@@ -216,6 +217,7 @@ export class PoseRagdoll {
     joint('pelvis', 'legR', new THREE.Vector3(0.115, 0.82, 0), 0.6, 0.25);
     joint('legL', 'shinL', new THREE.Vector3(-0.115, 0.41, 0), 0.55, 0.15);
     joint('legR', 'shinR', new THREE.Vector3(0.115, 0.41, 0), 0.55, 0.15);
+    addLimbContacts(w, this.bodies);
   }
 
   part(n: LimbName): CANNON.Body {

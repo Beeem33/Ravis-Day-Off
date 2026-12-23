@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import type { Collider } from '../environment/OfficeLevelBuilder';
 import * as CANNON from 'cannon-es';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { Level19Builder, type Level19Data, type GuardSpawn, parachutePack, HW, CEIL, DOOR, P_COCKPIT, P_CONF, P_GALLEY, Z_AFT, Z_NOSE } from '../environment/Level19Builder';
+import { Level19Builder, type Level19Data, type GuardSpawn, parachutePack, HW, CEIL, DOOR, P_COCKPIT, P_CONF, P_GALLEY, P_LOUNGE, P_SUITE, Z_AFT, Z_NOSE } from '../environment/Level19Builder';
 import { CombatScene, type TakedownArms } from './CombatScene';
 import { NeckStabViewmodel } from '../entities/NeckStabViewmodel';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
@@ -17,6 +18,9 @@ import { EnemyAI } from '../entities/EnemyAI';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { CloudWisps, CLOUD_WHITE } from '../fx/CloudWisps';
+import { CabinSun } from '../fx/CabinSun';
+import { CigarSmoke } from '../fx/CigarSmoke';
+import { cabin } from '../environment/PlaneKit';
 import { smooth, clamp01, yawPitchTo, wrapAngle, alongPath, pathLength } from './cutscene';
 
 /**
@@ -158,6 +162,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
   private cutCam = new THREE.PerspectiveCamera(50, 1, 0.05, 4000);
   private useCut = false;
   private env: THREE.Texture | null = null;
+  private sun!: CabinSun;
 
   // ---- what the plane is doing
   /** Nose down, radians: 0 in the cruise, to about 0.2 in the dive. */
@@ -171,7 +176,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
   private hum: { setThrust(k: number): void; setDistance(m: number): void; stop(): void } | null = null;
   private roar: { setThrust(k: number): void; setDistance(m: number): void; stop(): void } | null = null;
   private klaxon: { set(k: number): void; stop(): void } | null = null;
-  private smokeT = 0;
+  private smoke!: CigarSmoke;
   private checkpoint = 0;
   private seenLounge = false;
   private knocked = false;
@@ -206,14 +211,34 @@ export class Level19Scene extends CombatScene<Level19Data> {
     const L = this.level;
     this.scene.add(L.group, L.outside);
     this.world = this.createPhysicsWorld(L.colliders);
+    // Guards step over anything under the knee, for stairs. There are none aboard, but there are low
+    // tables and beds: those come up to where they'll walk round them
+    this.footing = L.colliders.map((c) => {
+      const { min, max } = c.box;
+      if (min.y > 0.1 || max.y < 0.25 || max.y > 0.52) return c;
+      return { box: new THREE.Box3(min.clone(), new THREE.Vector3(max.x, 0.6, max.z)) };
+    });
 
     // Something for the gold and the leather to shine with
     const pmrem = new THREE.PMREMGenerator(this.ctx.engine.renderer);
     this.env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.scene.environment = this.env;
-    this.scene.environmentIntensity = 0.3;
+    this.scene.environmentIntensity = 0.26;
     this.cabinBase = L.cabinLights.map((l) => l.intensity);
+    // The low sun in at the windows, the ball turning in the lounge, everything on
+    this.sun = new CabinSun(this.ctx.engine.renderer, L.group, { ...L.sun, colour: new THREE.Color(1.0, 0.68, 0.34).multiplyScalar(4.6) });
+    this.smoke = new CigarSmoke(L.cigarTip);
+    this.scene.add(this.sun.beams, this.smoke.mesh);
+    cabin.bus.value = 1;
+    cabin.alarm.value = 0;
+    cabin.time.value = 0;
+    cabin.ball.value.copy(L.ball.position);
+    cabin.ballCol.value.setRGB(1.0, 0.86, 0.62).multiplyScalar(0.8);
+    cabin.ballZ.value.set(P_LOUNGE + 0.08, P_CONF - 0.08);
+    L.ledMat.emissiveIntensity = 1;
+    L.alarmMat.emissiveIntensity = 0;
+    L.screenMat.emissive.setHex(0xffffff);
 
     const cp = L.checkpoints[Math.min(this.from, L.checkpoints.length - 1)];
     this.player = new FPSPlayer(cp.pos.clone(), cp.yaw, input, audio, bus);
@@ -255,12 +280,10 @@ export class Level19Scene extends CombatScene<Level19Data> {
     this.buildGuards();
     this.buildPilots();
     this.buildBoss();
-    this.buildPapers();
-    this.buildClutter();
-    this.buildPaperStorm();
     this.buildYokeSolids();
     this.buildBottles();
     for (const o of L.loose) this.fliers.push({ o, v: new THREE.Vector3(), spin: new THREE.Vector3(), light: !!o.userData.cushion });
+    for (const { o, light } of L.swarm.things) this.fliers.push({ o, v: new THREE.Vector3(), spin: new THREE.Vector3(), light });
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, this.remaining, this.player.maxHealth);
     this.hud.show();
@@ -311,6 +334,20 @@ export class Level19Scene extends CombatScene<Level19Data> {
     Enemy.flashPool = null;
     this.scene.environment = null;
     this.env?.dispose();
+    this.sun.dispose();
+    this.smoke.dispose();
+    this.level.swarm.dispose();
+    cabin.ballCol.value.setRGB(0, 0, 0);
+    // Off the graphics card, or every retry leaves another plane on it (what's kept for next time goes back up when it's wanted)
+    this.scene.traverse((o) => {
+      (o as THREE.Mesh).geometry?.dispose();
+      (o as THREE.SkinnedMesh).skeleton?.dispose();
+    });
+    this.level.group.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      for (const mat of Array.isArray(m) ? m : m ? [m] : [])
+        for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
+    });
   }
 
   // ================================================================ building
@@ -428,7 +465,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
         player: this.player,
         waypoints: L.waypoints,
         occluders: L.occluders,
-        colliders: L.colliders,
+        colliders: this.footing,
         bus,
         audio,
         enemyFire: (x) => this.enemyFire(x)
@@ -489,140 +526,6 @@ export class Level19Scene extends CombatScene<Level19Data> {
     this.boss = b;
   }
 
-  /** Paper, where it would be: on the conference table, the security desk, the study's desk. */
-  private buildPapers(): void {
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf5f3ee, roughness: 0.9, side: THREE.DoubleSide });
-    const geo = new THREE.PlaneGeometry(0.21, 0.297);
-    const spots: [number, number, number][] = [];
-    for (let i = 0; i < 10; i++) spots.push([(i % 2 ? 0.4 : -0.4) + (Math.random() - 0.5) * 0.2, 0.795, -1.4 + Math.floor(i / 2) * 1.6 + Math.random() * 0.3]);
-    for (let i = 0; i < 5; i++) spots.push([2.25 + Math.random() * 0.2, 0.815, 5.0 + i * 0.3]);
-    for (let i = 0; i < 5; i++) spots.push([2.35, 0.755, 11.8 + i * 0.25]);
-    for (const [x, y, z] of spots) {
-      const p = new THREE.Mesh(geo, mat);
-      p.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI);
-      p.position.set(x, y + Math.random() * 0.004, z);
-      this.scene.add(p);
-      this.fliers.push({ o: p, v: new THREE.Vector3(), spin: new THREE.Vector3(), light: true });
-    }
-  }
-
-  /**
-   * Everything else loose about the cabin that the dive will lift: cups and
-   * plates in the galleys, a laptop and phones on the conference table,
-   * bottles on the bar, books, pillows on the beds, and more paper.
-   */
-  private buildClutter(): void {
-    const std = (c: number, o: Partial<THREE.MeshStandardMaterialParameters> = {}): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, ...o });
-    const china = std(0xf4f1ea, { roughness: 0.3 });
-    const black = std(0x16171a, { roughness: 0.35 });
-    const glass = std(0x3a6a3a, { roughness: 0.1, transparent: true, opacity: 0.85 });
-    const amber = std(0x7a4210, { roughness: 0.1, transparent: true, opacity: 0.85 });
-    const linen = std(0xf6f3ec, { roughness: 0.9 });
-    const books = [std(0x7a1a1a), std(0x1a3a6a), std(0x2a4a2a), std(0x5a4a2a)];
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, light = false): void => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.rotation.y = Math.random() * Math.PI;
-      this.scene.add(m);
-      this.fliers.push({ o: m, v: new THREE.Vector3(), spin: new THREE.Vector3(), light });
-    };
-    const cup = new THREE.CylinderGeometry(0.04, 0.032, 0.09, 12);
-    const plate = new THREE.CylinderGeometry(0.11, 0.09, 0.015, 18);
-    const bottle = new THREE.CylinderGeometry(0.035, 0.04, 0.3, 10);
-    const book = new THREE.BoxGeometry(0.16, 0.03, 0.23);
-    const phone = new THREE.BoxGeometry(0.075, 0.009, 0.15);
-    const laptop = new THREE.BoxGeometry(0.33, 0.02, 0.23);
-    const pillow = new THREE.BoxGeometry(0.5, 0.13, 0.32);
-    const sheet = new THREE.PlaneGeometry(0.21, 0.297);
-    // The aft galley's counter and the forward one
-    for (let i = 0; i < 5; i++) add(i % 2 ? plate : cup, china, -1.3 + i * 0.55, 1.03, 29.45);
-    for (let i = 0; i < 4; i++) add(cup, china, -2.35, 1.03, -26.3 + i * 0.45);
-    // The conference table: a laptop, phones, a water bottle or two
-    add(laptop, black, -0.3, 0.8, 0.6);
-    add(laptop, black, 0.3, 0.8, 3.2);
-    for (const [x, z] of [[-0.35, -0.9], [0.4, 1.7], [-0.4, 4.1]] as const) add(phone, black, x, 0.8, z);
-    for (const z of [0.0, 2.4]) add(bottle, glass, 0, 0.94, z);
-    // (the bar's own bottles are the builder's: they can be shot)
-    void amber;
-    // More of everything, the length of the plane: magazines, glasses, napkins, a headset, cushions, playing cards
-    const mag = new THREE.BoxGeometry(0.21, 0.006, 0.28);
-    const tumbler = new THREE.CylinderGeometry(0.035, 0.03, 0.09, 10);
-    const napkin = new THREE.PlaneGeometry(0.2, 0.2);
-    const card = new THREE.PlaneGeometry(0.06, 0.09);
-    const cushion = new THREE.BoxGeometry(0.4, 0.12, 0.4);
-    const headset = new THREE.TorusGeometry(0.08, 0.012, 6, 14, Math.PI);
-    const mags = [std(0xc0392b), std(0x2c6fbb), std(0xe5c34a), std(0x2b2b2b)];
-    const cushions = [std(0x8a6a4a, { roughness: 0.9 }), std(0x2b3a55, { roughness: 0.9 }), std(0xd8cdb8, { roughness: 0.9 })];
-    const glassy = std(0xdfe8ee, { roughness: 0.05, transparent: true, opacity: 0.5 });
-    const red = std(0xb01818, { roughness: 0.6, side: THREE.DoubleSide });
-    const white = std(0xf7f7f4, { roughness: 0.9, side: THREE.DoubleSide });
-    // On the floor where they've slid to, not hanging in the air: the dive is what lifts them
-    const flat = (): void => {
-      const o = this.fliers[this.fliers.length - 1].o;
-      o.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI * 2);
-    };
-    for (let i = 0; i < 46; i++) {
-      let z = -26 + Math.random() * 54;
-      let x = (Math.random() - 0.5) * 3.6;
-      // (clear of the suite's corridor walls and of every bulkhead)
-      if (z > 8 && z < 23.5 && Math.abs(Math.abs(x) - 0.72) < 0.2) x = Math.sign(x || 1) * 0.4;
-      for (const b of [23.5, 8, -6, -22]) if (Math.abs(z - b) < 0.25) z = b + 0.4;
-      switch (i % 6) {
-        case 0:
-          add(mag, mags[i % 4], x, 0.006, z, true);
-          break;
-        case 1:
-          add(tumbler, glassy, x, 0.045, z);
-          break;
-        case 2:
-          add(napkin, white, x, 0.004, z, true);
-          flat();
-          break;
-        case 3:
-          add(card, i % 12 === 3 ? red : white, x, 0.004, z, true);
-          flat();
-          break;
-        case 4:
-          add(cushion, cushions[i % 3], x, 0.06, z, true);
-          break;
-        default:
-          add(headset, black, x, 0.012, z);
-          flat();
-      }
-    }
-    // Books on the credenza and the study's desk
-    for (let i = 0; i < 4; i++) add(book, books[i], -2.5, 0.83 + i * 0.03, 3.8 + (i % 2) * 0.1);
-    for (let i = 0; i < 3; i++) add(book, books[(i + 1) % 4], 2.35, 0.77 + i * 0.03, 13.0);
-    // Pillows off the beds
-    add(pillow, linen, -2.1, 0.75, 17.0, true);
-    add(pillow, linen, 1.9, 0.75, 21.1, true);
-    // And paper: a stack blown off every surface
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf5f3ee, roughness: 0.9, side: THREE.DoubleSide });
-    for (let i = 0; i < 26; i++) {
-      const p = new THREE.Mesh(sheet, mat);
-      p.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI);
-      const spots: [number, number, number][] = [[0, 0.8, 1.4], [-2.5, 0.84, 4.6], [2.35, 0.79, 6], [1.45, 1.14, -9.5], [-1.15, 0.47, -16.8], [-1.15, 0.47, -9.6]];
-      const [x, y, z] = spots[i % spots.length];
-      p.position.set(x + (Math.random() - 0.5) * 0.5, y + i * 0.0005, z + (Math.random() - 0.5) * 1.2);
-      this.scene.add(p);
-      this.fliers.push({ o: p, v: new THREE.Vector3(), spin: new THREE.Vector3(), light: true });
-    }
-  }
-
-  /** Paper everywhere: off every desk and table the length of the plane, for the dive to lift. */
-  private buildPaperStorm(): void {
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf5f3ee, roughness: 0.9, side: THREE.DoubleSide });
-    const ruled = new THREE.MeshStandardMaterial({ color: 0xe8edf6, roughness: 0.9, side: THREE.DoubleSide });
-    const sheet = new THREE.PlaneGeometry(0.21, 0.297);
-    for (let i = 0; i < 70; i++) {
-      const p = new THREE.Mesh(sheet, i % 4 ? mat : ruled);
-      p.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI);
-      p.position.set((Math.random() - 0.5) * 4.2, 0.03 + Math.random() * 0.02, -27 + Math.random() * 55);
-      this.scene.add(p);
-      this.fliers.push({ o: p, v: new THREE.Vector3(), spin: new THREE.Vector3(), light: true });
-    }
-  }
-
   /**
    * The control columns as solids, so the captain's weight lands on his and
    * doesn't go through it. And the pilots' seats as what they are to a body
@@ -664,12 +567,13 @@ export class Level19Scene extends CombatScene<Level19Data> {
   private breakBottle(b: THREE.Mesh, at: THREE.Vector3, dir: THREE.Vector3): void {
     if (!b.visible) return;
     b.visible = false;
+    (b.userData.shatter as () => void)();
     const d = at.distanceTo(this.player.position);
     this.particles.glassShards(at, dir, 0);
     this.particles.glassShards(at, Level19Scene._a.set(-dir.x, 0.6, -dir.z), 0);
     // What was in it, everywhere
     const hsl = { h: 0, s: 0, l: 0 };
-    (b.material as THREE.MeshStandardMaterial).color.getHSL(hsl);
+    new THREE.Color(b.userData.tint as number).getHSL(hsl);
     this.particles.bloodSpray(at, dir, false, 0, hsl.h === 0.995 ? 0.99 : hsl.h);
     this.ctx.audio.glassShatter(d);
     this.ctx.bus.emit(Events.Sound, { position: at.clone(), radius: 14, kind: 'glass' });
@@ -682,6 +586,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
    * he went down, slumped over his column.
    */
   private weightless(): void {
+    this.level.swarm.shake();
     // Up, gently (the floor's falling away faster than they are), and a little toward the nose
     this.world.gravity.set(0, 0.7, -0.25);
     this.floating = true;
@@ -699,6 +604,13 @@ export class Level19Scene extends CombatScene<Level19Data> {
       b.mass = 0;
       b.updateMassProperties();
     }
+    for (const e of [...this.guards.map((g) => g.e), this.copilot, ...this.corpses]) {
+      const t = e.ragdollPart('torso');
+      if (t) for (const n of RAG_PARTS) {
+        const b = e.ragdollPart(n);
+        if (b) this.trunk.set(b, t);
+      }
+    }
     // Thick air: the drift and the turning-over damped right down (inside every solver step, where the
     // joints' own wobble gets made, not once a frame after it), and the joints solved more carefully
     for (const b of this.world.bodies) {
@@ -712,6 +624,15 @@ export class Level19Scene extends CombatScene<Level19Data> {
   }
   /** The captain's ragdoll: held down on his controls through the dive. */
   private pinned = new Set<CANNON.Body>();
+  /** What the guards walk round. */
+  private footing: Collider[] = [];
+  /** Whose each part of a dead man is: his trunk. */
+  private trunk = new Map<CANNON.Body, CANNON.Body>();
+
+  /** From when she drops her nose till the boss is off down the plane, the aisle's kept clear to see him along: what's drifting drifts out of it. */
+  private get aisleClear(): boolean {
+    return this.phase === 'dive' || (this.phase === 'reveal' && !this.useCut);
+  }
 
   /**
    * A step of the drift. Every part of a body is pushed the same way at once
@@ -732,6 +653,12 @@ export class Level19Scene extends CombatScene<Level19Data> {
       b.wakeUp();
       const p = b.position;
       f.set(Math.sin(t * 0.21 + p.z * 0.35) * 0.35 * m, 0, Math.cos(t * 0.17 + p.x * 0.6) * 0.3 * m);
+      const man = this.trunk.get(b)?.position;
+      if (man && this.aisleClear && man.z > P_COCKPIT + 0.8) {
+        // Out of the aisle to whichever side he's nearer; in the suite's corridor, where there's no side to go to, along the floor
+        if (man.z > P_SUITE && man.z < P_GALLEY && Math.abs(man.x) < 0.75) f.y = -3.2 * m;
+        else if (Math.abs(man.x) < 1.5) f.x = (man.x < 0 ? -1 : 1) * 3 * m;
+      }
       b.applyForce(f, p);
       // No shaking: whatever a body brushes past on its way up (a sofa, a seat, the next man) can turn it
       // over slowly or nudge it along, never set a limb thrashing
@@ -1494,6 +1421,9 @@ export class Level19Scene extends CombatScene<Level19Data> {
     }
   }
 
+  /** What the electrics are giving, going down with her. */
+  private busLevel = 1;
+
   /** The plane's own state: the dive, the lights, the alarm, the cloud going by. */
   private updatePlane(dt: number): void {
     const L = this.level;
@@ -1503,6 +1433,11 @@ export class Level19Scene extends CombatScene<Level19Data> {
     const v = 0.0035 * (1 + this.pitchDown * 3);
     L.cloudMaps[0].offset.y += dt * v * 0.4;
     L.cloudMaps[1].offset.y += dt * v;
+    // The light swings round as she goes over
+    if (this.pitchTarget > 0) this.sun.aim(this.pitchDown);
+    this.sun.update(dt);
+    cabin.time.value += dt;
+    L.ball.rotation.y -= dt * 0.069;
     if (this.pitchTarget > 0) {
       this.alarm = Math.min(1, this.alarm + dt);
       const now = performance.now();
@@ -1512,18 +1447,20 @@ export class Level19Scene extends CombatScene<Level19Data> {
       // The cabin lights stutter on the bus, the strips with them
       const bus = Math.random() < 0.03 ? 0.12 : 1;
       L.cabinLights.forEach((l, i) => {
-        l.intensity = this.cabinBase[i] * (0.5 + 0.1 * Math.sin(now * 0.004 + i)) * bus;
+        l.intensity = this.cabinBase[i] * (0.34 + 0.08 * Math.sin(now * 0.004 + i)) * bus;
       });
-      L.ledMat.emissiveIntensity = 0.45 * bus;
+      // What the lamps throw, and the red, go the same way as the lamps
+      this.busLevel += ((bus < 1 ? 0.06 : 0.26) - this.busLevel) * Math.min(1, dt * (bus < 1 ? 60 : 9));
+      cabin.bus.value = this.busLevel;
+      L.sky.intensity = 0.48 * (0.25 + 0.75 * this.busLevel);
+      this.scene.environmentIntensity = 0.26 * (0.3 + 0.7 * this.busLevel);
+      cabin.alarm.value = this.alarm * flash * 1.5;
+      L.ledMat.emissiveIntensity = this.busLevel;
       L.screenMat.emissive.setHex(Math.sin(now * 0.012) > 0 ? 0xff5040 : 0xffffff);
       this.klaxon?.set(this.useCut ? 0.25 : 0.45);
     }
     // The cigar, still going
-    this.smokeT -= dt;
-    if (this.smokeT <= 0) {
-      this.smokeT = 0.5;
-      this.particles.barrelSmoke(L.cigarTip, Level19Scene._b.set(0, 1, 0));
-    }
+    this.smoke.update(dt, this.pitchTarget > 0 ? 0 : 1);
     this.hum?.setThrust(0.75 + this.pitchDown);
   }
 
@@ -1583,6 +1520,11 @@ export class Level19Scene extends CombatScene<Level19Data> {
         f.v.y += dt * ((want - o.position.y) * 1.8 + Math.sin(this.floatT * 1.4 + k) * (f.light ? 0.9 : 0.4));
         f.v.x += dt * Math.sin(this.floatT * 0.9 + k * 2.3) * (f.light ? 0.9 : 0.5);
         f.v.z += dt * Math.cos(this.floatT * 0.7 + k) * (f.light ? 0.8 : 0.4);
+        if (this.aisleClear) {
+          const { x, y, z } = o.position;
+          if (z > P_SUITE && z < P_GALLEY && Math.abs(x) < 0.75) f.v.y -= dt * (2 + (y > 0.4 ? 2 : 0));
+          else if (Math.abs(x) < 1.4) f.v.x += dt * (x < 0 ? -2.6 : 2.6);
+        }
       }
       if (f.light && Math.random() < dt * 1.5) f.spin.set((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
       f.v.multiplyScalar(1 - dt * (f.light ? 1.2 : 0.4));
@@ -1611,6 +1553,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
       }
       if (o.position.x < -HW - 1) o.visible = false;
     }
+    this.level.swarm.sync();
   }
 
   // ================================================================ combat

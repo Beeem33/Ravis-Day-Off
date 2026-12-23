@@ -14,6 +14,7 @@ import { BrawlArms, crossR, type LegKeys } from '../entities/BrawlArms';
 import { guardL, guardR, hookL, key, locked, mirrorKey, nk, SH } from '../entities/MeleeV3Arms';
 import { HAND_HOOK, HAND_OPEN } from '../entities/WorldHandsViewmodel';
 import { LensWet, Slobber, type Rope, type Wet } from '../fx/Slobber';
+import type { PoseSnapshot } from '../entities/HitmanVisual';
 import { clamp01, smooth, track, wrapAngle, yawPitchTo } from './cutscene';
 
 /**
@@ -80,6 +81,8 @@ interface Man {
   syr: THREE.Group | null;
   /** How far he's been moved to get his head where it's wanted (pin). */
   off: THREE.Vector3;
+  /** Down: the floor's still to be hit. */
+  falling: boolean;
   sway: number;
 }
 
@@ -109,13 +112,16 @@ const STUCK_AXIS = V(0.12, 0.93, 0.3).normalize();
 const TANK = V(3.3, 0, 7.6);
 const TO_TANK = TANK.clone().sub(RING).setY(0).normalize();
 /** Where the first of them comes down when he's kicked off, and gets up again: on that same line. */
-const LANDS = RING.clone().addScaledVector(TO_TANK, 3.15);
+const LANDS = RING.clone().addScaledVector(TO_TANK, 4.05);
 const DOOR = V(-4, 0, 9);
 /** His face, in the model's rest frame. */
 const LIP_LO = V(0, 1.535, -0.0775);
 const MOUTH = V(0, 1.541, -0.082);
 const NOSE = V(0, 1.58, -0.097);
 const HEAD_MID = V(0, 1.6, -0.02);
+/** Where a punch meets it: the left side of his jaw (a shade under the skin: it gives), and square on his mouth. */
+const JAW_L = V(-0.056, 1.57, -0.054);
+const TEETH = V(-0.008, 1.556, -0.082);
 
 const FIST_R = V(0.17, 1.4, -0.33);
 const FIST_L = V(-0.13, 1.45, -0.38);
@@ -226,7 +232,8 @@ export class LabBrawl {
       { hair: 'Slick', glasses: false, shirt: 0xa88a9c, gore: 'lip', seed: 526 }
     ];
     const marks = [LANDS, V(1.0, 0, 4.5), V(-1.2, 0, 4.4), V(0.0, 0, 6.2)];
-    kinds.forEach((k, i) => {
+    const make = (i: number): Enemy => {
+      const k = kinds[i];
       const e = new Enemy(V(DOOR.x + (i % 2 ? 0.5 : -0.4), 0, DOOR.z + 0.9 + i * 0.8), 0, k.seed, { name: 'SCIENTIST', civilian: true });
       e.restyleCrew({ cap: false, shirt: k.shirt, glasses: k.glasses });
       e.setHair(k.hair);
@@ -239,7 +246,13 @@ export class LabBrawl {
       h.scene.add(e.root);
       e.update(1 / 60);
       e.root.visible = false;
-      const m: Man = { e, name: (['a', 'b', 'c', 'd'] as const)[i], mark: marks[i], job: null, jt: 0, webs: [], drool: null, droolT: 0.4 + Math.random(), slaver: 0, hit: null, syr: null, off: V(0, 0, 0), sway: i * 1.7 };
+      return e;
+    };
+    // (the first of them gets kicked off his feet for real, and has to get up again after: the same man, to do it)
+    this.again = make(0);
+    kinds.forEach((_k, i) => {
+      const e = make(i);
+      const m: Man = { e, name: (['a', 'b', 'c', 'd'] as const)[i], mark: marks[i], job: null, jt: 0, webs: [], drool: null, droolT: 0.4 + Math.random(), slaver: 0, hit: null, syr: null, off: V(0, 0, 0), falling: false, sway: i * 1.7 };
       if (i === 0 || i === 3) {
         m.syr = labSyringe();
         m.syr.scale.setScalar(1.12);
@@ -269,6 +282,14 @@ export class LabBrawl {
     h.scene.add(h.gun);
     h.gun.visible = false;
   }
+
+  /** Everybody there is to be kept going, seen or not. */
+  get bodies(): Enemy[] {
+    return [...this.men.map((m) => m.e), this.again];
+  }
+  private again: Enemy;
+  /** The first man coming up off the floor: how he was lying, and how long since. */
+  private rising: { from: PoseSnapshot; t: number } | null = null;
 
   private man(n: Man['name']): Man {
     return this.men.find((m) => m.name === n)!;
@@ -335,7 +356,7 @@ export class LabBrawl {
   /** Put a key up. `slow`: how fast the world goes on meanwhile; `hold`: where the beat's clock waits for him. */
   private ask(label: string, o: { win?: number; slow?: number; hold?: number; mash?: boolean; ok: () => void; miss?: () => void }): void {
     const k = this.randomKey();
-    this.asked = { code: `Key${k}`, t: 0, win: o.win ?? 1.15, state: 'live', hold: o.hold ?? Infinity, mash: !!o.mash, ok: o.ok, miss: o.miss ?? ((): void => {}) };
+    this.asked = { code: `Key${k}`, t: 0, win: o.win ?? 2.8, state: 'live', hold: o.hold ?? Infinity, mash: !!o.mash, ok: o.ok, miss: o.miss ?? ((): void => {}) };
     this.key.textContent = k;
     const how = TOUCH ? (o.mash ? 'TAP FAST' : 'TAP') : o.mash ? 'MASH' : '';
     this.label.textContent = (how ? how + (this.beat === 'floor' ? '\n' : ' — ') : '') + label;
@@ -403,6 +424,7 @@ export class LabBrawl {
 
   private go(b: BrawlBeat): void {
     this.beat = b;
+    this.arms.touch('r', null);
     this.bt = 0;
     this.rt = 0;
     this.at0 = {};
@@ -688,24 +710,78 @@ export class LabBrawl {
     if (g) this.h.bits.add({ obj: g, vel: v, spin: w, size: 0.03, dull: true, onLand: () => this.h.audio.clink() });
   }
 
-  /** Out cold: the ragdoll takes over from how he is, going at `v` and turning at `w`. */
-  private drop(m: Man, v: THREE.Vector3, w: THREE.Vector3): void {
-    const e = m.e;
-    if (!e.alive) return;
-    m.job = null;
-    e.ragdollFromPose = true;
-    e.ragdollKeepBends = true;
-    const mid = e.boneWorld('Spine');
-    const dir = v.clone().setY(0);
-    if (dir.lengthSq() < 1e-4) dir.set(0, 0, 1);
-    e.die(e.headWorld(V(0, 0, 0)), dir.normalize(), this.h.world, 'head', 0.01, { wound: false, liveFace: true });
-    for (const b of e.ragdollParts().values()) {
+  /** All of a man who's gone limp, off at `v`, turning at `w` about `mid`. */
+  private send(m: Man, v: THREE.Vector3, w: THREE.Vector3, mid = m.e.boneWorld('Spine')): void {
+    for (const b of m.e.ragdollParts().values()) {
       const r = V(b.position.x, b.position.y, b.position.z).sub(mid);
       const q = w.clone().cross(r).add(v);
       b.wakeUp();
       b.velocity.set(q.x, q.y, q.z);
       b.angularVelocity.set(w.x, w.y, w.z);
     }
+  }
+
+  /**
+   * Knocked over backwards, `way` (flat): limp from here on, the floor and
+   * his own weight do the rest. His head goes first and fastest and his feet
+   * come out from under him the other way. `go`/`up` m/s, `tip` rad/s over
+   * backwards, `turn` round on himself.
+   */
+  private topple(m: Man, way: THREE.Vector3, go: number, up: number, tip: number, turn = 0): void {
+    const d = way.clone().setY(0).normalize();
+    this.drop(m, d.clone().multiplyScalar(go).setY(up), V(0, 1, 0).cross(d).multiplyScalar(tip).add(V(0, turn, 0)));
+  }
+
+  /** Going through the air limp: his middle kept to the line from `from` along `way`, at `speed`; his arms and legs come as they like. */
+  private carry(m: Man, from: THREE.Vector3, way: THREE.Vector3, speed: number, low: number): number {
+    const parts = m.e.ragdollParts();
+    const core = [parts.get('torso')!, parts.get('pelvis')!];
+    let far = 0;
+    for (const b of core) {
+      const r = V(b.position.x, 0, b.position.z).sub(V(from.x, 0, from.z));
+      const on = r.dot(way);
+      const out = r.addScaledVector(way, -on);
+      b.velocity.x = way.x * speed - out.x * 6;
+      b.velocity.z = way.z * speed - out.z * 6;
+      if (b.position.y < low) b.velocity.y = Math.max(b.velocity.y, (low - b.position.y) * 9);
+      far += on / core.length;
+    }
+    return far;
+  }
+
+  /** Whoever's on his way down: heard, and seen, when it's his back or his head that finds the floor. */
+  private landings(): void {
+    for (const m of this.men) {
+      if (!m.falling) continue;
+      const b = m.e.ragdollParts().get('torso');
+      if (!b) {
+        m.falling = false;
+        continue;
+      }
+      if (b.position.y > 0.3) continue;
+      m.falling = false;
+      this.h.audio.bodyThud(1);
+      this.h.audio.enemyGrunt('oof');
+      this.h.shake(0.3);
+      this.h.particles.dust(V(b.position.x, 0.05, b.position.z), 0.5, 0.35);
+      this.wet.burst(m.e.boneWorld('Head').add(V(0, 0.08, 0)), V(0, 1, 0), 26, 1.6, 1, 'pink');
+    }
+  }
+
+  /** Out cold: the ragdoll takes over from how he is, going at `v` and turning at `w`. */
+  private drop(m: Man, v: THREE.Vector3, w: THREE.Vector3): void {
+    const e = m.e;
+    if (!e.alive) return;
+    m.job = null;
+    m.falling = true;
+    e.setKneeling(false);
+    e.ragdollFromPose = true;
+    e.ragdollKeepBends = true;
+    const mid = e.boneWorld('Spine');
+    const dir = v.clone().setY(0);
+    if (dir.lengthSq() < 1e-4) dir.set(0, 0, 1);
+    e.die(e.headWorld(V(0, 0, 0)), dir.normalize(), this.h.world, 'head', 0.01, { wound: false, liveFace: true });
+    this.send(m, v, w, mid);
     if (m.syr) {
       this.h.bits.add({ obj: m.syr, vel: v.clone().multiplyScalar(0.6).add(V((Math.random() - 0.5) * 2, 2.2, (Math.random() - 0.5) * 2)), spin: V(11, 3, 8), size: 0.02, dull: true, onLand: () => this.h.audio.clink() });
       m.syr = null;
@@ -749,7 +825,13 @@ export class LabBrawl {
       if (q.t >= q.win) this.answer(false);
     }
     let g = dt * this.ts;
-    if (this.asked?.state === 'live' && this.bt + g > this.asked.hold) g = Math.max(0, this.asked.hold - this.bt);
+    if (this.asked?.state === 'live' && Number.isFinite(this.asked.hold)) {
+      // He's got a good while to find the key: the blow creeps in on him all through it, never quite there
+      const a = this.asked;
+      const left = Math.max(0, a.hold - this.bt);
+      const creep = (left * dt) / (0.42 * a.win);
+      g = Math.min(left, THREE.MathUtils.lerp(g, Math.min(g, creep), smooth(a.t / 0.09)));
+    }
     this.gdt = g;
     this.bt += g;
     for (const m of this.men) {
@@ -784,6 +866,7 @@ export class LabBrawl {
         break;
     }
     for (const m of this.men) this.mouths(m, g);
+    this.landings();
     if (this.gunJob && this.gunJob(dt * this.ts)) this.gunJob = null;
     this.arms.step(dt * this.ts);
     this.lens.hurt = Math.max(0, this.lens.hurt - dt * 0.28);
@@ -853,6 +936,12 @@ export class LabBrawl {
 
   /** Last thing in the frame, everybody posed and the camera where it's drawn from. */
   late(dt: number): void {
+    if (this.rising) {
+      const r = this.rising;
+      r.t += dt * this.ts;
+      if (r.t >= 0.7) this.rising = null;
+      else this.man('a').e.blendPose(r.from, smooth(r.t / 0.7));
+    }
     for (const m of this.men) this.placeSyringe(m);
     const f = V(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const r = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -1003,15 +1092,16 @@ export class LabBrawl {
     if (t < T1) {
       // Off his feet, arms out for him, all teeth
       const k = t / T1;
-      const mid = V(THREE.MathUtils.lerp(-0.12, 0.1, smooth(k)), 0.95 + 0.24 * Math.sin(k * Math.PI * 0.62), THREE.MathUtils.lerp(3.75, 1.98, k));
-      const tilt = -0.2 - 0.96 * smooth(k * 1.15);
+      // (up and over the top, and down on to his face: his own head's never lower than Ravi's eyes once he's off the floor)
+      const mid = V(THREE.MathUtils.lerp(-0.12, 0.09, smooth(k)), track([[0, 0.95], [0.3, 1.27], [0.62, 1.5], [1, 1.42]], k), THREE.MathUtils.lerp(3.75, 1.98, k));
+      const tilt = -0.2 - 0.98 * smooth(k * 1.1);
       this.hang(a, mid, tilt, this.faceYaw(mid, this.eye) * 0.6);
       const w = smooth(k * 1.4);
       e.setRun(k < 0.3);
       e.setWalk(k < 0.3 ? 1 : 0.35);
       e.pose = {
-        handR: V(0.5, 1.45, -0.2).lerp(V(0.36, 1.86, -0.3), w),
-        handL: V(-0.52, 1.4, -0.15).lerp(V(-0.4, 1.9, -0.22), w),
+        handR: V(0.5, 1.45, -0.2).lerp(V(0.33, 1.9, -0.3), w),
+        handL: V(-0.52, 1.4, -0.15).lerp(V(-0.34, 1.94, -0.24), w),
         palmR: V(-0.7, -0.1, -0.7).normalize(),
         thumbR: V(-0.6, 0.6, 0.5).normalize(),
         palmL: V(0.7, -0.1, -0.7).normalize(),
@@ -1020,8 +1110,8 @@ export class LabBrawl {
         curl: 0.2,
         lean: -0.12,
         head: this.gazeAt(a, this.eye, 0.05 * Math.sin(k * 5)),
-        liftL: 0.5 * w,
-        liftR: 0.15 * w
+        liftL: 0.75 * w,
+        liftR: 0.2 * w
       };
       e.setRage(1, 0.95, 1);
       e.mash(0, 0, -0.12, 0.35 * Math.sin(t * 120));
@@ -1188,7 +1278,10 @@ export class LabBrawl {
   }
 
   /** One good heave against it. */
+  private shoved = false;
+  private mashT = 0;
   private shove(): void {
+    this.shoved = true;
     this.push = Math.min(1, this.push + 0.082 * (this.push > 0.8 ? 0.8 : 1));
     this.jolt(0.02, (Math.random() - 0.5) * 0.05, (Math.random() - 0.5) * 0.07);
     if (--this.strain <= 0) {
@@ -1225,6 +1318,8 @@ export class LabBrawl {
       if (this.stage === 'daze' && this.rt > 0.16 && this.once('grab')) this.holdWrist();
       if (this.stage === 'daze' && this.rt > 0.62) {
         this.stage = 'mash';
+        this.shoved = false;
+        this.mashT = 0;
         a.slaver = 1.6;
         a.droolT = 0;
         this.web(a, 5);
@@ -1238,7 +1333,10 @@ export class LabBrawl {
       if (this.stage === 'mash') {
         // It comes down on him, harder the longer it goes on, in heaves
         const surge = 1 + 0.9 * Math.max(0, Math.sin(this.rt * 2.7));
-        this.push -= dt * (0.17 + 0.05 * Math.min(1, this.rt / 6)) * surge;
+        // (hardly at all till he's found the key, up to a point)
+        this.mashT += dt;
+        const lean = this.shoved ? 1 : 0.12 + 0.88 * smooth((this.mashT - 2.6) / 0.8);
+        this.push -= dt * (0.17 + 0.05 * Math.min(1, this.rt / 6)) * surge * lean;
         this.bar.style.width = `${Math.round(100 * clamp01(this.push))}%`;
         this.h.shake(0.12 * (1 - this.push));
         this.lens.hurt = Math.max(this.lens.hurt, 0.5 * (1 - this.push));
@@ -1313,7 +1411,7 @@ export class LabBrawl {
         this.ask('MOVE YOUR HEAD', {
           slow: 0.045,
           hold: this.fp + 0.475,
-          win: 1.2,
+          win: 3,
           ok: () => {
             this.at0.dodged = this.bt;
             this.slowTo(0.3, 20);
@@ -1378,7 +1476,7 @@ export class LabBrawl {
         this.ask('HEADBUTT', {
           slow: 0.09,
           hold: this.bt + 0.12,
-          win: 1.35,
+          win: 3,
           ok: () => {
             this.part('butt');
             this.butt.copy(this.face(a, NOSE)).sub(this.eye);
@@ -1493,10 +1591,7 @@ export class LabBrawl {
         e.mash(0, 0, 0.25, 0);
         this.spray(a, V(0.05, 0.4, -0.9), 0.8, { blood: 0.7, ropes: 5, lens: 0.2 });
         // Both soles flat on the front of him
-        const R = this.arms.boot('r');
-        const Lb = this.arms.boot('l');
-        this.start(a, this.kickedOff(a, R && Lb ? R.add(Lb).multiplyScalar(0.5).add(V(0, -0.04, 0.17)) : e.boneWorld('Spine')));
-        e.setKneeling(false);
+        this.kickedOff(a);
       }
       this.look(e.boneWorld('Chest'), dt, 5);
       if (st > 0.36) this.slowTo(0.4, 4);
@@ -1533,53 +1628,47 @@ export class LabBrawl {
     this.h.audio.spitSplat(1.2, true);
   }
 
-  /** Off Ravi's feet and across the room on to his back; there he stays, for now. */
-  private kickedOff(m: Man, from = V(0.02, 0.62, 1.2)): Job {
-    const to = LANDS.clone().add(V(0.05, 0.14, 0.3));
-    const T = 0.62;
-    const yaw = this.faceYaw(to, V(0, 0, 0.6));
-    let down = false;
-    return (_m, dt) => {
-      const e = m.e;
-      const k = Math.min(1, m.jt / T);
-      const s = m.jt;
-      const mid = from.clone().lerp(to, k);
-      mid.y = from.y + (to.y - from.y) * k + 1.7 * k * (1 - k) * 1.6;
-      const tilt = THREE.MathUtils.lerp(0.1, 1.5, smooth(k * 1.05));
-      this.hang(m, mid, tilt, yaw * smooth(k * 2), 0.12 * Math.sin(k * 3));
-      const f = Math.sin(s * 14);
-      const flat = smooth((s - T) / 0.25);
-      e.pose = {
-        handR: V(0.36, 0.98, -0.62).lerp(V(0.5, 1.12, -0.5), k).lerp(V(0.16, 1.18, -0.24), flat),
-        handL: V(-0.34, 0.92, -0.64).lerp(V(-0.52, 1.2, -0.45 + 0.05 * f), k).lerp(V(-0.02, 1.6, -0.2), flat),
-        elbow: V(1, -0.2, 0.2),
-        curl: 0.25,
-        lean: THREE.MathUtils.lerp(-0.55, 0.05, k),
-        head: new THREE.Euler(THREE.MathUtils.lerp(-0.6, 0.35, smooth(k * 1.6)) * (1 - flat) + 0.1 * Math.sin(s * 3) * flat, 0.25 * Math.sin(s * 2) * flat, 0),
-        liftL: THREE.MathUtils.lerp(0.9, 0.35, k) * (1 - 0.6 * flat),
-        liftR: THREE.MathUtils.lerp(1.1, 0.2, k) * (1 - 0.2 * flat)
-      };
-      e.setRage(0.75 - 0.45 * flat, 0.4, 0.3);
-      if (k >= 1 && !down) {
-        down = true;
-        this.h.audio.bodyThud(3);
-        this.h.audio.enemyGrunt('oof');
-        this.wet.burst(this.face(m, MOUTH, 0.5), V(0, 1, 0), 26, 1.6, 0.8, 'pink');
-      }
-      void dt;
-      return false;
-    };
+  /** Off Ravi's feet and across the room, limp, on to his back; there he stays, for now. */
+  private kickedOff(m: Man): void {
+    this.topple(m, LANDS.clone().add(V(0.75, 0, 0)).sub(m.e.boneWorld('Spine')), 7.8, 3.5, 1.1);
+    m.e.unleash(0.9, 13);
+  }
+
+  /** The first of them, out of the heap he landed in: the same man, lying just as he is, who can get up. */
+  private comeTo(m: Man): { at: THREE.Vector3; yaw: number } {
+    const old = m.e;
+    const hips = old.boneWorld('Hips');
+    const up = old.boneWorld('Head').sub(hips).setY(0);
+    const at = { at: hips.clone().setY(0.14), yaw: up.lengthSq() > 0.01 ? Math.atan2(up.x, up.z) : this.faceYaw(LANDS, RING) };
+    const from = old.snapshotPose();
+    const e = this.again;
+    old.removeCorpse();
+    m.e = e;
+    m.off.set(0, 0, 0);
+    m.hit = null;
+    m.falling = false;
+    e.root.visible = true;
+    e.bleed(1);
+    if (from) this.rising = { from, t: 0 };
+    return at;
   }
 
   /** Back on his feet, holding his face, swaying. */
   private staggerUp(m: Man): Job {
     const yaw = this.faceYaw(LANDS, RING);
+    let lay: { at: THREE.Vector3; yaw: number } | null = null;
     return () => {
       const s = m.jt;
+      if (s < 0) return false;
+      if (!m.e.alive) lay = this.comeTo(m);
       const k = smooth(s / 0.9);
       const e = m.e;
-      const mid = LANDS.clone().add(V(0.03 * Math.sin(s * 3), THREE.MathUtils.lerp(0.14, 0.95 - 0.16 * Math.sin(Math.PI * k), k), 0.25 * (1 - k)));
-      this.hang(m, mid, 1.5 * (1 - smooth(s / 0.7)), yaw, 0.09 * Math.sin(s * 2.3) * k);
+      const mid = LANDS.clone();
+      if (lay) mid.lerpVectors(lay.at, LANDS, k);
+      mid.x += 0.03 * Math.sin(s * 3) * k;
+      mid.y = THREE.MathUtils.lerp(0.14, 0.95 - 0.16 * Math.sin(Math.PI * k), k);
+      const y0 = lay ? yaw + wrapAngle(lay.yaw - yaw) * (1 - k) : yaw;
+      this.hang(m, mid, 1.5 * (1 - smooth(s / 0.7)), y0, 0.09 * Math.sin(s * 2.3) * k);
       e.pose = {
         handR: V(0.16, 1.18, -0.24).lerp(V(0.03, 1.56, -0.2), k),
         handL: V(-0.02, 1.6, -0.2).lerp(V(-0.42, 1.2, -0.28), k),
@@ -1764,7 +1853,7 @@ export class LabBrawl {
       // (the first of them gets up again while he's busy)
       const a = this.man('a');
       this.start(a, this.staggerUp(a));
-      a.jt = -1.6;
+      a.jt = -2.2;
     }
     const dir = m.mark.clone().sub(RING).setY(0).normalize();
     const at = RING.clone().addScaledVector(dir, 0.8);
@@ -1796,7 +1885,7 @@ export class LabBrawl {
         this.ask('DODGE', {
           slow: 0.045,
           hold: S1 - 0.035,
-          win: 1.15,
+          win: 3,
           ok: () => {
             this.at0.dodge = this.bt;
             this.stage = 'sway';
@@ -1869,7 +1958,7 @@ export class LabBrawl {
         this.ask('PUNCH', {
           slow: 0.05,
           hold: da + 0.42,
-          win: 1.05,
+          win: 2.8,
           ok: () => {
             this.at0.punch = this.bt;
             this.stage = 'punch';
@@ -1877,6 +1966,11 @@ export class LabBrawl {
             this.h.audio.effortGrunt(1);
             this.h.audio.punchSwish();
             this.arms.play('r', this.hookR(m), 0.03);
+            // (knuckles on his jaw as it lands, and they stay on it as it goes, till his head's knocked clear of them)
+            this.arms.touch('r', () => {
+              const u = this.bt - this.at0.punch;
+              return { p: this.face(m, JAW_L), k: smooth((u - 0.055) / 0.05) * (1 - smooth((u - 0.11 - 0.06) / 0.07)) };
+            });
             this.arms.play('l', [guardL(0), guardL(0.1, 'io', -0.26), guardL(3)], 0.05);
           },
           miss: () => {
@@ -1939,17 +2033,16 @@ export class LabBrawl {
     this.look(this.face(m, HEAD_MID).add(V(0.04 * smooth(w / 0.1), 0, 0)), dt, 3);
     if (w > 0.075) this.slowTo(0.13, 4);
     // He goes round with it, and down
-    e.position.x += g * 0.55 * smooth(w / 0.15);
-    if (w > 0.2 && this.once('down')) {
-      this.drop(m, V(1.5, 0.4, 0.9), V(1.2, -7.5, -2.2));
-      this.slowTo(0.26, 4);
-      this.h.audio.enemyGrunt('oof');
+    if (e.alive) e.position.x += g * 0.55 * smooth(w / 0.15);
+    if (w > 0.1 && this.once('down')) {
+      // Out on his feet, and over backwards the way it knocked him
+      this.topple(m, dir.clone().add(V(0.42, 0, 0)), 2.1, 0.9, 3.1, -1.6);
+      this.slowTo(0.3, 4);
       this.start(this.man('c'), null);
     }
     if (w > 0.2) this.look(e.boneWorld('Head').lerp(V(0.4, 1.3, 3), 0.35), dt, 3);
     if (w > 0.2) this.fovWant = 74;
-    if (w > 0.45 && this.once('thud')) this.h.audio.bodyThud(1);
-    if (w > 0.5) this.go('slip');
+    if (w > 0.6) this.go('slip');
   }
 
   /** Standing there with nothing up, a moment before. */
@@ -2064,7 +2157,7 @@ export class LabBrawl {
         this.ask('SLIP IT & COUNTER', {
           slow: 0.042,
           hold: S1 - 0.03,
-          win: 1.05,
+          win: 2.8,
           ok: () => {
             this.stage = 'counter';
             this.fp = this.bt;
@@ -2072,6 +2165,10 @@ export class LabBrawl {
             this.h.audio.fistPast(0.5);
             this.h.audio.effortGrunt(1);
             this.arms.play('r', this.crossAt(m), 0.03);
+            this.arms.touch('r', () => {
+              const u = this.bt - this.fp;
+              return { p: this.face(m, TEETH), k: smooth((u - 0.04) / 0.042) * (1 - smooth((u - 0.085 - 0.05) / 0.07)) };
+            });
             this.arms.play('l', [guardL(0), guardL(0.1, 'io', -0.28), guardL(3)], 0.05);
           },
           miss: () => {
@@ -2166,28 +2263,8 @@ export class LabBrawl {
       this.fovWant = 74;
     }
     this.look(this.face(m, HEAD_MID), dt, 3.5);
-    // Stiff as a plank: he goes over backwards, all in one piece
-    const fall = w - 0.17;
-    if (fall > 0) {
-      const T = 0.72;
-      const k = clamp01(fall / T);
-      e.root.rotation.set(1.5 * Math.pow(k, 2.3) + 0.05 * k, e.yaw + 0.5 * smooth(k * 1.3), 0.05 * k, 'YXZ');
-      // (over his heels, but it's his back that meets the floor, not the middle of him; and
-      // his head's left behind by it, chin on his chest, till there's a floor to whip back onto)
-      e.root.position.y = 0.15 * Math.pow(k, 2.3);
-      const tuck = smooth((k - 0.25) / 0.6);
-      p.lean! *= 1 - tuck;
-      (p.head as THREE.Euler).x += (-0.4 - (p.head as THREE.Euler).x) * tuck;
-      if (k >= 1 && this.once('flat')) {
-        this.drop(m, V(dir.x * 0.4, 0.2, dir.z * 0.4), V(0, 0, 0));
-        const over = V(0, 1, 0).cross(dir).normalize().multiplyScalar(9);
-        e.ragdollParts().get('head')!.angularVelocity.set(over.x, over.y, over.z);
-        this.h.audio.bodyThud(1);
-        this.h.audio.bodyThud(1);
-        this.h.shake(0.35);
-        this.wet.burst(e.boneWorld('Head').add(V(0, 0.1, 0)), V(0, 1, 0), 40, 1.8, 1, 'pink');
-      }
-    }
+    // His knees go, and he goes: over backwards off the end of it, all of him loose
+    if (w > 0.12 && this.once('down')) this.topple(m, dir, 2.3, 1.0, 3.3, 0.5);
     if (w > 0.45 && this.once('home')) {
       this.arms.play('r', [guardR(0), guardR(3)], 0.25);
       this.h.audio.enemyScream(1);
@@ -2210,12 +2287,13 @@ export class LabBrawl {
     const E0 = V(RING.x, EYE, RING.z);
     this.star = m;
     if (this.once('in')) {
+      this.metAt = null;
       this.lag = 0.45;
       this.slowTo(1, 8);
       this.start(m, null);
       m.hit = null;
       m.e.root.rotation.set(0, e.yaw, 0, 'YXZ');
-      if (!a.job || a.e.position.y < -0.2 || a.jt < 0.95) {
+      if (!a.job || a.jt < 0.95) {
         this.start(a, this.staggerUp(a));
         a.jt = 0.95;
       }
@@ -2262,7 +2340,7 @@ export class LabBrawl {
         this.ask('KICK', {
           slow: 0.05,
           hold: this.bt + 0.09,
-          win: 1.05,
+          win: 2.8,
           ok: () => {
             this.stage = 'leg';
             this.fp = this.bt;
@@ -2359,9 +2437,16 @@ export class LabBrawl {
     const start = 1.16;
     const meet = LANDS.distanceTo(RING) - gap;
     let far = start + speed * s;
-    const tMeet = (meet - start) / speed;
-    const after = Math.max(0, s - tMeet);
-    if (after > 0) far = meet + speed * 0.8 * after;
+    // Folded round it a moment, and then he's nobody's: limp, all the way to the tank
+    const LIMP = 0.07;
+    if (e.alive && s > LIMP) {
+      this.drop(m, TO_TANK.clone().multiplyScalar(speed).setY(2.6), V(0, 1, 0).cross(TO_TANK).multiplyScalar(1.4));
+      e.unleash(1.2, speed + 3);
+      m.falling = false;
+    }
+    if (!e.alive && this.smashAt === null) far = this.carry(m, RING, TO_TANK, this.metAt === null ? speed : speed * 0.8, 0.82);
+    if (this.metAt === null && this.smashAt === null && far >= meet) this.metAt = s;
+    const after = this.metAt === null ? 0 : Math.max(1e-4, s - this.metAt);
     const end = run - gap;
     const tank = this.h.level.tanks.find((q) => Math.hypot(q.x - TANK.x, q.z - TANK.z) < 0.3);
     if (e.alive) {
@@ -2386,7 +2471,7 @@ export class LabBrawl {
       e.mash(0, 0, -0.3 * Math.exp(-w / 0.1), 0.9 * Math.sin(w * TAU * 22) * Math.exp(-w / 0.1));
       e.bleed(smooth(w / 0.4));
     }
-    this.look(e.alive ? e.boneWorld('Chest') : V(TANK.x, 1.1, TANK.z), dt, 4.5);
+    this.look(this.smashAt === null ? e.boneWorld('Chest') : V(TANK.x, 1.1, TANK.z), dt, 4.5);
     if (after > 0 && this.once('meet')) {
       this.slowTo(0.09, 40);
       this.h.audio.slowBlow(1);
@@ -2400,8 +2485,9 @@ export class LabBrawl {
     }
     if (after > 0) this.fovWant = 46;
     if (after > 0.05) this.slowTo(0.24, 4);
+    if (after > 0 && !a.e.alive && this.smashAt === null) this.carry(a, RING, TO_TANK, speed * 0.8, 0.86);
     if (after > 0 && a.e.alive) {
-      // And the first of them's gone with him, wrapped round his back
+      // And the first of them's gone with him: struck, and limp
       const d2 = Math.min(meet + gap + speed * 0.8 * after, run);
       const mid = RING.clone().addScaledVector(TO_TANK, d2).setY(0.98 + 0.12 * Math.sin(clamp01(after / 0.45) * Math.PI));
       this.hang(a, mid, 0.5 * smooth(after / 0.3), this.faceYaw(TANK, RING), -0.16 * smooth(after / 0.2));
@@ -2416,8 +2502,13 @@ export class LabBrawl {
         liftL: 0.7 * o,
         liftR: 0.9 * o
       };
+      if (after > 0.035) {
+        this.drop(a, TO_TANK.clone().multiplyScalar(speed * 0.8).setY(1.7), V(0, 1, 0).cross(TO_TANK).multiplyScalar(2.2));
+        a.e.unleash(1, speed + 3);
+        a.falling = false;
+      }
     }
-    if (far >= end - 0.02 && after > 0 && this.once('tank')) {
+    if ((far >= end - 0.02 || s > 1.5) && after > 0 && this.once('tank')) {
       if (tank) {
         this.h.tanks.smash(tank, TO_TANK);
         const i = this.h.level.shootables.indexOf(tank.glass);
@@ -2429,8 +2520,12 @@ export class LabBrawl {
       this.h.audio.splash(true);
       this.h.shake(1.1);
       this.fovKick = 9;
-      this.drop(a, V(TO_TANK.x * 0.9, 0.7, TO_TANK.z * 0.9), V(2.5, 0.6, 0));
-      this.drop(m, V(TO_TANK.x * 0.5 - 0.5, 0.8, TO_TANK.z * 0.5), V(-1.5, -1.6, 0.6));
+      // Most of it goes into the glass; what's left takes them in after it
+      for (const [q, k, up, tip] of [[a, 1.5, 0.9, 1.8], [m, 1.1, 0.8, 1.2]] as const) {
+        this.drop(q, TO_TANK.clone(), V(0, 0, 0));
+        this.send(q, TO_TANK.clone().multiplyScalar(k).setY(up), V(0, 1, 0).cross(TO_TANK).multiplyScalar(tip));
+        q.falling = true;
+      }
       this.smashAt = t;
     }
     if (this.smashAt !== null) {
@@ -2444,6 +2539,8 @@ export class LabBrawl {
   }
   private kickFrom = V(0, 0, 0);
   private smashAt: number | null = null;
+  /** When he went into the other one. */
+  private metAt: number | null = null;
 
   /** The front kick: the knee up into the view, the leg out long into his breastbone at `t`, held there, and down. */
   private legKeys(t: number): LegKeys {
@@ -2587,9 +2684,9 @@ export class LabBrawl {
         a.syr.removeFromParent();
         a.syr = null;
       }
-      this.start(a, this.kickedOff(a));
-      a.jt = 0.7;
       a.e.bleed(1);
+      a.e.update(1 / 60);
+      this.kickedOff(a);
     }
     if (n >= 4) this.eye.set(RING.x, EYE, RING.z);
     if (n >= 5) this.drop(this.man('b'), V(1, 0.4, 0.6), V(0, -5, 0));

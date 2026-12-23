@@ -4,7 +4,7 @@ import * as CANNON from 'cannon-es';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { woundCanvas } from '../fx/BulletHoleArt';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { HitmanVisual, type HandGoal, type HitmanDrive } from './HitmanVisual';
+import { HitmanVisual, type HandGoal, type HitmanDrive, type PoseSnapshot } from './HitmanVisual';
 import { addLimbContacts } from './LimbContacts';
 
 const AMERICAN_NAMES = [
@@ -3486,6 +3486,14 @@ export class Enemy {
   /** One part of his ragdoll (head, torso, …), if he has one: where it is. */
   ragdollPart(name: string): CANNON.Body | null {
     return this.ragdollByName.get(name) ?? null;
+  }
+
+  /** How he's lying (or stood) this moment, joint by joint; and coming out of that into the way he's posed now, `k` of the way. */
+  snapshotPose(): PoseSnapshot | null {
+    return this.hitman?.snapshot() ?? null;
+  }
+  blendPose(from: PoseSnapshot, k: number): void {
+    this.hitman?.blendFrom(from, k);
   }
 
   /** Every ragdoll body, by name. */

@@ -232,6 +232,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private puffTex!: THREE.CanvasTexture;
   // ---- The run
   private runT = 0;
+  /** He's in the hallway and running: it's started coming down behind him (runT counts from then). */
+  private collapsing = false;
   private front = -100;
   private crumbleT = 0;
   private rumble: { set(k: number): void; stop(): void } | null = null;
@@ -764,7 +766,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
         this.fail('neck', by);
       }
     });
-    for (const m of this.brawl.men) this.enemies.push(m.e);
+    this.enemies.push(...this.brawl.bodies);
   }
   /** The red lights going round. */
   private alarmed = false;
@@ -1304,6 +1306,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.phase = 'run';
     this.phaseT = 0;
     this.runT = 0;
+    this.collapsing = false;
     this.front = -100;
     this.checkpoint = 2;
     this.dive = 0;
@@ -1364,12 +1367,19 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private updateRun(dt: number): void {
     const p = this.player;
     const L = this.level;
-    this.runT += dt;
     const inHall = p.position.z > ROOM.z1 - 0.2 && p.position.x > HALL.x0 && p.position.x < HALL.x1;
-    // The collapse, chasing him up the hallway
-    const START = 3.2;
+    // The collapse, chasing him up the hallway: nothing in there moves till he's in it and on his way down it
     const SPEED = 6.2;
-    if (this.runT > START) this.front = HALL.z0 - 1 + (this.runT - START) * SPEED;
+    if (!this.collapsing && inHall && p.position.z > HALL.z0 + 3.2) {
+      this.collapsing = true;
+      this.shake = Math.max(this.shake, 0.7);
+      this.ctx.audio.wallCollapse();
+    }
+    if (this.collapsing) {
+      this.runT += dt;
+      // (a moment to get going)
+      this.front = HALL.z0 - 1.6 + SPEED * (this.runT - 0.45 * (1 - Math.exp(-this.runT / 0.45)));
+    }
     for (const piece of L.hallPieces) {
       const ahead = piece.z - this.front;
       if (!piece.fallen && ahead < 1.2) this.dropPiece(piece);

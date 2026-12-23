@@ -144,7 +144,19 @@ export class BrawlArms {
     this.swap(side, { kind: 'world', get }, blend);
   }
 
+  /**
+   * Where a fist's knuckles are to be (world), whatever the track says, and
+   * how much (0..1): what makes a punch land on the face it's thrown at
+   * rather than near it. Asked every frame as he's laid out; null ends it.
+   */
+  touch(side: Side, get: (() => { p: THREE.Vector3; k: number }) | null): void {
+    this.on[side] = get;
+  }
+  private on: Record<Side, (() => { p: THREE.Vector3; k: number }) | null> = { l: null, r: null };
+
   off(side?: Side): void {
+    if (!side || side === 'l') this.on.l = null;
+    if (!side || side === 'r') this.on.r = null;
     if (side) this.swap(side, null, 0);
     else {
       this.swap('l', null, 0);
@@ -225,10 +237,29 @@ export class BrawlArms {
         s.shape = mixShape(f.pose.shape, s.shape, k);
         s.lock = f.pose.lock + (s.lock - f.pose.lock) * k;
       }
-      this.last[sd] = { p: s.p.clone(), q: s.q.clone(), pole: s.pole.clone(), sh: s.sh.clone(), shape: s.shape, lock: s.lock };
       const g = this.grips[sd];
       g.shape = s.shape;
       const hq = s.q.clone();
+      // On its mark: the knuckles brought to it, and the shoulder after them if it's a stretch
+      const mark = this.on[sd]?.() ?? null;
+      const to = mark && mark.k > 0 ? mark.p.clone().sub(this.holdP).applyQuaternion(this.holdQ.clone().invert()) : null;
+      const bring = (): void => {
+        if (!to || !mark) return;
+        const d = to.clone().sub(V(0, 0, -FIST_AT).applyQuaternion(hq).add(s.p));
+        s.p.addScaledVector(d, mark.k);
+        const arm = s.p.clone().sub(s.sh);
+        const over = arm.length() - 0.5;
+        if (over > 0) s.sh.addScaledVector(arm.normalize(), Math.min(over, 0.24));
+      };
+      if (to && ready && s.lock > 0.001) {
+        // (the wrist's laid along the forearm, which turns as the fist's moved: near enough first, then dead on)
+        bring();
+        const elbow = elbowToward(s.p, s.sh, s.pole);
+        hq.copy(handQ(V(0, 0, -1).applyQuaternion(hq).lerp(elbow.negate(), s.lock).normalize(), V(0, -1, 0).applyQuaternion(hq)));
+        bring();
+        hq.copy(s.q);
+      } else bring();
+      this.last[sd] = { p: s.p.clone(), q: s.q.clone(), pole: s.pole.clone(), sh: s.sh.clone(), shape: s.shape, lock: s.lock };
       if (ready) {
         const elbow = elbowToward(s.p, s.sh, s.pole);
         if (s.lock > 0.001) {

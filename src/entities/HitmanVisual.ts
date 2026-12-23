@@ -82,6 +82,12 @@ export interface HitmanDrive {
  * airside team's kit: a pale blue short-sleeved shirt with epaulettes, navy
  * trousers, a hi-vis vest, a black peaked cap and a radio on his chest.
  */
+/** Every joint of a man at one moment: his hips in the world, the rest each off the one before it. */
+export interface PoseSnapshot {
+  hips: { p: THREE.Vector3; q: THREE.Quaternion };
+  q: Map<string, THREE.Quaternion>;
+}
+
 export type Outfit = 'agent' | 'staff' | 'boss' | 'general' | 'security';
 
 export interface HitmanLook {
@@ -750,6 +756,37 @@ export class HitmanVisual {
     if (!bone) return out.set(0, 0, 0);
     bone.updateWorldMatrix(true, false);
     return bone.getWorldPosition(out);
+  }
+
+  /** How every joint of him is this moment, to come out of again later (blendFrom). */
+  snapshot(): PoseSnapshot {
+    const q = new Map<string, THREE.Quaternion>();
+    const hips = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+    for (const [n, j] of this.byName) {
+      if (j.drive === 'hips') {
+        j.bone.updateWorldMatrix(true, false);
+        j.bone.matrixWorld.decompose(hips.p, hips.q, new THREE.Vector3());
+      } else q.set(n, j.bone.quaternion.clone());
+    }
+    return { hips, q };
+  }
+
+  /** Him as he's just been posed, but only `k` (0..1) of the way there from `s` (another body the same will do): call after the pose. */
+  blendFrom(s: PoseSnapshot, k: number): void {
+    for (const [n, j] of this.byName) {
+      const b = j.bone;
+      if (j.drive === 'hips') {
+        const par = b.parent!;
+        par.updateWorldMatrix(true, false);
+        b.position.lerpVectors(par.worldToLocal(s.hips.p.clone()), b.position.clone(), k);
+        const q = par.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(s.hips.q);
+        b.quaternion.copy(q.slerp(b.quaternion, k));
+      } else {
+        const q = s.q.get(n);
+        if (q) b.quaternion.copy(q.clone().slerp(b.quaternion, k));
+      }
+    }
+    this.model.updateMatrixWorld(true);
   }
 
   boneNear(p: THREE.Vector3): THREE.Object3D {

@@ -10,6 +10,7 @@ import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { LightBudget } from '../fx/LightBudget';
+import { GalleryFx } from '../fx/GalleryFx';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { WeaponViewmodel } from '../entities/WeaponViewmodel';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
@@ -21,6 +22,8 @@ import { QtePrompt } from '../ui/QtePrompt';
 import { SlowMo } from '../core/SlowMo';
 import { CameraFX } from '../core/CameraFX';
 import { ecMug } from '../environment/Level13Props';
+import { gkit } from '../environment/GalleryKit';
+import { bistroChair } from '../environment/GalleryProps';
 
 const FIRE_COOLDOWN = 0.17;
 const MAG_SIZE = 10;
@@ -73,6 +76,8 @@ interface Thrown {
   spin: THREE.Vector3;
   target: Agent;
   t: number;
+  /** A chair: it's still a chair when it lands. Anything else is bits. */
+  chair: boolean;
 }
 
 /** Somebody throwing things from behind the café counter. */
@@ -109,6 +114,11 @@ export class BalconyScene extends CombatScene<BalconyData> {
   private prompt!: QtePrompt;
   private slow!: SlowMo;
   private lamps!: LightBudget;
+  private fx!: GalleryFx;
+  /** One of the café's chairs, to be thrown: copies of it share everything. */
+  private chair!: THREE.Object3D;
+  protected impactDust = true;
+  protected debrisFloor = -8;
 
   private stage: Stage = 'walk';
   private stageT = 0;
@@ -221,6 +231,12 @@ export class BalconyScene extends CombatScene<BalconyData> {
       this.floor = new FloorPlanner(solids, { x0: -7, x1: 24, z0: -20, z1: 1.8 }, L);
     }
     this.populate();
+    this.fx = new GalleryFx({ scene: this.scene, level: this.level, particles: this.particles, audio, lamps: this.lamps, player: this.player.position });
+    {
+      const k = gkit();
+      k.in(0, -0.42, 0, 0, 0, 0, () => bistroChair(k));
+      this.chair = k.build();
+    }
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
     const count = this.ctx.uiRoot.querySelector('.hud-topleft') as HTMLElement | null;
@@ -250,10 +266,20 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.ui.remove();
     this.prompt.destroy();
     this.lamps.dispose();
+    this.fx.dispose();
+    this.chair.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     this.ctx.input.exitPointerLock();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
+      // Everybody's bones are a texture each
+      (o as THREE.SkinnedMesh).skeleton?.dispose();
+    });
+    // The place's own pictures: off the card (any that's kept for next time goes back up when it's wanted)
+    this.level.group.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      for (const mat of Array.isArray(m) ? m : m ? [m] : [])
+        for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
     });
   }
 
@@ -774,6 +800,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
       audio.ricochet(1);
     }
     this.particles.glassShards(V(e.position.x, 0.8, -1.45), fwd.clone().setY(0.2).normalize(), this.level.lowerY);
+    this.fx.kick(e.position, fwd);
     e.pose = null;
     this.killEnemy(e, chest, fwd.clone().multiplyScalar(0.55).setY(0.84), true, false, 'torso', 1.2, { wound: false });
     // Out over the rail and down: up a little, mostly out
@@ -818,7 +845,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     const { audio } = this.ctx;
     audio.bodyThud(0);
     audio.bodyThud(4);
-    this.particles.dust(V(base.x, this.level.lowerY + 0.1, base.z), 1.1, 1.2);
+    this.fx.landed(base);
     this.particles.bloodMist(V(base.x, this.level.lowerY + 0.25, base.z), V(0, 1, 0), true, this.level.lowerY + 0.02);
     this.slow.target = 1;
     this.slow.rate = 5;
@@ -883,7 +910,24 @@ export class BalconyScene extends CombatScene<BalconyData> {
     const x = THREE.MathUtils.clamp(p.x + side * (1.6 + Math.random() * 2.6), -6.5, 23.5);
     const high = Math.random() < 0.5;
     const n = 3 + Math.floor(Math.random() * 3);
+    // Often as not it's something on the wall near him that gets it: whatever they've a line to over the gallery's edge
+    const from = a.e.position.clone().add(V(0, 1.4, 0));
+    const seen = this.level.live.touch.filter((f) => {
+      if (f.at.z < -1 || f.at.z > 2 || f.at.y < 0 || Math.abs(f.at.x - p.x) < 0.9 || Math.abs(f.at.x - p.x) > 5.5) return false;
+      const y = THREE.MathUtils.lerp(from.y, f.at.y, (-1.4 - from.z) / (f.at.z - from.z));
+      return y > 0.12 && y < 3;
+    });
+    const mark = seen.length && Math.random() < 0.45 ? seen[Math.floor(Math.random() * seen.length)].at : null;
+    const strip = !high && Math.random() < 0.4;
     for (let i = 0; i < n; i++) {
+      if (mark) {
+        this.shots.push({ a, at: this.chaosT + i * 0.09, aim: V(mark.x + (Math.random() - 0.5) * 0.5, mark.y + (Math.random() - 0.5) * 0.3, mark.z) });
+        continue;
+      }
+      if (strip) {
+        this.shots.push({ a, at: this.chaosT + i * 0.09, aim: V(x + i * 0.3 * side, 1.07 + Math.random() * 0.07, -1.4) });
+        continue;
+      }
       const aim = high ? V(x + (Math.random() - 0.5) * 1.2 + i * 0.25 * side, 1.4 + Math.random() * 1.5, 1.8) : V(x + (Math.random() - 0.5) * 1.4 + i * 0.3 * side, 0.3 + Math.random() * 0.7, -1.4);
       this.shots.push({ a, at: this.chaosT + i * 0.09, aim });
     }
@@ -906,6 +950,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
       const dir = s.aim.clone().sub(muzzle).normalize();
       const end = this.castBullet(muzzle, dir, e);
       this.particles.tracer(muzzle, end, 0xffe0b0);
+      if (end.distanceTo(eye) < 3) this.ctx.audio.bulletWhiz();
     }
   }
 
@@ -1053,29 +1098,15 @@ export class BalconyScene extends CombatScene<BalconyData> {
   private launchThrown(from: Enemy, target: Agent): void {
     const chair = Math.random() < 0.4;
     let mesh: THREE.Object3D;
-    if (chair) {
-      const g = new THREE.Group();
-      const wood = new THREE.MeshLambertMaterial({ color: 0x8a6a48 });
-      const steel = new THREE.MeshStandardMaterial({ color: 0x34383e, roughness: 0.45, metalness: 0.6 });
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.42), wood);
-      g.add(seat);
-      const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.03), wood);
-      back.position.set(0, 0.2, -0.2);
-      g.add(back);
-      for (const [dx, dz] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.45, 0.03), steel);
-        leg.position.set(dx, -0.22, dz);
-        g.add(leg);
-      }
-      mesh = g;
-    } else mesh = ecMug(Math.random() < 0.5);
+    if (chair) mesh = this.chair.clone();
+    else mesh = ecMug(Math.random() < 0.5);
     const start = from.position.clone().add(V(0, 1.9, 0));
     const aim = target.e.position.clone().add(V(0, 1.4, 0));
     const T = 0.75;
     const vel = aim.clone().sub(start).add(V(0, 0.5 * 12 * T * T, 0)).multiplyScalar(1 / T);
     mesh.position.copy(start);
     this.scene.add(mesh);
-    this.thrown.push({ mesh, vel, spin: V(Math.random() * 10 - 5, Math.random() * 10 - 5, Math.random() * 10 - 5), target, t: 0 });
+    this.thrown.push({ mesh, vel, spin: V(Math.random() * 10 - 5, Math.random() * 10 - 5, Math.random() * 10 - 5), target, t: 0, chair });
     this.ctx.audio.kickWhoosh();
   }
 
@@ -1100,6 +1131,11 @@ export class BalconyScene extends CombatScene<BalconyData> {
         this.ctx.audio.enemyShout(p.distanceTo(this.player.position) * 0.6);
         this.particles.dust(p.clone(), 0.25, 0.3);
       } else this.ctx.audio.canClatter(0.4);
+      if (!th.chair) {
+        this.fx.smash(p);
+        this.scene.remove(th.mesh);
+        continue;
+      }
       const body = new CANNON.Body({ mass: 1, shape: new CANNON.Box(new CANNON.Vec3(0.18, 0.18, 0.18)), position: new CANNON.Vec3(p.x, Math.max(p.y, this.level.lowerY + 0.2), p.z) });
       body.velocity.set(-th.vel.x * 0.25, 1.5, -th.vel.z * 0.25);
       body.angularVelocity.set(th.spin.x, th.spin.y, th.spin.z);
@@ -1110,7 +1146,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
   /** One of the staff with a rifle now: on whichever of them is nearest, a round at a time. */
   private updateFighter(f: Fighter, dt: number): void {
     const e = f.e;
-    if (!e.alive) return;
+    if (!e.alive || f.cool > 1e8) return; // (on his way out already: told once is enough)
     if (!f.target || !f.target.e.alive) {
       f.target = null;
       let best = 40;
@@ -1183,17 +1219,15 @@ export class BalconyScene extends CombatScene<BalconyData> {
       if (Math.random() < dt * 1.5) this.particles.smokeColumn(f.at.clone().setY(f.at.y + 0.8), f.size, 0.6);
       f.light.intensity = (f.size > 0.6 ? 6 : 3) * (0.8 + 0.25 * Math.sin(this.t * 13 + f.at.x) + 0.15 * Math.random());
     }
-    // The alarm beacons
-    for (const s of L.strobes) {
-      const on = (this.t * 1.6 + s.phase) % 1 < 0.22;
-      s.light.intensity = on ? 7 : 0;
-      s.mat.color.setHex(on ? 0xff2a1e : 0x400404);
-    }
     // The screen pulses
     const pulse = 0.75 + 0.25 * Math.sin(this.t * 4);
     L.screen.color.setRGB(pulse, pulse, pulse);
-    // The panel hanging off its wires spits now and then
-    if (Math.random() < dt * 0.8) this.particles.electricSparks(L.sparkAt, 8);
+    this.fx.update(dt, this.realDt);
+  }
+
+  /** What a round finds in the way of a fitting: it does what one would (see GalleryFx). */
+  protected claimHit(_hit: THREE.Intersection, point: THREE.Vector3, normal: THREE.Vector3, dir: THREE.Vector3): boolean {
+    return this.fx.hit(point, normal, dir);
   }
 
   private stepWorld(dt: number): void {

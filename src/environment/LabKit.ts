@@ -69,7 +69,7 @@ function roomReflection(): THREE.CanvasTexture {
 export const labTime = { value: 0 };
 
 /** Adds what bakeGlow worked out, over the surface's own colour. */
-export function takesGlow<T extends THREE.MeshStandardMaterial>(m: T): T {
+export function takesGlow<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(m: T): T {
   m.userData.takesGlow = true;
   m.onBeforeCompile = (s) => {
     s.vertexShader = 'attribute vec3 bake;\nvarying vec3 vBake;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vBake = bake;');
@@ -78,11 +78,22 @@ export function takesGlow<T extends THREE.MeshStandardMaterial>(m: T): T {
   return m;
 }
 
-let fin: Record<Finish, THREE.Material> | null = null;
-export function finishes(): Record<Finish, THREE.Material> {
-  if (fin) return fin;
-  const e = roomReflection();
-  const sheet = labelSheet();
+/**
+ * What a place's models are finished in: its eight materials, and the sheet
+ * its labels are printed on. The laboratory's is `labSet()`; another level
+ * makes its own (`kitSet`), with its own room in the steel.
+ */
+export interface KitSet<P extends string = string> {
+  mats: Record<Finish, THREE.Material>;
+  print(g: THREE.BufferGeometry, name: P): THREE.BufferGeometry;
+}
+
+/**
+ * The eight finishes, `e` reflected in the shiny ones and `sheet` what the
+ * labels are cut from. `plain`: the matte ones shaded the cheap way, for a
+ * place with a great many lamps and walls the whole width of the picture.
+ */
+export function kitFinishes(e: THREE.Texture, sheet: THREE.Texture, plain = false): Record<Finish, THREE.Material> {
   const fluid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, transparent: true, opacity: 0.88, envMap: e, envMapIntensity: 0.6 });
   fluid.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.55;');
@@ -93,9 +104,10 @@ export function finishes(): Record<Finish, THREE.Material> {
     s.vertexShader = 'attribute float blink;\nuniform float uLab;\nvarying float vOn;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vOn = blink == 0.0 ? 1.0 : 0.12 + 0.88 * step(0.45, fract(uLab * (0.35 + 1.4 * fract(blink * 7.31)) + blink * 3.7));');
     s.fragmentShader = 'varying float vOn;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= vOn;');
   };
-  const label = takesGlow(new THREE.MeshStandardMaterial({ map: sheet, roughness: 0.75, transparent: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
-  fin = {
-    matte: takesGlow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 })),
+  const print = { map: sheet, transparent: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 };
+  const label = takesGlow(plain ? new THREE.MeshLambertMaterial(print) : new THREE.MeshStandardMaterial({ ...print, roughness: 0.75 }));
+  const fin: Record<Finish, THREE.Material> = {
+    matte: takesGlow(plain ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 })),
     satin: takesGlow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, envMap: e, envMapIntensity: 0.55 })),
     metal: takesGlow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.8, envMap: e, envMapIntensity: 1.1 })),
     glass: new THREE.MeshStandardMaterial({ color: 0xd6f2f2, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.2, depthWrite: false, envMap: e, envMapIntensity: 1.6 }),
@@ -104,7 +116,16 @@ export function finishes(): Record<Finish, THREE.Material> {
     label,
     lit: new THREE.MeshBasicMaterial({ map: sheet, transparent: true, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
   };
+  for (const f of Object.keys(fin) as Finish[]) fin[f].userData.kit = f;
   return fin;
+}
+
+let labs: KitSet<Print> | null = null;
+export function labSet(): KitSet<Print> {
+  return (labs ??= { mats: kitFinishes(roomReflection(), labSheet().tex), print: (g, name) => cutPrint(g, labSheet().where.get(name)!) });
+}
+export function finishes(): Record<Finish, THREE.Material> {
+  return labSet().mats;
 }
 
 /** The reflections alone, for a material of the lab's own. */
@@ -167,7 +188,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 export type P3 = [number, number, number];
 
 /** Parts, placed in a prop's own space (and in spaces within it: see `in`), folded into one mesh per finish. */
-export class LabKit {
+export class LabKit<P extends string = Print> {
+  constructor(private set: KitSet<P> = labSet() as unknown as KitSet<P>) {}
   private parts: Partial<Record<Finish, THREE.BufferGeometry[]>> = {};
   private at = new THREE.Matrix4();
   private o = new THREE.Object3D();
@@ -299,14 +321,24 @@ export class LabKit {
     return this;
   }
 
+  /** The material one of its finishes is drawn with. */
+  finish(f: Finish): THREE.Material {
+    return this.set.mats[f];
+  }
+
+  /** A shape laid out 0..1 with `name` off the sheet on it, for `add('label' | 'lit', …)`. */
+  cut(g: THREE.BufferGeometry, name: P): THREE.BufferGeometry {
+    return this.set.print(g, name);
+  }
+
   /** Something printed (or, `lit`, on a screen), off the sheet: facing +Z. */
-  print(name: Print, w: number, h: number, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, lit = false): this {
-    return this.add(lit ? 'lit' : 'label', 0xffffff, printed(new THREE.PlaneGeometry(w, h), name), x, y, z, rx, ry, rz);
+  print(name: P, w: number, h: number, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, lit = false): this {
+    return this.add(lit ? 'lit' : 'label', 0xffffff, this.set.print(new THREE.PlaneGeometry(w, h), name), x, y, z, rx, ry, rz);
   }
 
   /** Printed round a cylinder's side, facing +Z, `arc` of it. */
-  wrap(name: Print, r: number, h: number, arc: number, x = 0, y = 0, z = 0, ry = 0, lit = false): this {
-    return this.add(lit ? 'lit' : 'label', 0xffffff, printed(new THREE.CylinderGeometry(r, r, h, Math.max(3, Math.round(arc * 5)), 1, true, -arc / 2, arc), name), x, y, z, 0, ry, 0);
+  wrap(name: P, r: number, h: number, arc: number, x = 0, y = 0, z = 0, ry = 0, lit = false): this {
+    return this.add(lit ? 'lit' : 'label', 0xffffff, this.set.print(new THREE.CylinderGeometry(r, r, h, Math.max(3, Math.round(arc * 5)), 1, true, -arc / 2, arc), name), x, y, z, 0, ry, 0);
   }
 
   /**
@@ -315,7 +347,7 @@ export class LabKit {
    * draw as one, but a bullet's only tried on the ones in its way.
    */
   build(into = new THREE.Group(), split = 0): THREE.Group {
-    const M = finishes();
+    const M = this.set.mats;
     const at = new THREE.Vector3();
     for (const f of Object.keys(this.parts) as Finish[]) {
       const by = new Map<string, THREE.BufferGeometry[]>();
@@ -346,10 +378,9 @@ export const ORDER: Record<Finish, number> = { matte: 0, satin: 0, metal: 0, glo
 
 /** After mergeStatic has made new meshes of them: their order again. */
 export function reorder(root: THREE.Object3D): void {
-  const M = finishes();
-  const by = new Map<THREE.Material, number>((Object.keys(M) as Finish[]).map((f) => [M[f], ORDER[f]]));
   root.traverse((o) => {
-    const k = by.get((o as THREE.Mesh).material as THREE.Material);
+    const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+    const k = m && !Array.isArray(m) && ORDER[m.userData.kit as Finish];
     if (k) o.renderOrder = k;
   });
 }
@@ -361,10 +392,9 @@ export function reorder(root: THREE.Object3D): void {
  * keep to the list it made: so after it, and before bakeGlow.)
  */
 export function weld(root: THREE.Object3D): void {
-  const mine = new Set<THREE.Material>(Object.values(finishes()));
   root.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (!m.isMesh || Array.isArray(m.material) || m.geometry.index || !(mine.has(m.material) || m.material.userData.takesGlow)) return;
+    if (!m.isMesh || Array.isArray(m.material) || m.geometry.index || !(m.material.userData.kit || m.material.userData.takesGlow)) return;
     const was = m.geometry;
     const atts = Object.entries(was.attributes) as [string, THREE.BufferAttribute][];
     const n = was.attributes.position.count;
@@ -648,18 +678,16 @@ export function smoothed(g: THREE.BufferGeometry): THREE.BufferGeometry {
 
 // -------------------------------------------------------------- the sheet
 
-const SW = 2048;
-const SH = 1024;
-type Draw = (g: CanvasRenderingContext2D, w: number, h: number) => void;
+export type Draw = (g: CanvasRenderingContext2D, w: number, h: number) => void;
 
-const text = (g: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, col: string, font = 'bold', align: CanvasTextAlign = 'center', face = 'Arial'): void => {
+export const text = (g: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, col: string, font = 'bold', align: CanvasTextAlign = 'center', face = 'Arial'): void => {
   g.font = `${font} ${size}px ${face}`;
   g.textAlign = align;
   g.fillStyle = col;
   g.fillText(s, x, y);
 };
 /** Small print: lines of it that aren't quite words. */
-const lines = (g: CanvasRenderingContext2D, x: number, y: number, w: number, n: number, gap: number, col = 'rgba(40,46,54,0.75)', t = 1.6): void => {
+export const lines = (g: CanvasRenderingContext2D, x: number, y: number, w: number, n: number, gap: number, col = 'rgba(40,46,54,0.75)', t = 1.6): void => {
   g.fillStyle = col;
   for (let i = 0; i < n; i++) {
     let at = x;
@@ -673,7 +701,7 @@ const lines = (g: CanvasRenderingContext2D, x: number, y: number, w: number, n: 
     }
   }
 };
-const triangle = (g: CanvasRenderingContext2D, x: number, y: number, s: number, fill: string, line: string): void => {
+export const triangle = (g: CanvasRenderingContext2D, x: number, y: number, s: number, fill: string, line: string): void => {
   g.beginPath();
   g.moveTo(x, y - s);
   g.lineTo(x + s * 1.1, y + s * 0.9);
@@ -1265,20 +1293,24 @@ const PRINTS = {
 
 export type Print = keyof typeof PRINTS;
 
-let sheetTex: THREE.CanvasTexture | null = null;
-const where = new Map<string, [number, number, number, number]>();
-function labelSheet(): THREE.CanvasTexture {
-  if (sheetTex) return sheetTex;
+/** One sheet of prints, and where on it each is: [left, foot, width, height] in the texture's own terms. */
+export interface PrintSheet {
+  tex: THREE.CanvasTexture;
+  where: Map<string, [number, number, number, number]>;
+}
+
+/** Everything in `prints` drawn onto one canvas: tallest first, along shelves, a gap round each for the mips. */
+export function packSheet(prints: Record<string, [number, number, Draw]>, SW: number, SH: number): PrintSheet {
   const c = document.createElement('canvas');
   c.width = SW;
   c.height = SH;
   const g = c.getContext('2d')!;
-  // Tallest first, along shelves, a gap round each for the mips
+  const where: PrintSheet['where'] = new Map();
   const PAD = 8;
   let x = PAD;
   let y = PAD;
   let row = 0;
-  for (const [name, [w, h, draw]] of (Object.entries(PRINTS) as [string, [number, number, Draw]][]).sort((a, b) => b[1][1] - a[1][1])) {
+  for (const [name, [w, h, draw]] of Object.entries(prints).sort((a, b) => b[1][1] - a[1][1])) {
     if (x + w + PAD > SW) {
       x = PAD;
       y += row + PAD;
@@ -1296,15 +1328,19 @@ function labelSheet(): THREE.CanvasTexture {
     row = Math.max(row, h);
   }
   if (y + row > SH) console.warn('LabKit: the label sheet is full', y + row);
-  sheetTex = new THREE.CanvasTexture(c);
-  sheetTex.colorSpace = THREE.SRGBColorSpace;
-  sheetTex.anisotropy = 4;
-  return sheetTex;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return { tex, where };
 }
 
-function printed(g: THREE.BufferGeometry, name: Print): THREE.BufferGeometry {
-  labelSheet();
-  const [u, v, w, h] = where.get(name)!;
+let sheet: PrintSheet | null = null;
+function labSheet(): PrintSheet {
+  return (sheet ??= packSheet(PRINTS, 2048, 1024));
+}
+
+/** The part of the sheet at `r` onto a shape that's laid out 0..1. */
+export function cutPrint(g: THREE.BufferGeometry, [u, v, w, h]: [number, number, number, number]): THREE.BufferGeometry {
   const uv = g.attributes.uv as THREE.BufferAttribute;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, u + uv.getX(i) * w, v + uv.getY(i) * h);
   return g;

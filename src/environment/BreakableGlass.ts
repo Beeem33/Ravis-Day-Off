@@ -23,6 +23,9 @@ export class BreakableGlass {
   /** Set by the level builder so shatter() can disable the movement collider. */
   colliderIndex = -1;
 
+  /** The floor under a point, where it isn't a storey's (a pane over a drop). */
+  floorAt: ((p: THREE.Vector3) => number) | null = null;
+
   private shards: Shard[] = [];
   private floorY = 0;
   private shardMat: THREE.MeshPhysicalMaterial;
@@ -141,7 +144,7 @@ export class BreakableGlass {
     // sit on a sill, and glass doesn't hover at sill height).
     this.floorY = Math.floor((c.y - this.height / 2 + 0.05) / 3.3) * 3.3;
     // Fine glittering dust from the impact point
-    particles.glassShards(hitPoint, bulletDir, this.floorY);
+    particles.glassShards(hitPoint, bulletDir, this.floorAt ? this.floorAt(hitPoint.clone().addScaledVector(bulletDir, 0.4)) : this.floorY);
 
     // Break the pane into shards on a jittered grid. Shards near the bullet
     // get blasted along it; the rest mostly just drop out of the frame.
@@ -211,10 +214,11 @@ export class BreakableGlass {
         s.mesh.rotation.x += s.spin.x * dt;
         s.mesh.rotation.y += s.spin.y * dt;
         s.mesh.rotation.z += s.spin.z * dt;
-        if (s.mesh.position.y <= this.floorY + 0.005) {
+        const floor = this.floorAt ? this.floorAt(s.mesh.position) : this.floorY;
+        if (s.mesh.position.y <= floor + 0.005) {
           // Land: lie flat on the floor, tiny skid, done
           s.landed = true;
-          s.mesh.position.y = this.floorY + 0.004 + Math.random() * 0.004;
+          s.mesh.position.y = floor + 0.004 + Math.random() * 0.004;
           s.mesh.rotation.set(-Math.PI / 2, 0, Math.random() * Math.PI * 2);
           s.mesh.position.addScaledVector(new THREE.Vector3(s.vel.x, 0, s.vel.z), 0.08);
         }

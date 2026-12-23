@@ -4,6 +4,8 @@ import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { Level14Builder, type Level14Data, ROOM, HALL, STAND } from '../environment/Level14Builder';
 import { LabTanks } from '../environment/LabTanks';
+import { LabKit, labTime } from '../environment/LabKit';
+import { ceilingBay, lump } from '../environment/LabProps';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
@@ -19,6 +21,13 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { RobotArm } from '../entities/RobotArm';
 import { LabBrawl } from './LabBrawl';
 import { smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
+
+/** What comes down on the man with the launcher. */
+function fallenBay(): THREE.Group {
+  const k = new LabKit();
+  ceilingBay(k, 2.6, 2.2);
+  return k.build();
+}
 
 /**
  * Level14Scene — the laboratory.
@@ -228,7 +237,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private rumble: { set(k: number): void; stop(): void } | null = null;
   private klaxon: { set(k: number): void; stop(): void } | null = null;
 
-  private slab: THREE.Mesh | null = null;
+  private slab: THREE.Object3D | null = null;
   private slabV = 0;
 
   private ui!: HTMLElement;
@@ -370,6 +379,16 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.hud.destroy();
     this.flashPool.dispose();
     this.ui.remove();
+    // The renderer keeps every shape and picture it has drawn till it's told it can let go: a good
+    // deal, here, for each time he's sent back. (Any that are shared just go up again when they're next wanted)
+    this.scene.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (!m.geometry) return;
+      m.geometry.dispose();
+      m.skeleton?.dispose();
+      for (const mat of ([] as THREE.Material[]).concat(m.material ?? []))
+        for (const v of Object.values(mat)) if (v instanceof THREE.Texture && !v.isRenderTargetTexture) v.dispose();
+    });
   }
 
   private buildUI(): void {
@@ -1019,7 +1038,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     // Lumps of wall blown across the lab
     for (let i = 0; i < 18; i++) {
       const s = 0.12 + Math.random() * 0.3;
-      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), new THREE.MeshStandardMaterial({ color: 0x8a948e, roughness: 0.95 }));
+      const m = lump(s);
       m.position.copy(at).add(V((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 2.5, -0.3));
       this.scene.add(m);
       this.bits.add({ obj: m, vel: V((Math.random() - 0.5) * 7, 2 + Math.random() * 4, -4 - Math.random() * 6), spin: V(Math.random() * 8, Math.random() * 8, Math.random() * 8), size: s });
@@ -1050,12 +1069,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     const g = this.gunner;
     if (!g) return;
     // A whole bay of ceiling: the slab, its beam, a light fitting still hanging off it
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 2.2), new THREE.MeshStandardMaterial({ color: 0x4b514f, roughness: 0.9 }));
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.3, 0.25), new THREE.MeshStandardMaterial({ color: 0x3a4044, roughness: 0.5, metalness: 0.7 }));
-    beam.position.set(0, -0.3, 0.6);
-    const fit = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.3), new THREE.MeshStandardMaterial({ color: 0x3a4044 }));
-    fit.position.set(0.3, -0.22, -0.4);
-    slab.add(beam, fit);
+    const slab = fallenBay();
     slab.position.set(g.position.x, ROOM.h - 0.2, g.position.z + 0.3);
     slab.rotation.set(0.15, 0.3, -0.1);
     this.scene.add(slab);
@@ -1333,7 +1347,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
       this.enemies.push(e);
       e.die(e.headWorld(new THREE.Vector3()), V(Math.random() - 0.5, 0.2, Math.random() - 0.5).normalize(), this.world, 'head', 0.6, { wound: false });
     }
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.35, 1.8), new THREE.MeshStandardMaterial({ color: 0x4b514f, roughness: 0.9 }));
+    const slab = fallenBay();
     slab.position.set(-4, 0.45, ROOM.z0 + 1.0);
     slab.rotation.set(0.15, 0.3, -0.1);
     this.scene.add(slab);
@@ -1418,7 +1432,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
   /** A lump of ceiling, from `at`. */
   private dropChunk(at: THREE.Vector3, s: number): void {
     if (this.bits.pieces.length > 160) return;
-    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), new THREE.MeshStandardMaterial({ color: 0x5e6461, roughness: 0.95 }));
+    const m = lump(s);
     m.position.copy(at);
     this.scene.add(m);
     this.bits.add({
@@ -1625,6 +1639,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
 
   private updateAtmosphere(dt: number, sdt: number): void {
     const L = this.level;
+    labTime.value += sdt;
     const fog = this.scene.fog as THREE.FogExp2;
     // Dust in the air once it starts coming down
     const dusty = this.crumbleT > 0 || this.phase === 'run' ? 1 : 0;

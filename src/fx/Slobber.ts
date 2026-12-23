@@ -12,7 +12,7 @@ import * as THREE from 'three';
  * lip takes as long to break as the punch takes to land.
  */
 
-export type Wet = 'spit' | 'sweat' | 'blood' | 'serum' | 'pink';
+export type Wet = 'spit' | 'sweat' | 'blood' | 'serum' | 'pink' | 'acid';
 
 interface Look {
   color: THREE.Color;
@@ -22,8 +22,9 @@ interface Look {
 const LOOK: Record<Wet, Look> = {
   spit: { color: new THREE.Color(0.8, 0.88, 0.86), body: 0.16 },
   sweat: { color: new THREE.Color(0.72, 0.84, 0.95), body: 0.05 },
-  blood: { color: new THREE.Color(0.34, 0.008, 0.012), body: 0.94 },
+  blood: { color: new THREE.Color(0.2, 0.0035, 0.006), body: 0.94 },
   serum: { color: new THREE.Color(0.5, 0.12, 0.95), body: 0.62 },
+  acid: { color: new THREE.Color(0.2, 0.92, 0.26), body: 0.46 },
   pink: { color: new THREE.Color(0.78, 0.3, 0.3), body: 0.4 }
 };
 
@@ -166,7 +167,20 @@ export class Slobber {
         attribute float aB;
         ${VERT_HEAD}
         void main() {
-          vec4 w = instanceMatrix * vec4(position, 1.0);
+          vec3 at = position;
+          if (aB > 0.9) {
+            // Blood in the air's no ball: a rag of it, thick at the front, drawn out behind into a tail that
+            // necks and bends, each one its own way
+            float id = float(gl_InstanceID);
+            float a = fract(id * 0.618) * 6.28;
+            float b = fract(id * 0.377);
+            float r = mix(1.0, 0.16 + 0.84 * smoothstep(-1.0, 0.55, at.y), 0.55 + 0.45 * b);
+            r *= 1.0 + 0.3 * sin(at.y * (3.2 + 3.0 * b) + a);
+            at.xz *= r;
+            at.xz += vec2(cos(a), sin(a)) * (0.42 * sin(at.y * 1.9 + a) + 0.12 * sin(at.y * 5.0 + a * 2.0)) * (0.35 + b);
+            at.y *= 1.35 + 0.9 * b;
+          }
+          vec4 w = instanceMatrix * vec4(at, 1.0);
           // (a squashed ball's normals: through the inverse of its own scale)
           mat3 m = mat3(instanceMatrix);
           vec3 s = vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]));

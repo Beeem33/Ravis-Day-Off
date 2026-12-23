@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FirstPersonArms, FirstPersonLegs, HAND, elbowToward, mixShape, type Grip, type HandShape } from './RaviVisual';
-import { FIST_AT, LEG_K, SH, SHIN, THIGH, guardR, handQ, key, locked, mirrorKey, num, sample, type HK, type NK, type Pose, type Side } from './MeleeV3Arms';
+import { FIST_AT, LEG_K, SH, SHIN, THIGH, guardL, guardR, handQ, key, locked, mirrorKey, num, sample, type HK, type NK, type Pose, type Side } from './MeleeV3Arms';
 
 /**
  * Ravi's own arms and legs for a fight that's all one long scripted piece
@@ -32,22 +32,25 @@ type Source = { kind: 'track'; keys: HK[]; t: number } | { kind: 'world'; get: (
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
 /**
- * The straight right (cross), knuckles flush on `h` (his own frame) at
- * `tHit`: from by his chin, the shoulder driven round behind it, the fist
- * turning over on the way, through a little past and held there, then home.
+ * The left uppercut, knuckles up under a chin at `h` (his own frame) at
+ * `tHit`: the shoulder dropped and the fist down by his hip, up from there
+ * with his legs under it, through the chin and on up past it, then home.
  */
-export function crossR(tLoad: number, tHit: number, h: THREE.Vector3, tHold: number, tGuard: number): HK[] {
-  const load = V(0.2, -0.17, -0.19);
-  const sh = V(0.13, -0.17, -0.1);
-  const along = h.clone().sub(sh).normalize();
+export function upperL(tHit: number, h: THREE.Vector3): HK[] {
+  // (keyed as the left's own. The fist stands on end under him: knuckles up, the palm back at Ravi)
+  const along = V(0.06, 0.93, -0.36).normalize();
+  const palm = V(-0.1, 0.36, 0.93);
   const w = h.clone().addScaledVector(along, -FIST_AT);
+  const sh = V(-0.12, -0.17, -0.12);
   return [
-    locked(key(tLoad, load, V(-0.12, 0.3, -0.95), V(-0.8, -0.55, 0), V(0.9, -0.6, 0.2), V(0.2, -0.21, 0.14), HAND.fist)),
-    locked(key(tLoad + (tHit - tLoad) * 0.5, load.clone().lerp(w, 0.45).add(V(0.02, -0.005, 0)), V(-0.1, 0.12, -1), V(-0.6, -0.8, 0), V(0.95, -0.3, 0.1), V(0.17, -0.19, 0), HAND.fist, 'in')),
-    locked(key(tHit, w, along, V(-0.12, -1, 0), V(1, -0.12, 0), sh, HAND.fist, 'lin')),
-    locked(key(tHit + 0.045, w.clone().addScaledVector(along, 0.055), along, V(-0.05, -1, 0), V(1, -0.1, 0), sh.clone().add(V(-0.02, 0, -0.03)), HAND.fist, 'out')),
-    locked(key(tHold, w.clone().addScaledVector(along, 0.02), along, V(-0.05, -1, 0), V(1, -0.2, 0), sh, HAND.fist)),
-    guardR(tGuard)
+    // Down by his hip, the shoulder dropped after it
+    locked(key(tHit * 0.45, V(-0.2, -0.47, -0.17), V(0.05, 0.62, -0.78), V(0.1, 0.75, 0.65), V(-0.6, -1, 0.35), V(-0.19, -0.31, 0.1), HAND.fist, 'out'), 0.5),
+    locked(key(tHit * 0.78, w.clone().add(V(-0.045, -0.16, 0.09)), V(0.08, 0.84, -0.54), V(0, 0.55, 0.84), V(-0.6, -1, 0.2), V(-0.16, -0.25, 0), HAND.fist, 'in'), 0.6),
+    locked(key(tHit, w, along, palm, V(-0.45, -1, 0.1), sh, HAND.fist, 'lin'), 0.7),
+    // Through him, and on up
+    locked(key(tHit + 0.07, w.clone().add(V(0.01, 0.13, -0.01)), V(0, 1, -0.1), V(-0.1, 0.1, 1), V(-0.5, -1, 0.1), sh.clone().add(V(0.01, 0.08, -0.02)), HAND.fist, 'out'), 0.6),
+    locked(key(tHit + 0.24, w.clone().add(V(0.0, 0.17, 0.05)), V(-0.05, 1, 0), V(-0.1, 0, 1), V(-0.6, -1, 0.1), sh.clone().add(V(0, 0.09, 0)), HAND.fist, 'out'), 0.6),
+    guardL(tHit + 0.6)
   ];
 }
 
@@ -144,7 +147,19 @@ export class BrawlArms {
     this.swap(side, { kind: 'world', get }, blend);
   }
 
+  /**
+   * Where a fist's knuckles are to be (world), whatever the track says, and
+   * how much (0..1): what makes a punch land on the face it's thrown at
+   * rather than near it. Asked every frame as he's laid out; null ends it.
+   */
+  touch(side: Side, get: (() => { p: THREE.Vector3; k: number }) | null): void {
+    this.on[side] = get;
+  }
+  private on: Record<Side, (() => { p: THREE.Vector3; k: number }) | null> = { l: null, r: null };
+
   off(side?: Side): void {
+    if (!side || side === 'l') this.on.l = null;
+    if (!side || side === 'r') this.on.r = null;
     if (side) this.swap(side, null, 0);
     else {
       this.swap('l', null, 0);
@@ -225,10 +240,29 @@ export class BrawlArms {
         s.shape = mixShape(f.pose.shape, s.shape, k);
         s.lock = f.pose.lock + (s.lock - f.pose.lock) * k;
       }
-      this.last[sd] = { p: s.p.clone(), q: s.q.clone(), pole: s.pole.clone(), sh: s.sh.clone(), shape: s.shape, lock: s.lock };
       const g = this.grips[sd];
       g.shape = s.shape;
       const hq = s.q.clone();
+      // On its mark: the knuckles brought to it, and the shoulder after them if it's a stretch
+      const mark = this.on[sd]?.() ?? null;
+      const to = mark && mark.k > 0 ? mark.p.clone().sub(this.holdP).applyQuaternion(this.holdQ.clone().invert()) : null;
+      const bring = (): void => {
+        if (!to || !mark) return;
+        const d = to.clone().sub(V(0, 0, -FIST_AT).applyQuaternion(hq).add(s.p));
+        s.p.addScaledVector(d, mark.k);
+        const arm = s.p.clone().sub(s.sh);
+        const over = arm.length() - 0.5;
+        if (over > 0) s.sh.addScaledVector(arm.normalize(), Math.min(over, 0.24));
+      };
+      if (to && ready && s.lock > 0.001) {
+        // (the wrist's laid along the forearm, which turns as the fist's moved: near enough first, then dead on)
+        bring();
+        const elbow = elbowToward(s.p, s.sh, s.pole);
+        hq.copy(handQ(V(0, 0, -1).applyQuaternion(hq).lerp(elbow.negate(), s.lock).normalize(), V(0, -1, 0).applyQuaternion(hq)));
+        bring();
+        hq.copy(s.q);
+      } else bring();
+      this.last[sd] = { p: s.p.clone(), q: s.q.clone(), pole: s.pole.clone(), sh: s.sh.clone(), shape: s.shape, lock: s.lock };
       if (ready) {
         const elbow = elbowToward(s.p, s.sh, s.pole);
         if (s.lock > 0.001) {

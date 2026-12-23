@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { Supplies } from '../core/Supplies';
 import * as CANNON from 'cannon-es';
+import { BrokenMouth } from '../fx/BrokenMouth';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { woundCanvas } from '../fx/BulletHoleArt';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { HitmanVisual, type HandGoal, type HitmanDrive } from './HitmanVisual';
+import { HitmanVisual, type HandGoal, type HitmanDrive, type PoseSnapshot } from './HitmanVisual';
 import { addLimbContacts } from './LimbContacts';
 
 const AMERICAN_NAMES = [
@@ -2726,10 +2727,10 @@ export class Enemy {
       eyes = Math.min(eyes, 1 - 0.6 * r);
     }
     if (!this.living) {
-      face = 0.3;
-      eyes = 0.35;
+      face = this.suffering?.mouth ?? 0.3;
+      eyes = this.suffering?.eyes ?? 0.35;
       smile = 0;
-      frown = 0.25;
+      frown = this.suffering ? 1 : 0.25;
     } else if (this.beingExecuted) {
       if (this.stabCount + this.punchCount > 0) face = Math.max(0.5, Math.exp(-this.sinceHit * 1.6));
       else face = (this.caughtAt >= 0 ? 0.28 : 0.16) + 0.08 * Math.abs(Math.sin(at * 7));
@@ -2837,9 +2838,35 @@ export class Enemy {
     if (this.civilian) this.hitman?.enrage(false);
   }
 
-  /** Model only: his face can be hit (see mash). */
-  mashable(): void {
-    this.hitman?.mashable();
+  /** Model only: his face can be hit (see mash), and with `jaw` his jaw broken (see breakJaw). */
+  mashable(jaw = false, fists = !jaw): void {
+    this.hitman?.mashable(jaw, fists);
+  }
+
+  /** Model only, after mashable(true): his chin driven up into his face from under it, 0..1. */
+  crushJaw(k: number): void {
+    this.hitman?.setCrush(k);
+  }
+
+  /** Model only, after mashable(true): what his mouth's like once his jaw's gone, hidden till it's shown. */
+  brokenMouth(): BrokenMouth | null {
+    return this.hitman ? new BrokenMouth(this.hitman) : null;
+  }
+
+  /** Limp, but not dead yet: how wide his mouth is and how far open his eyes, in place of a dead man's face. */
+  suffering: { mouth: number; eyes: number } | null = null;
+
+  /** Keep the ragdoll from being put to sleep a while longer: something's still moving it. */
+  stir(): void {
+    if (this.living || !this.ragdoll.length) return;
+    this.settled = false;
+    this.deadTimer = Math.min(this.deadTimer, 1);
+    for (const { body } of this.ragdoll) if (body.sleepState !== CANNON.Body.AWAKE) body.wakeUp();
+  }
+
+  /** Model only, after mashable(true): how broken his jaw is (0..1), and which way it's swinging. */
+  breakJaw(k: number, swing = 0): void {
+    this.hitman?.setJaw(k, swing);
   }
 
   /** Model only: his face driven to his right, to his left, flattened, and rippling. */
@@ -3486,6 +3513,14 @@ export class Enemy {
   /** One part of his ragdoll (head, torso, …), if he has one: where it is. */
   ragdollPart(name: string): CANNON.Body | null {
     return this.ragdollByName.get(name) ?? null;
+  }
+
+  /** How he's lying (or stood) this moment, joint by joint; and coming out of that into the way he's posed now, `k` of the way. */
+  snapshotPose(): PoseSnapshot | null {
+    return this.hitman?.snapshot() ?? null;
+  }
+  blendPose(from: PoseSnapshot, k: number): void {
+    this.hitman?.blendFrom(from, k);
   }
 
   /** Every ragdoll body, by name. */

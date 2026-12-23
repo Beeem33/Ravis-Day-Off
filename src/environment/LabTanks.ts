@@ -344,6 +344,7 @@ export class LabTanks {
   private drops: THREE.InstancedMesh;
   private drop = Array.from({ length: DROPS }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), s: 0, life: 0 }));
   private nextDrop = 0;
+  private gout: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private shards: THREE.InstancedMesh;
   private shard: Shard[] = [];
   private shardsLive = false;
@@ -519,6 +520,81 @@ export class LabTanks {
     this.drops.renderOrder = 5;
     this.drops.visible = false;
     this.group.add(this.jets, this.drops);
+    // The whole tankful let go at once: a lump of it, coming down and out, tearing into sheets and strings as it goes
+    this.gout = new THREE.Mesh(
+      new THREE.CylinderGeometry(1, 1, 1, 72, 56, true).translate(0, 0.5, 0),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        uniforms: { uK: { value: 0 }, uR: { value: 0.45 }, uH: { value: 2 }, uC: { value: new THREE.Color(0x3fdc62) }, uOut: { value: new THREE.Vector2(0, 1) } },
+        vertexShader: /* glsl */ `
+          uniform float uK, uR, uH;
+          uniform vec2 uOut;
+          varying vec3 vP;
+          varying vec3 vV;
+          varying float vThin;
+          float gh(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+          float gn(vec3 p) {
+            vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(mix(gh(i), gh(i + vec3(1,0,0)), f.x), mix(gh(i + vec3(0,1,0)), gh(i + vec3(1,1,0)), f.x), f.y),
+                       mix(mix(gh(i + vec3(0,0,1)), gh(i + vec3(1,0,1)), f.x), mix(gh(i + vec3(0,1,1)), gh(i + vec3(1,1,1)), f.x), f.y), f.z);
+          }
+          void main() {
+            vec2 d = normalize(position.xz);
+            float h = position.y;
+            vP = vec3(d * 1.6, h * 3.0);
+            float lump = gn(vec3(d * 2.6, h * 4.0)) - 0.5;
+            float fine = gn(vec3(d * 7.0, h * 9.0 - uK * 2.0)) - 0.5;
+            float y = h * uH - 4.9 * uK * uK * (0.85 + 0.5 * gn(vec3(d * 3.0, 4.0)));
+            // (what's down already's going out over the edge)
+            float under = max(0.0, -y);
+            float over = min(under, 1.35);
+            float r = uR * (1.0 + 0.5 * uK) + (lump * 0.34 + fine * 0.13) * smoothstep(0.0, 0.3, uK) + over * 0.62;
+            float way = 0.55 + 0.45 * dot(d, uOut);
+            r = mix(r, uR + (r - uR) * way, 0.7);
+            y = y > 0.0 ? y : 0.1 * smoothstep(0.0, 0.2, under) + 0.12 * fine - 0.42 * smoothstep(0.15, 0.7, over);
+            vec4 mv = viewMatrix * modelMatrix * vec4(d.x * r, y, d.y * r, 1.0);
+            vV = mv.xyz;
+            vThin = smoothstep(0.03, 0.55, uK) + 0.35 * over;
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uC;
+          uniform float uK;
+          varying vec3 vP;
+          varying vec3 vV;
+          varying float vThin;
+          float gh(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+          float gn(vec3 p) {
+            vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(mix(gh(i), gh(i + vec3(1,0,0)), f.x), mix(gh(i + vec3(0,1,0)), gh(i + vec3(1,1,0)), f.x), f.y),
+                       mix(mix(gh(i + vec3(0,0,1)), gh(i + vec3(1,0,1)), f.x), mix(gh(i + vec3(0,1,1)), gh(i + vec3(1,1,1)), f.x), f.y), f.z);
+          }
+          void main() {
+            // Torn: long down the way it's falling
+            float n = 0.6 * gn(vec3(vP.xy * 4.0, vP.z * 1.3 + 2.0)) + 0.4 * gn(vec3(vP.xy * 11.0, vP.z * 4.0));
+            float left = n - vThin * 0.62 + 0.12;
+            if (left < 0.0) discard;
+            vec3 nn = normalize(cross(dFdx(vV), dFdy(vV)));
+            vec3 e = normalize(-vV);
+            nn = normalize(nn + 0.7 * (vec3(gn(vP * vec3(9.0, 9.0, 5.0)), gn(vP * vec3(9.0, 9.0, 5.0) + 7.0), 0.5) - 0.5));
+            if (dot(nn, e) < 0.0) nn = -nn;
+            float f = pow(1.0 - clamp(dot(nn, e), 0.0, 1.0), 2.0);
+            vec3 up = (viewMatrix * vec4(0.2, 0.95, 0.25, 0.0)).xyz;
+            float s = pow(clamp(dot(reflect(-e, nn), up), 0.0, 1.0), 22.0);
+            float rim = 1.0 - smoothstep(0.0, 0.07, left);
+            vec3 col = uC * (0.16 + 0.5 * f + 0.35 * rim) + vec3(0.8, 1.0, 0.85) * (s * 0.7 + 0.2 * rim * f);
+            gl_FragColor = vec4(col, clamp(0.34 + 0.45 * f + 0.35 * rim + s * 0.5, 0.0, 0.93) * smoothstep(0.0, 0.02, left) * (1.0 - smoothstep(0.55, 0.8, uK)));
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }`
+      })
+    );
+    this.gout.frustumCulled = false;
+    this.gout.renderOrder = 6;
+    this.gout.visible = false;
+    this.group.add(this.gout);
     // Its glass, for when one's gone through: curved splinters, the same clear stuff, catching the light
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.45, 0.03, 0.55, -0.3, 0.02, 0.1, 0.62, 0, -0.5, -0.45, -0.03, 0.55, -0.3, -0.04, 0.1, 0.62, -0.05], 3));
@@ -568,8 +644,10 @@ export class LabTanks {
    * Somebody's gone through it: the glass out in pieces and what was in it out over the floor, all
    * of it away along `dir` or back out the way he came in; the cap left up on its pillars, a
    * jagged rim round the bottom. `quiet`: it happened a while ago (a restart after the fight).
+   * `back`: only the way in's gone — the far side of the glass is still stood there, broken off
+   * at the top, and whoever went in has it at his back.
    */
-  smash(s: TankSpec, dir: THREE.Vector3, quiet = false): void {
+  smash(s: TankSpec, dir: THREE.Vector3, quiet = false, back = false): void {
     const t = this.tanks.get(s);
     if (!t || t.gone >= 0) return;
     t.gone = quiet ? 60 : 0;
@@ -582,11 +660,21 @@ export class LabTanks {
     // What's left stood in the rim, top and bottom
     const mat = (s.glass.material as THREE.Material) ?? this.shards.material;
     for (const [y0, up, much] of [[s.y0 - 0.02, 1, 0.42], [s.cap, -1, 0.26]] as const) {
-      const N = 46;
+      const N = back ? 84 : 46;
       const pos: number[] = [];
       let h = 0.1;
       const hs: number[] = [];
       for (let i = 0; i < N; i++) hs.push((h = THREE.MathUtils.clamp(Math.random() < 0.35 ? Math.random() * much : h * (0.45 + Math.random()), 0.012, much)));
+      if (back && up > 0) {
+        let edge = 0;
+        for (let i = 0; i < N; i++) {
+          const a = (i / N) * Math.PI * 2;
+          const far = smooth((Math.cos(a) * t.out.x + Math.sin(a) * t.out.z + 0.02) / 0.62);
+          // (steps and points along the top of it, not a wave)
+          if (Math.random() < 0.4) edge = Math.random() - 0.5;
+          hs[i] = Math.max(hs[i], far * (1.42 + 0.62 * edge + 0.2 * Math.random()));
+        }
+      }
       for (let i = 0; i < N; i++) {
         const a = (i / N) * Math.PI * 2;
         const b = ((i + 1) / N) * Math.PI * 2;
@@ -647,8 +735,7 @@ export class LabTanks {
       t.level = s.y0 + (s.y1 - s.y0) * Math.max(0, 1 - k * k);
       this.fill(t);
       const w = 1 + 0.75 * smooth(k);
-      s.fluid.scale.x = s.fluid.scale.z = w;
-      if (k >= 1) s.fluid.visible = false;
+      s.fluid.visible = false;
       let n = Math.random() < (dt * 520) % 1 ? 1 : 0;
       n += Math.floor(dt * 520);
       while (n-- > 0) {
@@ -665,6 +752,32 @@ export class LabTanks {
         this.drops.setColorAt(i, LabTanks.col.copy(s.color).lerp(LabTanks.white, 0.35));
         if (this.drops.instanceColor) this.drops.instanceColor.needsUpdate = true;
         this.dropsLive = true;
+      }
+    }
+    const u = this.gout.material.uniforms;
+    if (t.gone < 0.8) {
+      this.gout.visible = true;
+      this.gout.position.set(s.x, s.y0, s.z);
+      u.uK.value = t.gone;
+      u.uR.value = s.r * 0.96;
+      u.uH.value = s.y1 - s.y0;
+      u.uC.value.copy(s.color);
+      u.uOut.value.set(-t.out.x, -t.out.z);
+    } else if (was < 0.8) this.gout.visible = false;
+    // What's in the pipes over it, still coming down on whoever's under it
+    if (t.gone < 4.2) {
+      const left = 1 - t.gone / 4.2;
+      for (let i = 0; i < 7; i++) {
+        if (i / 7 > left * 1.35) continue;
+        const a = i * 2.399 + 0.4;
+        const d = 0.09 + 0.045 * i;
+        const o = LabTanks.a.set(s.x + Math.cos(a) * d, s.cap - 0.02, s.z + Math.sin(a) * d);
+        const v = LabTanks.b.set(Math.cos(a) * 0.12, -0.5, Math.sin(a) * 0.12);
+        // (as far as his shoulders, if he's sat in there)
+        const y = 0.72 + 0.32 * ((i * 0.618) % 1);
+        const T = (-0.5 + Math.sqrt(0.25 + 2 * G * (o.y - y))) / G;
+        this.jet(o, v, T, (0.008 + 0.022 * ((i * 0.377 + 0.3) % 1)) * (0.35 + 0.65 * left), left, i * 3.1, s.color);
+        if (Math.random() < dt * 40 * left) this.splash(LabTanks.a.set(o.x + v.x * T, y, o.z + v.z * T), left, s.color);
       }
     }
     // Over the plinth's edge and across the floor for a while yet

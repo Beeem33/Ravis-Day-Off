@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { StaffSpot } from '../entities/CivilianAI';
 import { mergeStatic } from './mergeStatic';
+import { RollingChairs } from './RollingChairs';
 import { BreakableGlass } from './BreakableGlass';
 import { breakableVendingGlass, type LevelParts } from './vendingGlass';
 import { FlickeringLight } from './FlickeringLight';
@@ -37,6 +38,8 @@ export interface EnemySpawn {
 export interface LevelData {
   /** Somewhere for the staff to hide, hammer, or slide down a wall. */
   staffSpots: StaffSpot[];
+  /** The desk chairs, which roll. */
+  chairs: RollingChairs;
   group: THREE.Group;
   colliders: Collider[];
   /** Raycast targets for bullets (everything solid + glass + enemies get added later). */
@@ -187,6 +190,7 @@ export class OfficeLevelBuilder {
   private occluders: THREE.Object3D[] = [];
   private glassPanes: BreakableGlass[] = [];
   private flickering: FlickeringLight[] = [];
+  private chairs = new RollingChairs();
 
   private carpetMat!: THREE.MeshLambertMaterial;
   private carpetUpMat!: THREE.MeshLambertMaterial;
@@ -222,6 +226,7 @@ export class OfficeLevelBuilder {
     // doors have frames of their own)
     this.group.add(trimWalls(this.walls, { h: WALL_H, bare: () => true }));
     this.foldDressing();
+    this.group.add(this.chairs.build(officeChair()).group);
 
     return {
       group: this.group,
@@ -230,6 +235,7 @@ export class OfficeLevelBuilder {
       occluders: this.occluders,
       waypoints: this.makeWaypoints(),
       staffSpots: this.makeStaffSpots(),
+      chairs: this.chairs,
       enemySpawns: [
         { pos: new THREE.Vector3(0, 0, 10.5), yaw: Math.PI },
         { pos: new THREE.Vector3(-5, 0, -8), yaw: 0 },
@@ -641,11 +647,8 @@ export class OfficeLevelBuilder {
     const seatX = cx + (Math.random() - 0.5) * 1.4;
     this.screen(0.55, 0.35, seatX, 0.95, cz + 0.6 * s, facing + Math.PI);
     // Office chair — the same task chair the intro uses
-    const chair = officeChair();
-    chair.position.set(cx + (Math.random() - 0.5) * 0.8, 0, cz - 0.25 * s);
     // Back towards the desk, turned a little as if pushed away in a hurry
-    chair.rotation.y = (s > 0 ? Math.PI : 0) + (Math.random() - 0.5) * 0.9;
-    this.group.add(chair);
+    this.chairs.add(cx + (Math.random() - 0.5) * 0.8, cz - 0.25 * s, (s > 0 ? Math.PI : 0) + (Math.random() - 0.5) * 0.9);
 
     // Clutter, built in desk-local space then turned to face the same way
     const clutter = this.deskClutter(1.35, seatX - cx);
@@ -679,7 +682,7 @@ export class OfficeLevelBuilder {
       o.rotation.y = yaw;
       g.add(o);
     };
-    put(keyboardSet(1), sx, top, near + 0.02, jitter(0.12));
+    put(keyboardSet(), sx, top, near + 0.02, jitter(0.12));
     // Tower on the floor, under the desk, clear of the drawers
     put(towerCase(), awayFromSeat * (halfW - 0.66), 0, 0.02, Math.PI / 2);
 
@@ -694,7 +697,7 @@ export class OfficeLevelBuilder {
 
     // Mug, pen cup, desk phone, letter tray — each desk gets its own mix
     if (Math.random() < 0.8) {
-      put(mug(this.pick(this.accentMats).color.getHex()), sx - 0.36 + jitter(0.1), top, near + jitter(0.08), Math.random() * 6);
+      put(mug(this.pick(this.accentMats).color.getHex()), sx + 0.36 + jitter(0.1), top, near + jitter(0.08), Math.random() * 6);
     }
     if (Math.random() < 0.6) {
       const px = THREE.MathUtils.clamp(sx + 0.5, -halfW + 0.1, halfW - 0.1);
@@ -795,10 +798,9 @@ export class OfficeLevelBuilder {
     g.add(clutter);
 
     // Task chair pulled out from the working side, and a bin beside it
-    const chair = officeChair();
-    chair.position.set(seatX + 0.08, 0, D / 2 + 0.4);
-    chair.rotation.y = Math.PI + (Math.random() - 0.5) * 0.7;
-    g.add(chair);
+    // (the sitter faces the desk, −Z from there)
+    const [px, pz] = [seatX + 0.08, D / 2 + 0.4];
+    this.chairs.add(cx + px * cr + pz * sr, cz - px * sr + pz * cr, rot + Math.PI + (Math.random() - 0.5) * 0.7);
     const bin = trashCan();
     bin.position.set(-W / 2 + 0.2, 0, D / 2 + 0.28);
     g.add(bin);
@@ -974,6 +976,10 @@ export class OfficeLevelBuilder {
 
     // Chairs shoved back or tipped over as people ran
     const chairAt = (x: number, y: number, z: number, yaw: number, tipped: boolean): void => {
+      if (!tipped) {
+        this.chairs.add(x, z, yaw);
+        return;
+      }
       const c = officeChair();
       c.position.set(x, y, z);
       c.rotation.y = yaw;
@@ -1013,7 +1019,7 @@ export class OfficeLevelBuilder {
     // ...and standing on desks and counters
     for (const [x, y, z] of [
       [-13.1, 0.72, -1.35], [-9.1, 0.72, -1.35], [-5.1, 0.72, 1.55], [-1.1, 0.72, -1.35],
-      [0.9, 1.145, 7.05], [-2.1, 0.72, -10.3], [2.9, 0.72, -6.5], [-5.0, 1.5, -11.85],
+      [0.9, 1.145, 7.05], [-2.32, 0.72, -10.5], [2.9, 0.72, -6.5], [-5.0, 1.5, -11.85],
     ] as const) {
       const can = sodaCan();
       can.position.set(x, y, z);

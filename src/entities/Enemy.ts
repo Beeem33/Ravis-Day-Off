@@ -1237,6 +1237,9 @@ export class Enemy {
     curl?: number;
     /** Which way the elbows go when the hands are placed; x is mirrored for the left. */
     elbow?: THREE.Vector3;
+    /** The same for one arm only (x outwards for either), over `elbow`: a hand on the head and the other on a desk want different things. */
+    elbowR?: THREE.Vector3;
+    elbowL?: THREE.Vector3;
     /** Shoulders and head moved by this, in the body's frame: hunching over a desk. */
     shift?: THREE.Vector3;
     /** Head rotation, instead of whatever the head would otherwise be doing. */
@@ -1261,6 +1264,19 @@ export class Enemy {
     liftL?: number;
     liftR?: number;
   } | null = null;
+
+  /**
+   * Arms the way arms go, for whoever's hands are all over the place: an
+   * elbow nobody has asked anything of hangs down and back of the line from
+   * shoulder to hand, wherever that hand is (behind him with the hand at his
+   * side, under it with the hand out in front, in front of it with the hand
+   * up on his head), and a placed hand never folds back on its own wrist.
+   */
+  naturalArms = false;
+  /** Where each elbow's been swung to so far, and how much of the rest of the way it goes this frame. */
+  private poleR = new THREE.Vector3();
+  private poleL = new THREE.Vector3();
+  private poleK = 1;
 
   private static _ikW = new THREE.Vector3();
   private static _ikN = new THREE.Vector3();
@@ -1288,6 +1304,14 @@ export class Enemy {
     w.normalize();
     const a = Math.acos(THREE.MathUtils.clamp((UPPER * UPPER + d * d - FORE * FORE) / (2 * UPPER * d), -1, 1));
     const n = Enemy._ikN.set((pole?.x ?? 0.3) * side, pole?.y ?? -1, pole?.z ?? -0.3);
+    // (the quarter turn from the hand's direction, in the plane he faces along, and out and down a bit)
+    if (this.naturalArms) {
+      if (!pole) n.set(0.42 * side, w.z - 0.35, -w.y + 0.1);
+      // Swung round to there, never flicked
+      const was = side > 0 ? this.poleR : this.poleL;
+      if (was.lengthSq() < 1e-6) was.copy(n.normalize());
+      n.copy(was.lerp(n.normalize(), this.poleK));
+    }
     n.addScaledVector(w, -n.dot(w));
     if (n.lengthSq() < 1e-6) n.set(0, -1, 0).addScaledVector(w, -w.y);
     n.normalize();
@@ -2641,6 +2665,14 @@ export class Enemy {
     this.curlL += (curlL - this.curlL) * k;
     R.curl = this.curlR;
     L.curl = this.curlL;
+    const natural = this.naturalArms && this.living && !this.beingExecuted;
+    R.wrist = L.wrist = natural ? Enemy.WRIST : undefined;
+    R.pole = L.pole = null;
+    if (natural && this.pose) {
+      const q = this.root.getWorldQuaternion(Enemy._hq);
+      if (this.pose.handR && this.poleR.lengthSq() > 1e-6) R.pole = Enemy._poleR.copy(this.poleR).applyQuaternion(q);
+      if (this.pose.handL && this.poleL.lengthSq() > 1e-6) L.pole = Enemy._poleL.copy(this.poleL).applyQuaternion(q);
+    }
     d.kneel = this.kneelBlend;
     d.plant = this.plantNow;
     this.hitman!.sync(d);
@@ -2687,6 +2719,10 @@ export class Enemy {
     this.frownNow += (frown - this.frownNow) * km;
     this.hitman!.setMouth(this.smileNow, this.frownNow);
   }
+  /** As far as a wrist folds, radians. */
+  private static readonly WRIST = 0.95;
+  private static _poleR = new THREE.Vector3();
+  private static _poleL = new THREE.Vector3();
   private faceOpen = 0;
   /** Talking: the jaw works while it is set. */
   speaking = false;
@@ -3173,6 +3209,9 @@ export class Enemy {
 
     // A cutscene's held pose goes on last, over everything above
     const p = this.pose;
+    this.poleK = 1 - Math.exp(-dt * 16);
+    if (!p?.handR) this.poleR.set(0, 0, 0);
+    if (!p?.handL) this.poleL.set(0, 0, 0);
     if (p) {
       // Legs first: a squat or a wide stance moves the hips, and everything
       // above them goes with the hips
@@ -3212,8 +3251,8 @@ export class Enemy {
       if (p.foreR !== undefined) this.foreR.rotation.set(p.foreR, 0, 0);
       if (p.armL) this.armL.quaternion.copy(p.armL);
       if (p.foreL !== undefined) this.foreL.rotation.set(p.foreL, 0, 0);
-      if (p.handR) this.reachArm(this.armR, this.foreR, p.handR, 1, p.elbow);
-      if (p.handL) this.reachArm(this.armL, this.foreL, p.handL, -1, p.elbow);
+      if (p.handR) this.reachArm(this.armR, this.foreR, p.handR, 1, p.elbowR ?? p.elbow);
+      if (p.handL) this.reachArm(this.armL, this.foreL, p.handL, -1, p.elbowL ?? p.elbow);
       if (p.head) this.head.rotation.copy(p.head);
       if (p.lean !== undefined) this.torso.rotation.x = p.lean;
       // And the chest itself, last, so the lean above leans him the way his

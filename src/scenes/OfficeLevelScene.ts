@@ -849,6 +849,11 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       }
     }
     if (!this.over && this.awake) this.updateCivilianHunt(dt);
+    const chairs = this.level.chairs;
+    chairs.meet(this.player.position, 0.26);
+    for (const e of this.enemies) if (e.alive) chairs.meet(e.position, 0.2);
+    if (this.awake) for (const c of this.civilians) if (c.alive) chairs.meet(c.position, 0.2);
+    chairs.update(dt, this.level.colliders);
     this.checkExit(dt);
 
     for (const f of this.level.flickering) f.update(dt);

@@ -635,7 +635,7 @@ export class IntroOfficeBuilder {
     // Keyboard and mouse in front of the screen, between it and Ravi
     const top = deskModel(2.6, 0.8, 0.72);
     top.position.set(-5, 0, deskZ);
-    const keys = keyboardSet(-1);
+    const keys = keyboardSet();
     keys.position.set(-5, 0.72, front - 0.15);
     keys.rotation.y = Math.PI + 0.03;
     const pc = towerCase(); // under the desk
@@ -787,7 +787,7 @@ export class IntroOfficeBuilder {
     const top = deskModel(2.2, 0.8, 0.72);
     top.position.set(4.0, 0, dz);
     top.rotation.y = Math.PI;
-    const keys = keyboardSet(1);
+    const keys = keyboardSet();
     keys.position.set(4.0, 0.72, dz - 0.26);
     keys.rotation.y = -0.03;
     const pc = towerCase();
@@ -1088,7 +1088,7 @@ export class IntroOfficeBuilder {
     }
     // A phone on her desk, and a plant that's given up in the corner by the corridor
     const phone = deskPhone();
-    add(phone, 3.55, 0.72, Z1 - 0.7 - 0.12, Math.PI + 0.2);
+    add(phone, 3.42, 0.72, Z1 - 0.7 + 0.16, Math.PI + 0.2); // (behind the mouse)
     const dying = flowerPot('dying');
     add(dying, 6.45, 0, S - 0.4, 0.7);
     this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(6.25, 0, S - 0.6), new THREE.Vector3(6.65, 1.0, S - 0.2)) });

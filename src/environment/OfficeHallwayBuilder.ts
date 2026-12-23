@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeStatic } from './mergeStatic';
 import { BreakableGlass } from './BreakableGlass';
+import { fixedBlinds, LiftingBlinds, type BlindOpts } from './Blinds';
 import { FlickeringLight } from './FlickeringLight';
 import { marbleCanvas } from './PrologueBuilder';
 import type { Collider } from './OfficeLevelBuilder';
@@ -68,8 +69,10 @@ export interface HallwayData {
   spawn: THREE.Vector3;
   spawnYaw: number;
   staff: StaffSpot[];
-  /** The blinds somebody's looking out through: morph 0 shut .. 1 parted. */
-  peekBlinds: THREE.Mesh;
+  /** The blinds somebody's looking out under: he works them by their cord. */
+  peekBlinds: LiftingBlinds;
+  /** The rooms' lights, such as they are. */
+  rooms: RoomLight[];
   /** The store cupboard's door: turn it about y to swing it out into the hall. */
   storeDoor: THREE.Group;
   storeCollider: Collider;
@@ -77,10 +80,35 @@ export interface HallwayData {
   sparks: THREE.Vector3[];
   /** The shadow going back and forth behind the lit blinds (moves along x between these). */
   shadow: { mesh: THREE.Mesh; x0: number; x1: number };
-  /** The lit blinds' glow, to flicker with. */
+  /** The one room with its light on: the glow behind its blinds, what of it comes through the slats, and its window. */
   glow: THREE.MeshBasicMaterial;
+  glowSlats: THREE.MeshLambertMaterial;
+  glowAt: THREE.Vector3;
   /** A light hanging by one end. */
   swing: THREE.Object3D;
+}
+
+/**
+ * A room off the hallway and how dark it is. The dark is real enough to look
+ * into: sheets of it one behind another from the window back, so whoever's at
+ * the glass can be made out and whoever's at the back can hardly be. `shade`
+ * is what they're all drawn with: thin it and the light's on in there.
+ */
+export interface RoomLight {
+  /** Off for good; or a tube that keeps trying. */
+  kind: 'dark' | 'failing';
+  window: THREE.Vector3;
+  shade: THREE.MeshBasicMaterial;
+  /** How thick each sheet of it is with the light off, and on. */
+  off: number;
+  on: number;
+  lamp: THREE.PointLight;
+  lampOff: number;
+  lampOn: number;
+  /** The tube in its fitting, if it's one that comes on. */
+  tube: THREE.MeshBasicMaterial | null;
+  /** 0 off .. 1 on, as of now. The scene keeps this. */
+  k: number;
 }
 
 interface Opening {
@@ -372,70 +400,6 @@ function slatCanvas(): HTMLCanvasElement {
   });
 }
 
-// ------------------------------------------------------------------ blinds
-
-interface BlindOpts {
-  /** Slats' tilt, radians: 0 flat (open), 1.2 nearly shut. */
-  tilt?: number;
-  /** A gap pulled in them by a pair of fingers, as a morph target. */
-  part?: { x: number; y: number };
-  /** Chance of a slat being gone, or hanging by one end. */
-  wreck?: number;
-  /** One end lower than the other, metres. */
-  crooked?: number;
-  seed?: number;
-  /** A light on behind them. */
-  lit?: boolean;
-}
-
-/**
- * Venetian blinds, slat by slat: origin at the top middle, hanging down `h`
- * from there, facing +Z. Real geometry, so a gap can be pulled in them and
- * whoever's behind shows through it.
- */
-function blindSlats(w: number, h: number, o: BlindOpts = {}): THREE.BufferGeometry {
-  const r = rng(o.seed ?? 7);
-  const pitch = 0.042;
-  const n = Math.floor((h - 0.05) / pitch);
-  const segs = o.part ? 26 : 2;
-  const geos: THREE.BufferGeometry[] = [];
-  const parted: number[] = [];
-  const tilt = o.tilt ?? 1.1;
-  for (let i = 0; i < n; i++) {
-    const roll = r();
-    if (o.wreck && roll < o.wreck * 0.35) continue;
-    const g = new THREE.PlaneGeometry(w, 0.047, segs, 1);
-    g.rotateX(-Math.PI / 2 + tilt + (r() - 0.5) * 0.06);
-    if (o.wreck && roll < o.wreck) {
-      // Hanging off one of its cords
-      const s = r() < 0.5 ? -1 : 1;
-      g.translate(s * w * 0.42, 0, 0);
-      g.rotateZ(s * (0.12 + r() * 0.35));
-      g.translate(-s * w * 0.42, 0, 0);
-    }
-    const y = -0.045 - i * pitch;
-    g.translate(0, y, 0);
-    const p = g.attributes.position as THREE.BufferAttribute;
-    for (let k = 0; k < p.count; k++) {
-      const sag = (o.crooked ?? 0) * (p.getX(k) / w + 0.5) * ((i + 1) / n);
-      p.setY(k, p.getY(k) - sag);
-      if (o.part) {
-        const dx = (p.getX(k) - o.part.x) / 0.17;
-        const dy = p.getY(k) - o.part.y;
-        const fall = Math.exp(-dx * dx) * Math.exp(-Math.abs(dy) / 0.05);
-        parted.push(0, (dy >= 0 ? 1 : -1) * 0.062 * fall, -0.012 * fall);
-      }
-    }
-    geos.push(g);
-  }
-  const out = mergeGeometries(geos, false)!;
-  if (o.part) {
-    out.morphAttributes.position = [new THREE.Float32BufferAttribute(parted, 3)];
-    out.morphTargetsRelative = true;
-  }
-  return out;
-}
-
 // ------------------------------------------------------------------ builder
 
 export class OfficeHallwayBuilder {
@@ -450,7 +414,9 @@ export class OfficeHallwayBuilder {
   private staff: StaffSpot[] = [];
   /** Left out of the fold: the scene moves them, or they're already one mesh. */
   private live = new Set<THREE.Object3D>();
-  private peekBlinds!: THREE.Mesh;
+  private peekBlinds!: LiftingBlinds;
+  private rooms: RoomLight[] = [];
+  private glowAt = V(0, 0, 0);
   private storeDoor!: THREE.Group;
   private storeCollider!: Collider;
   private shadow!: HallwayData['shadow'];
@@ -505,11 +471,14 @@ export class OfficeHallwayBuilder {
       spawnYaw: -Math.PI / 2,
       staff: this.staff,
       peekBlinds: this.peekBlinds,
+      rooms: this.rooms,
       storeDoor: this.storeDoor,
       storeCollider: this.storeCollider,
       sparks: this.sparks,
       shadow: this.shadow,
       glow: this.glow,
+      glowSlats: this.M.slatLit,
+      glowAt: this.glowAt,
       swing: this.swing
     };
   }
@@ -642,11 +611,11 @@ export class OfficeHallwayBuilder {
     return axis === 'x' ? (out > 0 ? Math.PI : 0) : out > 0 ? -Math.PI / 2 : Math.PI / 2;
   }
 
-  /** A window on to a room: frame, mullions, panes, a dark film behind them (nobody's got the lights on), and its blinds. */
+  /** A window on to a room: frame, mullions, panes, and its blinds (`cord`: ones somebody's going to work, and how far along the window they pull them from). */
   private window(
     axis: Axis, face: number, out: 1 | -1, o: Opening,
-    opts: { film?: number; blinds?: BlindOpts & { drop: number }; panes?: number } = {}
-  ): THREE.Mesh | null {
+    opts: { blinds?: Omit<BlindOpts, 'full'>; lit?: boolean; panes?: number; cord?: number } = {}
+  ): LiftingBlinds | null {
     const M = this.M;
     const w = o.a1 - o.a0;
     const h = o.y1 - o.y0;
@@ -678,30 +647,70 @@ export class OfficeHallwayBuilder {
       this.shootables.push(pane.mesh);
       this.glassPanes.push(pane);
     }
-    if (opts.film !== 0) {
-      const film = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, h - 0.06), new THREE.MeshBasicMaterial({ color: 0x05070a, transparent: true, opacity: opts.film ?? 0.5, depthWrite: false }));
-      film.position.set(0, h / 2, -0.115);
-      film.renderOrder = -1;
-      g.add(film);
-    }
-    if (!opts.blinds) return null;
-    const b = opts.blinds;
-    bar(w - 0.12, 0.05, 0.06, 0, h - 0.1, -0.055, M.alu);
-    const slats = new THREE.Mesh(blindSlats(w - 0.14, b.drop, b), b.lit ? M.slatLit : M.slat);
-    slats.position.set(0, h - 0.08, -0.06);
-    g.add(slats);
-    for (const s of [-0.36, 0.36]) bar(0.012, b.drop - 0.04, 0.002, s * w, h - 0.08 - b.drop + 0.02, -0.034, M.paper);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(w - 0.14, 0.022, 0.05), M.alu);
-    foot.position.set(0, h - 0.09 - b.drop - (b.crooked ?? 0) / 2, -0.06);
-    foot.rotation.z = -Math.atan2(b.crooked ?? 0, w);
-    g.add(foot);
-    // The cord it's worked by
-    bar(0.006, Math.min(h - 0.2, b.drop + 0.25), 0.006, w / 2 - 0.16, h - 0.12 - Math.min(h - 0.2, b.drop + 0.25), -0.03, M.dark);
-    if (b.part) {
-      slats.morphTargetInfluences = [0];
+    // The blinds: a headrail, and the slats hung off it, just inside the frame
+    bar(w - 0.12, 0.05, 0.06, 0, h - 0.1, -0.055, M.frame);
+    const top = V(0, h - 0.08, -0.06);
+    const full = h - 0.145;
+    const looks = { slat: opts.lit ? M.slatLit : M.slat, rail: M.alu, tape: M.paper, cord: M.paper };
+    if (opts.cord !== undefined) {
+      const lift = new LiftingBlinds(w - 0.14, full, opts.blinds?.tilt ?? 1.16, looks, opts.cord, 0.45);
+      lift.group.position.copy(top);
+      g.add(lift.group);
       this.live.add(g);
+      return lift;
     }
-    return slats;
+    if (opts.blinds) {
+      const b = fixedBlinds(w - 0.14, { ...opts.blinds, full }, looks);
+      b.position.copy(top);
+      g.add(b);
+    }
+    return null;
+  }
+
+  /**
+   * The dark in a room: a sheet at the window (`film`), then more of them
+   * going back, `depths` metres in from the wall. See RoomLight.
+   */
+  private darken(
+    axis: Axis, face: number, out: 1 | -1, o: Opening, a0: number, a1: number, depths: number[],
+    lamp: THREE.PointLight, how: { off: number; on?: number; film?: boolean; kind?: RoomLight['kind']; lampOn?: number; tube?: THREE.MeshBasicMaterial }
+  ): void {
+    const yaw = this.facing(axis, out);
+    const geos: THREE.BufferGeometry[] = [];
+    const sheet = (w: number, h: number, along: number, y: number, back: number): void => {
+      const p = this.on(axis, face, out, along, y, back);
+      geos.push(new THREE.PlaneGeometry(w, h).rotateY(yaw).translate(p.x, p.y, p.z));
+    };
+    if (how.film !== false) sheet(o.a1 - o.a0 - 0.06, o.y1 - o.y0 - 0.06, (o.a0 + o.a1) / 2, (o.y0 + o.y1) / 2, T / 2 + 0.125);
+    for (const d of depths) sheet(a1 - a0 - 0.1, H, (a0 + a1) / 2, H / 2, T + d);
+    const shade = new THREE.MeshBasicMaterial({ color: 0x030508, transparent: true, opacity: how.off, depthWrite: false });
+    const m = new THREE.Mesh(mergeGeometries(geos, false)!, shade);
+    // First of everything see-through: a lit screen or a lamp in there, drawn after, shines through it
+    m.renderOrder = -1;
+    m.userData.film = true;
+    this.group.add(m);
+    this.live.add(m);
+    this.rooms.push({
+      kind: how.kind ?? 'dark', window: this.on(axis, face, out, (o.a0 + o.a1) / 2, 1.55, 0), shade, off: how.off, on: how.on ?? how.off,
+      lamp, lampOff: lamp.intensity, lampOn: how.lampOn ?? lamp.intensity, tube: how.tube ?? null, k: 0
+    });
+  }
+
+  /** A strip light on a room's ceiling: dead, or (`works`) one with a tube the scene can bring on. */
+  private strip(x: number, z: number, yaw: number, works = false): THREE.MeshBasicMaterial | undefined {
+    const g = new THREE.Group();
+    this.box(1.3, 0.06, 0.3, 0, -0.06, 0, this.M.alu, g);
+    for (const s of [-1, 1]) this.box(1.3, 0.05, 0.012, 0, -0.1, s * 0.14, this.M.alu, g);
+    if (!works) this.box(1.2, 0.03, 0.05, 0, -0.095, 0, this.M.dead, g);
+    this.put(g, x, H, z, yaw);
+    if (!works) return undefined;
+    const mat = new THREE.MeshBasicMaterial({ color: 0x20262a, transparent: true });
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 8).rotateZ(Math.PI / 2), mat);
+    t.position.set(x, H - 0.085, z);
+    t.rotation.y = yaw;
+    this.group.add(t);
+    this.live.add(t);
+    return mat;
   }
 
   /** A shut door in a wall's opening: leaf, frame, plaque, a notice taped to it if there is one. */
@@ -875,10 +884,11 @@ export class OfficeHallwayBuilder {
   }
 
   /** What little there is in a room with the lights off: a screen left on, the street. */
-  private gloom(x: number, z: number, color = 0x9dbcd8, k = 6.5): void {
+  private gloom(x: number, z: number, color = 0x9dbcd8, k = 6.5): THREE.PointLight {
     const l = new THREE.PointLight(color, k, 6, 1.2);
     l.position.set(x, 1.9, z);
     this.group.add(l);
+    return l;
   }
 
   // ------------------------------------------------------------------ walls
@@ -1007,9 +1017,11 @@ export class OfficeHallwayBuilder {
   /**
    * Everything they could drag, against the door: a desk across it, chairs
    * thrown on that any way up, a cabinet, a printer. Built facing +Z (into
-   * the room), the door at its back.
+   * the room), the door at its back. `held`: somebody's stood in front of it
+   * with their weight on the desk, so nothing's been left there.
    */
-  private barricade(seed: number, side: 1 | -1, wide = 1.3): THREE.Group {
+  private barricade(seed: number, side: 1 | -1, held = false): THREE.Group {
+    const wide = 1.3;
     const r = rng(seed);
     const g = new THREE.Group();
     const add = (o: THREE.Object3D, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void => {
@@ -1023,8 +1035,11 @@ export class OfficeHallwayBuilder {
     add(taskChair(0x5a3434), 0.34 * side, 1.7, 0.5, Math.PI - 0.12, 1.9 + r(), -0.1);
     add(officeChair(), 0.02, 1.7, 0.34, 0.5, 2.4, 1.35);
     // In front of it
-    add(taskChair(), -0.52 * side, 0, 1.12, 0, 3.4 + r() * 0.4, 0);
-    add(officeChair(), 0.42 * side, 0.28, 1.1, -0.3, 0.6, 1.45);
+    const turn = r();
+    if (!held) {
+      add(taskChair(), -0.52 * side, 0, 1.12, 0, 3.4 + turn * 0.4, 0);
+      add(officeChair(), 0.42 * side, 0.28, 1.1, -0.3, 0.6, 1.45);
+    }
     // The heap of them beside it, where the desk ran out: one stood up, one on its head on that, one thrown on top
     const hx = side * (wide / 2 + 0.44);
     add(taskChair(0x33506a), hx, 0, 0.5, 0, 2.6 + r(), 0);
@@ -1047,7 +1062,7 @@ export class OfficeHallwayBuilder {
     this.put(deskMonitor(), ...at(-0.15, 0.745, -0.12), yaw);
     if (screen !== null) {
       // Left on: the only light in there
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.25), new THREE.MeshBasicMaterial({ color: screen }));
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.25), new THREE.MeshBasicMaterial({ color: screen, transparent: true }));
       m.position.set(...at(-0.15, 1.03, -0.062));
       m.rotation.y = yaw;
       this.group.add(m);
@@ -1062,18 +1077,14 @@ export class OfficeHallwayBuilder {
     const { A, B, C } = HALL;
     const O = this.O;
 
-    this.gloom(-49.4, 18.6, 0x9dbcd8, 2.2);
-    this.gloom(-43.4, 12.7);
-    this.gloom(-38.2, 7.6, 0x9ad0b4);
-    this.gloom(-31.4, 8.2);
-    this.gloom(-29.2, -2.8, 0x86aee0);
 
     // ---- A1: one man, shut in, looking out through the blinds
     this.room(-51.6, -46.4, 16.4 + T, 20.4, 'n');
-    const slats = this.window('x', A.z1, 1, O.a1Win, { film: 0.2, blinds: { drop: 1.08, tilt: 1.16, part: { x: 0.1, y: -0.47 }, seed: 3 } });
-    this.peekBlinds = slats!;
-    // The parted gap is this side of the man's eyes; the blinds face the hall (−Z), so their +x is the hall's −x
-    this.staff.push({ job: 'peek', pos: V(-49.75, 0, 16.75), yaw: 0, window: V(-49.65, 1.6, 16.4) });
+    // (the blinds face the hall, −Z, so their +x is the hall's −x: the cord's by the left end, seen from in there)
+    this.peekBlinds = this.window('x', A.z1, 1, O.a1Win, { cord: 0.99 })!;
+    this.staff.push({ job: 'peek', pos: V(-50.3, 0, 16.99), yaw: 0, window: V(-50.3, 1.5, 16.4) });
+    this.darken('x', A.z1, 1, O.a1Win, -51.6, -46.4, [0.85, 1.2, 1.6, 2.1, 2.7, 3.3], this.gloom(-49.0, 19.0, 0x6f9fd8, 1.6), { off: 0.36, film: false });
+    this.strip(-49.2, 18.6, 0);
     this.door('x', A.z1, 1, O.a1Door, 'PAYROLL', 'Ext. 212', 'shut');
     this.desk(-48.2, 19.6, Math.PI, 0x23405e);
     this.put(taskChair(), -48.3, 0, 18.8, 0.6);
@@ -1083,9 +1094,10 @@ export class OfficeHallwayBuilder {
 
     // ---- A2: the meeting room. The blinds are half up and hanging; two of them are in there behind it all
     this.room(-46.2, -39.4, 9.95, 14 - T, 's');
-    this.window('x', A.z0, -1, O.a2Win, { film: 0.16, blinds: { drop: 0.42, tilt: 0.75, wreck: 0.3, crooked: 0.24, seed: 11 } });
+    this.window('x', A.z0, -1, O.a2Win, { blinds: { drop: 0.42, tilt: 0.75, wreck: 0.3, crooked: 0.24, seed: 11 } });
     this.door('x', A.z0, -1, O.a2Door, 'MEETING 3', 'Seats 8', 'help');
-    this.put(this.barricade(9, 1), -40.75, 0, 13.8, Math.PI);
+    this.put(this.barricade(9, 1, true), -40.75, 0, 13.8, Math.PI);
+    this.darken('x', A.z0, -1, O.a2Win, -46.2, -39.4, [0.45, 0.95, 1.5, 2.1, 2.8], this.gloom(-43.4, 12.2, 0xcfe0e6, 1.4), { off: 0.38, on: 0.03, kind: 'failing', lampOn: 9, tube: this.strip(-43.4, 12.2, 0, true) });
     // The table, on its side for a wall
     const table = new THREE.Group();
     this.box(2.3, 0.05, 1.05, 0, 0.72, 0, this.M.wood, table);
@@ -1096,11 +1108,12 @@ export class OfficeHallwayBuilder {
     this.put(whiteboardStand(), -45.2, 0, 10.6, 0.5);
     this.put(scatteredPaper(9, 1.1), -43.4, 0.005, 12.9);
     this.staff.push({ job: 'under', pos: V(-44.4, 0, 12.02), yaw: Math.PI, window: V(-43.5, 1.5, 14) });
-    this.staff.push({ job: 'brace', pos: V(-41.0, 0, 12.15), yaw: Math.PI, window: V(-42.4, 1.5, 14) });
+    this.staff.push({ job: 'brace', pos: V(-40.86, 0, 12.42), yaw: Math.PI, window: V(-42.4, 1.5, 14) });
 
     // ---- A3: lights on behind shut blinds, and somebody walking up and down in there
     this.room(-43.2, -36.5, 16.4 + T, 19.6, 'n');
-    this.window('x', A.z1, 1, O.a3Win, { film: 0, blinds: { drop: 1.08, tilt: 1.02, wreck: 0.05, seed: 23, lit: true } });
+    this.window('x', A.z1, 1, O.a3Win, { lit: true, blinds: { drop: 1.055, tilt: 1.02, wreck: 0.05, seed: 23 } });
+    this.glowAt = V(-39.3, 1.55, 16.4);
     this.glow = new THREE.MeshBasicMaterial({ color: 0xe8c48a });
     const lit = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.2), this.glow);
     lit.position.set(-39.3, 1.55, 16.4 + T + 0.34);
@@ -1145,8 +1158,10 @@ export class OfficeHallwayBuilder {
 
     // ---- B1: a small office, west. The door's blocked; one at the glass wanting him to be quiet
     this.room(-40.2, -36 - T, 5.45, 9.75, 'e');
-    this.window('z', B.x0, -1, O.b1Win, { film: 0.12, blinds: { drop: 0.3, tilt: 0.5, wreck: 0.18, seed: 41 } });
+    this.window('z', B.x0, -1, O.b1Win, { blinds: { drop: 0.3, tilt: 0.5, wreck: 0.18, seed: 41 } });
     this.door('z', B.x0, -1, O.b1Door, 'FACILITIES', '');
+    this.darken('z', B.x0, -1, O.b1Win, 5.45, 9.75, [0.85, 1.3, 1.9, 2.6, 3.4], this.gloom(-38.4, 7.6, 0x9ad0b4, 2.6), { off: 0.24, film: false });
+    this.strip(-38.2, 7.6, Math.PI / 2);
     const bb = this.barricade(21, 1);
     this.put(bb, -36.2, 0, 6.2, -Math.PI / 2);
     this.desk(-39.5, 8.4, Math.PI / 2, 0x1f4a3a);
@@ -1155,9 +1170,15 @@ export class OfficeHallwayBuilder {
 
     // ---- B2: the big meeting room, east: three of them under the far wall, a phone's light
     this.room(-33.6 + T, -28.4, 5.1, 11.3, 'w');
-    this.window('z', B.x1, 1, O.b2Win, { film: 0.14, blinds: { drop: 0.5, tilt: 0.85, wreck: 0.35, crooked: -0.2, seed: 53 } });
+    this.window('z', B.x1, 1, O.b2Win, { blinds: { drop: 0.42, tilt: 0.85, wreck: 0.2, crooked: -0.16, seed: 55 } });
     this.door('z', B.x1, 1, O.b2Door, 'BOARDROOM', 'Booked all day');
     this.put(this.barricade(33, 1), -33.4, 0, 10.55, Math.PI / 2);
+    this.darken('z', B.x1, 1, O.b2Win, 5.1, 11.3, [0.6, 1.3, 2.1, 4.4], this.gloom(-31.4, 8.2, 0x7f9ac0, 1.0), { off: 0.3 });
+    this.strip(-31.2, 7.9, Math.PI / 2);
+    // The phone they've got between them: the one light in there
+    const phone = this.gloom(-30.05, 7.9, 0xa8d4ff, 7);
+    phone.position.y = 1.15;
+    phone.distance = 3.4;
     this.put(sideboard(1.8, 0.8, 0.5), -28.8, 0, 9.6, -Math.PI / 2);
     this.toss(officeChair(), -31.6, 0.26, 6.3, 0, 0.2, 1.5);
     for (const [x, z, y] of [[-32.4, 9.3, 1.9], [-30.2, 5.9, 0.2]]) this.put(taskChair(0x33302c), x, 0, z, y);
@@ -1172,15 +1193,17 @@ export class OfficeHallwayBuilder {
 
     // ---- C1: IT, north. Racks winking away in the dark, and one who ducks when he comes round the corner
     this.room(-32.2, -25.6, -4.9, -1.1 - T, 's');
-    this.window('x', C.z0, -1, O.c1Win, { film: 0.14, blinds: { drop: 0.36, tilt: 0.6, wreck: 0.45, crooked: 0.3, seed: 67 } });
+    this.window('x', C.z0, -1, O.c1Win, { blinds: { drop: 0.27, tilt: 0.6, wreck: 0.3, crooked: 0.14, seed: 67 } });
     this.door('x', C.z0, -1, O.c1Door, 'IT', 'Turn it off and on');
     this.put(this.barricade(45, 1), -26.85, 0, -1.3, Math.PI);
+    this.darken('x', C.z0, -1, O.c1Win, -32.2, -25.6, [0.9, 1.3, 1.8, 2.4], this.gloom(-29.2, -2.9, 0x86aee0, 2.2), { off: 0.32, film: false });
+    this.strip(-29.0, -3.0, 0);
     for (let i = 0; i < 3; i++) {
       const x = -31.4 + i * 0.95;
       this.box(0.8, 2.0, 0.8, x, 0, -4.4, this.M.dark);
       for (let k = 0; k < 9; k++) {
         this.box(0.7, 0.14, 0.02, x, 0.18 + k * 0.2, -3.99, this.M.frame);
-        const led = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.012), new THREE.MeshBasicMaterial({ color: [0x3aff7a, 0x39b0ff, 0xffb02e, 0xff3a2a][Math.floor(this.r() * 3.6)] }));
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.012), new THREE.MeshBasicMaterial({ color: [0x3aff7a, 0x39b0ff, 0xffb02e, 0xff3a2a][Math.floor(this.r() * 3.6)], transparent: true }));
         for (let q = 0; q < 4; q++) {
           const l = led.clone();
           l.position.set(x - 0.26 + q * 0.06 + (this.r() < 0.3 ? 0.2 : 0), 0.25 + k * 0.2, -3.975);
@@ -1189,11 +1212,12 @@ export class OfficeHallwayBuilder {
       }
     }
     this.desk(-28.6, -4.3, 0, 0x163a5c);
-    this.staff.push({ job: 'dive', pos: V(-29.6, 0, -1.72), yaw: Math.PI, window: V(-29.6, 1.5, -1.1) });
+    this.staff.push({ job: 'dive', pos: V(-29.6, 0, -1.84), yaw: Math.PI, window: V(-29.6, 1.5, -1.1) });
 
     // ---- C2: accounts, south. Nobody left in there; the blinds torn down, a hand's been dragged across the glass
     this.room(-28.9, -22.2, 1.3 + T, 4.8, 'n');
-    this.window('x', C.z1, 1, O.c2Win, { film: 0.42, blinds: { drop: 0.7, tilt: 0.9, wreck: 0.6, crooked: 0.42, seed: 71 } });
+    this.darken('x', C.z1, 1, O.c2Win, -28.9, -22.2, [0.6, 1.2, 1.9, 2.6], this.gloom(-25.9, 3.0, 0xcfe0e6, 0.8), { off: 0.42, on: 0.06, kind: 'failing', lampOn: 7, tube: this.strip(-25.9, 3.0, 0, true) });
+    this.window('x', C.z1, 1, O.c2Win, { blinds: { drop: 0.7, tilt: 0.9, wreck: 0.6, crooked: 0.42, seed: 71 } });
     this.mark('smear', 0.42, 0.52, -25.75, 1.5, 1.3 + T / 2 - 0.02, 'n');
     this.mark('hand', 0.3, 0.34, -26.7, 1.42, 1.3 + T / 2 - 0.02, 'n', 0.25);
     this.door('x', C.z1, 1, O.c2Door, 'ACCOUNTS', 'Receivable');

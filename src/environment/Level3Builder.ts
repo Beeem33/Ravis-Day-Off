@@ -12,6 +12,7 @@ import {
   wallArt, microwave, kitchenSink, wallCupboards, coffeeTable, flowerPot, deskPhone
 } from './OfficeProps';
 import { mergeStatic } from './mergeStatic';
+import { RollingChairs } from './RollingChairs';
 import {
   Kit, std, taskChair, workDesk, flatMonitor, keyboardSet, towerCase, mug, waterCoolerDetailed, coffeeMachine, mfp,
   sideboard, doorLeaf
@@ -25,6 +26,8 @@ export interface Level3Data {
   waypoints: Waypoint[];
   /** Somewhere for the staff to hide, hammer, slide down a wall, or stop for a word. */
   staffSpots: StaffSpot[];
+  /** The desk chairs, which roll. */
+  chairs: RollingChairs;
   glassPanes: BreakableGlass[];
   flickering: FlickeringLight[];
   playerSpawn: THREE.Vector3;
@@ -120,6 +123,7 @@ export class Level3Builder {
   private flickering: FlickeringLight[] = [];
   private fires: THREE.Mesh[] = [];
   private breachColliders: Collider[] = [];
+  private chairs = new RollingChairs();
   private breachBarrier = new THREE.Group();
   private breachWall!: THREE.Mesh;
   private breachColliderIndex = -1;
@@ -154,6 +158,7 @@ export class Level3Builder {
     this.buildLighting();
     this.buildDressing();
     this.foldDressing();
+    this.group.add(this.chairs.build(taskChair()).group);
 
     return {
       group: this.group,
@@ -162,6 +167,7 @@ export class Level3Builder {
       occluders: this.occluders,
       waypoints: this.makeWaypoints(),
       staffSpots: this.makeStaffSpots(),
+      chairs: this.chairs,
       glassPanes: this.glassPanes,
       flickering: this.flickering,
       playerSpawn: new THREE.Vector3(HALL_X0 + 1.4, 0, 0),
@@ -586,7 +592,7 @@ export class Level3Builder {
         k.cyl(0.004, 0.004, 0.14, std(c, 0.4), 0.78 + Math.cos(i * 1.6) * 0.012, 0.83, 0.28 + Math.sin(i * 1.6) * 0.012, Math.cos(i * 1.6) * 0.2, 0, Math.sin(i * 1.6) * 0.2, 6)
       );
       const note = std([0xf0e04a, 0xf28fb0, 0x8fd0f2][Math.floor(Math.random() * 3)], 0.9);
-      k.box(0.075, 0.02, 0.075, note, -0.42, 0.73, -0.22, 0, 0.3, 0);
+      k.box(0.075, 0.02, 0.075, note, 0.36, 0.73, -0.22, 0, 0.3, 0);
       k.box(0.06, 0.06, 0.002, note, 0.25, 1.09, 0.243, 0, 0, 0.15);
       k.build(g);
     }
@@ -624,10 +630,10 @@ export class Level3Builder {
     }
 
     // Chair, tucked in
-    const chair = taskChair();
+    const chair = new THREE.Object3D();
     chair.position.set(x - Math.sin(yaw) * -0.78, 0, z + Math.cos(yaw) * -0.78);
     chair.rotation.y = yaw + Math.PI;
-    this.group.add(chair);
+    this.chairs.add(chair.position.x, chair.position.z, chair.rotation.y);
   }
 
   private buildDesks(): void {

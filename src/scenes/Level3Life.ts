@@ -53,6 +53,7 @@ export class Level3Life {
   private add(e: Enemy, job: Job, phase: number): Worker {
     const w: Worker = { e, job, phase, actT: 0, nextAct: 2 + ((phase * 7.3) % 10), clatter: Math.random() * 2, heard: -1, side: 1, round: 0, faceYaw: e.yaw, shock: 0 };
     this.workers.set(e, w);
+    e.naturalArms = true;
     return w;
   }
 
@@ -165,6 +166,8 @@ export class Level3Life {
   /** Typing poses are for the call floor's desks: these are a touch lower. */
   private lower(p: Pose): Pose {
     p.handR?.setY(p.handR.y - DESK_DROP);
+    // (and the mouse a bit further out)
+    if (p.handR && p.handR.x === 0.3) p.handR.x = 0.38;
     p.handL?.setY(p.handL.y - DESK_DROP);
     return p;
   }
@@ -313,7 +316,7 @@ export class Level3Life {
       case 2:
         return { handR: V(-0.14, 1.18 + b, -0.12), handL: V(0.14, 1.15 + b, -0.13), curl: 0.8, shift: V(0, -0.02, -0.02), head: new THREE.Euler(-0.2, 0, 0) };
       default:
-        return { handR: V(0.04, 1.58, 0.06), elbow: V(1, 0.5, -0.2), curl: 0.6, handL: V(-0.2, 0.92, -0.06), head: new THREE.Euler(-0.3 + b * 4, 0, 0) };
+        return { handR: V(0.04, 1.58, 0.06), elbowR: V(1, 0.5, -0.2), curl: 0.6, handL: V(-0.2, 0.92, -0.06), head: new THREE.Euler(-0.3 + b * 4, 0, 0) };
     }
   }
 }

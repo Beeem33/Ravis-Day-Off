@@ -1,8 +1,9 @@
 import { SEA_GLSL, seaTile } from '../fx/SeaTile';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm } from './Level16Builder';
 import { skyDome } from './Level19Sky';
+import { frondTexture, jungle, leafMaterial } from './Jungle';
 import { crewVan } from './VanProps';
 
 /**
@@ -106,37 +107,51 @@ function palm(x: number, z: number, h: number, lean: number, yaw: number, seed: 
   }
   const top = at(1);
   const frondParts: THREE.BufferGeometry[] = [];
-  const nf = 9;
+  // Young ones stood up in the middle, the rest arching out, the oldest hanging down the trunk, gone brown
+  const nf = 19;
   for (let i = 0; i < nf; i++) {
-    const ang = (i / nf) * Math.PI * 2 + seed;
-    const len = 3.2 + ((i * 37 + seed * 11) % 7) * 0.12;
-    const droop = 0.9 + ((i * 13) % 5) * 0.12;
-    // A strip out from the crown, arching up then down, its leaflets as a wide sawtooth
+    const age = i / (nf - 1);
+    const ang = i * 2.39996 + seed;
+    const len = 2.5 + 1.5 * Math.sin(Math.PI * Math.min(1, age * 0.8 + 0.2)) + ((i * 37 + seed * 11) % 7) * 0.08;
+    const lift = 1.25 - 1.9 * age;
+    const dead = age > 0.9;
     const pos: number[] = [];
+    const uv: number[] = [];
     const col: number[] = [];
-    const N = 10;
+    const N = 9;
     const pts: THREE.Vector3[] = [];
+    let out = 0.05;
+    let y = 0;
+    let pitch = lift;
     for (let k = 0; k <= N; k++) {
-      const u = k / N;
-      const out = u * len;
-      const y = Math.sin(u * Math.PI * 0.5) * 0.9 - u * u * droop * 2.2;
       pts.push(new THREE.Vector3(Math.cos(ang) * out, y, Math.sin(ang) * out));
+      out += (Math.cos(pitch) * len) / N;
+      y += (Math.sin(pitch) * len) / N;
+      pitch = Math.max(-1.5, pitch - (0.11 + 0.13 * age + 0.03 * k * 0.4));
     }
     const side = new THREE.Vector3(-Math.sin(ang), 0, Math.cos(ang));
+    // (its leaflets hang either side of the rib, more the older it is)
+    const w = 0.62;
+    const hang = 0.22 + 0.4 * age;
     for (let k = 0; k < N; k++) {
       const a = pts[k];
       const b = pts[k + 1];
-      const w0 = Math.sin(((k + 0.5) / N) * Math.PI) * 0.75 + 0.08;
       for (const sd of [1, -1]) {
-        const tipA = a.clone().addScaledVector(side, sd * w0).add(new THREE.Vector3(0, -0.28, 0));
-        const tipB = b.clone().addScaledVector(side, sd * w0 * 0.8).add(new THREE.Vector3(0, -0.3, 0));
-        for (const p of [a, tipA, b, b, tipA, tipB]) pos.push(p.x + top.x, p.y + top.y, p.z + top.z);
-        const g0 = 0.6 + 0.4 * (k / N);
-        for (let m = 0; m < 6; m++) col.push(0.16 * g0, 0.42 * g0 + 0.05, 0.12 * g0);
+        const tipA = a.clone().addScaledVector(side, sd * w).add(new THREE.Vector3(0, -hang, 0));
+        const tipB = b.clone().addScaledVector(side, sd * w).add(new THREE.Vector3(0, -hang, 0));
+        const quad: [THREE.Vector3, number, number][] = [[a, k, 0], [tipA, k, 1], [b, k + 1, 0], [b, k + 1, 0], [tipA, k, 1], [tipB, k + 1, 1]];
+        for (const [p, u, v] of quad) {
+          pos.push(p.x + top.x, p.y + top.y, p.z + top.z);
+          uv.push(u / N, v);
+          const g0 = (0.62 + 0.38 * (1 - age)) * (0.8 + 0.2 * (u / N));
+          if (dead) col.push(1.7 * g0, 1.05 * g0, 0.75 * g0);
+          else col.push(1.35 * g0, 1.55 * g0, 1.1 * g0);
+        }
       }
     }
     const fg = new THREE.BufferGeometry();
     fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    fg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     fg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     fg.computeVertexNormals();
     frondParts.push(fg);
@@ -152,19 +167,30 @@ function palm(x: number, z: number, h: number, lean: number, yaw: number, seed: 
 }
 
 function rock(x: number, z: number, s: number, seed: number): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(s, 2);
+  const g = mergeVertices(new THREE.IcosahedronGeometry(s, 7).deleteAttribute('uv').deleteAttribute('normal'), s * 1e-3);
   const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const col = new Float32Array(p.count * 3);
+  const y0 = sandY(x, z) + s * 0.2;
+  const v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
-    const v = new THREE.Vector3().fromBufferAttribute(p, i);
-    const k = 1 + fbm(v.x * 1.3 + seed, v.y * 1.3 + v.z, 3) * 0.45;
-    v.multiplyScalar(k);
+    v.fromBufferAttribute(p, i).divideScalar(s);
+    // Broken faces and shoulders to it, then pitted
+    const big = fbm(v.x * 1.3 + seed, v.y * 1.3 + v.z, 3) * 0.45;
+    const crack = 1 - Math.min(1, Math.abs(fbm(v.x * 2.1 - seed, v.z * 2.1 + v.y * 1.7 + seed, 3)) * 5);
+    const pit = fbm(v.x * 9 + seed, v.y * 9 - v.z * 7, 2);
+    v.multiplyScalar(s * (1 + big - 0.09 * crack * crack + 0.035 * pit));
     v.y *= 0.62;
     p.setXYZ(i, v.x, v.y, v.z);
+    // Pale and dry on top; dark where the water gets to it, green just over that
+    const wet = 1 - THREE.MathUtils.smoothstep(v.y + y0, 0.1, 0.65);
+    const weed = Math.max(0, 1 - Math.abs(v.y + y0 - 0.35) * 3.4) * (z > 0 ? 0.6 : 0);
+    const k = (0.75 + 0.5 * pit + 0.25 * big) * (1 - 0.62 * crack * crack) * (1 - 0.55 * wet);
+    col.set([(0.25 - 0.08 * weed) * k, 0.225 * k, (0.195 - 0.1 * weed) * k], i * 3);
   }
-  g.translate(x, sandY(x, z) + s * 0.2, z);
-  const ng = g.toNonIndexed();
-  ng.computeVertexNormals();
-  return ng;
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  g.translate(x, y0, z);
+  return g.toNonIndexed();
 }
 
 export function buildBeach(): Beach {
@@ -339,6 +365,7 @@ export function buildBeach(): Beach {
   scene.add(waterMesh);
 
   // ---- the palms along the top of the beach, and a couple leaning out over it
+  const breeze = { value: 0 };
   const trunks: THREE.BufferGeometry[] = [];
   const fronds: THREE.BufferGeometry[] = [];
   const nuts: THREE.BufferGeometry[] = [];
@@ -362,10 +389,10 @@ export function buildBeach(): Beach {
     nuts.push(p.nuts);
   }
   scene.add(new THREE.Mesh(mergeGeometries(trunks, false)!, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })));
-  scene.add(new THREE.Mesh(mergeGeometries(fronds, false)!, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide })));
+  scene.add(new THREE.Mesh(mergeGeometries(fronds, false)!, leafMaterial(frondTexture(), breeze, 0.045, 512, false)));
   scene.add(new THREE.Mesh(mergeGeometries(nuts, false)!, new THREE.MeshStandardMaterial({ color: 0x5a4126, roughness: 0.8 })));
 
-  // ---- the jungle behind: a green hill, and bushes heaped along its foot
+  // ---- the jungle behind: a hill, dark under the trees, and everything that grows on it
   {
     const g = new THREE.PlaneGeometry(900, 500, 120, 60);
     g.rotateX(-Math.PI / 2);
@@ -378,51 +405,17 @@ export function buildBeach(): Beach {
       const k = THREE.MathUtils.smoothstep(-z, 44, 140);
       const y = sandY(x, Math.max(z, -45)) + k * (26 + 52 * Math.exp(-Math.pow(x / 160, 2))) * (0.7 + 0.6 * (fbm(x / 70, z / 70, 4) * 0.5 + 0.5)) - (z > -46 ? 1 : 0);
       p.setY(i, y);
-      const g0 = 0.75 + 0.5 * (fbm(x / 20, z / 20, 3) * 0.5 + 0.5);
-      col.set([0.12 * g0, 0.33 * g0, 0.12 * g0], i * 3);
+      const g0 = 0.6 + 0.8 * (fbm(x / 20, z / 20, 3) * 0.5 + 0.5);
+      col.set([0.02 * g0, 0.028 * g0, 0.01 * g0], i * 3);
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const ng = g.toNonIndexed();
-    ng.computeVertexNormals();
-    scene.add(new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true })));
-    const bush = new THREE.IcosahedronGeometry(1, 1);
-    const n = 260;
-    const inst = new THREE.InstancedMesh(bush, new THREE.MeshStandardMaterial({ color: 0x2f6a2a, roughness: 0.9, flatShading: true }), n);
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const cc = new THREE.Color();
-    for (let i = 0; i < n; i++) {
-      const x = -200 + rnd() * 400;
-      const z = -38 - rnd() * 22;
-      const sc = 1.2 + rnd() * 2.4;
-      q.setFromEuler(new THREE.Euler(rnd(), rnd() * 6, rnd()));
-      m.compose(new THREE.Vector3(x, sandY(x, z) + sc * 0.3, z), q, new THREE.Vector3(sc * 1.3, sc, sc * 1.2));
-      inst.setMatrixAt(i, m);
-      inst.setColorAt(i, cc.setHSL(0.27 + rnd() * 0.06, 0.55, 0.2 + rnd() * 0.12));
-    }
-    scene.add(inst);
-    // The forest on the hill: round crowns on short trunks, a few hundred of them, one draw each
+    g.computeVertexNormals();
+    scene.add(new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })));
     const hillY = (x: number, z: number): number => {
       const k = THREE.MathUtils.smoothstep(-z, 44, 140);
       return sandY(x, Math.max(z, -45)) + k * (26 + 52 * Math.exp(-Math.pow(x / 160, 2))) * (0.7 + 0.6 * (fbm(x / 70, z / 70, 4) * 0.5 + 0.5)) - 1;
     };
-    const nt = 1500;
-    const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), nt);
-    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.18, 1, 5), new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 0.95 }), nt);
-    for (let i = 0; i < nt; i++) {
-      const x = -300 + rnd() * 600;
-      const z = -44 - Math.pow(rnd(), 0.8) * 210;
-      const y = hillY(x, z);
-      const h = 3 + rnd() * 5;
-      const r = 2.2 + rnd() * 2.8;
-      m.compose(new THREE.Vector3(x, y + h * 0.5, z), q.identity(), new THREE.Vector3(1, h, 1));
-      trunk.setMatrixAt(i, m);
-      q.setFromEuler(new THREE.Euler(rnd(), rnd() * 6, rnd()));
-      m.compose(new THREE.Vector3(x, y + h + r * 0.5, z), q, new THREE.Vector3(r * 1.15, r * 0.85, r));
-      crown.setMatrixAt(i, m);
-      crown.setColorAt(i, cc.setHSL(0.24 + rnd() * 0.1, 0.5 + rnd() * 0.2, 0.16 + rnd() * 0.14));
-    }
-    scene.add(trunk, crown);
+    scene.add(jungle(hillY, sandY, breeze));
   }
 
   // ---- rocks: a dark spit of them out into the water at the far end, a few on the sand
@@ -431,7 +424,7 @@ export function buildBeach(): Beach {
     for (let i = 0; i < 18; i++) parts.push(rock(-84 - i * 2.6 + Math.sin(i) * 2, 4 + i * 1.9 + Math.cos(i * 1.7) * 2, 1.2 + (i % 4) * 0.7, i));
     for (let i = 0; i < 12; i++) parts.push(rock(70 + i * 3, 2 + i * 2.2 + Math.sin(i * 2) * 1.5, 1 + (i % 3) * 0.8, i + 40));
     for (const [x, z, sz] of [[9, -4, 0.45], [-14, -7, 0.6], [24, -2, 0.35], [-33, -9, 0.5]] as const) parts.push(rock(x, z, sz, x));
-    scene.add(new THREE.Mesh(mergeGeometries(parts, false)!, new THREE.MeshStandardMaterial({ color: 0x4f4a45, roughness: 0.88, flatShading: true })));
+    scene.add(new THREE.Mesh(mergeGeometries(parts, false)!, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 })));
   }
 
   // ---- driftwood, and the van they came in, nose up the beach, still dripping
@@ -451,6 +444,7 @@ export function buildBeach(): Beach {
 
   const update = (_dt: number, time: number, cam: THREE.Camera): void => {
     water.uniforms.uTime.value = time;
+    breeze.value = time;
     sky.position.copy(cam.position);
   };
   return { scene, sun, water, bossFrom, update, dragTo: (p: THREE.Vector3) => drag.to(p) };

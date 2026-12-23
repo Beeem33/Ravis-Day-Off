@@ -203,6 +203,8 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     if (probe) {
       probe.model.position.set(0, -60, 0);
       this.scene.add(probe.model);
+      // (and a hole in him: the first man shot compiles nothing)
+      probe.addHole(new THREE.Vector3(0, -58.75, -0.2), new THREE.Vector3(0, 0, 1));
     }
     const extras = this.warmExtras();
     for (const x of extras) {
@@ -289,7 +291,10 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     for (const o of culled) o.frustumCulled = true;
     if (this.decals) this.decals.trimTo(nDecals);
     if (this.particles) this.particles.clear();
-    if (probe) this.scene.remove(probe.model);
+    if (probe) {
+      this.scene.remove(probe.model);
+      probe.dropHoles();
+    }
     for (const x of extras) this.scene.remove(x);
     this.scene.remove(wound);
     wound.geometry.dispose();

@@ -477,7 +477,7 @@ if (aArm < 0.5) vRest = position;
 #endif
 vCave = vec3(0.0, 0.0, -1.0);
 vChest = vec3(0.0, 0.0, -1.0);
-if (uStain > 0.0) {
+if (uStain > 0.0 && aArm < 0.5) {
   vec3 sd = (modelMatrix * vec4(transformed, 1.0)).xyz - uChestC;
   vChest = vec3(dot(sd, uChestR), dot(sd, uChestU), dot(sd, uChestF));
 }
@@ -531,24 +531,17 @@ if (uBeat > 0.0 && vCave.z > 0.02) {
 // What's run off his chin: down the front of him from under his collar, soaked into the
 // shirt and the suit, more of it the longer it goes on (chest frame: origin the base of his
 // neck, y up his spine, z out of his chest)
-if (uStain > 0.0 && vChest.z > 0.02 && vChest.z < 0.24 && vChest.y < -0.02 && vChest.y > -0.62) {
+if (uStain > 0.0 && vChest.z > 0.02 && vChest.z < 0.42 && vChest.y < -0.02 && vChest.y > -0.62) {
   vec3 c = vChest;
   float n = cvNoise(c * 90.0);
-  float top = -0.04;
   // a soak under the chin, spreading
   float soak = 1.0 - smoothstep(0.0, 0.03 + 0.05 * uStain, length((c.xy - vec2(0.008, -0.075)) * vec2(1.0, 0.75)) - 0.02 * n);
-  // runs straight down from it, each its own length
-  float col = cvNoise(vec3(c.x * 46.0, 0.5, 2.0));
-  float lane = smoothstep(0.52, 0.66, cvNoise(vec3(c.x * 85.0, 1.0, 7.0)));
-  float len = (0.08 + 0.4 * col) * uStain;
-  float runs = lane * (1.0 - smoothstep(len * 0.85, len, top - c.y)) * (1.0 - smoothstep(0.07, 0.11 + 0.04 * uStain, abs(c.x - 0.01)));
-  // and spots where drops landed
-  float spots = smoothstep(0.8 - 0.06 * uStain, 0.84 - 0.06 * uStain, cvNoise(c * 75.0)) * (1.0 - smoothstep(0.07, 0.13, abs(c.x))) * step(-0.36, c.y) * smoothstep(0.2, 0.45, uStain);
-  float st = clamp(max(max(soak * smoothstep(0.0, 0.25, uStain), runs), spots), 0.0, 1.0) * (1.0 - smoothstep(0.17, 0.24, c.z));
+  // (how it goes on down the front of him from there is in his clothes: see soakShirt)
+  float st = clamp(soak * smoothstep(0.0, 0.25, uStain), 0.0, 1.0) * (1.0 - smoothstep(0.34, 0.42, c.z));
   // (from under his chin down; soaked or not, nothing pink between)
   st = smoothstep(0.22, 0.6, st) * smoothstep(-0.03, -0.055, c.y);
   vWet = max(vWet, st);
-  vec3 blood = mix(vec3(0.42, 0.03, 0.03), vec3(0.22, 0.01, 0.01), n);
+  vec3 blood = mix(vec3(0.2, 0.009, 0.01), vec3(0.09, 0.003, 0.004), n);
   diffuseColor.rgb = mix(diffuseColor.rgb, blood, st * 0.9);
 }
 // Where the bat caught him, and what came out of his mouth (his face's own rest frame: his left −X, the

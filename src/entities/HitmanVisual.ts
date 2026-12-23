@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SkinWounds } from './SkinWounds';
 import { labCoatGeometry } from './labCoat';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -796,6 +797,25 @@ export class HitmanVisual {
       }
     }
     this.model.updateMatrixWorld(true);
+  }
+
+  private holes: SkinWounds | null = null;
+  /** A bullet hole in him at `p` (world), the round going `dir`: in his own surface, where it went in and where it came out. */
+  addHole(p: THREE.Vector3, dir: THREE.Vector3): boolean {
+    if (!this.holes) {
+      let ref: THREE.SkinnedMesh | null = null;
+      this.model.traverse((o) => {
+        if (!ref && (o as THREE.SkinnedMesh).isSkinnedMesh) ref = o as THREE.SkinnedMesh;
+      });
+      if (!ref) return false;
+      this.holes = new SkinWounds(this.model, ref);
+    }
+    return this.holes.add(p, dir, this.boneNear(p));
+  }
+
+  dropHoles(): void {
+    this.holes?.dispose();
+    this.holes = null;
   }
 
   boneNear(p: THREE.Vector3): THREE.Object3D {

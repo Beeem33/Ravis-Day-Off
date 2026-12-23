@@ -3606,11 +3606,12 @@ export class Enemy {
   private static woundGeo = new THREE.PlaneGeometry(1, 1);
   /** Bullet hole + blood stuck to a limb at the hit point, riding with it. */
   private addWound(hitPoint: THREE.Vector3, bulletDir: THREE.Vector3, body: CANNON.Body | null): void {
-    // On the model, the hole rides the bone under the hitbox that was hit;
-    // the rig's limb it would otherwise go on is a hand's width away
-    const carrier = this.hitman
-      ? this.hitman.boneNear(hitPoint)
-      : this.ragdoll.find((r) => r.body === body)?.container;
+    // On the model it's put into his own surface, in one side of him and out of the other
+    if (this.hitman) {
+      this.hitman.addHole(hitPoint, bulletDir);
+      return;
+    }
+    const carrier = this.ragdoll.find((r) => r.body === body)?.container;
     // (a body emptied into by an SMG would otherwise grow a mesh, and a draw call, per round)
     if (!carrier || this.wounds >= Enemy.MAX_WOUNDS) return;
     this.wounds++;
@@ -3694,6 +3695,7 @@ export class Enemy {
     }
     this.rifle.removeFromParent();
     this.hitman?.model.removeFromParent();
+    this.hitman?.dropHoles();
     this.root.removeFromParent();
   }
 

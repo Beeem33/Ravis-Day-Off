@@ -125,6 +125,8 @@ const TO_TANK = TANK.clone().sub(RING).setY(0).normalize();
 /** Where the first of them comes down when he's kicked off, and gets up again: on that same line. */
 const LANDS = RING.clone().addScaledVector(TO_TANK, 4.05);
 const DOOR = V(-4, 0, 9);
+/** How far the acid gets with them. */
+const MELTED = 0.62;
 /** His face, in the model's rest frame. */
 const LIP_LO = V(0, 1.535, -0.0775);
 const MOUTH = V(0, 1.541, -0.082);
@@ -2274,7 +2276,7 @@ export class LabBrawl {
       this.turn(m, this.faceYaw(e.position, RING), g, 14);
       const w = smooth((t - 0.34) / 0.24);
       const s = Math.pow(clamp01((t - S0) / (S1 - S0)), 1.3);
-      if (there) this.straightR(m, w, s * 0.92, nose);
+      if (there) this.straight(m, w, s * 0.92, nose);
       else this.sprintGuard(m);
       e.setRage(0.3 + 0.7 * smooth((t - 0.5) / 0.15), 0.72, 1);
       this.look(e.headWorld(V(0, 0, 0)), dt, 9);
@@ -2287,14 +2289,15 @@ export class LabBrawl {
           hold: S1 - 0.03,
           win: 2.8,
           ok: () => {
-            // Out from in front of it, to his right, with all the time in the world; his left hand going down for it
+            // Out from in front of it, to his left, the way it's going, with all the time in the world; his left hand going down for his own
             this.stage = 'dodge';
             this.fp = this.bt;
             this.slowTo(0.1, 24);
-            this.h.audio.fistPast(-0.6);
+            this.h.audio.fistPast(0.6);
             this.h.audio.effortGrunt(0.6);
             this.arms.play('l', [guardL(0), ...upperL(0.16, V(0, -0.1, -0.5)).slice(0, 1), guardL(9)], 0.06);
-            this.arms.play('r', [guardR(0), guardR(0.12, 'io', -0.2), guardR(3)], 0.05);
+            // (and his right down out of the way of the man's arm)
+            this.arms.play('r', [guardR(0), guardR(0.1, 'io', -0.3), guardR(3, 'io', -0.3)], 0.05);
           },
           miss: () => {
             this.stage = 'caught';
@@ -2314,8 +2317,8 @@ export class LabBrawl {
         this.slip.multiplyScalar(1 - Math.min(1, dt * 7));
         this.slipRoll *= 1 - Math.min(1, dt * 7);
       }
-      this[this.sr ? 'straight' : 'straightR'](m, 1, Math.min(1.05, 0.85 + u * 4) * (1 - smooth((u - 0.16) / 0.2)), nose);
-      if (u > 0.03 && this.once('caughtIt')) this.hurt(V(this.sr ? 0.55 : 0.5, this.sr ? -0.1 : 0.1, -0.12), m);
+      this[this.sr ? 'straightR' : 'straight'](m, 1, Math.min(1.05, 0.85 + u * 4) * (1 - smooth((u - 0.16) / 0.2)), nose);
+      if (u > 0.03 && this.once('caughtIt')) this.hurt(V(this.sr ? 0.5 : 0.55, this.sr ? 0.1 : -0.1, -0.12), m);
       if (this.lost) return;
       if (u > 0.35) {
         e.position.lerp(RING.clone().addScaledVector(dir, 2.0), Math.min(1, g * 5));
@@ -2330,22 +2333,22 @@ export class LabBrawl {
       return;
     }
 
-    // ---- Leaning out to the right of it, slowly, slowly: the whole length of the man's arm goes by his ear
-    const past = nose.clone().addScaledVector(dir, -0.2).add(V(0, 0.01, 0));
+    // ---- Leaning out to the left of it, slowly, slowly: the whole length of the man's arm goes by his right ear
+    const past = nose.clone().addScaledVector(dir, -0.2).add(V(-dir.z * 0.07, 0.01, dir.x * 0.07));
     const u = t - this.fp;
     const lean = this.stage === 'dodge' ? smooth(u / 0.085) : 1;
     this.lag = 0.8;
     if (this.stage === 'dodge') {
       const s = Math.pow(clamp01((t - S0) / (S1 - S0)), 1.3) * 0.92 + 0.1 * smooth(u / 0.1);
-      this.straightR(m, 1, Math.min(1.02, s), nose.clone().lerp(past, smooth(u / 0.08)));
+      this.straight(m, 1, Math.min(1.02, s), nose.clone().lerp(past, smooth(u / 0.08)));
       e.position.lerp(RING.clone().addScaledVector(dir, 0.84), Math.min(1, g * 14));
       // (it was going to land; now it isn't)
       e.setRage(0.95 - 0.35 * smooth((u - 0.05) / 0.08), 0.75 + 0.75 * smooth((u - 0.05) / 0.07), 1 - smooth((u - 0.05) / 0.08));
-      this.slip.set(0.29 * lean, -0.075 * lean, 0.03 * Math.sin(Math.PI * lean));
-      this.slipRoll = -0.36 * lean;
+      this.slip.set(-0.29 * lean, -0.075 * lean, 0.03 * Math.sin(Math.PI * lean));
+      this.slipRoll = 0.36 * lean;
       this.fovWant = 68;
       this.lookOut(this.face(m, NOSE).add(V(0, -0.03, 0)), dt, 7);
-      if (Math.random() < g * 260) this.wet.drop(e.boneWorld('Hand_R').add(V((Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.08, 0)), V((Math.random() - 0.5) * 0.8, 0.2, -4.5), 0.0008 + 0.0016 * Math.random() ** 2, 'sweat', { lens: Math.random() < 0.2 });
+      if (Math.random() < g * 260) this.wet.drop(e.boneWorld('Hand_L').add(V((Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.08, 0)), V((Math.random() - 0.5) * 0.8, 0.2, -4.5), 0.0008 + 0.0016 * Math.random() ** 2, 'sweat', { lens: Math.random() < 0.2 });
       if (u > 0.088 && this.once('ask2')) {
         this.ask('UPPERCUT', {
           slow: 0.03,
@@ -2364,7 +2367,7 @@ export class LabBrawl {
               const on = Math.max(0, v - 0.1);
               return { p: this.face(m, CHIN, 1).add(V(0, 0.004 + 0.011 * (1 - Math.exp(-on / 0.03)), 0)), k: smooth((v - 0.05) / 0.045) * (1 - smooth((on - 0.055) / 0.07)) };
             });
-            this.arms.play('r', [guardR(0), guardR(0.1, 'io', -0.28), guardR(3)], 0.05);
+            this.arms.play('r', [guardR(0, 'io', -0.3), guardR(0.1, 'io', -0.32), guardR(3, 'io', -0.32)], 0.05);
           },
           miss: () => {
             this.stage = 'caught';
@@ -2381,7 +2384,7 @@ export class LabBrawl {
     const HIT = 0.1;
     if (u < HIT) {
       const k = smooth(u / HIT);
-      this.straightR(m, 1, 1.02, past);
+      this.straight(m, 1, 1.02, past);
       e.setRage(0.6, 1.5, 0);
       e.pose!.head = this.gazeAt(m, this.eye, 0.05);
       this.lookOut(this.face(m, NOSE).add(V(0, -0.045, 0)), dt, 9);
@@ -2389,8 +2392,8 @@ export class LabBrawl {
       this.eye.addScaledVector(dir, Math.max(0, d - 0.42) * Math.min(1, g * 26));
       // (down into it, and up off his legs)
       this.eye.y = EYE - 0.07 * Math.sin(Math.PI * Math.min(1, k * 1.15));
-      this.slip.set(0.29 - 0.07 * k, -0.075, 0);
-      this.slipRoll = -0.36 + 0.12 * k;
+      this.slip.set(-0.29 + 0.07 * k, -0.075, 0);
+      this.slipRoll = 0.36 - 0.12 * k;
       this.fovWant = 64;
       this.arms.retarget('l', this.upperAt(m));
       return;
@@ -2408,13 +2411,11 @@ export class LabBrawl {
       this.sweat(m, V(0, 1.1, 0.2), 90);
       this.wet.burst(this.face(m, MOUTH, 0.2), V(0, 0.4, -0.8), 46, 1.9, 0.9, 'spit', 1, { lens: 0.05 });
     }
-    const w = u - HIT;
-    // The flesh of his face going up with it; then through to the bone; then back, and out it all comes
-    if (w > 0.0125 && this.once('xray')) {
+    // Knuckles on his chin: the very next thing is the bone of it. Then back, and out it all comes
+    else if (this.once('xray')) {
       this.h.audio.xrayTube(true);
       this.xray.start();
-    }
-    if (w > 0.0135 && this.once('out')) {
+    } else if (!this.xray.on && this.once('out')) {
       this.slowTo(0.045, 30);
       this.breakMouth();
       this.h.audio.punchImpact(true);
@@ -2430,8 +2431,9 @@ export class LabBrawl {
       }
       this.throwGlasses(m, V(-0.4, 2.1, 0.9), V(-9, 5, 6));
     }
+    const w = u - HIT;
     const limp = smooth((w - 0.02) / 0.22);
-    this.straightR(m, 1, 1.02, past);
+    this.straight(m, 1, 1.02, past);
     const p = e.pose!;
     p.handL!.lerp(V(-0.4, 0.95, -0.06), limp);
     p.handR!.lerp(V(0.42, 0.95, -0.12), limp);
@@ -2439,16 +2441,16 @@ export class LabBrawl {
     p.curl = 2 - 1.6 * limp;
     p.stance = 0.75 * (1 - limp);
     p.crouch = 0.12 * (1 - limp);
-    p.twist = 0.55 * (1 - smooth(w / 0.12));
+    p.twist = -0.55 * (1 - smooth(w / 0.12));
     p.lean = -0.25 * (1 - smooth(w / 0.12));
     p.shift = undefined;
     this.struck(m, g);
     // (lifted by it, on to his toes and off them)
     if (e.alive) e.position.y = 0.07 * smooth(w / 0.12);
     this.eye.y += (EYE + 0.02 - this.eye.y) * Math.min(1, g * 16);
-    this.slip.x = 0.22 * (1 - 0.7 * smooth(w / 0.5));
+    this.slip.x = -0.22 * (1 - 0.7 * smooth(w / 0.5));
     this.slip.y = -0.075 * (1 - smooth(w / 0.2));
-    this.slipRoll = -0.24 * (1 - smooth(w / 0.4));
+    this.slipRoll = 0.24 * (1 - smooth(w / 0.4));
     if (w > 0.08) this.slowTo(0.14, 4);
     if (w > 0.3) {
       this.slowTo(0.34, 5);
@@ -2619,7 +2621,7 @@ export class LabBrawl {
     // He comes down off it going forward, after them
     const step = smooth((w - 0.08) / 0.5);
     this.eye.lerp(E0.clone().addScaledVector(TO_TANK, 1.0 * step).add(V(-TO_TANK.z, 0, TO_TANK.x).multiplyScalar(0.85 * step)), Math.min(1, g * 9));
-    if (w > 0.09) this.fovWant = 52;
+    if (w > 0.09) this.fovWant = 74;
     // ---- He folds up round it, and goes
     const fold = 1 - Math.exp(-w / 0.02);
     const s = Math.max(0, w - 0.04);
@@ -2666,6 +2668,8 @@ export class LabBrawl {
     }
     this.look(this.smashAt === null ? e.boneWorld('Chest') : V(TANK.x, 1.1, TANK.z), dt, 4.5);
     if (after > 0 && this.once('meet')) {
+      // (nothing round it from here on but the glass itself, for them to go into)
+      this.openTank();
       this.slowTo(0.09, 40);
       this.h.audio.slowBlow(1);
       this.h.audio.punchImpact(false);
@@ -2676,7 +2680,6 @@ export class LabBrawl {
       this.sweat(a, V(0, 0.5, -0.4), 40);
       this.wet.burst(this.face(m, MOUTH, 0.5), V(0, 0.5, -0.6), 40, 2.6, 0.8, 'spit');
     }
-    if (after > 0) this.fovWant = 46;
     if (after > 0.05) this.slowTo(0.24, 4);
     if (after > 0 && !a.e.alive && this.smashAt === null) farA = this.carry(a, RING, TO_TANK, speed * 0.8, 0.86);
     if (after > 0 && a.e.alive) {
@@ -2702,19 +2705,21 @@ export class LabBrawl {
       }
     }
     const deep = RING.distanceTo(TANK);
-    if ((farA >= deep - 0.62 || far >= deep - 0.7 || s > 1.5) && after > 0 && this.once('tank')) {
+    // The first of either of them to touch it, whatever part of him that is: it goes there and then
+    const touch = after > 0 && [a, m].some((q) => !q.e.alive && this.onGlass(q, g));
+    if ((touch || s > 1.5) && after > 0 && this.once('tank')) {
       if (tank) {
         this.h.tanks.smash(tank, TO_TANK, false, true);
-        this.openTank();
         const i = this.h.level.shootables.indexOf(tank.glass);
         if (i >= 0) this.h.level.shootables.splice(i, 1);
       }
-      this.slowTo(0.1, 50);
+      // (and at a pace it can be seen going at)
+      this.slowTo(0.6, 60);
+      this.ts = 0.6;
       this.h.audio.slowBlow(1.3);
       this.h.audio.bodyThud(3);
       this.h.audio.splash(true);
       this.h.shake(1.1);
-      this.fovKick = 9;
       // It hardly slows them: in through it, the pair of them, till there's the back of it behind them
       for (const [q, k, up, tip] of [[a, 5.2, 0.5, 1.2], [m, 5.0, 0.4, 0.8]] as const) {
         this.drop(q, TO_TANK.clone(), V(0, 0, 0));
@@ -2734,8 +2739,7 @@ export class LabBrawl {
         this.carry(m, RING.clone().add(V(-0.12, 0, 0.07)), TO_TANK, farOf(m) < deep - 0.42 ? 4.6 : 0.2, 0.9);
       }
       this.look(V(TANK.x, 1.05, TANK.z), dt, 5);
-      this.fovWant = 40;
-      if (z > 0.1) this.slowTo(0.22, 4);
+      if (z > 0.2) this.slowTo(0.42, 5);
       if (z > 0.34) this.go('melt');
     }
   }
@@ -2743,6 +2747,18 @@ export class LabBrawl {
   private smashAt: number | null = null;
   /** When he went into the other one. */
   private metAt: number | null = null;
+
+  /** Is any part of him at the glass (or will be, before he's next looked at)? */
+  private onGlass(m: Man, g: number): boolean {
+    for (const [n, b] of m.e.ragdollParts()) {
+      if (b.position.y < 0.3) continue;
+      const r = n === 'torso' || n === 'pelvis' ? 0.15 : n === 'head' ? 0.12 : 0.09;
+      const x = b.position.x + b.velocity.x * g - TANK.x;
+      const z = b.position.z + b.velocity.z * g - TANK.z;
+      if (Math.hypot(x, z) < 0.49 + r) return true;
+    }
+    return false;
+  }
 
   /** The tank's no longer a thing to bounce off: its plinth, the glass that's still stood round the back of it, and in between somewhere to be. */
   private openTank(): void {
@@ -2754,7 +2770,8 @@ export class LabBrawl {
       w.addBody(b);
     };
     const out = Math.atan2(TO_TANK.x, TO_TANK.z);
-    for (const a of [0, Math.PI / 4]) put(TANK.x, 0.15, TANK.z, 0.47, 0.15, 0.47, out + a);
+    // (as round as it looks: a square's corners would hold a man up on nothing)
+    for (let i = 0; i < 4; i++) put(TANK.x, 0.17, TANK.z, 0.52, 0.17, 0.215, out + (i * Math.PI) / 4);
     for (let i = -3; i <= 3; i++) {
       const a = out + i * 0.5;
       put(TANK.x + Math.sin(a) * 0.52, 1.45, TANK.z + Math.cos(a) * 0.52, 0.15, 1.1, 0.05, a);
@@ -2768,10 +2785,6 @@ export class LabBrawl {
   /** Since they went in (the world's seconds). */
   private burnT: number | null = null;
   private sizzle: { set(k: number, dist: number): void; stop(): void } | null = null;
-  private screamT = [0.5, 0.95];
-  private spasm = [{ t: 0, v: V(0, 0, 0), k: 0 }, { t: 0.2, v: V(0, 0, 0), k: 1 }];
-  /** How long each of them lasts. */
-  private static readonly LASTS = [7.4, 6.5];
 
   /** What it's doing to them. `dt` the world's. */
   private burn(dt: number): void {
@@ -2779,43 +2792,12 @@ export class LabBrawl {
     const t = (this.burnT += dt);
     if (t > 40) return;
     [this.man('a'), this.man('d')].forEach((m, i) => {
-      const e = m.e;
       const melt = this.melts[i];
       const s = Math.max(0, t - 0.06 - i * 0.12);
-      const end = LabBrawl.LASTS[i];
       melt.wet = smooth(s / 0.4) * (1 - 0.72 * smooth((s - 3.5) / 6)) * (1 - smooth((s - 11) / 12));
-      // (its bite first, and then the long work of it)
-      melt.eat = Math.min(1, 0.3 * smooth((s - 0.45) / 1.9) + 0.56 * clamp01((s - 1.5) / 6.2) + 0.14 * smooth((s - 7) / 9));
-      const left = 1 - clamp01((s - 1) / (end - 1));
-      if (s >= end) {
-        if (e.suffering) {
-          e.suffering = null;
-          this.h.audio.meltScream(0, i === 0);
-        }
-        // (and whatever he was holding up comes down)
-        if (s < end + 2.6) {
-          e.stir();
-          const mid = e.boneWorld('Chest');
-          for (const n of ['foreL', 'foreR', 'armL', 'armR']) {
-            const b = e.ragdollParts().get(n);
-            // (over to the side, if it's stood straight up on the end of his shoulder)
-            if (!b || b.position.y < mid.y + 0.08) continue;
-            const o = V(b.position.x - mid.x, 0, b.position.z - mid.z).normalize().multiplyScalar(dt * 9);
-            b.velocity.x += o.x;
-            b.velocity.y -= dt * 9;
-            b.velocity.z += o.z;
-          }
-        }
-        return;
-      }
-      const pain = smooth(s / 0.25);
-      const cry = 0.5 + 0.5 * Math.sin(s * 7.3 + i * 2) * Math.sin(s * 3.1 + i);
-      e.suffering = { mouth: pain * (0.62 + 0.38 * cry) * (0.45 + 0.55 * Math.min(1, left * 2.2)), eyes: 0.35 + 1.0 * (1 - pain) + 0.5 * cry * left };
-      this.writhe(m, i, dt, s, pain * Math.min(1, left * 1.9 + 0.08));
-      if ((this.screamT[i] -= dt) <= 0) {
-        this.screamT[i] = 0.75 + 0.75 * Math.random() + 0.5 * (1 - left);
-        this.h.audio.meltScream(Math.min(1, left * 1.25), i === 0);
-      }
+      // (its bite first, and then the long work of it: never through to the bone)
+      melt.eat = MELTED * (0.36 * smooth((s - 0.45) / 1.9) + 0.5 * clamp01((s - 1.5) / 6.2) + 0.14 * smooth((s - 7) / 9));
+      this.slump(m, i, dt, s);
     });
     if (!this.sizzle && t < 30) this.sizzle = this.h.audio.acidLoop();
     const eye = this.h.player.position;
@@ -2830,61 +2812,51 @@ export class LabBrawl {
   /** The look of it, once they're drawn where they are. */
   private burnt(dt: number): void {
     if (this.burnT === null) return;
-    [this.man('a'), this.man('d')].forEach((m, i) => this.melts[i].update(this.burnT! > 40 ? 0 : dt, m.e.suffering?.mouth ?? 0.3));
+    [this.man('a'), this.man('d')].forEach((m, i) => this.melts[i].update(this.burnT! > 40 ? 0 : dt));
   }
 
   /**
-   * Alive and with nothing under his own control: his hands at his face and his chest, tearing at
-   * it; his back arching, his heels going, all in fits that come and let go of him. (He's limp: it's
-   * his body that's pushed about, and how it falls is its own affair.)
+   * He's out of it already: nothing left in him but the odd twitch, and then not that. It carries
+   * them down off the plinth with it, one after the other, to lie flat out in it on the floor.
    */
-  private writhe(m: Man, i: number, dt: number, s: number, k: number): void {
+  private slump(m: Man, i: number, dt: number, s: number): void {
     const e = m.e;
-    if (k <= 0) return;
+    if (s > 9 && (s > 15 || e.boneWorld('Chest').y < 0.3)) return;
     e.stir();
-    e.unleash(0.1, 5.5);
     const parts = e.ragdollParts();
-    const P = (n: string): CANNON.Body | undefined => parts.get(n);
-    const f = this.spasm[i];
-    if ((f.t -= dt) <= 0) {
-      f.t = 0.16 + 0.34 * Math.random();
-      f.v.set(Math.random() - 0.5, Math.random() * 0.8 - 0.1, Math.random() - 0.5).normalize();
-      f.k = 0.35 + 0.65 * Math.random();
+    const twitch = Math.exp(-s * 0.7) * (Math.sin(s * 5.3 + i * 2) > 0.72 ? 1 : 0);
+    for (const n of ['foreL', 'foreR', 'shinL', 'shinR', 'head']) {
+      const b = parts.get(n);
+      if (b) b.angularVelocity.x += dt * 34 * twitch * Math.sin(s * 47 + n.length);
     }
-    const head = P('head');
-    const torso = P('torso');
-    if (!head || !torso) return;
-    const grip = (b: CANNON.Body, to: THREE.Vector3, rate: number): void => {
-      const h = Math.min(1, dt * 11) * k;
-      b.velocity.x += ((to.x - b.position.x) * rate - b.velocity.x) * h;
-      b.velocity.y += ((to.y - b.position.y) * rate - b.velocity.y + 1.2) * h;
-      b.velocity.z += ((to.z - b.position.z) * rate - b.velocity.z) * h;
-    };
-    const face = e.faceWorld(V(0, 1.55, -0.16), 0, V(0, 0, 0));
-    const chest = e.boneWorld('Chest');
-    const front = face.clone().sub(e.boneWorld('Head')).setY(0).normalize();
-    for (const [n, a] of [['foreL', 0], ['foreR', 1.7]] as const) {
-      const b = P(n);
+    const from = i === 0 ? 1.7 : 0.5;
+    if (s < from) return;
+    // Off the rim, each his own way, and away from it till there's floor under every part of him
+    const side = V(-TO_TANK.z, 0, TO_TANK.x).multiplyScalar(i === 0 ? -0.95 : 0.12).sub(TO_TANK).normalize();
+    const pull = smooth((s - from) / 0.8);
+    // (nothing left stood up on end, or him propped on it: his arms and legs go out from under and over him)
+    const mid = parts.get('torso')!.position;
+    for (const n of ['foreL', 'foreR', 'armL', 'armR', 'shinL', 'shinR', 'legL', 'legR']) {
+      const b = parts.get(n);
       if (!b) continue;
-      // One at his face, the other at his chest; then out, clutching at nothing; and round again
-      const c = (s * 0.62 + a * 0.6 + i * 0.4) % 2;
-      const to = c < 0.95 ? face.clone() : c < 1.5 ? chest.clone().addScaledVector(front, 0.2) : chest.clone().addScaledVector(front, 0.55).add(V(0, 0.42, 0));
-      to.add(V(0.06 * Math.sin(s * 19 + a), 0.05 * Math.sin(s * 23 + a * 2), 0.06 * Math.cos(s * 17 + a)));
-      grip(b, to, 9);
+      const arm = n.startsWith('fore') || n.startsWith('arm');
+      if (b.position.y > (arm ? mid.y + 0.08 : 0.32)) b.velocity.y -= dt * 9;
+      else if (!arm || mid.y < 0.26) continue;
+      const o = V(b.position.x - mid.x, 0, b.position.z - mid.z).normalize().multiplyScalar(dt * 6);
+      b.velocity.x += o.x;
+      b.velocity.z += o.z;
     }
-    const kick = dt * 26 * k * f.k;
-    torso.angularVelocity.x += f.v.x * kick * 1.1;
-    torso.angularVelocity.z += f.v.z * kick * 1.1;
-    torso.velocity.y += dt * 9 * k * f.k * Math.max(0, f.v.y + 0.2);
-    head.angularVelocity.x += f.v.z * kick * 1.5;
-    head.angularVelocity.y += Math.sin(s * 13 + i) * kick * 1.6;
-    for (const [n, a] of [['shinL', 0], ['shinR', 2.4]] as const) {
-      const b = P(n);
+    for (const n of ['torso', 'pelvis', 'head', 'armL', 'armR', 'legL', 'legR', 'foreL', 'foreR', 'shinL', 'shinR']) {
+      const b = parts.get(n);
       if (!b) continue;
-      const go = Math.max(0, Math.sin(s * 8.3 + a + i));
-      b.velocity.y += dt * 30 * k * go;
-      b.velocity.x += dt * 14 * k * go * f.v.x;
-      b.velocity.z += dt * 14 * k * go * f.v.z;
+      const near = Math.hypot(b.position.x - TANK.x, b.position.z - TANK.z);
+      if (near > 0.9 && b.position.y < 0.24) continue;
+      const v = b.velocity.x * side.x + b.velocity.z * side.z;
+      const a = Math.max(0, 1.1 - v) * Math.min(1, dt * 18) * pull;
+      // (up over the lip of it, if that's what's stopping him)
+      if (near < 0.8) b.velocity.y += dt * 5 * pull;
+      b.velocity.x += side.x * a;
+      b.velocity.z += side.z * a;
     }
   }
 
@@ -2921,7 +2893,7 @@ export class LabBrawl {
     const on = t < 1.5 ? mid : t < 3.6 ? D : t < 6 ? A : mid;
     this.star = t < 3.6 && t > 1.5 ? d : a;
     this.look(on, dt, 3.2);
-    this.fovWant = t < 1.5 ? 43 : t < 6 ? 36 - 4 * smooth((t - 2) / 3) : 50;
+    this.fovWant = 74;
     if (this.passed(0.7) || this.passed(1.5)) this.h.audio.scuff();
     if (t > 7.5) this.go('lull');
   }
@@ -3008,10 +2980,10 @@ export class LabBrawl {
   aftermath(): void {
     this.beat = 'done';
     const spots: [Man['name'], number, number, number][] = [
-      ['a', TANK.x, TANK.z, this.faceYaw(TANK, RING)],
+      ['a', TANK.x + 0.35, TANK.z - 1.3, this.faceYaw(TANK, RING) + 1.2],
       ['b', 1.25, 2.9, 1.0],
       ['c', -0.7, 3.9, -0.3],
-      ['d', TANK.x - 0.55, TANK.z - 0.55, this.faceYaw(TANK, RING) + 2.6]
+      ['d', TANK.x - 1.55, TANK.z - 0.75, this.faceYaw(TANK, RING) + 2.6]
     ];
     this.openTank();
     // (the first of them, as he was once he'd got up again)
@@ -3021,26 +2993,20 @@ export class LabBrawl {
       const m = this.man(n);
       m.e.root.visible = true;
       this.stand(m, x, z, y);
-      if (n === 'a') {
-        // Sat down in it, his back to what's left of the glass and his legs out over the front
-        m.e.position.y = -0.34;
-        m.e.pose = { handR: V(0.34, 0.95, -0.25), handL: V(-0.36, 0.92, -0.12), elbow: V(1, 0, 0.4), curl: 0.3, liftL: 1.32, liftR: 1.18, lean: 0.12, head: new THREE.Euler(-0.3, 0.35, 0.2) };
-        m.e.ragdollFromPose = m.e.ragdollKeepBends = true;
-      }
       m.e.bleed(1);
       if (n === 'c') {
         m.e.crushJaw(1);
         this.breakMouth();
       }
       m.e.update(1 / 60);
-      const way = n === 'a' ? TO_TANK.clone() : V(Math.random() - 0.5, 0.1, Math.random() - 0.5).normalize();
+      const way = n === 'a' ? V(0.8, 0.1, -0.6).normalize() : V(Math.random() - 0.5, 0.1, Math.random() - 0.5).normalize();
       m.e.die(m.e.headWorld(V(0, 0, 0)), way, this.h.world, 'head', 0.5, { wound: false });
       if (m.syr) {
         m.syr.removeFromParent();
         m.syr = null;
       }
     }
-    for (const m of this.melts) m.eat = 1;
+    for (const m of this.melts) m.eat = MELTED;
     this.burnT = 60;
     this.openDoors(1);
     const tank = this.h.level.tanks.find((q) => Math.hypot(q.x - TANK.x, q.z - TANK.z) < 0.3);

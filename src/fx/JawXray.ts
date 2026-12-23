@@ -12,9 +12,9 @@ import { fistGeometry, HINGE, IMPACT, JAW_PIECES, jawGeometry, NECK_BONES, neckA
  */
 
 /** Knuckles on bone; the bone going; and over. Seconds. */
-const TOUCH = 0.5;
-const BREAK = 1.28;
-const END = 3.3;
+const TOUCH = 0.04;
+const BREAK = 0.8;
+const END = 2.8;
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const cl = (x: number): number => Math.min(1, Math.max(0, x));

@@ -1557,7 +1557,7 @@ export class Level20Scene implements GameScene {
   /** Off the end of his nose and his chin, down onto his shirt (or past it, into the sand); and the shirt soaking it up. */
   private updateDrops(dt: number): void {
     const bleeding = (this.phase === 'fight' || this.phase === 'sand' || (this.phase === 'finish' && this.impactT < 0)) && !this.rag && this.beatK > 0.28;
-    const cap = clamp01(this.beatK * 1.2 - 0.25);
+    const cap = clamp01(this.beatK * 1.3 - 0.22);
     if (bleeding) {
       this.dripT -= dt;
       if (this.dripT <= 0) {
@@ -1576,7 +1576,8 @@ export class Level20Scene implements GameScene {
         }
       }
       // (and it soaks in, slowly, on its own)
-      if (this.stainK < cap) this.stainK = Math.min(cap, this.stainK + dt * 0.012);
+      if (this.stainK < cap) this.stainK = Math.min(cap, this.stainK + dt * 0.035);
+      this.soakShirt();
     }
     if (!this.drops.visible) return;
     const m = new THREE.Matrix4();
@@ -1589,7 +1590,7 @@ export class Level20Scene implements GameScene {
         d.p.addScaledVector(d.v, dt);
         if (d.shirt && d.p.y < d.stopY) {
           d.life = 0;
-          this.stainK = Math.min(Math.max(cap, this.stainK), this.stainK + 0.025);
+          this.stainK = Math.min(Math.max(cap, this.stainK), this.stainK + 0.045);
         } else if (d.onEye) {
           if (d.life <= 0) {
             this.eyeBlood?.hit(d.onEye.x, d.onEye.y, d.onEye.size);
@@ -2834,7 +2835,38 @@ export class Level20Scene implements GameScene {
   /** How long he's been down (s). */
   private goneT = 0;
   /** Where it's in his clothes (see HitmanVisual.addBlood), and how far each goes. */
-  private soaked: { slot: number; r: number; run: number; at: number }[] = [];
+  private soaked: { slot: number; r: number; run: number; at: number; k: number }[] = [];
+
+  private soakable(): boolean {
+    const h = this.bossHV;
+    if (!h) return false;
+    if (this.soaked.length) return true;
+    for (const [x, y, z, r, run, at] of [
+      [0.02, 1.37, -0.13, 0.105, 0.32, 0],
+      [0.13, 1.4, -0.09, 0.085, 0.24, 0.05],
+      [0.27, 1.27, -0.04, 0.045, 0.2, 0.25],
+      [-0.1, 1.24, -0.13, 0.06, 0.18, 0.3],
+      [-0.28, 1.12, -0.04, 0.035, 0.16, 0.5],
+      [0.06, 1.06, -0.13, 0.055, 0.2, 0.8],
+      [-0.1, 0.72, -0.08, 0.045, 0.16, 1.2],
+      [-0.01, 1.455, -0.12, 0.062, 0.16, 0]
+    ])
+      this.soaked.push({ slot: h.addBloodAt(V(x, y, z), 0.001), r, run, at, k: 0 });
+    return true;
+  }
+
+  /** Still on his feet, and it's running off his chin: into his collar and the front of his shirt, and on down him the longer it goes on. */
+  private soakShirt(): void {
+    if (this.stainK <= 0.02 || !this.soakable()) return;
+    // (which of them, from how far on, and how much of it there is of that before the end)
+    for (const [i, from, most] of [[7, 0, 0.95], [0, 0.06, 0.85], [3, 0.25, 0.7], [1, 0.4, 0.6], [5, 0.55, 0.65]] as const) {
+      const s = this.soaked[i];
+      const k = most * Math.sqrt(clamp01((this.stainK - from) / (0.9 - from)));
+      if (k <= s.k) continue;
+      s.k = k;
+      this.bossHV!.setBlood(s.slot, 0.001 + s.r * k, s.run * k);
+    }
+  }
   private bledT = -1;
   private bleedAcc = 0;
   private bleedWas = new Map<string, THREE.Vector3>();
@@ -2852,20 +2884,9 @@ export class Level20Scene implements GameScene {
     const b = this.boss;
     this.bledT += dt;
     const t = this.bledT;
-    if (!this.soaked.length) {
-      for (const [x, y, z, r, run, at] of [
-        [0.02, 1.37, -0.13, 0.105, 0.32, 0],
-        [0.13, 1.4, -0.09, 0.085, 0.24, 0.05],
-        [0.27, 1.27, -0.04, 0.045, 0.2, 0.25],
-        [-0.1, 1.24, -0.13, 0.06, 0.18, 0.3],
-        [-0.28, 1.12, -0.04, 0.035, 0.16, 0.5],
-        [0.06, 1.06, -0.13, 0.055, 0.2, 0.8],
-        [-0.1, 0.72, -0.08, 0.045, 0.16, 1.2]
-      ])
-        this.soaked.push({ slot: h.addBloodAt(V(x, y, z), 0.001), r, run, at });
-    }
+    this.soakable();
     for (const s of this.soaked) {
-      const k = 1 - Math.exp(-Math.max(0, t - s.at) / 1.6);
+      const k = 1 - (1 - s.k) * Math.exp(-Math.max(0, t - s.at) / 1.6);
       h.setBlood(s.slot, 0.001 + s.r * k, s.run * k);
     }
     const ease = 0.22 + 0.78 * Math.exp(-t / 5);

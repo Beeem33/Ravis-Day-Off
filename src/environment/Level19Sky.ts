@@ -260,7 +260,11 @@ export function islandHeight(s: IslandSite, x: number, z: number): number {
   // comes right down to the water
   const bw = THREE.MathUtils.clamp(0.5 + 1.1 * fbm(ca * 2.6 - s.seed * 1.7, sa * 2.6 + s.seed, 3), 0, 1);
   const headland = 1 + (1 - bw) * 1.8 * THREE.MathUtils.smoothstep(k, 0.55, 0.97);
-  const hill = Math.pow(Math.max(0, 1 - k), 1.6) * s.h * (0.75 + 0.5 * fbm(dx / 180 + s.seed, dz / 180, 4)) * headland;
+  // Rain's cut valleys down it, with sharp spurs between them, and gullies down those
+  const spur = 1 - Math.min(1, Math.abs(fbm(dx / (s.r * 0.36) + s.seed * 2, dz / (s.r * 0.36) - s.seed, 3)) * 2.7);
+  const gully = 1 - Math.min(1, Math.abs(fbm(dx / (s.r * 0.1) - s.seed, dz / (s.r * 0.1) + s.seed * 3, 3)) * 2.4);
+  const cut = 0.5 + 0.62 * Math.pow(spur, 1.4) + 0.2 * gully * THREE.MathUtils.smoothstep(k, 0.05, 0.3);
+  const hill = Math.pow(Math.max(0, 1 - k), 1.6) * s.h * (0.75 + 0.5 * fbm(dx / 180 + s.seed, dz / 180, 4)) * headland * cut;
   const k0 = 0.97 - 0.22 * bw;
   // The sand: a strand of it, humped into low dunes at the back
   const dune = 1 + 0.35 * fbm(dx / 40 + s.seed, dz / 40 - s.seed, 2);
@@ -269,22 +273,118 @@ export function islandHeight(s: IslandSite, x: number, z: number): number {
 }
 
 /**
- * One island seen from altitude: a disc of land, sand round its edge, green
- * and darker green up the hill, bare rock on the top of the tall ones —
- * vertex coloured and flat shaded, so its folds read from four kilometres.
+ * What's on an island, worked out per pixel: forest, crown by crown, each
+ * lit as the round thing it is and dark down between them; open grass here
+ * and there in it; rock where it's too steep to hold any, banded; the edge
+ * of the trees ragged along the back of the sand and shading it. Crowns too
+ * small to be told apart from where it's seen go into their average.
+ */
+let land: THREE.MeshStandardMaterial | null = null;
+function islandMaterial(): THREE.MeshStandardMaterial {
+  if (land) return land;
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aLand; varying float vLand; varying vec3 vIs; varying vec3 vIn;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLand = aLand; vIs = position; vIn = normal;');
+    s.fragmentShader = s.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        varying float vLand; varying vec3 vIs; varying vec3 vIn;
+        vec2 iLean = vec2(0.0);
+        vec2 ih2(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+        float ih(vec2 p) { return ih2(p).x; }
+        float in2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(ih(i), ih(i + vec2(1, 0)), f.x), mix(ih(i + vec2(0, 1)), ih(i + vec2(1, 1)), f.x), f.y); }
+        float ifb(vec2 p) { return in2(p) * 0.55 + in2(p * 2.13 + 7.7) * 0.29 + in2(p * 4.41 + 3.1) * 0.16; }
+        // The crown over a point: how high up it (0 between them .. 1 its top), which way it falls away there, whose it is
+        vec4 crowns(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec4 best = vec4(0.0);
+          for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+            vec2 o = vec2(float(x), float(y));
+            vec2 h = ih2(i + o);
+            vec2 d = f - o - 0.5 - (h - 0.5) * 0.8;
+            float r = 0.62 + 0.3 * fract(h.x * 17.3 + h.y * 5.1);
+            float t = 1.0 - dot(d, d) / (r * r);
+            float up = t > 0.0 ? sqrt(t) * (0.75 + 0.25 * r) : 0.0;
+            if (up > best.x) best = vec4(up, d / r, fract(h.x * 57.0 + h.y * 91.0));
+          }
+          return best;
+        }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+        {
+          vec2 p = vIs.xz;
+          float fp = max(length(dFdx(p)), length(dFdy(p)));
+          vec3 nrm = normalize(vIn);
+          float big = ifb(p / 95.0), mid = ifb(p / 24.0 + 5.0), small = in2(p / 3.1);
+          // Where the trees stop: in and out along the back of the beach, and one or two out on their own
+          float edge = vLand + (mid - 0.5) * 0.85 + (small - 0.5) * 0.35;
+          float soft = clamp(fp * 0.05, 0.05, 0.35);
+          float wood = smoothstep(0.5 - soft, 0.5 + soft, edge);
+          float shadeOn = smoothstep(0.12, 0.5, edge) * (1.0 - wood);
+          // The sand: drifts, weed left in a line by the tide
+          vec3 sandy = diffuseColor.rgb * (0.86 + 0.2 * in2(p / 7.0) + 0.1 * small);
+          float line = 1.0 - smoothstep(0.0, 0.22, abs(vIs.y - 1.35 - 0.5 * (mid - 0.5)));
+          sandy = mix(sandy, vec3(0.2, 0.15, 0.08), line * 0.4 * smoothstep(0.35, 0.65, in2(p / 1.7)) * (1.0 - smoothstep(0.6, 3.0, fp)));
+          sandy *= 1.0 - 0.5 * shadeOn;
+          // The forest: two sorts of tree, the big ones stood up out of the rest
+          float k1 = 1.0 - smoothstep(1.8, 5.5, fp), k2 = 1.0 - smoothstep(4.5, 13.0, fp);
+          // (near to, not balls: boughs and leaves break up the edge and the top of each)
+          float leafy = 1.0 - smoothstep(0.4, 2.2, fp);
+          vec2 rough = vec2(in2(p / 1.5) + 0.5 * in2(p / 0.6), in2(p / 1.5 + 17.0) + 0.5 * in2(p / 0.6 + 5.0)) - 0.75;
+          vec2 pw = p + rough * 2.6 * leafy + (vec2(in2(p / 5.0), in2(p / 5.0 + 9.0)) - 0.5) * 3.0;
+          vec4 a = k1 > 0.0 ? crowns(pw / 7.5) : vec4(0.0);
+          vec4 b = k2 > 0.0 ? crowns(pw / 17.0 + 31.0) : vec4(0.0);
+          float over = step(0.55, b.w) * smoothstep(0.1, 0.35, b.x) * k2;
+          float up = mix(mix(0.6, a.x, k1), mix(0.6, b.x, k2), over);
+          vec2 fall = mix(a.yz * k1, b.yz * k2, over) + rough * 0.9 * leafy;
+          float who = mix(mix(0.5, a.w, k1), b.w * 1.7 - 0.8, over);
+          vec3 leaf = mix(vec3(0.030, 0.062, 0.018), vec3(0.075, 0.125, 0.032), clamp(big * 1.5 - 0.3, 0.0, 1.0));
+          leaf = mix(leaf, vec3(0.105, 0.14, 0.036), smoothstep(0.55, 0.95, who) * 0.6 + 0.28 * smoothstep(0.5, 0.75, mid));
+          leaf = mix(leaf, vec3(0.018, 0.042, 0.018), 0.7 * smoothstep(0.35, 0.0, who));
+          // (greyer and thinner up where the cloud sits, brighter down by the shore: palms)
+          leaf = mix(leaf, vec3(0.105, 0.155, 0.045), 0.55 * (1.0 - smoothstep(4.0, 22.0, vIs.y)) * smoothstep(0.3, 0.6, mid));
+          leaf *= 1.4 * mix(0.2, 1.2, smoothstep(0.05, 0.95, up)) * (0.86 + 0.28 * small * k1) * (1.0 + 0.7 * rough.x * leafy);
+          // Openings in it, gone to grass
+          float open = smoothstep(0.64, 0.7, ifb(p / 70.0 + 40.0) + 0.1 * (small - 0.5) - 0.12 * smoothstep(0.86, 0.7, nrm.y));
+          vec3 grassy = mix(vec3(0.15, 0.19, 0.06), vec3(0.23, 0.215, 0.09), mid) * (0.8 + 0.4 * small);
+          leaf = mix(leaf, grassy, open);
+          // Too steep for any: bare rock, in beds, stained down it, ferns hanging on in the cracks
+          float steep = smoothstep(0.74, 0.6, nrm.y + (mid - 0.5) * 0.22 + (small - 0.5) * 0.08);
+          float bed = in2(vec2(vIs.y / 3.2 + mid * 2.0, big * 3.0));
+          vec3 stone = mix(vec3(0.115, 0.095, 0.075), vec3(0.27, 0.235, 0.19), bed) * (0.65 + 0.6 * in2(vec2((p.x + p.y) / 3.6, vIs.y / 19.0)));
+          stone = mix(stone, leaf, 0.55 * smoothstep(0.5, 0.7, in2(p / 6.0 + 9.0)));
+          vec3 ground = mix(leaf, stone, steep);
+          iLean = fall * (1.0 - open) * (1.0 - steep) * wood;
+          diffuseColor.rgb = mix(sandy, ground, wood);
+        }`
+      )
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (viewMatrix * vec4(iLean.x, 0.0, iLean.y, 0.0)).xyz * 0.95);');
+  };
+  m.customProgramCacheKey = () => 'island';
+  return (land = m);
+}
+
+/**
+ * One island seen from altitude: a disc of land, sand round its edge, and
+ * the forest on it (see islandMaterial).
  */
 export function islandMesh(s: IslandSite, fine = false, far = false): THREE.Mesh {
-  const rings = fine ? 70 : far ? 12 : 40;
-  const segs = fine ? 300 : far ? 40 : 170;
+  const rings = fine ? 110 : far ? 18 : 74;
+  const segs = fine ? 380 : far ? 64 : 260;
   const pos: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
+  const wood: number[] = [1];
   const sand = new THREE.Color(0xeee2bd);
   const gold = new THREE.Color(0xdcc690);
   const wet = new THREE.Color(0xb3a27a);
-  const scrub = new THREE.Color(0x8a9a52);
   const shallowC = new THREE.Color(0x47c4b8);
-  const green = new THREE.Color(0x3f8a3a);
   const dark = new THREE.Color(0x225f2b);
   const rock = new THREE.Color(0x857a6a);
   const c = new THREE.Color();
@@ -313,13 +413,9 @@ export function islandMesh(s: IslandSite, fine = false, far = false): THREE.Mesh
       if (y < 1.2) sandC.lerp(wet, 0.45 * (1 - Math.max(0, y) / 1.2));
       // (rocky where the headlands come down to the water, fading into the sand either side)
       sandC.lerp(rock, (1 - THREE.MathUtils.smoothstep(bw, 0.08, 0.32)) * (0.45 + 0.3 * fine));
-      // The land: scrub at its foot, green going darker up the hill, bare rock on top
-      const landC = new THREE.Color();
-      if (y > s.h * 0.78) landC.copy(rock).lerp(dark, 0.3 * n);
-      else landC.copy(green).lerp(dark, THREE.MathUtils.clamp(y / (s.h * 0.7) + n * 0.4 - 0.2 + (fine - 0.5) * 0.3, 0, 1));
-      landC.lerp(scrub, 0.45 * (1 - THREE.MathUtils.smoothstep(y, edge, edge + 2.5)) * fine);
-      // One into the other over a metre or so, not a step
-      c.copy(sandC).lerp(landC, THREE.MathUtils.smoothstep(y, edge - 0.5, edge + 0.6));
+      // (what grows on it past the back of the sand is the material's to say)
+      c.copy(sandC);
+      wood.push(THREE.MathUtils.smoothstep(y, edge - 1.1, edge + 1.3));
       // Under the water: what shows (the island is drawn a hair in front of the sea) is the shallows, not sand
       if (y < 0.15) c.lerp(shallowC, THREE.MathUtils.smoothstep(-y, -0.15, 1.2));
       col.push(c.r, c.g, c.b);
@@ -344,10 +440,10 @@ export function islandMesh(s: IslandSite, fine = false, far = false): THREE.Mesh
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aLand', new THREE.Float32BufferAttribute(wood, 1));
   g.setIndex(idx);
-  const ng = g.toNonIndexed();
-  ng.computeVertexNormals();
-  const m = new THREE.Mesh(ng, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, islandMaterial());
   m.name = 'island';
   return m;
 }

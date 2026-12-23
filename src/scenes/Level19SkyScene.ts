@@ -18,10 +18,11 @@ import { pistolProp } from '../entities/RaviRagdoll';
 import { armWithAK } from '../entities/AkModel';
 import { diverQuat, raviFreefall, raviUnderCanopy, raviBrace, enemyCrawl, DiverPose } from '../entities/Skydiver';
 import {
-  skyDome, ocean, islandMesh, ISLANDS, farIslands, CloudDeck, CanopyRip, Birds, type Flock, bossWidebody, airliner, turboprop, exhaustTrail,
+  skyDome, ocean, islandHeight, islandMesh, ISLANDS, farIslands, CloudDeck, CanopyRip, Birds, type Flock, bossWidebody, airliner, turboprop, exhaustTrail,
   type Aircraft, canopy, type Canopy, chutePack, letterPatch, HAZE, HAZE_DENSITY, SUN_DIR
 } from '../environment/Level19Sky';
 import { buildBeach, sandY, type Beach } from '../environment/Level19Beach';
+import { shoreTrees } from '../environment/Jungle';
 import { CloudWisps, CLOUD_WHITE } from '../fx/CloudWisps';
 import { smooth, track, yawPitchTo, wrapAngle } from './cutscene';
 import { PlaneEvent } from './Level19PlaneEvent';
@@ -241,6 +242,7 @@ export class Level19SkyScene implements GameScene {
   private sky!: THREE.Mesh;
   private sea!: THREE.Mesh;
   private islands: THREE.Mesh[] = [];
+  private islandTrees!: THREE.Group;
   private decks: CloudDeck[] = [];
   private birds!: Birds;
   private jet!: Aircraft;
@@ -413,6 +415,10 @@ export class Level19SkyScene implements GameScene {
       this.islands.push(m);
       this.scene.add(m);
     }
+    // (trees with some height to them on that one, for when he's down among them)
+    this.islandTrees = shoreTrees(ISLANDS[0], (x, z) => islandHeight(ISLANDS[0], x, z), (this.sea.material as THREE.ShaderMaterial).uniforms.uTime as { value: number });
+    this.islandTrees.visible = false;
+    this.islands[0].add(this.islandTrees);
     // And the rest of the archipelago, out to the horizon every way
     for (const s of farIslands()) this.scene.add(islandMesh(s, false, true));
     this.sun = new THREE.DirectionalLight(0xfff1dc, 3.0);
@@ -2309,7 +2315,8 @@ export class Level19SkyScene implements GameScene {
       this.toNearPass(m);
       this.straps.push(m);
     }
-    // The island he'll wash up on: put where he'll see its beach as he comes down
+    // The island he'll wash up on: put where he'll see its beach as he comes down, and trees stood on it
+    this.islandTrees.visible = true;
     const head = V(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const s = ISLANDS[0];
     const land = this.pos.clone().addScaledVector(head, 70);

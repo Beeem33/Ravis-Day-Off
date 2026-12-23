@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { Enemy } from '../entities/Enemy';
-import { ribsGeometry, wholeGeometry } from './Bones';
 import type { Slobber } from './Slobber';
 
 /**
@@ -9,9 +8,9 @@ import type { Slobber } from './Slobber';
  * It's on him first: a skin of it, running down him, clinging in his folds.
  * Then his clothes go: holes open in the white coat with brown burnt edges
  * that fizz, run together, and leave rags; the shirt and the trousers under
- * it scorch through to what's under them. Then him: skin blisters and goes,
- * raw and wet, sagging the way it's hanging, till there's bone in it — his
- * skull through his face, his ribs through his chest.
+ * it scorch through to what's under them. Then him: skin blisters, runs,
+ * and goes raw and wet, sagging the way it's hanging. That's as far as it
+ * gets: there's flesh on him all over at the end of it.
  *
  * All of it's in his own materials (copies, so nobody else's go with him),
  * worked out per pixel from where each bit of him is on the model at rest,
@@ -104,7 +103,7 @@ function eaten(m: THREE.MeshStandardMaterial, kind: Kind, uni: Uni): THREE.MeshS
       );
     const cloth = kind === Kind.Coat || kind === Kind.Hair;
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${head}\nfloat mG = -1.0, mFizz = 0.0, mRaw = 0.0, mBone = 0.0;
+      .replace('#include <common>', `#include <common>\n${head}\nfloat mG = -1.0, mFizz = 0.0, mRaw = 0.0;
       float mLie(vec3 r) { return 0.55 * mn(r * vec3(130.0, 24.0, 130.0) + 3.0) + 0.45 * mn(r * 62.0 + 11.0); }`)
       .replace(
         '#include <color_fragment>',
@@ -131,17 +130,6 @@ function eaten(m: THREE.MeshStandardMaterial, kind: Kind, uni: Uni): THREE.MeshS
           vec3 meat = mix(vec3(0.09, 0.006, 0.007), vec3(0.32, 0.036, 0.028), str);
           meat = mix(meat, vec3(0.52, 0.31, 0.12), smoothstep(0.6, 0.75, pits) * (1.0 - smoothstep(0.12, 0.45, mG)) * 0.75);
           meat = mix(meat, vec3(0.025, 0.013, 0.01), smoothstep(0.52, 0.72, mf(vRest * 24.0 + 31.0)) * 0.85);
-          ${
-            kind === Kind.Skin
-              ? `// (his neck stays on him: up under the back of his skull)
-        float nape = mix(1.498, 1.542, smoothstep(-0.045, -0.02, vRest.z));
-        if (mG > 0.44 + 2.0 * (1.0 - smoothstep(nape, nape + 0.017, vRest.y))) discard;`
-              : kind === Kind.Shirt
-                ? `if (mG > 0.5 + 2.0 * (1.0 - smoothstep(1.1, 1.2, vRest.y)) + 2.0 * smoothstep(0.11, 0.17, abs(vRest.x))) discard;`
-                : `// (a long bone down the middle of it)
-          mBone = smoothstep(0.42, 0.62, mG) * smoothstep(0.4, 0.55, mn(vRest * vec3(34.0, 11.0, 34.0) + 5.0));
-          meat = mix(meat, vec3(0.6, 0.52, 0.36) * (0.7 + 0.4 * pits), mBone);`
-          }
           diffuseColor.rgb = mix(diffuseColor.rgb, meat, mRaw);`
           }
         }`
@@ -150,7 +138,7 @@ function eaten(m: THREE.MeshStandardMaterial, kind: Kind, uni: Uni): THREE.MeshS
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.16, clamp(uWet * 0.8, 0.0, 0.8));
-        roughnessFactor = mix(roughnessFactor, 0.33 + 0.25 * mBone, mRaw);`
+        roughnessFactor = mix(roughnessFactor, 0.33, mRaw);`
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -317,10 +305,7 @@ export class AcidMelt {
   private mine: THREE.Material[] = [];
   private films: THREE.SkinnedMesh[] = [];
   private skins: THREE.SkinnedMesh[] = [];
-  private bones: THREE.Object3D[] = [];
-  private jaw = new THREE.Group();
   private bits: THREE.Object3D[] = [];
-  private lids: THREE.Object3D[] = [];
   private gore: THREE.Object3D | null = null;
   private bubble: Bubble[] = [];
   private balls: THREE.InstancedMesh;
@@ -346,7 +331,6 @@ export class AcidMelt {
         this.gore = m;
         return;
       }
-      if (name === 'HM_Cap' || name === 'HM_Mouth' || name === 'HM_Teeth') this.lids.push(m);
       if (name === 'HM_Button' || name === 'HM_Sweat' || (!name && !m.isSkinnedMesh && (mats[0] as THREE.MeshStandardMaterial).isMeshStandardMaterial)) this.bits.push(m);
       const swap = (x: THREE.Material): THREE.Material => {
         const kind = this.kindOf(x.name, m);
@@ -383,38 +367,6 @@ export class AcidMelt {
       f.visible = false;
       this.films.push(f);
     }
-    // What's in him
-    const bone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 });
-    const meat = new THREE.MeshStandardMaterial({ color: 0x3a0406, roughness: 0.28 });
-    this.mine.push(bone, meat);
-    const skull = new THREE.Mesh(wholeGeometry('skull'), bone);
-    const brainpan = new THREE.Group();
-    brainpan.add(skull);
-    const hinge = new THREE.Vector3(0, 1.594, 0.002);
-    const lower = new THREE.Mesh(wholeGeometry('jaw'), bone);
-    lower.position.copy(hinge).negate();
-    this.jaw.position.copy(hinge);
-    this.jaw.add(lower);
-    brainpan.add(this.jaw);
-    // (the pit of his mouth and what's behind his face: dark, not daylight)
-    const back = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), meat);
-    back.scale.set(0.04, 0.062, 0.044);
-    back.position.set(0, 1.598, 0.004);
-    brainpan.add(back);
-    const cage = new THREE.Group();
-    cage.add(new THREE.Mesh(ribsGeometry(), bone));
-    const lungs = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), meat);
-    lungs.scale.set(0.09, 0.15, 0.052);
-    lungs.position.set(0, 1.27, 0.018);
-    cage.add(lungs);
-    e.wear(brainpan, 'Head');
-    e.wear(cage, 'UpperChest');
-    this.bones.push(brainpan, cage);
-    for (const b of this.bones) {
-      b.visible = false;
-      b.traverse((o) => (o.frustumCulled = false));
-    }
-
     // Froth: beads that swell on him and burst
     const ball = new THREE.MeshStandardMaterial({ color: 0x9dff7a, emissive: 0x2f9a24, emissiveIntensity: 0.4, roughness: 0.06, transparent: true, opacity: 0.5, depthWrite: false });
     this.mine.push(ball);
@@ -484,18 +436,15 @@ export class AcidMelt {
     b.v = Math.floor(Math.random() * this.skins[b.mesh].geometry.attributes.position.count);
   }
 
-  /** `dt`: the world's. `mouth`: how far open his jaw is, 0..1. Call once he's been posed. */
-  update(dt: number, mouth = 0.4): void {
+  /** `dt`: the world's. Call once he's been posed. */
+  update(dt: number): void {
     const u = this.uni;
     u.uEat.value = this.eat;
     u.uWet.value = this.wet;
     u.uT.value += dt;
     const on = this.wet > 0.01;
     for (const f of this.films) f.visible = on;
-    for (const b of this.bones) b.visible = this.eat > 0.3;
-    this.jaw.rotation.x = 0.1 + 0.3 * mouth;
     for (const b of this.bits) if (this.eat > 0.3) b.visible = false;
-    for (const l of this.lids) if (this.eat > 0.55) l.visible = false;
     if (this.gore && this.eat > 0.24) this.gore.visible = false;
     if (this.still) return;
     if (this.wet <= 0.01 && this.eat <= 0 && !this.balls.visible) return;

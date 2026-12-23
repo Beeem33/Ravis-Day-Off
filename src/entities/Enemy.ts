@@ -2763,10 +2763,11 @@ export class Enemy {
     this.flinchK = THREE.MathUtils.clamp(strength, 0, 1);
   }
 
-  /** Staff only: teeth bared, brows down — fighting back, not running. */
+  /** Staff (and the boss, whose whole face goes with it): teeth bared, brows down — fighting back, not running. */
   setFurious(): void {
-    if (!this.civilian) return;
-    this.setMood(0.3, 0.95, 0, 0.95);
+    if (this.boss) this.hitman?.enrage();
+    else if (!this.civilian) return;
+    this.setMood(this.boss ? 0.38 : 0.3, 0.95, 0, 0.95);
   }
 
   /** Staff only: the mouth as far open as `open` (0..1), the eyes `eyes` open, brows down by `frown` (hard, by default) and a `smile`. */

@@ -4,6 +4,7 @@ import { Colognes } from '../entities/Colognes';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { Level14Builder, type Level14Data, ROOM, HALL, STAND } from '../environment/Level14Builder';
+import { LabTanks } from '../environment/LabTanks';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
@@ -234,6 +235,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private dead = false;
   private checkpoint = 0;
   private bits!: Debris;
+  private tanks!: LabTanks;
   private shake = 0;
   // ---- Time
   private slow = 1;
@@ -317,6 +319,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
     // Cologne: on the instrument trolley by the east machines
     Colognes.place(this.scene, 'odore', new THREE.Vector3(6.55, 0.865, -0.42), 0, () => (this.player && this.player.alive && !this.player.cinematic ? this.player.camera : null));
     this.world = this.createPhysicsWorld(L.colliders);
+    this.tanks = new LabTanks(L.tanks, L.colliders, audio);
+    this.scene.add(this.tanks.group);
     this.checkpoint = Math.min(2, Math.max(0, this.from));
     this.player = new FPSPlayer(L.start.pos.clone(), L.start.yaw, input, audio, bus);
     this.player.camera.far = 300;
@@ -418,6 +422,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     document.removeEventListener('keydown', this.keyHandler);
     this.rumble?.stop();
     this.klaxon?.stop();
+    this.tanks.dispose();
 
     this.hud.destroy();
     this.flashPool.dispose();
@@ -1759,10 +1764,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     (this.scene.background as THREE.Color).copy(fog.color);
     // The tanks breathe; the things in them turn
     L.tankGlow.forEach((m, i) => (m.emissiveIntensity = 0.8 + 0.25 * Math.sin(this.t * 1.1 + i)));
-    L.floaters.forEach((f, i) => {
-      f.rotation.y += dt * 0.15 * (i % 2 ? 1 : -1);
-      f.position.y = 1.4 + Math.sin(this.t * 0.5 + i) * 0.08;
-    });
+    this.tanks.update(dt, this.player.camera.position);
     // The screens: one redrawn at a time, round and round (all of them at once was a texture upload storm)
     if (Math.floor(this.t * 30) !== Math.floor((this.t - dt) * 30) && L.screens.length) L.screens[this.screenI++ % L.screens.length].draw(this.t);
     // The fittings buzz and flicker; worse once the place is coming down
@@ -1812,6 +1814,17 @@ export class Level14Scene extends CombatScene<Level14Data> {
   }
 
   // ------------------------------------------------------------ CombatScene
+
+  /** A round into one of the tanks: a hole in the glass, and it runs out of it. */
+  protected claimHit(hit: THREE.Intersection, point: THREE.Vector3, _normal: THREE.Vector3, dir: THREE.Vector3): boolean {
+    const tank = this.level.tanks.find((t) => t.glass === hit.object);
+    if (!tank) return false;
+    const gun = this.arsenal.active;
+    const on = this.tanks.shot(tank, point, dir, gun === 'shotgun' || gun === 'quad');
+    // (over the fluid, or through a corner of it, it carries on)
+    if (on) this.castBullet(on, dir, null);
+    return true;
+  }
 
   /** Nobody here dies to a bullet but by the script. */
   protected killEnemy(enemy: Enemy, point: THREE.Vector3, dir: THREE.Vector3, _byPlayer: boolean, _headshot: boolean, hitPart?: string): void {

@@ -4,6 +4,8 @@ import type { CombatLevel } from '../scenes/CombatScene';
 import { makeCanvas, tiling } from './Level8Builder';
 import { mergeStatic } from './mergeStatic';
 import { quadShotgunModel } from '../entities/QuadShotgun';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { TankSpec } from './LabTanks';
 
 /**
  * Level14Builder — the laboratory behind the blast door.
@@ -55,7 +57,8 @@ export interface Level14Data extends CombatLevel {
   /** The ceiling fittings, which come down with the room. */
   fixtures: THREE.Object3D[];
   tankGlow: THREE.MeshStandardMaterial[];
-  floaters: THREE.Object3D[];
+  /** The glass tanks: shot, they drain. */
+  tanks: TankSpec[];
   screens: { tex: THREE.CanvasTexture; draw: (t: number) => void }[];
   breach: THREE.Vector3;
 }
@@ -579,7 +582,7 @@ export class Level14Builder {
     flesh: new THREE.MeshStandardMaterial({ color: 0xc28a7c, roughness: 0.55, emissive: 0x301010, emissiveIntensity: 0.3 })
   };
   private tankGlow: THREE.MeshStandardMaterial[] = [];
-  private floaters: THREE.Object3D[] = [];
+  private tanks: TankSpec[] = [];
   private fixtures: THREE.Object3D[] = [];
   private screens: { tex: THREE.CanvasTexture; draw: (t: number) => void }[] = [];
   private lamps: THREE.PointLight[] = [];
@@ -630,7 +633,7 @@ export class Level14Builder {
       lights: { lamps: this.lamps, hall: hall.lights, red: this.red },
       fixtures: this.fixtures,
       tankGlow: this.tankGlow,
-      floaters: this.floaters,
+      tanks: this.tanks,
       screens: this.screens,
       breach: V(ROOM.x0, 0, 0)
     };
@@ -936,18 +939,17 @@ export class Level14Builder {
       this.tankGlow.push(glow);
       this.cyl(0.55, 0.6, 0.35, x, 0.175, z, M.darkSteel, 20);
       this.cyl(0.55, 0.55, 0.3, x, 2.65, z, M.darkSteel, 20);
-      this.mesh(new THREE.CylinderGeometry(0.47, 0.47, 2.1, 22, 1, true), M.glass, x, 1.4, z);
-      const fluid = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.95, 22), glow);
-      fluid.position.set(x, 1.37, z);
-      fluid.renderOrder = 2;
-      this.group.add(fluid);
+      const { glass, fluid } = this.tankGlass(x, z, 0.47, 0.45, 1.4, 22, glow);
       // Pipes up into the ceiling
       for (const s of [-1, 1]) this.cyl(0.04, 0.04, ROOM.h - 2.8, x + s * 0.25, 2.8 + (ROOM.h - 2.8) / 2, z, M.steel, 8);
       // The specimen: a lumpy organ, or a curled thing with a tail, tethered by tubes
       const body = new THREE.Group();
       body.position.set(x, 1.4, z);
       this.group.add(body);
-      const geo = new THREE.IcosahedronGeometry(0.22, 3);
+      const ico = new THREE.IcosahedronGeometry(0.22, 7);
+      ico.deleteAttribute('uv');
+      ico.deleteAttribute('normal');
+      const geo = mergeVertices(ico, 1e-4);
       const p = geo.getAttribute('position') as THREE.BufferAttribute;
       for (let k = 0; k < p.count; k++) {
         const v = new THREE.Vector3().fromBufferAttribute(p, k);
@@ -958,6 +960,7 @@ export class Level14Builder {
       }
       geo.computeVertexNormals();
       const flesh = M.flesh.clone();
+      flesh.roughness = 0.3;
       flesh.color.setHex([0xb88576, 0x9a7d8a, 0xa69a7a, 0xc0907a, 0x8a8e9a][i]);
       body.add(new THREE.Mesh(geo, flesh));
       if (i % 2 === 0) {
@@ -966,14 +969,28 @@ export class Level14Builder {
         tail.rotation.set(0.3, 0.5, 0.4);
         body.add(tail);
       }
-      for (let t = 0; t < 3; t++) {
-        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.9, 6), M.sheet);
-        tube.position.set((t - 1) * 0.08, 0.6, 0);
-        body.add(tube);
-      }
-      this.floaters.push(body);
+      const tubes = [-1, 0, 1].map((t) => this.tankTube(0.008, V(t * 0.08, 0.15, 0), V(x + t * 0.08, 2.5, z)));
+      this.tanks.push({ x, z, glass, fluid, r: 0.47, rf: 0.45, y0: 0.395, y1: 2.345, cap: 2.5, rim: { r: 0.55, y: 0.35 }, body, home: 1.4, draft: 0.05, lie: 1.0, tubes, color: new THREE.Color(0x3fdc62) });
       this.collide(x - 0.62, 0, z - 0.62, x + 0.62, 2.8, z + 0.62);
     });
+  }
+
+  /** A tank's glass (a round's to hit it) and the fluid in it, standing on its own bottom so its level can go down. */
+  private tankGlass(x: number, z: number, r: number, rf: number, mid: number, seg: number, mat: THREE.Material): { glass: THREE.Mesh; fluid: THREE.Mesh } {
+    const glass = this.mesh(new THREE.CylinderGeometry(r, r, 2.1, seg * 2, 1, true), this.M.glass, x, mid, z, this.group);
+    this.shootables.push(glass);
+    const fluid = new THREE.Mesh(new THREE.CylinderGeometry(rf, rf, 1, seg * 2).translate(0, 0.5, 0), mat);
+    fluid.position.set(x, mid - 1, z);
+    fluid.renderOrder = 2;
+    this.group.add(fluid);
+    return { glass, fluid };
+  }
+
+  /** One of the tubes to what's in a tank: from `on` it (its own frame) to `top`, on the cap. */
+  private tankTube(r: number, on: THREE.Vector3, top: THREE.Vector3): TankSpec['tubes'][number] {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 6), this.M.sheet);
+    this.group.add(mesh);
+    return { mesh, on, top };
   }
 
   /** The big apparatus along the east wall: a scanner ring, a reactor drum, cabinets of lights. */
@@ -1176,11 +1193,7 @@ export class Level14Builder {
       this.cyl(0.62, 0.7, 0.4, px, 0.2, z, M.darkSteel, 24);
       for (let k = 0; k < 6; k++) this.box(0.08, 0.04, 0.02, px + Math.cos(k) * 0.66, 0.3, z + Math.sin(k) * 0.66, k % 2 ? M.red : M.lampLens, { shoot: false });
       this.cyl(0.62, 0.55, 0.45, px, 2.78, z, M.darkSteel, 24);
-      this.mesh(new THREE.CylinderGeometry(0.55, 0.55, 2.1, 26, 1, true), M.glass, px, 1.45, z);
-      const fluid = new THREE.Mesh(new THREE.CylinderGeometry(0.53, 0.53, 2.0, 26), podFluid);
-      fluid.position.set(px, 1.42, z);
-      fluid.renderOrder = 2;
-      this.group.add(fluid);
+      const { glass, fluid } = this.tankGlass(px, z, 0.55, 0.53, 1.45, 26, podFluid);
       // The figure: knees up, head down, a mask and tubes
       const fig = new THREE.Group();
       fig.position.set(px, 1.35, z);
@@ -1211,12 +1224,8 @@ export class Level14Builder {
         arm.rotation.z = s2 * 0.2;
         fig.add(arm);
       }
-      for (let k = 0; k < 3; k++) {
-        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.0, 6), M.sheet);
-        tube.position.set((k - 1) * 0.1, 0.9, 0.1);
-        fig.add(tube);
-      }
-      this.floaters.push(fig);
+      const tubes = [-1, 0, 1].map((k) => this.tankTube(0.01, V(k * 0.1, 0.4, 0.1), V(px + k * 0.1, 2.55, z + 0.1)));
+      this.tanks.push({ x: px, z, glass, fluid, r: 0.55, rf: 0.53, y0: 0.42, y1: 2.42, cap: 2.55, rim: { r: 0.62, y: 0.4 }, body: fig, home: 1.35, draft: 0.4, lie: 0.24, tubes, color: new THREE.Color(0x3f9cff) });
       // Hoses up out of its cap into the duct
       // Hoses up out of its cap into the underside of the duct (not through it)
       for (const s2 of [-1, 1]) this.cyl(0.05, 0.05, 1.04, px + s2 * 0.25, 3.0 + 0.52, z, M.darkSteel, 8);

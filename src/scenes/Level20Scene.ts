@@ -2033,8 +2033,8 @@ export class Level20Scene implements GameScene {
     b.setMiddleFingers(false, f > 0.25);
     if (a > 0.3) {
       // Blowing, his teeth showing; the eyes on him
-      this.screamTo(0.13 + 0.07 * breath + 0.1 * f);
-      this.eyesTo(0.8);
+      this.screamTo(0.3 + 0.07 * breath + 0.1 * f);
+      this.eyesTo(0.9);
     }
     this.dripOnHim(dt, eye, a);
   }

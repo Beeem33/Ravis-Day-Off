@@ -1396,6 +1396,89 @@ export class HitmanVisual {
     });
   }
 
+  /**
+   * This one's face set in a rage, for good (the mouth and the eyes still move over it): the brows
+   * thick and dragged down over the nose, the flesh under them bunched, two deep creases between
+   * them, heavy lids cutting down across the eyes toward the nose, his nostrils and upper lip
+   * pulled up off his teeth.
+   */
+  enrage(): void {
+    if (this.enraged) return;
+    this.enraged = true;
+    const S = HitmanVisual.smoothstep;
+    const lips = this.model.getObjectByName('HitmanFace_3') as THREE.Mesh;
+    const lb = new THREE.Box3().setFromBufferAttribute(lips.geometry.attributes.position as THREE.BufferAttribute);
+    const lipY = (lb.min.y + lb.max.y) / 2;
+    const corner = lb.max.x;
+    let skin: THREE.MeshStandardMaterial | null = null;
+    this.model.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (!m.isMesh || !m.name.startsWith('HitmanFace')) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (mat.name === 'HM_Skin') skin = mat;
+      // (his own copy; the rest of them keep theirs)
+      m.geometry = m.geometry.clone();
+      const p = m.geometry.attributes.position as THREE.BufferAttribute;
+      const brow = mat.name === 'HM_Brow';
+      for (let i = 0; i < p.count; i++) {
+        let x = p.getX(i);
+        let y = p.getY(i);
+        let z = p.getZ(i);
+        const ax = Math.abs(x);
+        if (brow) {
+          const t = S(0.014, 0.058, ax);
+          const mid = 1.6597 - 0.0073 * S(0.034, 0.062, ax);
+          y = mid + (y - mid) * (1.9 - 0.6 * t) - 0.0205 * (1 - t) - 0.0005 * t;
+          x -= Math.sign(x) * 0.0055 * (1 - t);
+          z -= 0.0062 * (1 - t) + 0.0032;
+        } else if (z < -0.02) {
+          // The ridge over his eyes, down and out over the bridge of his nose
+          const ridge = Math.exp(-(((y - 1.652) / 0.013) ** 2)) * (1 - S(0.012, 0.055, ax));
+          y -= 0.007 * ridge;
+          z -= 0.0034 * ridge;
+          // The sneer: up at either side under the nose, more of it the nearer the upper lip
+          const up = y > lipY - 0.001 ? 1 : 0;
+          const side = Math.exp(-(((ax - corner * 0.62) / (corner * 0.42)) ** 2));
+          const sneer = up * side * Math.exp(-((Math.max(0, y - lipY - 0.004) / 0.013) ** 2));
+          y += 0.006 * sneer;
+          z -= 0.0012 * sneer;
+          // and the lower lip dragged down off them
+          const low = y < lipY - 0.001 ? 1 : 0;
+          y -= 0.0036 * low * side * Math.exp(-((Math.max(0, lipY - y - 0.004) / 0.01) ** 2));
+        }
+        p.setXYZ(i, x, y, z);
+      }
+      p.needsUpdate = true;
+      m.geometry.computeVertexNormals();
+      // (his mouth opening doesn't lift his brows any more)
+      if (brow) this.screamMorphs = this.screamMorphs.filter((q) => q.inf !== m.morphTargetInfluences);
+    });
+    if (!skin) return;
+    const flesh = new THREE.MeshStandardMaterial({ name: 'HM_Lid', color: (skin as THREE.MeshStandardMaterial).color.clone().multiplyScalar(0.8), roughness: 0.6, side: THREE.DoubleSide });
+    const fold = new THREE.MeshStandardMaterial({ name: 'HM_Fold', color: flesh.color.clone().multiplyScalar(0.42), roughness: 0.8 });
+    const lid = new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const under = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, Math.PI * 0.74, Math.PI * 0.26);
+    const crease = new THREE.CapsuleGeometry(0.0008, 0.0125, 3, 6);
+    for (const sd of [-1, 1]) {
+      const top = new THREE.Mesh(lid, flesh);
+      top.position.set(sd * 0.032, 1.6337, -0.0744);
+      top.scale.set(0.0142, 0.0102, 0.0074);
+      // (down at the nose)
+      top.rotation.z = sd * 0.5;
+      this.hang(top, 'Head');
+      const bag = new THREE.Mesh(under, flesh);
+      bag.position.set(sd * 0.032, 1.6333, -0.0742);
+      bag.scale.set(0.0138, 0.0098, 0.007);
+      bag.rotation.z = sd * -0.12;
+      this.hang(bag, 'Head');
+      const c = new THREE.Mesh(crease, fold);
+      c.position.set(sd * 0.0052, 1.657, -0.0845);
+      c.rotation.set(0.12, 0, sd * -0.16);
+      this.hang(c, 'Head');
+    }
+  }
+  private enraged = false;
+
   /** The eyes: white, with a dark iris — the agents' are behind sunglasses and never modelled. */
   private eyes: THREE.Object3D[] = [];
   private eyeOpen = 1;

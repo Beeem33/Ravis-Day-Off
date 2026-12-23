@@ -6328,6 +6328,56 @@ export class AudioManager {
     this.partial(out, { D: 0.08, type: 'sine', f: 160, f1: 60, gain: 0.4, attack: 0.002 });
   }
 
+  /** A round punched through thick glass with fluid behind it: a hard crack, a ping, a dull knock of the fluid. */
+  glassPunch(dist = 0): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, dist, 0.5, 0.25);
+    this.burst(out, { D: 0.035, type: 'highpass', f: 2600, gain: 0.7, attack: 0.001 });
+    for (const f of [3100, 4700, 7300]) this.partial(out, { D: 0.09 + Math.random() * 0.08, type: 'sine', f: f * (0.94 + Math.random() * 0.12), gain: 0.1, attack: 0.001 });
+    this.partial(out, { D: 0.13, type: 'sine', f: 190, f1: 90, gain: 0.45, attack: 0.002 });
+    for (let i = 0; i < 4; i++) this.burst(out, { at: 0.03 + Math.random() * 0.2, D: 0.015, type: 'bandpass', f: 4000 + Math.random() * 4000, q: 7, gain: 0.16, attack: 0.001 });
+  }
+
+  /** Fluid running out of holes onto a hard floor: a spatter over a low gurgle. set(how hard 0..1, how far off). */
+  leakLoop(): { set(k: number, dist: number): void; stop(): void } {
+    const idle = { set: (): void => {}, stop: (): void => {} };
+    if (!this.ctx) return idle;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    out.connect(this.sfxBus);
+    const srcs: AudioBufferSourceNode[] = [];
+    const voice = (type: BiquadFilterType, f: number, q: number, gain: number, rate: number): BiquadFilterNode => {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      n.loop = true;
+      n.playbackRate.value = rate;
+      const fl = ctx.createBiquadFilter();
+      fl.type = type;
+      fl.frequency.value = f;
+      fl.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.value = gain;
+      n.connect(fl).connect(g).connect(out);
+      n.start(0, Math.random());
+      srcs.push(n);
+      return fl;
+    };
+    const spat = voice('bandpass', 2300, 0.7, 0.3, 1);
+    voice('bandpass', 520, 1.4, 0.35, 0.8);
+    return {
+      set: (k: number, dist: number): void => {
+        const near = 1 / (1 + (dist * dist) / 14);
+        out.gain.setTargetAtTime(k <= 0 ? 0 : (0.1 + 0.5 * k) * near, ctx.currentTime, 0.12);
+        spat.frequency.setTargetAtTime(1500 + 1500 * k, ctx.currentTime, 0.2);
+      },
+      stop: (): void => {
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
+        window.setTimeout(() => srcs.forEach((n) => n.stop()), 600);
+      }
+    };
+  }
+
   /** Under the water: a dull, heavy hush and bubbles. set(0..1). */
   underwaterLoop(): { set(k: number): void; stop(): void } {
     const idle = { set: (): void => {}, stop: (): void => {} };

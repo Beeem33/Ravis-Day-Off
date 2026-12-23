@@ -50,15 +50,17 @@ export class DeathFx {
   /**
    * He's dead. `prompt`: the level's restart prompt, kept (and faded in later) when the rest of the UI goes.
    * `slow`/`slowFor`: how slow the world goes and for how long (real seconds), if not the usual.
+   * `promptAt`: when the prompt comes in (ms), if there's something to be seen first.
+   * `look`: the picture's filter, if not the usual grey.
    */
-  start(prompt: HTMLElement | null, o: { slow?: number; slowFor?: number } = {}): void {
+  start(prompt: HTMLElement | null, o: { slow?: number; slowFor?: number; promptAt?: number; look?: string } = {}): void {
     if (this.on) return;
     this.on = true;
     this.at = performance.now();
     // Grey
     const canvas = this.engine.renderer.domElement;
     canvas.style.transition = 'filter 1.8s ease-out';
-    canvas.style.filter = 'grayscale(1) contrast(1.12) brightness(0.84)';
+    canvas.style.filter = o.look ?? 'grayscale(1) contrast(1.12) brightness(0.84)';
     // Everything off the screen but the prompt, which comes in later, low down
     this.hideAllBut(prompt);
     if (prompt) {
@@ -67,7 +69,7 @@ export class DeathFx {
       prompt.style.background = 'linear-gradient(to bottom, rgba(0,0,0,0) 45%, rgba(0,0,0,0.78) 100%)';
       prompt.style.justifyContent = 'flex-end';
       prompt.style.paddingBottom = '10vh';
-      this.timers.push(window.setTimeout(() => (prompt.style.opacity = '1'), PROMPT_AT));
+      this.timers.push(window.setTimeout(() => (prompt.style.opacity = '1'), o.promptAt ?? PROMPT_AT));
     }
     // Silence but the song
     this.audio.stopBossMusic(0.8);

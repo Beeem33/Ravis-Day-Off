@@ -42,6 +42,8 @@ const STILL = (): Pose => ({
   handR: V(0.13, 0.825, -0.4), handL: V(-0.13, 0.825, -0.4), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0),
   curl: 0.3, shift: V(0, 0, -0.03), head: new THREE.Euler(0, 0, 0)
 });
+/** And stood up: what her body on its feet is sculpted in (one skin can't do both: it'd fold up at the hips). */
+const ON_FEET = (): Pose => ({ ...STILL(), handR: V(0.15, 1.0, -0.36), handL: V(-0.15, 1.0, -0.36), shift: V(0, 0, 0) });
 /** Her collarbones, against the model's: narrower. */
 const SHOULDERS = -0.03;
 /** The chair's seat, under her. */
@@ -82,9 +84,10 @@ interface Made {
   inverses: THREE.Matrix4[];
 }
 let made: Made | null = null;
+let madeUp: Made | null = null;
 
-/** Sculpt her round `h`'s skeleton as it is now. `bones`: in skin index order. */
-function sculptBody(h: HitmanVisual, bones: THREE.Bone[]): Made {
+/** Sculpt her round `h`'s skeleton as it is now, on the chair or on her feet. `bones`: in skin index order. */
+function sculptBody(h: HitmanVisual, bones: THREE.Bone[], upright = false): Made {
   h.model.updateMatrixWorld(true);
   const root = h.model.matrixWorld.clone().invert();
   const now = new Map<string, THREE.Matrix4>();
@@ -250,7 +253,7 @@ function sculptBody(h: HitmanVisual, bones: THREE.Bone[]): Made {
     const l = legsF(x, y, z);
     const t = y > 0.36 ? trunk(x, y, z) : 1;
     let d = smin(t, l, 0.05);
-    d = smax(d, SEAT - 0.7 * ramp(-0.17, -0.36, z) - y, 0.035);
+    if (!upright) d = smax(d, SEAT - 0.7 * ramp(-0.17, -0.36, z) - y, 0.035);
     return d;
   };
   const armAt = (x: number, y: number, z: number, d: number): number => {
@@ -725,13 +728,14 @@ function eye(side: number, L: ReceptionistLook): { root: THREE.Group; lid: THREE
 const SKULL = V(0, 1.648, 0.012);
 const SKULL_R = V(0.083, 0.104, 0.1);
 
-function hairMat(L: ReceptionistLook): THREE.MeshStandardMaterial {
+function hairMat(L: ReceptionistLook, sway: { value: THREE.Vector3 }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ name: 'RC_Hair', color: 0xffffff, roughness: 0.6, side: THREE.DoubleSide });
-  const U = { uDark: { value: new THREE.Color(L.hair) }, uLight: { value: new THREE.Color(L.hairLight) } };
+  const U = { uDark: { value: new THREE.Color(L.hair) }, uLight: { value: new THREE.Color(L.hairLight) }, uSway: sway };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aLock;\nattribute vec3 aAlong;\nvarying vec3 vLock;\nvarying vec3 vAlong;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += uSway * pow(smoothstep(1.62, 1.18, position.y), 1.4) * (0.8 + 0.4 * fract(aLock.z * 7.3));')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSway;\nattribute vec3 aLock;\nattribute vec3 aAlong;\nvarying vec3 vLock;\nvarying vec3 vAlong;')
       .replace('#include <skinnormal_vertex>', '#include <skinnormal_vertex>\nvLock = aLock;\nvec3 alongH = aAlong;\n#ifdef USE_SKINNING\nalongH = (skinMatrix * vec4(aAlong, 0.0)).xyz;\n#endif\nvAlong = normalMatrix * alongH;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLock;\nvarying vec3 vAlong;\nuniform vec3 uDark;\nuniform vec3 uLight;\nfloat hH(float n) { return fract(sin(n * 12.9898) * 43758.5453); }\nfloat hN(float x) { float i = floor(x); float f = fract(x); return mix(hH(i), hH(i + 1.0), f * f * (3.0 - 2.0 * f)); }\nfloat strandH = 0.0;')
@@ -981,6 +985,17 @@ function headsetFor(L: ReceptionistLook): THREE.Group {
 
 // ------------------------------------------------------------------------ her
 
+/** What she's doing on her feet. */
+export type StandAct = 'listen' | 'hip' | 'hair' | 'wave' | 'laugh' | 'lean' | 'push';
+
+/** A pose with everything in it, so any one can turn into any other. */
+type Held = Required<Pick<Pose, 'handR' | 'handL' | 'palmR' | 'thumbR' | 'palmL' | 'thumbL' | 'elbowR' | 'elbowL' | 'shift' | 'curl' | 'lean' | 'twist'>>;
+const held = (o: Partial<Held>): Held => ({
+  // (by default one hand on the desk, the other on her arm)
+  handR: V(-0.06, 1.13, -0.2), handL: V(-0.27, 0.87, -0.3), palmR: V(-0.35, -0.25, 0.9), thumbR: V(-0.3, 0.95, 0.1), palmL: V(0, -1, 0), thumbL: V(1, 0, -0.4),
+  elbowR: V(0.35, -1, 0.5), elbowL: V(1.2, -0.6, 0.6), shift: V(0, 0, 0), curl: 0.35, lean: 0, twist: 0, ...o
+});
+
 export class Receptionist {
   readonly e: Enemy;
   private h: HitmanVisual | null;
@@ -990,6 +1005,19 @@ export class Receptionist {
   /** On a call: seconds left of her talking (above 0) or listening (below). */
   private talk: number;
   private talking = false;
+  /** Her body sat, and stood: one or the other's shown. */
+  private low: THREE.Object3D[] = [];
+  private high: THREE.Object3D[] = [];
+  /** 0 on the chair … 1 on her feet. */
+  private rise = 0;
+  private held: Held | null = null;
+  /** Seconds left of her hands going back to the keys. */
+  private settling = 0;
+  private seatAt = V(0, 0, 0);
+  /** Her hair, swinging after her. */
+  private sway = { value: V(0, 0, 0) };
+  private lag = V(0, 0, 0);
+  private lagV = V(0, 0, 0);
 
   constructor(private at: THREE.Vector3, private yaw: number, L: ReceptionistLook, private phase: number, private chair?: THREE.Object3D) {
     this.talk = 1 + phase;
@@ -1006,6 +1034,7 @@ export class Receptionist {
       e.pose = STILL();
       for (let i = 0; i < 3; i++) e.update(0.001);
       this.dress(h, L);
+      if (this.chair) this.seatAt.copy(this.chair.position);
     }
     e.position.copy(at);
     e.yaw = yaw;
@@ -1025,8 +1054,23 @@ export class Receptionist {
       return m;
     };
     const own = new THREE.Skeleton(bones, made.inverses);
-    skinned(made.body, bodyMat(L), own, 'ReceptionBody');
-    skinned(made.ties, new THREE.MeshStandardMaterial({ color: L.trim, roughness: 0.6 }), own, 'ReceptionTies');
+    const skinM = bodyMat(L);
+    const tieM = new THREE.MeshStandardMaterial({ color: L.trim, roughness: 0.6 });
+    this.low = [skinned(made.body, skinM, own, 'ReceptionBody'), skinned(made.ties, tieM, own, 'ReceptionTies')];
+    if (!madeUp) {
+      // (on her feet a moment, to be sculpted so)
+      const e = this.e;
+      e.setSitAmount(0);
+      e.pose = ON_FEET();
+      for (let i = 0; i < 3; i++) e.update(0.001);
+      madeUp = sculptBody(h, bones, true);
+      e.setSitAmount(1);
+      e.pose = STILL();
+      for (let i = 0; i < 3; i++) e.update(0.001);
+    }
+    const up = new THREE.Skeleton(bones, madeUp.inverses);
+    this.high = [skinned(madeUp.body, skinM, up, 'ReceptionBodyUp'), skinned(madeUp.ties, tieM, up, 'ReceptionTiesUp')];
+    for (const m of this.high) m.visible = false;
     // Out of the man's clothes, and his face made hers
     const lip = new THREE.MeshStandardMaterial({ color: L.lips, roughness: 0.42 });
     lip.onBeforeCompile = (sh) => {
@@ -1074,7 +1118,7 @@ export class Receptionist {
       this.eyes.push(y);
     }
     // Her hair hangs from the bones as the model has them at rest
-    skinned(hairGeometry(L, bones), hairMat(L), src.skeleton, 'ReceptionHair');
+    skinned(hairGeometry(L, bones), hairMat(L, this.sway), src.skeleton, 'ReceptionHair');
     if (L.style === 'ponytail') {
       const tie = new THREE.Mesh(new THREE.TorusGeometry(0.0135, 0.006, 10, 24), new THREE.MeshStandardMaterial({ color: L.bikini, roughness: 0.7 }));
       tie.position.set(0, 1.727, 0.122);
@@ -1091,8 +1135,103 @@ export class Receptionist {
     h.wear(headsetFor(L));
   }
 
-  /** One frame: on the phone, typing up what they say; `look` at Ravi when he comes over. */
-  update(dt: number, t: number, eyeAt: THREE.Vector3, look: boolean): void {
+  /** Up off the chair, more or less. */
+  get onFeet(): boolean {
+    return this.rise > 0.95;
+  }
+  /** Back in it, and working. */
+  get seated(): boolean {
+    return this.rise <= 0;
+  }
+
+  /** On her feet for Ravi (or on her way up, or back down). */
+  private stand(dt: number, t: number, eyeAt: THREE.Vector3, act: StandAct, speaking: boolean, up: boolean): void {
+    const e = this.e;
+    const ph = this.phase;
+    this.rise = Math.min(1, Math.max(0, this.rise + (up ? dt / 1.15 : -dt / 1.3)));
+    const k = this.rise;
+    const s = ramp(0.12, 1, k);
+    e.setSitAmount(1 - s);
+    const on = s > 0.42;
+    for (const m of this.low) m.visible = !on;
+    for (const m of this.high) m.visible = on;
+    // Forward over her feet as she comes up; the chair rolls off behind her
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    e.position.set(this.at.x + fx * 0.1 * s, this.at.y, this.at.z + fz * 0.1 * s);
+    if (this.chair) {
+      const back = 0.42 * ramp(0.05, 0.8, k);
+      this.chair.position.set(this.seatAt.x - fx * back, this.seatAt.y, this.seatAt.z - fz * back);
+      this.chair.rotation.y = this.yaw + 0.5 * ramp(0.1, 1, k) * (ph > 1 ? -1 : 1);
+    }
+    // (turned to him as she comes up)
+    const to = Math.atan2(e.position.x - eyeAt.x, e.position.z - eyeAt.z) - this.yaw;
+    const face = this.yaw + Math.atan2(Math.sin(to), Math.cos(to)) * 0.9 * s;
+    e.yaw += (face - e.yaw) * Math.min(1, dt * 5);
+    e.root.rotation.y = e.yaw;
+    const beat = Math.sin(t * 2.1 + ph);
+    const g = this.actPose(k < 0.75 ? 'push' : act, t, speaking);
+    g.lean -= 0.42 * Math.sin(Math.PI * ramp(0, 1, k)) ;
+    g.shift.y += 0.004 * Math.sin(t * 1.7 + ph);
+    // (weight from one foot to the other)
+    g.twist += 0.05 * Math.sin(t * 0.7 + ph) * s;
+    if (speaking) g.lean -= 0.02 + 0.015 * beat;
+    const h = (this.held ??= held({ handR: V(0.12, 0.825, -0.4), handL: V(-0.12, 0.825, -0.4), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0) }));
+    const r = Math.min(1, dt * 5.5);
+    for (const n of ['handR', 'handL', 'palmR', 'thumbR', 'palmL', 'thumbL', 'elbowR', 'elbowL', 'shift'] as const) h[n].lerp(g[n], r);
+    for (const n of ['curl', 'lean', 'twist'] as const) h[n] += (g[n] - h[n]) * r;
+    e.pose = h;
+    e.setHeadLook(eyeAt);
+    e.update(dt);
+    this.face(dt, t, speaking ? Math.max(0, Math.sin(t * 13 + ph) * 0.5 + Math.sin(t * 8.3 + ph * 2) * 0.5) : act === 'laugh' && up ? 0.35 + 0.3 * Math.max(0, Math.sin(t * 11)) : 0, true);
+  }
+
+  private actPose(act: StandAct, t: number, speaking: boolean): Held {
+    const s = Math.sin(t * 2.4 + this.phase);
+    switch (act) {
+      case 'push':
+        return held({ elbowR: V(1.2, -0.6, 0.6), handR: V(0.24, 0.84, -0.38), handL: V(-0.24, 0.84, -0.38), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.1 });
+      case 'lean':
+        return held({ elbowR: V(1.2, -0.6, 0.6), handR: V(0.3, 0.86, -0.38), handL: V(-0.3, 0.86, -0.38), palmR: V(0, -1, 0), thumbR: V(-1, 0, -0.4), palmL: V(0, -1, 0), thumbL: V(1, 0, -0.4), curl: 0.08, lean: -0.13 });
+      case 'hip':
+        return held({ handR: V(0.13, 1.0, -0.03), palmR: V(-1, 0, 0.1), thumbR: V(0, 0.5, 0.86), elbowR: V(1, -0.2, 0.5), handL: V(-0.27, 0.87, -0.3), palmL: V(0, -1, 0), thumbL: V(1, 0, -0.4), curl: 0.25, twist: 0.1 });
+      case 'hair':
+        return held({ handR: V(0.13, 1.44 + 0.025 * s, -0.09), palmR: V(-0.6, 0, 0.8), thumbR: V(0, 1, 0), elbowR: V(0.9, -1, 0), curl: 0.45, twist: -0.06 });
+      case 'laugh':
+        return held({ handR: V(0.035, 1.47, -0.2), palmR: V(-0.25, 0.1, 1), thumbR: V(-0.8, 0.6, 0), elbowR: V(0.7, -1, 0.1), curl: 0.3, lean: -0.07 + 0.02 * Math.sin(t * 11), shift: V(0, 0.006 * Math.sin(t * 11), 0) });
+      case 'wave':
+        return held({ handR: V(0.2 + 0.05 * Math.sin(t * 9), 1.48, -0.2), palmR: V(0, 0.05, -1), thumbR: V(-1, 0.1, 0), elbowR: V(0.6, -1, 0), curl: 0.05 });
+      default:
+        // Talking with one hand, when it's her talking
+        return speaking ? held({ handR: V(0.1 + 0.03 * s, 1.1 + 0.04 * Math.sin(t * 3.1), -0.3), palmR: V(-0.55, 0.7, 0.1), thumbR: V(0.3, 0.5, -0.8), curl: 0.25 }) : held({});
+    }
+  }
+
+  /** Her hair follows on after her head, and settles. */
+  private swing(dt: number): void {
+    const p = this.e.headWorld();
+    if (this.lag.distanceToSquared(p) > 1) {
+      this.lag.copy(p);
+      this.lagV.set(0, 0, 0);
+    }
+    const n = Math.max(1, Math.ceil(dt / 0.01));
+    for (let i = 0; i < n; i++) {
+      const h = dt / n;
+      this.lagV.addScaledVector(p.clone().sub(this.lag), 95 * h).multiplyScalar(Math.exp(-7 * h));
+      this.lag.addScaledVector(this.lagV, h);
+    }
+    const d = this.lag.clone().sub(p).clampLength(0, 0.07);
+    const y = this.e.yaw;
+    this.sway.value.set(d.x * Math.cos(y) - d.z * Math.sin(y), Math.min(0, d.y * 0.4), d.x * Math.sin(y) + d.z * Math.cos(y));
+  }
+
+  /** One frame: on the phone, typing up what they say; `look` at Ravi when he comes over. With `act`, on her feet for him. */
+  update(dt: number, t: number, eyeAt: THREE.Vector3, look: boolean, act?: StandAct, speaking = false): void {
+    if (this.h) this.swing(dt);
+    if (act || this.rise > 0) {
+      this.stand(dt, t, eyeAt, act ?? 'push', speaking, !!act);
+      this.settling = 0.7;
+      return;
+    }
     const e = this.e;
     const ph = this.phase;
     this.talk -= dt;
@@ -1117,16 +1256,31 @@ export class Receptionist {
     const pose = mixPose(type, hand, g);
     const nod = this.talking ? 0.035 * Math.sin(t * 4.1 + ph) : 0.05 * ramp(0.75, 1, Math.sin(t * 1.9 + ph));
     pose.head = look ? undefined : new THREE.Euler(-0.05 + nod, 0.14 * Math.sin(t * 0.55 + ph), 0.05 * Math.sin(t * 0.8 + ph));
-    e.pose = pose;
+    if (this.settling > 0 && this.held) {
+      // (straight on from sitting down: her hands go back to the keys)
+      this.settling -= dt;
+      pose.head = undefined;
+      const h = this.held;
+      const r = Math.min(1, dt * 8);
+      for (const n of ['handR', 'handL', 'palmR', 'thumbR', 'palmL', 'thumbL', 'shift'] as const) if (pose[n]) h[n].lerp(pose[n]!, r);
+      for (const n of ['curl', 'lean', 'twist'] as const) h[n] += ((pose[n] ?? 0) - h[n]) * r;
+      e.pose = h;
+      if (this.settling <= 0) this.held = null;
+    } else e.pose = pose;
     const sw = 0.09 * Math.sin(t * 0.37 + ph);
-    e.yaw = this.yaw + sw;
+    e.yaw += (this.yaw + sw - e.yaw) * Math.min(1, dt * 6);
     e.root.rotation.y = e.yaw;
-    if (this.chair) this.chair.rotation.y = this.yaw + sw;
+    if (this.chair) this.chair.rotation.y = e.yaw;
     e.setHeadLook(look ? eyeAt : null);
     e.update(dt);
-    if (!this.h) return;
     // Her mouth: the words, and a smile for whoever's in front of her
     const word = this.talking ? Math.max(0, Math.sin(t * 13 + ph) * 0.5 + Math.sin(t * 8.3 + ph * 2) * 0.5) * ramp(-0.3, 0.2, Math.sin(t * 2.7 + ph)) : 0;
+    this.face(dt, t, word, look);
+  }
+
+  private face(dt: number, t: number, word: number, look: boolean): void {
+    if (!this.h) return;
+    const ph = this.phase;
     this.smile += ((look ? 0.95 : 0.5) - this.smile) * Math.min(1, dt * 3);
     this.h.setScream(word * 0.2);
     this.h.setMouth(this.smile * (1 - word * 0.4), 0);

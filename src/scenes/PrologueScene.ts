@@ -13,7 +13,7 @@ import { LightBudget } from '../fx/LightBudget';
 import { flatTopMullet } from './OfficePhotos';
 import { PrologueRager, RAGE_HOLD } from './PrologueRager';
 import type { VoicePlayer } from '../core/AudioManager';
-import { Receptionist, RECEPTION_LOOKS } from '../entities/Receptionist';
+import { Receptionist, RECEPTION_LOOKS, type StandAct } from '../entities/Receptionist';
 import { Sandstorm } from '../environment/Sandstorm';
 import { StreetLife } from '../environment/StreetLife';
 import { foldRig } from '../environment/mergeStatic';
@@ -88,7 +88,24 @@ interface Person {
   nextAct?: number;
 }
 
-type Tip = 'look' | 'move' | 'badge' | 'sprint' | 'crouch' | 'vault';
+type Tip = 'look' | 'move' | 'badge' | 'sprint' | 'crouch' | 'vault' | 'flirt';
+
+/**
+ * Ravi trying his luck at the front desk: each line, and what the two of them
+ * (the one on the left, the one on the right) are doing while it's said.
+ */
+const FLIRT: { who: 'RAVI' | 'AMBER' | 'JADE'; text: string; left?: StandAct; right?: StandAct }[] = [
+  { who: 'RAVI', text: 'Morning, ladies. Is the air con broken, or is it just you two?' },
+  { who: 'AMBER', text: 'Ravi! We were just talking about you.', left: 'listen', right: 'lean' },
+  { who: 'JADE', text: "You've walked past this desk for two years, and that's your line?", left: 'laugh', right: 'hip' },
+  { who: 'RAVI', text: "I've been working on it for two years.", left: 'laugh', right: 'laugh' },
+  { who: 'AMBER', text: "Aw. He's cute when he's nervous.", left: 'hair', right: 'hip' },
+  { who: 'JADE', text: 'So are you going to ask us, or just stand there?', left: 'hair', right: 'listen' },
+  { who: 'RAVI', text: "Six o'clock, right out front. I'm taking you both out on a date.", left: 'lean', right: 'hair' }
+];
+const PITCH: Record<string, number> = { RAVI: 1.0, AMBER: 1.5, JADE: 1.32 };
+/** Where he stands for it, in front of the middle of the desk. */
+const FLIRT_AT = V(86, 0, -4.75);
 
 export class PrologueScene extends CombatScene<PrologueData> {
   /**
@@ -167,6 +184,10 @@ export class PrologueScene extends CombatScene<PrologueData> {
   private fade = 1;
   private leaving = false;
   private done = false;
+  /** Under way: `out` is seconds since the last word, below 0 till then. It only happens the once. */
+  private flirt: { t: number; out: number; from: THREE.Vector3; yaw: number; pitch: number; fov: number; look: number } | null = null;
+  private flirted = false;
+  private bars!: HTMLElement;
   private tip: Tip | null = null;
   private tipsDone = new Set<Tip>();
   private lookAccum = 0;
@@ -536,6 +557,14 @@ export class PrologueScene extends CombatScene<PrologueData> {
       return;
     }
     const eye = this.player.eyePosition();
+    if (this.flirt) {
+      // (he can wait)
+      m.setWalk(0);
+      m.setRun(false);
+      m.faceToward(this.ravi, dt, 4);
+      m.setHeadLook(eye);
+      return;
+    }
     const behind = m.position.distanceTo(this.ravi);
     if (!this.moving) {
       // Stood at the last stop: Ravi's the one he's looking at
@@ -638,7 +667,17 @@ export class PrologueScene extends CombatScene<PrologueData> {
     const eye = this.player.eyePosition();
     const t = this.t;
     // (nobody on the call floor can see the front desk)
-    if (this.ravi.x > 44) for (const r of this.reception) r.update(dt, t, eye, r.e.position.distanceTo(this.ravi) < 4.2);
+    if (this.ravi.x > 44) {
+      const f = this.flirt;
+      const line = f && f.out < 0 ? this.dialogue.line : -1;
+      this.reception.forEach((r, i) => {
+        let act: StandAct | undefined;
+        if (f && f.out >= 0) act = f.out < 1.5 + i * 0.25 ? 'wave' : undefined;
+        else if (line > 0) act = (i ? FLIRT[line].right : FLIRT[line].left) ?? 'listen';
+        const speaking = line > 0 && this.dialogue.typing && this.dialogue.speaker === (i ? 'JADE' : 'AMBER');
+        r.update(dt, t, eye, r.e.position.distanceTo(this.ravi) < 4.2, act, speaking);
+      });
+    }
     const floor = this.ravi.x < 50;
     if (floor) {
       this.papers?.update(dt, this.ravi);
@@ -831,12 +870,14 @@ export class PrologueScene extends CombatScene<PrologueData> {
     const el = document.createElement('div');
     el.id = 'prologue-ui';
     el.innerHTML = `
+      <div class="intro-letterbox open"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
       <div class="pro-tip"></div>
       <div class="intro-fade" style="opacity:1"></div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
+    this.bars = el.querySelector('.intro-letterbox')!;
     this.tipEl = el.querySelector('.pro-tip')!;
     this.objective = el.querySelector('.intro-objective')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
@@ -864,7 +905,8 @@ export class PrologueScene extends CombatScene<PrologueData> {
       badge: `${k('interact')}<b>Tap your badge</b>`,
       sprint: `<span class="hold">HOLD</span>${k('sprint')}<b>Sprint</b>`,
       crouch: `${k('crouch')}<b>Crouch</b>`,
-      vault: `${k('jump')}<b>Vault</b>`
+      vault: `${k('jump')}<b>Vault</b>`,
+      flirt: `${k('takedown')}<b>Flirt</b>`
     };
     this.tipEl.innerHTML = html[t];
     this.tipEl.classList.remove('show');
@@ -889,6 +931,13 @@ export class PrologueScene extends CombatScene<PrologueData> {
     const r = this.ravi;
     const L = this.level;
     const locked = this.ctx.input.pointerLocked;
+    // At the front desk, looking at the two of them
+    if (this.canFlirt()) {
+      this.showTip('flirt');
+      if (this.ctx.input.wasPressed('KeyF') && locked) this.startFlirt();
+      return;
+    }
+    if (this.tip === 'flirt') this.showTip(null);
     // Look, then move
     if (!this.tipsDone.has('look')) {
       if (locked) this.lookAccum += Math.abs(p.lastMouseDX) + Math.abs(p.lastMouseDY);
@@ -925,6 +974,65 @@ export class PrologueScene extends CombatScene<PrologueData> {
     if (r.x < 56 && r.x > L.palletX0 - 0.2) {
       if (!this.tipsDone.has('vault') && this.tip !== 'vault') this.showTip('vault');
     } else if (r.x <= L.palletX0 - 0.2) this.finishTip('vault');
+  }
+
+  private canFlirt(): boolean {
+    const r = this.ravi;
+    if (this.flirted || !this.talked.has('greet') || this.dialogue.isActive || this.queue.length) return false;
+    return Math.abs(r.x - FLIRT_AT.x) < 2.7 && r.z < -3.4 && r.z > -6.1 && Math.cos(this.player.yaw) > 0.5;
+  }
+
+  /** Once only: he tries his luck, they get up for it, he asks them out, and everybody goes back to work. */
+  private startFlirt(): void {
+    const p = this.player;
+    this.flirted = true;
+    this.showTip(null);
+    this.bars.classList.remove('open');
+    this.objective.classList.remove('show');
+    p.cinematic = true;
+    p.crouching = false;
+    // (however many times he's been round: the short way back)
+    this.flirt = { t: 0, out: -1, from: p.position.clone(), yaw: Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)), pitch: p.pitch, fov: p.camera.fov, look: 0 };
+    this.say('flirt', FLIRT.map((l) => ({ speaker: l.who, text: l.text, pitch: PITCH[l.who] })), 1.5, () => {
+      if (this.flirt) this.flirt.out = 0;
+    });
+  }
+
+  private updateFlirt(dt: number): void {
+    const f = this.flirt;
+    if (!f) return;
+    const p = this.player;
+    f.t += dt;
+    if (f.out < 0 && (this.ctx.input.wasPressed('KeyE') || this.ctx.input.wasPressed('Space'))) this.dialogue.advance();
+    if (f.out >= 0) f.out += dt;
+    const ease = (a: number, b: number, x: number): number => THREE.MathUtils.smootherstep(x, a, b);
+    const come = ease(0, 1.5, f.t);
+    // Off again: a step back from the desk, then round toward the gates
+    const go = ease(1.1, 2.9, f.out);
+    const turn = ease(1.7, 3.3, f.out);
+    // Whoever's talking, he looks at
+    const who = f.out < 0 && this.dialogue.isActive ? this.dialogue.speaker : null;
+    const to = who === 'AMBER' ? 0.17 : who === 'JADE' ? -0.17 : 0;
+    f.look += (to - f.look) * Math.min(1, dt * 2.6);
+    const sway = 0.006 * Math.sin(f.t * 0.9);
+    p.position.set(
+      THREE.MathUtils.lerp(f.from.x, FLIRT_AT.x, come) - 0.9 * go,
+      p.position.y,
+      THREE.MathUtils.lerp(f.from.z, FLIRT_AT.z, come) + 1.0 * go
+    );
+    p.yaw = THREE.MathUtils.lerp(f.yaw, 0, come) + f.look + sway + 1.35 * turn;
+    p.pitch = THREE.MathUtils.lerp(f.pitch, -0.115, come) * (1 - turn) + 0.004 * Math.sin(f.t * 1.3);
+    const cam = p.camera;
+    cam.fov = THREE.MathUtils.lerp(f.fov, 44, come * (1 - go));
+    cam.updateProjectionMatrix();
+    if (f.out < 3.3) return;
+    cam.fov = f.fov;
+    cam.updateProjectionMatrix();
+    p.cinematic = false;
+    this.bars.classList.add('open');
+    this.flirt = null;
+    this.objective.textContent = '';
+    this.setObjective('FOLLOW MAHEER');
   }
 
   /** The gate lane he's standing at (lobby side, within reach of its reader), if any. */
@@ -1063,6 +1171,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
       else if (this.node === 1 && !this.moving) this.maheer.pose = null;
     }
 
+    this.updateFlirt(dt);
     this.player.update(dt, this.colliders);
     this.updateMaheer(dt);
     this.maheer.update(dt);
@@ -1077,7 +1186,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
     // (louder by the glass, gone by the time they're through to the back)
     this.wind?.set(this.leaving ? 0 : THREE.MathUtils.clamp(near / 34, 0, 1) ** 1.5 * (0.45 + 0.6 * this.storm.gust));
     this.updateWorld(dt);
-    if (!this.leaving) this.updateTips(dt);
+    if (!this.leaving && !this.flirt) this.updateTips(dt);
     this.dialogue.update(dt);
     this.lamps.update(dt, this.player.camera.getWorldPosition(new THREE.Vector3()), () => true);
     this.world.step(1 / 60, dt, 2);

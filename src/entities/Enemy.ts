@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Supplies } from '../core/Supplies';
 import * as CANNON from 'cannon-es';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
+import { woundCanvas } from '../fx/BulletHoleArt';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { HitmanVisual, type HandGoal, type HitmanDrive } from './HitmanVisual';
 import { addLimbContacts } from './LimbContacts';
@@ -46,6 +47,8 @@ export class Enemy {
     | ((e: Enemy, hitPoint: THREE.Vector3, bulletDir: THREE.Vector3, hitPart: string, impulseScale: number, opts: { wound?: boolean; keepWeapon?: boolean }) => boolean)
     | null = null;
   settled = false;
+  /** Times he's been landed on, lying there. */
+  private jolts = 0;
 
   /** A staggering man taken out of the level before he went down: dead, with no body to fall. */
   abandonStagger(): void {
@@ -71,7 +74,7 @@ export class Enemy {
   /** Forearm groups, pivoted at the elbows. */
   private foreL!: THREE.Group;
   private foreR!: THREE.Group;
-  private static woundMat: THREE.MeshStandardMaterial | null = null;
+  private static woundMats: THREE.Material[] = [];
   private head!: THREE.Mesh;
   private torso!: THREE.Mesh; // chest
   private pelvis!: THREE.Mesh;
@@ -1809,6 +1812,11 @@ export class Enemy {
     if (instant) this.sitBlend = this.sitTarget;
   }
 
+  /** Held part of the way down onto a seat, or up off it: 1 sat, 0 stood. */
+  setSitAmount(k: number): void {
+    this.sitTarget = this.sitBlend = k;
+  }
+
   /** True once they're properly on their feet again. */
   get standing(): boolean {
     return this.sitBlend < 0.05;
@@ -2382,7 +2390,19 @@ export class Enemy {
     joint('legL', 'shinL', new THREE.Vector3(-0.115, 0.41, 0), { angle: 0.55, twist: 0.15 }); // knees
     joint('legR', 'shinR', new THREE.Vector3(0.115, 0.41, 0), { angle: 0.55, twist: 0.15 });
     // And his arms and legs stop against each other, and against the rest of him
-    addLimbContacts(world, this.ragdollByName);
+    // (and somebody landing on him once he's lying still gets him moving again, a moment)
+    addLimbContacts(
+      world,
+      this.ragdollByName,
+      () => {
+        // (a time or two: a heap of them would keep each other stirring)
+        if (this.jolts++ >= 2) return false;
+        this.settled = false;
+        this.deadTimer = Math.min(this.deadTimer, 6);
+        return true;
+      },
+      () => this.parked !== null
+    );
 
     // The bullet's punch goes into whichever part it struck, plus a smaller
     // shove to the torso so the whole body goes with it.
@@ -3481,41 +3501,22 @@ export class Enemy {
    * The bullet-hole-and-blood patch stuck on a hit limb. Lit like the body it
    * sits on — unlit, it glowed in the dark floor with no torch on it.
    */
-  static woundMaterial(): THREE.Material {
-    if (Enemy.woundMat) return Enemy.woundMat;
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const g = c.getContext('2d')!;
-    g.clearRect(0, 0, 64, 64);
-    for (let i = 0; i < 16; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const d = Math.random() * 22;
-      const rr = 3 + Math.random() * 8;
-      g.fillStyle = `rgba(${100 + Math.random() * 60},6,8,${0.5 + Math.random() * 0.4})`;
-      g.beginPath();
-      g.ellipse(32 + Math.cos(a) * d, 32 + Math.sin(a) * d, rr, rr * 0.6, a, 0, Math.PI * 2);
-      g.fill();
-    }
-    const grad = g.createRadialGradient(32, 32, 1, 32, 32, 9);
-    grad.addColorStop(0, 'rgba(8,3,3,1)');
-    grad.addColorStop(0.6, 'rgba(40,6,6,0.95)');
-    grad.addColorStop(1, 'rgba(90,10,10,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 64, 64);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    Enemy.woundMat = new THREE.MeshStandardMaterial({
-      roughness: 0.85,
-      metalness: 0,
-      map: tex,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-      side: THREE.DoubleSide
-    });
-    return Enemy.woundMat;
+  static woundMaterial(which = 0): THREE.Material {
+    return (Enemy.woundMats[which] ??= ((): THREE.Material => {
+      const tex = new THREE.CanvasTexture(woundCanvas(which + 1));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshStandardMaterial({
+        roughness: 0.55,
+        metalness: 0,
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+        side: THREE.DoubleSide
+      });
+    })());
   }
 
   private wounds = 0;
@@ -3531,7 +3532,7 @@ export class Enemy {
     // (a body emptied into by an SMG would otherwise grow a mesh, and a draw call, per round)
     if (!carrier || this.wounds >= Enemy.MAX_WOUNDS) return;
     this.wounds++;
-    const wound = new THREE.Mesh(Enemy.woundGeo, Enemy.woundMaterial());
+    const wound = new THREE.Mesh(Enemy.woundGeo, Enemy.woundMaterial(Math.floor(Math.random() * 4)));
     wound.scale.set(0.14 + Math.random() * 0.08, 0.14 + Math.random() * 0.08, 1);
     const inward = bulletDir.clone().normalize();
     wound.position.copy(hitPoint).addScaledVector(inward, -0.012);

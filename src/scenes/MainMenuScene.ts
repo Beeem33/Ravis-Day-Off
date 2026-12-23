@@ -13,6 +13,7 @@ import { Events } from '../core/EventBus';
 import { MenuUI } from '../ui/MenuUI';
 import { RaviVisual, RaviRig, HAND, type HandShape, type SeatPose } from '../entities/RaviVisual';
 import { Enemy } from '../entities/Enemy';
+import { BodyPile } from '../entities/BodyPile';
 import { HitmanVisual } from '../entities/HitmanVisual';
 import { withGlock } from '../entities/GunModels';
 import { GRIP_R } from '../entities/WeaponViewmodel';
@@ -783,6 +784,7 @@ export class MainMenuScene implements GameScene {
     const before = new Set(this.scene.children);
     const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
     world.solver = Object.assign(new CANNON.GSSolver(), { iterations: 12 });
+    BodyPile.leaveOut(world);
     const ground = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
     ground.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     world.addBody(ground);

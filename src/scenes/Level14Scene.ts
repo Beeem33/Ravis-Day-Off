@@ -1748,9 +1748,15 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.ctx.bus.emit(Events.RestartLevel14, { checkpoint: this.checkpoint });
   }
 
+  private xrayWarm = false;
   render(renderer: THREE.WebGLRenderer): void {
     this.warmUp(renderer, this.player.camera);
-    renderer.render(this.scene, this.player.camera);
+    if (!this.xrayWarm) {
+      this.xrayWarm = true;
+      this.brawl.xray.warm(renderer);
+    }
+    if (this.brawl.xray.on) this.brawl.xray.render(renderer);
+    else renderer.render(this.scene, this.player.camera);
   }
 }
 

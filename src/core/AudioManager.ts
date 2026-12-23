@@ -6540,6 +6540,99 @@ export class AudioManager {
     };
   }
 
+  /** Acid at work on somebody: a hard bright hiss, spitting and crackling, and a thick bubbling under it. set(how hard 0..1, how far off). */
+  acidLoop(): { set(k: number, dist: number): void; stop(): void } {
+    const idle = { set: (): void => {}, stop: (): void => {} };
+    if (!this.ctx) return idle;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    out.connect(this.sfxBus);
+    // Three seconds of it: fat in a pan
+    const N = Math.floor(ctx.sampleRate * 3);
+    const buf = ctx.createBuffer(1, N, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let level = 0.4;
+    for (let i = 0; i < N; i++) {
+      if (i % 700 === 0) level = 0.22 + 0.5 * Math.random() ** 2;
+      d[i] = (Math.random() * 2 - 1) * level * 0.32;
+    }
+    for (let n = 0; n < 520; n++) {
+      const at = Math.floor(Math.random() * (N - 2600));
+      const L = 60 + Math.floor(Math.random() ** 2 * 1800);
+      const g = 0.25 + 0.75 * Math.random() ** 2;
+      for (let i = 0; i < L; i++) d[at + i] += (Math.random() * 2 - 1) * g * Math.exp((-5 * i) / L);
+    }
+    const srcs: AudioScheduledSourceNode[] = [];
+    const voice = (b: AudioBuffer, type: BiquadFilterType, f: number, q: number, gain: number, rate: number): GainNode => {
+      const n = ctx.createBufferSource();
+      n.buffer = b;
+      n.loop = true;
+      n.playbackRate.value = rate;
+      const fl = ctx.createBiquadFilter();
+      fl.type = type;
+      fl.frequency.value = f;
+      fl.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.value = gain;
+      n.connect(fl).connect(g).connect(out);
+      n.start(0, Math.random());
+      srcs.push(n);
+      return g;
+    };
+    voice(buf, 'highpass', 2600, 0.6, 0.42, 1);
+    voice(buf, 'bandpass', 5200, 0.8, 0.3, 0.63);
+    const deep = voice(this.noiseBuffer, 'bandpass', 310, 3.2, 0.5, 0.55);
+    // (the bubbling comes in gulps)
+    const lfo = ctx.createOscillator();
+    lfo.type = 'square';
+    lfo.frequency.value = 8.7;
+    const lg = ctx.createGain();
+    lg.gain.value = 0.32;
+    lfo.connect(lg).connect(deep.gain);
+    lfo.start();
+    srcs.push(lfo);
+    return {
+      set: (k: number, dist: number): void => {
+        const near = 1 / (1 + (dist * dist) / 16);
+        out.gain.setTargetAtTime(k <= 0 ? 0 : 0.75 * k * near, ctx.currentTime, 0.15);
+      },
+      stop: (): void => {
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.12);
+        window.setTimeout(() => srcs.forEach((n) => n.stop()), 700);
+      }
+    };
+  }
+
+  /**
+   * Somebody being eaten alive by it: long, torn, up at the top of his voice and cracking.
+   * `left` 1 .. 0: what's left of him to do it with — lower, shorter, and at the end of it wet, bubbling through what's in his throat.
+   */
+  meltScream(left: number, deep = false): void {
+    if (!this.ctx) return;
+    const k = Math.max(0, Math.min(1, left));
+    const base = (deep ? 150 : 185) * (0.94 + 0.12 * Math.random());
+    const D = 0.55 + 0.95 * k * (0.75 + 0.5 * Math.random());
+    this.voice({
+      D,
+      base: base * (1.1 + 0.4 * k),
+      peak: base * (1.35 + 0.95 * k),
+      end: base * (0.62 + 0.35 * k * Math.random()),
+      attack: 0.05 + 0.09 * Math.random(),
+      level: 0.1 + 0.26 * k,
+      breath: 0.07 + 0.09 * k,
+      vibrato: 0.045 + 0.05 * Math.random(),
+      formants: [[860, 4, 1.0], [1340, 5, 0.85], [2750, 7, 0.5]]
+    });
+    // His voice breaking on it: a second one, not quite with the first
+    if (k > 0.35) this.voice({ D: D * 0.8, base: base * 1.52, peak: base * (1.95 + k), end: base * 1.1, attack: 0.12, level: 0.05 + 0.08 * k, breath: 0.02, vibrato: 0.11, formants: [[980, 4, 1], [1900, 6, 0.7]] });
+    if (k < 0.55) {
+      const out = this.place(this.ctx, 0, 0.55, 0.1);
+      const n = Math.floor(9 + 12 * (0.55 - k));
+      for (let i = 0; i < n; i++) this.partial(out, { at: (i / n) * D + Math.random() * 0.04, D: 0.05 + 0.04 * Math.random(), type: 'sine', f: 170 + 240 * Math.random(), f1: 420 + 380 * Math.random(), gain: 0.2 * (1 - k), attack: 0.01 });
+    }
+  }
+
   /** Under the water: a dull, heavy hush and bubbles. set(0..1). */
   underwaterLoop(): { set(k: number): void; stop(): void } {
     const idle = { set: (): void => {}, stop: (): void => {} };
@@ -7002,6 +7095,46 @@ export class AudioManager {
     if (!this.ctx) return;
     this.knuckleCrack(3);
     this.noise(0.08, 'bandpass', 900, 0.2, true, 3);
+  }
+
+  /**
+   * Bone going, in slow motion: 'strain' the creak of it bending and hairline ticks running
+   * along it; 'break' two great dry cracks a hair apart, and the splintering after, over a boom.
+   */
+  boneBreak(kind: 'strain' | 'break'): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.9, 0.35);
+    if (kind === 'strain') {
+      this.partial(out, { D: 0.75, type: 'sawtooth', f: 34, f1: 71, gain: 0.16, attack: 0.3 });
+      this.burst(out, { D: 0.8, type: 'bandpass', f: 260, f1: 620, q: 7, gain: 0.5, attack: 0.4, rate: 0.35 });
+      for (let i = 0; i < 15; i++) {
+        const k = i / 15;
+        this.burst(out, { at: 0.05 + 0.7 * Math.sqrt(k) + Math.random() * 0.03, D: 0.014 + 0.012 * Math.random(), type: 'bandpass', f: 1500 + Math.random() * 2600, q: 4, gain: 0.18 + 0.4 * k, attack: 0.0008 });
+      }
+      return;
+    }
+    this.partial(out, { D: 1.9, type: 'sine', f: 92, f1: 21, glide: 1.3, gain: 0.95, attack: 0.003 });
+    for (const [at, g] of [[0, 1], [0.085, 0.75], [0.19, 0.5]]) {
+      this.burst(out, { at, D: 0.045, type: 'bandpass', f: 1250, f1: 700, q: 1.1, gain: 1.1 * g, attack: 0.0006 });
+      this.burst(out, { at: at + 0.002, D: 0.016, type: 'highpass', f: 2600, q: 0.7, gain: 0.6 * g, attack: 0.0005 });
+      this.partial(out, { at, D: 0.09, type: 'triangle', f: 430, f1: 150, gain: 0.45 * g, attack: 0.001 });
+    }
+    for (let i = 0; i < 30; i++) this.burst(out, { at: 0.03 + 0.95 * Math.random() ** 1.8, D: 0.012 + 0.03 * Math.random(), type: 'bandpass', f: 700 + Math.random() * 2300, q: 3.5, gain: 0.12 + 0.28 * Math.random(), attack: 0.001, rate: 0.6 });
+    this.burst(out, { at: 0.05, D: 0.9, type: 'lowpass', f: 900, f1: 120, gain: 0.45, attack: 0.02, rate: 0.4 });
+  }
+
+  /** The x-ray coming on (or going off): the thump of the tube and its hum. */
+  xrayTube(on: boolean): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.5, 0.2);
+    if (!on) {
+      this.burst(out, { D: 0.3, type: 'bandpass', f: 3200, f1: 500, q: 0.8, gain: 0.5, attack: 0.12 });
+      return;
+    }
+    this.burst(out, { D: 0.09, type: 'bandpass', f: 2400, f1: 900, q: 0.8, gain: 0.55, attack: 0.001 });
+    this.partial(out, { D: 3.1, type: 'sawtooth', f: 60, f1: 58, gain: 0.07, attack: 0.05 });
+    this.partial(out, { D: 3.1, type: 'sine', f: 120, f1: 118, gain: 0.12, attack: 0.05 });
+    this.partial(out, { D: 0.5, type: 'sine', f: 2100, f1: 5200, gain: 0.035, attack: 0.1 });
   }
 
   /** A bat through the air: long, low and heavy. */

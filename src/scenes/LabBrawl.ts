@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import type * as CANNON from 'cannon-es';
 import { TOUCH } from '../core/Touch';
 import type { AudioManager } from '../core/AudioManager';
 import type { FPSPlayer } from '../entities/FPSPlayer';
@@ -10,10 +9,14 @@ import type { LabTanks } from '../environment/LabTanks';
 import { STAND, type Level14Data } from '../environment/Level14Builder';
 import { Enemy } from '../entities/Enemy';
 import { HAND } from '../entities/RaviVisual';
-import { BrawlArms, crossR, type LegKeys } from '../entities/BrawlArms';
+import { BrawlArms, upperL, type LegKeys } from '../entities/BrawlArms';
 import { guardL, guardR, hookL, key, locked, mirrorKey, nk, SH } from '../entities/MeleeV3Arms';
 import { HAND_HOOK, HAND_OPEN } from '../entities/WorldHandsViewmodel';
 import { LensWet, Slobber, type Rope, type Wet } from '../fx/Slobber';
+import * as CANNON from 'cannon-es';
+import { AcidMelt } from '../fx/AcidMelt';
+import type { BrokenMouth } from '../fx/BrokenMouth';
+import { JawXray } from '../fx/JawXray';
 import type { PoseSnapshot } from '../entities/HitmanVisual';
 import { clamp01, smooth, track, wrapAngle, yawPitchTo } from './cutscene';
 
@@ -25,9 +28,11 @@ import { clamp01, smooth, track, wrapAngle, yawPitchTo } from './cutscene';
  * eye. He holds it off, gets his head out of the way of it, puts his
  * forehead through the man's nose and both feet into his chest. Up; the
  * second swings and he sways back from it and takes his jaw off with a hook;
- * the third throws a straight right and he slips it and lands his own over
- * the top at the same instant; the fourth runs on to his boot, and goes back
- * into the first (just up) and the pair of them through a specimen tank.
+ * the third throws a straight right and he leans out of the way of it and
+ * brings his left up under the man's chin (and there's an x-ray of what that
+ * does to a jaw); the fourth runs on to his boot, and goes back
+ * into the first (just up) and the pair of them through the side of a specimen
+ * tank, and what's in it comes down on them, and it's acid.
  *
  * All of it's in the first person, and the world nearly stops for the parts
  * worth looking at: this keeps the world's own time (`ts`), and everything
@@ -38,7 +43,7 @@ import { clamp01, smooth, track, wrapAngle, yawPitchTo } from './cutscene';
  * arms and the wet last thing in the frame (late).
  */
 
-export type BrawlBeat = 'burst' | 'tackle' | 'floor' | 'up' | 'hook' | 'slip' | 'kick' | 'lull' | 'done';
+export type BrawlBeat = 'burst' | 'tackle' | 'floor' | 'up' | 'hook' | 'slip' | 'kick' | 'melt' | 'lull' | 'done';
 
 export interface BrawlHost {
   scene: THREE.Scene;
@@ -77,7 +82,7 @@ interface Man {
   droolT: number;
   slaver: number;
   /** Seconds (the world's) since he was hit, and how. */
-  hit: { t: number; kind: 'side' | 'flat' | 'gut' | 'butt'; dir: number; base: THREE.Euler } | null;
+  hit: { t: number; kind: 'side' | 'flat' | 'gut' | 'butt' | 'upper'; dir: number; base: THREE.Euler } | null;
   syr: THREE.Group | null;
   /** How far he's been moved to get his head where it's wanted (pin). */
   off: THREE.Vector3;
@@ -121,7 +126,8 @@ const NOSE = V(0, 1.58, -0.097);
 const HEAD_MID = V(0, 1.6, -0.02);
 /** Where a punch meets it: the left side of his jaw (a shade under the skin: it gives), and square on his mouth. */
 const JAW_L = V(-0.056, 1.57, -0.054);
-const TEETH = V(-0.008, 1.556, -0.082);
+/** …and under the point of his chin. */
+const CHIN = V(0.002, 1.5075, -0.0585);
 
 const FIST_R = V(0.17, 1.4, -0.33);
 const FIST_L = V(-0.13, 1.45, -0.38);
@@ -209,6 +215,15 @@ export class LabBrawl {
   readonly arms: BrawlArms;
   readonly wet: Slobber;
   readonly lens = new LensWet();
+  /** What's drawn instead of the world, while it's on. */
+  readonly xray: JawXray;
+  /** The third one's mouth, after. */
+  private maw: BrokenMouth | null;
+  private ownTeeth: THREE.Object3D | null = null;
+  private breakMouth(): void {
+    this.maw?.show(true);
+    if (this.ownTeeth) this.ownTeeth.visible = false;
+  }
   private ui: HTMLElement;
   private key: HTMLElement;
   private label: HTMLElement;
@@ -241,7 +256,8 @@ export class LabBrawl {
       e.hideWeapon();
       e.setSerious();
       e.scowl();
-      e.mashable();
+      // (the third's jaw is going to be broken)
+      e.mashable(i === 2, true);
       e.addGore(k.gore, i);
       h.scene.add(e.root);
       e.update(1 / 60);
@@ -261,6 +277,25 @@ export class LabBrawl {
       }
       this.men.push(m);
     });
+    this.maw = this.man('c').e.brokenMouth();
+    const c = this.man('c').e.model;
+    this.ownTeeth = c?.getObjectByName('HitmanFace_4') ?? null;
+    if (this.ownTeeth) this.ownTeeth.visible = true;
+    this.xray = new JawXray((c?.getObjectByName('HitmanFace_1') as THREE.Mesh) ?? null, (c?.getObjectByName('HitmanLabCoat') as THREE.Mesh) ?? null);
+    this.xray.onEvent = (what) => {
+      const a = h.audio;
+      if (what === 'touch') {
+        a.slowBlow(1.1);
+        a.knuckleCrack(2);
+      } else if (what === 'crack') a.boneBreak('strain');
+      else if (what === 'break') {
+        a.boneBreak('break');
+        a.neckCrack();
+      } else a.xrayTube(false);
+    };
+    // Who the acid's for: the first of them (as he is once he's got up again) and the last
+    this.melts = [this.again, this.man('d').e].map((e, i) => new AcidMelt(e, i + 1, this.wet));
+    for (const m of this.melts) h.scene.add(m.group);
     this.arms = new BrawlArms(h.player.camera);
     this.wet = new Slobber(h.player.camera, 0);
     this.wet.light = 0.8;
@@ -425,6 +460,7 @@ export class LabBrawl {
   private go(b: BrawlBeat): void {
     this.beat = b;
     this.arms.touch('r', null);
+    this.arms.touch('l', null);
     this.bt = 0;
     this.rt = 0;
     this.at0 = {};
@@ -447,7 +483,7 @@ export class LabBrawl {
   }
 
   /** `m`'s been hit. */
-  private strike(m: Man, kind: 'side' | 'flat' | 'gut' | 'butt'): void {
+  private strike(m: Man, kind: 'side' | 'flat' | 'gut' | 'butt' | 'upper'): void {
     const h = m.e.pose?.head;
     m.hit = { t: 0, kind, dir: 1, base: h ? new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromEuler(h), 'YXZ') : new THREE.Euler(0, 0, 0, 'YXZ') };
   }
@@ -462,6 +498,12 @@ export class LabBrawl {
     const k = 1 - Math.exp(-dt * rate);
     this.yaw += wrapAngle(w.yaw - this.yaw) * k;
     this.pitch += (w.pitch + pitchOff - this.pitch) * k;
+  }
+
+  /** The same, with his head well out to one side of his feet: turned so `p`'s in the middle of what he sees. */
+  private lookOut(p: THREE.Vector3, dt: number, rate: number): void {
+    const r = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    this.look(p.clone().addScaledVector(r, -this.slip.x).add(V(0, -this.slip.y, 0)), dt, rate);
   }
 
   /** A blow to his own head, or a jolt through him (rad: up, left, over). */
@@ -623,6 +665,21 @@ export class LabBrawl {
       e.setRage(0.55 + 0.25 * snap, 0.25 + 0.3 * smooth((u - 0.1) / 0.1), 0.1);
       e.setGaze(0.15 * Math.sin(u * 40) * Math.exp(-u * 6), 0.95 * smooth((u - 0.06) / 0.1));
       e.bleed(smooth((u - 0.012) / 0.35));
+    } else if (h.kind === 'upper') {
+      // Up under his chin: his teeth shut on it, the front of his jaw up into his face, his head
+      // back as far as it goes; and what's left of his jaw comes down crooked
+      e.mash(0.3 * wave, -0.3 * wave, 0.35 * flesh, 0.95 * wave);
+      const off = smooth((u - 0.045) / 0.12);
+      e.crushJaw(1.1 * flesh * (1 - off) + (0.75 - 0.3 * off) * snap);
+      e.breakJaw(0.62 * off, 0.4 * Math.sin(u * 24) * Math.exp(-u * 4) * off);
+      const go = 1 - Math.exp(-Math.max(0, u - 0.004) / 0.055);
+      p.head = new THREE.Euler(B.x * (1 - go) + 1.05 * go, B.y * (1 - go) - 0.06 * go, B.z * (1 - go) + 0.12 * go, 'YXZ');
+      const b = smooth((u - 0.02) / 0.2);
+      p.lean = (p.lean ?? 0) * (1 - b) + 0.3 * b;
+      p.shift = V(0, 0.05 * b, 0.07 * b);
+      e.setRage(0.6 * Math.exp(-u / 0.004) + 0.5 * off, 0.2 + 1.1 * Math.exp(-u / 0.02) + 0.2 * off, 0.3);
+      e.setGaze(0.1 * Math.sin(u * 40) * Math.exp(-u * 6), 0.95 * smooth((u - 0.03) / 0.1));
+      e.bleed(smooth((u - 0.012) / 0.3));
     }
   }
 
@@ -809,6 +866,8 @@ export class LabBrawl {
 
   /** The real frame's gone by: how fast the world's to go for it. Before anything else moves. */
   step(dt: number): number {
+    // (nothing moves while the x-ray's up)
+    if (this.xray.on) return (this.ts = 0.0004);
     this.ts += (this.tsWant - this.ts) * (1 - Math.exp(-dt * this.tsRate));
     if (Math.abs(this.ts - this.tsWant) < 0.001) this.ts = this.tsWant;
     return this.ts;
@@ -818,6 +877,7 @@ export class LabBrawl {
   update(dt: number): boolean {
     this.t += dt;
     this.rt += dt;
+    if (this.xray.on && !this.xray.update(dt)) this.ts = 0.03;
     const q = this.asked;
     if (q?.state === 'live' && !q.mash) {
       q.t += dt;
@@ -861,10 +921,14 @@ export class LabBrawl {
       case 'kick':
         this.doKick(dt, g);
         break;
+      case 'melt':
+        this.doMelt(dt, g);
+        break;
       case 'lull':
         this.doLull(dt, g);
         break;
     }
+    this.burn(g);
     for (const m of this.men) this.mouths(m, g);
     this.landings();
     if (this.gunJob && this.gunJob(dt * this.ts)) this.gunJob = null;
@@ -952,6 +1016,7 @@ export class LabBrawl {
     const lying = this.beat === 'floor';
     this.arms.pose(at, q, lying ? { at: this.camP.clone().add(V(0, -0.16, 0)), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(1.45, Math.PI, 0, 'YXZ')) } : undefined);
     this.lights(dt);
+    this.burnt(dt * this.ts);
     this.wet.update(dt * this.ts);
     this.lens.update(dt);
   }
@@ -2085,7 +2150,24 @@ export class LabBrawl {
     return p.clone().sub(at).applyQuaternion(q.invert());
   }
 
-  // ================================================================ 6. he slips it, and lands his own
+  // ================================================================ 6. out of the way of it, and up under his chin
+
+  /** His straight right: the same, off the other hand. */
+  private straightR(m: Man, w: number, s: number, to: THREE.Vector3): void {
+    this.straight(m, w, s, to);
+    const e = m.e;
+    const p = e.pose!;
+    const r = smooth(s);
+    p.handR = FIST_R.clone().lerp(V(0.27, 1.44, 0.02), w).lerp(this.toBody(e, to), s);
+    p.palmR = V(-1, -0.1, 0).lerp(V(-0.1, -1, 0), r).normalize();
+    p.thumbR = V(0, 0.6, 0.8).lerp(V(-1, 0, 0), r).normalize();
+    p.handL = FIST_L.clone().lerp(V(-0.2, 1.3, -0.2), r);
+    p.palmL = V(1, 0, 0.1);
+    p.thumbL = V(0, 0.5, 0.86);
+    p.elbowR = V(0.7, -0.8, 0.2);
+    p.elbowL = V(0.5, -1, 0.1);
+    p.twist = -0.4 * w * (1 - r) + 0.62 * r;
+  }
 
   /** The scientist's straight left: `w` back, `s` out (his fist at `to`, world, at 1). */
   private straight(m: Man, w: number, s: number, to: THREE.Vector3): void {
@@ -2146,7 +2228,7 @@ export class LabBrawl {
       this.turn(m, this.faceYaw(e.position, RING), g, 14);
       const w = smooth((t - 0.34) / 0.24);
       const s = Math.pow(clamp01((t - S0) / (S1 - S0)), 1.3);
-      if (there) this.straight(m, w, s * 0.92, nose);
+      if (there) this.straightR(m, w, s * 0.92, nose);
       else this.sprintGuard(m);
       e.setRage(0.3 + 0.7 * smooth((t - 0.5) / 0.15), 0.72, 1);
       this.look(e.headWorld(V(0, 0, 0)), dt, 9);
@@ -2154,25 +2236,23 @@ export class LabBrawl {
       if (t > S0 + 0.055 && this.once('ask')) {
         this.h.audio.timeSlow();
         this.h.audio.slowRoar(1.4, 0.9, 0.3);
-        this.ask('SLIP IT & COUNTER', {
+        this.ask('DODGE', {
           slow: 0.042,
           hold: S1 - 0.03,
           win: 2.8,
           ok: () => {
-            this.stage = 'counter';
+            // Out from in front of it, to his right, with all the time in the world; his left hand going down for it
+            this.stage = 'dodge';
             this.fp = this.bt;
-            this.slowTo(0.2, 24);
-            this.h.audio.fistPast(0.5);
-            this.h.audio.effortGrunt(1);
-            this.arms.play('r', this.crossAt(m), 0.03);
-            this.arms.touch('r', () => {
-              const u = this.bt - this.fp;
-              return { p: this.face(m, TEETH), k: smooth((u - 0.04) / 0.042) * (1 - smooth((u - 0.085 - 0.05) / 0.07)) };
-            });
-            this.arms.play('l', [guardL(0), guardL(0.1, 'io', -0.28), guardL(3)], 0.05);
+            this.slowTo(0.1, 24);
+            this.h.audio.fistPast(-0.6);
+            this.h.audio.effortGrunt(0.6);
+            this.arms.play('l', [guardL(0), ...upperL(0.16, V(0, -0.1, -0.5)).slice(0, 1), guardL(9)], 0.06);
+            this.arms.play('r', [guardR(0), guardR(0.12, 'io', -0.2), guardR(3)], 0.05);
           },
           miss: () => {
             this.stage = 'caught';
+            this.sr = 0;
             this.fp = this.bt;
             this.slowTo(1, 40);
           }
@@ -2183,8 +2263,13 @@ export class LabBrawl {
 
     if (this.stage === 'caught') {
       const u = t - this.fp;
-      this.straight(m, 1, Math.min(1.05, 0.85 + u * 4) * (1 - smooth((u - 0.16) / 0.2)), nose);
-      if (u > 0.03 && this.once('caughtIt')) this.hurt(V(0.55, -0.1, -0.12), m);
+      // (the one he didn't get out of the way of; or, if he did and then just stood there, the other hand)
+      if (this.sr) {
+        this.slip.multiplyScalar(1 - Math.min(1, dt * 7));
+        this.slipRoll *= 1 - Math.min(1, dt * 7);
+      }
+      this[this.sr ? 'straight' : 'straightR'](m, 1, Math.min(1.05, 0.85 + u * 4) * (1 - smooth((u - 0.16) / 0.2)), nose);
+      if (u > 0.03 && this.once('caughtIt')) this.hurt(V(this.sr ? 0.55 : 0.5, this.sr ? -0.1 : 0.1, -0.12), m);
       if (this.lost) return;
       if (u > 0.35) {
         e.position.lerp(RING.clone().addScaledVector(dir, 2.0), Math.min(1, g * 5));
@@ -2199,82 +2284,143 @@ export class LabBrawl {
       return;
     }
 
-    // ---- The two of them cross: his goes by his ear as Ravi's gets there
+    // ---- Leaning out to the right of it, slowly, slowly: the whole length of the man's arm goes by his ear
+    const past = nose.clone().addScaledVector(dir, -0.2).add(V(0, 0.01, 0));
     const u = t - this.fp;
-    const HIT = 0.085;
-    const s = Math.pow(clamp01((t - S0) / (S1 - S0)), 1.3) * 0.92 + 0.12 * smooth((u - 0.03) / 0.08);
-    const out = smooth(u / 0.07) * (1 - smooth((u - 0.5) / 0.3));
-    this.lag = 0.88;
-    this.slip.set(-0.24 * out, -0.03 * out, -0.02 * out);
-    this.slipRoll = 0.3 * out;
+    const lean = this.stage === 'dodge' ? smooth(u / 0.085) : 1;
+    this.lag = 0.8;
+    if (this.stage === 'dodge') {
+      const s = Math.pow(clamp01((t - S0) / (S1 - S0)), 1.3) * 0.92 + 0.1 * smooth(u / 0.1);
+      this.straightR(m, 1, Math.min(1.02, s), nose.clone().lerp(past, smooth(u / 0.08)));
+      e.position.lerp(RING.clone().addScaledVector(dir, 0.84), Math.min(1, g * 14));
+      // (it was going to land; now it isn't)
+      e.setRage(0.95 - 0.35 * smooth((u - 0.05) / 0.08), 0.75 + 0.75 * smooth((u - 0.05) / 0.07), 1 - smooth((u - 0.05) / 0.08));
+      this.slip.set(0.29 * lean, -0.075 * lean, 0.03 * Math.sin(Math.PI * lean));
+      this.slipRoll = -0.36 * lean;
+      this.fovWant = 68;
+      this.lookOut(this.face(m, NOSE).add(V(0, -0.03, 0)), dt, 7);
+      if (Math.random() < g * 260) this.wet.drop(e.boneWorld('Hand_R').add(V((Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.08, 0)), V((Math.random() - 0.5) * 0.8, 0.2, -4.5), 0.0008 + 0.0016 * Math.random() ** 2, 'sweat', { lens: Math.random() < 0.2 });
+      if (u > 0.088 && this.once('ask2')) {
+        this.ask('UPPERCUT', {
+          slow: 0.03,
+          hold: this.fp + 0.15,
+          win: 3,
+          ok: () => {
+            this.stage = 'upper';
+            this.fp = this.bt;
+            this.slowTo(0.24, 24);
+            this.h.audio.effortGrunt(1.2);
+            this.h.audio.punchSwish();
+            this.arms.play('l', this.upperAt(m), 0.03);
+            // (his knuckles on the bone as they get there, and staying on it all the way up)
+            this.arms.touch('l', () => {
+              const v = this.bt - this.fp;
+              const on = Math.max(0, v - 0.1);
+              return { p: this.face(m, CHIN, 1).add(V(0, 0.004 + 0.011 * (1 - Math.exp(-on / 0.03)), 0)), k: smooth((v - 0.05) / 0.045) * (1 - smooth((on - 0.055) / 0.07)) };
+            });
+            this.arms.play('r', [guardR(0), guardR(0.1, 'io', -0.28), guardR(3)], 0.05);
+          },
+          miss: () => {
+            this.stage = 'caught';
+            this.sr = 1;
+            this.fp = this.bt;
+            this.slowTo(1, 40);
+          }
+        });
+      }
+      return;
+    }
+
+    // ---- And up: from down by his hip, through the point of the man's chin
+    const HIT = 0.1;
     if (u < HIT) {
-      this.straight(m, 1, Math.min(1.06, s), nose);
-      e.setRage(0.9, 0.8 + 0.7 * smooth(u / HIT), 0.6);
-      this.look(this.face(m, NOSE), dt, 7);
+      const k = smooth(u / HIT);
+      this.straightR(m, 1, 1.02, past);
+      e.setRage(0.6, 1.5, 0);
+      e.pose!.head = this.gazeAt(m, this.eye, 0.05);
+      this.lookOut(this.face(m, NOSE).add(V(0, -0.045, 0)), dt, 9);
       const d = this.face(m, NOSE).sub(this.eye).setY(0).length();
-      this.eye.addScaledVector(dir, Math.max(0, d - 0.52) * Math.min(1, g * 24));
-      this.fovWant = 66;
-      this.arms.retarget('r', this.crossAt(m));
-      // (the wind of it, right by his eye)
-      if (Math.random() < g * 240) this.wet.drop(e.boneWorld('Hand_L').add(V((Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.08, 0)), V((Math.random() - 0.5) * 0.8, 0.2, -4.5), 0.0008 + 0.0016 * Math.random() ** 2, 'sweat', { lens: Math.random() < 0.2 });
+      this.eye.addScaledVector(dir, Math.max(0, d - 0.42) * Math.min(1, g * 26));
+      // (down into it, and up off his legs)
+      this.eye.y = EYE - 0.07 * Math.sin(Math.PI * Math.min(1, k * 1.15));
+      this.slip.set(0.29 - 0.07 * k, -0.075, 0);
+      this.slipRoll = -0.36 + 0.12 * k;
+      this.fovWant = 64;
+      this.arms.retarget('l', this.upperAt(m));
       return;
     }
     if (this.once('landed')) {
-      this.strike(m, 'flat');
-      this.slowTo(0.034, 70);
+      this.strike(m, 'upper');
+      this.slowTo(0.028, 80);
       this.h.audio.slowBlow(1.2);
       this.h.audio.punchImpact(true);
-      this.h.audio.neckCrack();
       this.h.shake(1);
-      this.jolt(0.07, 0.04, 0);
+      this.jolt(0.05, -0.03, 0.03);
       this.fovKick = 15;
-      this.fovWant = 62;
+      this.fovWant = 60;
       this.unweb(m);
-      const back = V(dir.x * 0.5, 0.45, dir.z * 0.5);
-      // Out all round the fist
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * TAU;
-        const o = V(Math.cos(a), Math.sin(a), 0);
-        this.wet.burst(this.face(m, MOUTH, 0.4), o.clone().multiplyScalar(0.9).add(V(0, 0, -0.35)), 12, 2.6, 0.45, i % 3 === 0 ? 'blood' : 'spit', 1, { lens: 0.05 });
-      }
-      this.wet.burst(this.face(m, V(0, 1.57, -0.095)), V(0, -0.3, -0.7), 60, 1.9, 1.7, 'blood', 1.1, { lens: 0.09 });
-      this.spray(m, back, 0.7, { blood: 0.4, ropes: 7, tooth: 1 });
-      this.sweat(m, V(0, 0.4, 0.5), 90);
-      this.throwGlasses(m, V(-0.5, 1.7, 1.0), V(-9, 5, 6));
+      this.sweat(m, V(0, 1.1, 0.2), 90);
+      this.wet.burst(this.face(m, MOUTH, 0.2), V(0, 0.4, -0.8), 46, 1.9, 0.9, 'spit', 1, { lens: 0.05 });
     }
     const w = u - HIT;
-    // His own arm dies out there past Ravi's ear, and drops
-    const limp = smooth((w - 0.06) / 0.35);
-    this.straight(m, 1, 1.05, nose);
+    // The flesh of his face going up with it; then through to the bone; then back, and out it all comes
+    if (w > 0.0125 && this.once('xray')) {
+      this.h.audio.xrayTube(true);
+      this.xray.start();
+    }
+    if (w > 0.0135 && this.once('out')) {
+      this.slowTo(0.045, 30);
+      this.breakMouth();
+      this.h.audio.punchImpact(true);
+      this.h.shake(0.6);
+      this.fovKick = 9;
+      const up = V(-dir.x * 0.25, 0.85, -dir.z * 0.25);
+      this.wet.burst(this.face(m, MOUTH, 0.4), V(0, 0.55, -0.75), 110, 2.3, 1.1, 'blood', 0.62, { lens: 0.07 });
+      this.spray(m, up, 0.8, { blood: 0.6, ropes: 5, lens: 0.04, tooth: 6 });
+      // (most of it still in one piece: strings and rags of it, up off his teeth)
+      for (let i = 0; i < 13; i++) {
+        const v = up.clone().multiplyScalar(1.5 + 2.1 * Math.random()).add(V((Math.random() - 0.5) * 1.9, (Math.random() - 0.4) * 0.9, -0.9 * Math.random()));
+        this.wet.fling(this.face(m, V((Math.random() - 0.5) * 0.036, 1.541, -0.08), 0.5), v, 0.06 + 0.13 * Math.random(), { r: 0.0009 + 0.0022 * Math.random() ** 1.6, kind: 'blood', whip: 1.3, bead: 2.8, life: 0.5 + Math.random() * 0.6 });
+      }
+      this.throwGlasses(m, V(-0.4, 2.1, 0.9), V(-9, 5, 6));
+    }
+    const limp = smooth((w - 0.02) / 0.22);
+    this.straightR(m, 1, 1.02, past);
     const p = e.pose!;
-    p.handR!.lerp(V(0.4, 0.95, -0.06), limp);
-    p.handL!.lerp(V(-0.42, 0.95, -0.12), limp);
+    p.handL!.lerp(V(-0.4, 0.95, -0.06), limp);
+    p.handR!.lerp(V(0.42, 0.95, -0.12), limp);
     p.palmR = p.thumbR = p.palmL = p.thumbL = undefined;
     p.curl = 2 - 1.6 * limp;
     p.stance = 0.75 * (1 - limp);
     p.crouch = 0.12 * (1 - limp);
-    p.twist = -0.55 * (1 - smooth(w / 0.12));
+    p.twist = 0.55 * (1 - smooth(w / 0.12));
     p.lean = -0.25 * (1 - smooth(w / 0.12));
     p.shift = undefined;
     this.struck(m, g);
-    if (w > 0.075) this.slowTo(0.15, 4);
-    if (w > 0.28) {
+    // (lifted by it, on to his toes and off them)
+    if (e.alive) e.position.y = 0.07 * smooth(w / 0.12);
+    this.eye.y += (EYE + 0.02 - this.eye.y) * Math.min(1, g * 16);
+    this.slip.x = 0.22 * (1 - 0.7 * smooth(w / 0.5));
+    this.slip.y = -0.075 * (1 - smooth(w / 0.2));
+    this.slipRoll = -0.24 * (1 - smooth(w / 0.4));
+    if (w > 0.08) this.slowTo(0.14, 4);
+    if (w > 0.3) {
       this.slowTo(0.34, 5);
       this.fovWant = 74;
     }
-    this.look(this.face(m, HEAD_MID), dt, 3.5);
-    // His knees go, and he goes: over backwards off the end of it, all of him loose
-    if (w > 0.12 && this.once('down')) this.topple(m, dir, 2.3, 1.0, 3.3, 0.5);
+    this.lookOut(this.face(m, HEAD_MID).add(V(0, -0.04, 0)), dt, w < 0.06 ? 6 : 3.5);
+    // Dead before he's down: up off his feet, over backwards, all of him loose
+    if (w > 0.12 && this.once('down')) this.topple(m, dir, 1.9, 2.5, 3.5, 0.4);
     if (w > 0.45 && this.once('home')) {
-      this.arms.play('r', [guardR(0), guardR(3)], 0.25);
+      this.arms.play('l', [guardL(0), guardL(3)], 0.25);
       this.h.audio.enemyScream(1);
     }
-    if (w > 0.98) this.go('kick');
+    if (w > 1.05) this.go('kick');
   }
 
-  private crossAt(m: Man): ReturnType<typeof crossR> {
-    const h = this.inHold(this.face(m, V(-0.012, 1.572, -0.092)));
-    return crossR(0, 0.085, h, 0.24, 0.5);
+  /** The left uppercut, to his chin as it is this frame. */
+  private upperAt(m: Man): ReturnType<typeof upperL> {
+    return upperL(0.1, this.inHold(this.face(m, CHIN, 1)));
   }
 
   // ================================================================ 7. the boot
@@ -2437,6 +2583,7 @@ export class LabBrawl {
     const start = 1.16;
     const meet = LANDS.distanceTo(RING) - gap;
     let far = start + speed * s;
+    let farA = 0;
     // Folded round it a moment, and then he's nobody's: limp, all the way to the tank
     const LIMP = 0.07;
     if (e.alive && s > LIMP) {
@@ -2485,7 +2632,7 @@ export class LabBrawl {
     }
     if (after > 0) this.fovWant = 46;
     if (after > 0.05) this.slowTo(0.24, 4);
-    if (after > 0 && !a.e.alive && this.smashAt === null) this.carry(a, RING, TO_TANK, speed * 0.8, 0.86);
+    if (after > 0 && !a.e.alive && this.smashAt === null) farA = this.carry(a, RING, TO_TANK, speed * 0.8, 0.86);
     if (after > 0 && a.e.alive) {
       // And the first of them's gone with him: struck, and limp
       const d2 = Math.min(meet + gap + speed * 0.8 * after, run);
@@ -2508,9 +2655,11 @@ export class LabBrawl {
         a.falling = false;
       }
     }
-    if ((far >= end - 0.02 || s > 1.5) && after > 0 && this.once('tank')) {
+    const deep = RING.distanceTo(TANK);
+    if ((farA >= deep - 0.62 || far >= deep - 0.7 || s > 1.5) && after > 0 && this.once('tank')) {
       if (tank) {
-        this.h.tanks.smash(tank, TO_TANK);
+        this.h.tanks.smash(tank, TO_TANK, false, true);
+        this.openTank();
         const i = this.h.level.shootables.indexOf(tank.glass);
         if (i >= 0) this.h.level.shootables.splice(i, 1);
       }
@@ -2520,27 +2669,216 @@ export class LabBrawl {
       this.h.audio.splash(true);
       this.h.shake(1.1);
       this.fovKick = 9;
-      // Most of it goes into the glass; what's left takes them in after it
-      for (const [q, k, up, tip] of [[a, 1.5, 0.9, 1.8], [m, 1.1, 0.8, 1.2]] as const) {
+      // It hardly slows them: in through it, the pair of them, till there's the back of it behind them
+      for (const [q, k, up, tip] of [[a, 5.2, 0.5, 1.2], [m, 5.0, 0.4, 0.8]] as const) {
         this.drop(q, TO_TANK.clone(), V(0, 0, 0));
         this.send(q, TO_TANK.clone().multiplyScalar(k).setY(up), V(0, 1, 0).cross(TO_TANK).multiplyScalar(tip));
-        q.falling = true;
+        q.falling = false;
       }
       this.smashAt = t;
+      this.burnT = 0;
     }
     if (this.smashAt !== null) {
       const z = t - this.smashAt;
       this.star = a;
-      if (z > 0.12) this.slowTo(0.3, 3);
-      if (z > 0.55) this.slowTo(1, 3);
-      if (z > 0.7) this.fovWant = 74;
-      if (z > 1.2) this.go('lull');
+      // (kept going in till they're in: it's a tight fit)
+      if (z < 0.3) {
+        const farOf = (q: Man): number => q.e.boneWorld('Spine').sub(RING).setY(0).dot(TO_TANK);
+        this.carry(a, RING, TO_TANK, farOf(a) < deep - 0.02 ? 5 : 0.4, 0.96);
+        this.carry(m, RING.clone().add(V(-0.12, 0, 0.07)), TO_TANK, farOf(m) < deep - 0.42 ? 4.6 : 0.2, 0.9);
+      }
+      this.look(V(TANK.x, 1.05, TANK.z), dt, 5);
+      this.fovWant = 40;
+      if (z > 0.1) this.slowTo(0.22, 4);
+      if (z > 0.34) this.go('melt');
     }
   }
   private kickFrom = V(0, 0, 0);
   private smashAt: number | null = null;
   /** When he went into the other one. */
   private metAt: number | null = null;
+
+  /** The tank's no longer a thing to bounce off: its plinth, the glass that's still stood round the back of it, and in between somewhere to be. */
+  private openTank(): void {
+    const w = this.h.world;
+    for (const b of w.bodies.filter((q) => q.type === CANNON.Body.STATIC && Math.hypot(q.position.x - TANK.x, q.position.z - TANK.z) < 0.05)) w.removeBody(b);
+    const put = (x: number, y: number, z: number, hx: number, hy: number, hz: number, yaw: number): void => {
+      const b = new CANNON.Body({ type: CANNON.Body.STATIC, shape: new CANNON.Box(new CANNON.Vec3(hx, hy, hz)), position: new CANNON.Vec3(x, y, z) });
+      b.quaternion.setFromEuler(0, yaw, 0);
+      w.addBody(b);
+    };
+    const out = Math.atan2(TO_TANK.x, TO_TANK.z);
+    for (const a of [0, Math.PI / 4]) put(TANK.x, 0.15, TANK.z, 0.47, 0.15, 0.47, out + a);
+    for (let i = -3; i <= 3; i++) {
+      const a = out + i * 0.5;
+      put(TANK.x + Math.sin(a) * 0.52, 1.45, TANK.z + Math.cos(a) * 0.52, 0.15, 1.1, 0.05, a);
+    }
+    put(TANK.x, 2.66, TANK.z, 0.55, 0.16, 0.55, out);
+  }
+
+  // ================================================================ 8. acid
+
+  private melts: AcidMelt[] = [];
+  /** Since they went in (the world's seconds). */
+  private burnT: number | null = null;
+  private sizzle: { set(k: number, dist: number): void; stop(): void } | null = null;
+  private screamT = [0.5, 0.95];
+  private spasm = [{ t: 0, v: V(0, 0, 0), k: 0 }, { t: 0.2, v: V(0, 0, 0), k: 1 }];
+  /** How long each of them lasts. */
+  private static readonly LASTS = [7.4, 6.5];
+
+  /** What it's doing to them. `dt` the world's. */
+  private burn(dt: number): void {
+    if (this.burnT === null || dt <= 0) return;
+    const t = (this.burnT += dt);
+    if (t > 40) return;
+    [this.man('a'), this.man('d')].forEach((m, i) => {
+      const e = m.e;
+      const melt = this.melts[i];
+      const s = Math.max(0, t - 0.06 - i * 0.12);
+      const end = LabBrawl.LASTS[i];
+      melt.wet = smooth(s / 0.4) * (1 - 0.72 * smooth((s - 3.5) / 6)) * (1 - smooth((s - 11) / 12));
+      // (its bite first, and then the long work of it)
+      melt.eat = Math.min(1, 0.3 * smooth((s - 0.45) / 1.9) + 0.56 * clamp01((s - 1.5) / 6.2) + 0.14 * smooth((s - 7) / 9));
+      const left = 1 - clamp01((s - 1) / (end - 1));
+      if (s >= end) {
+        if (e.suffering) {
+          e.suffering = null;
+          this.h.audio.meltScream(0, i === 0);
+        }
+        // (and whatever he was holding up comes down)
+        if (s < end + 2.6) {
+          e.stir();
+          const mid = e.boneWorld('Chest');
+          for (const n of ['foreL', 'foreR', 'armL', 'armR']) {
+            const b = e.ragdollParts().get(n);
+            // (over to the side, if it's stood straight up on the end of his shoulder)
+            if (!b || b.position.y < mid.y + 0.08) continue;
+            const o = V(b.position.x - mid.x, 0, b.position.z - mid.z).normalize().multiplyScalar(dt * 9);
+            b.velocity.x += o.x;
+            b.velocity.y -= dt * 9;
+            b.velocity.z += o.z;
+          }
+        }
+        return;
+      }
+      const pain = smooth(s / 0.25);
+      const cry = 0.5 + 0.5 * Math.sin(s * 7.3 + i * 2) * Math.sin(s * 3.1 + i);
+      e.suffering = { mouth: pain * (0.62 + 0.38 * cry) * (0.45 + 0.55 * Math.min(1, left * 2.2)), eyes: 0.35 + 1.0 * (1 - pain) + 0.5 * cry * left };
+      this.writhe(m, i, dt, s, pain * Math.min(1, left * 1.9 + 0.08));
+      if ((this.screamT[i] -= dt) <= 0) {
+        this.screamT[i] = 0.75 + 0.75 * Math.random() + 0.5 * (1 - left);
+        this.h.audio.meltScream(Math.min(1, left * 1.25), i === 0);
+      }
+    });
+    if (!this.sizzle && t < 30) this.sizzle = this.h.audio.acidLoop();
+    const eye = this.h.player.position;
+    const k = smooth(t / 0.7) * (1 - smooth((t - 9) / 17));
+    this.sizzle?.set(k, Math.hypot(eye.x - TANK.x, eye.z - TANK.z));
+    if (t > 28 && this.sizzle) {
+      this.sizzle.stop();
+      this.sizzle = null;
+    }
+  }
+
+  /** The look of it, once they're drawn where they are. */
+  private burnt(dt: number): void {
+    if (this.burnT === null) return;
+    [this.man('a'), this.man('d')].forEach((m, i) => this.melts[i].update(this.burnT! > 40 ? 0 : dt, m.e.suffering?.mouth ?? 0.3));
+  }
+
+  /**
+   * Alive and with nothing under his own control: his hands at his face and his chest, tearing at
+   * it; his back arching, his heels going, all in fits that come and let go of him. (He's limp: it's
+   * his body that's pushed about, and how it falls is its own affair.)
+   */
+  private writhe(m: Man, i: number, dt: number, s: number, k: number): void {
+    const e = m.e;
+    if (k <= 0) return;
+    e.stir();
+    e.unleash(0.1, 5.5);
+    const parts = e.ragdollParts();
+    const P = (n: string): CANNON.Body | undefined => parts.get(n);
+    const f = this.spasm[i];
+    if ((f.t -= dt) <= 0) {
+      f.t = 0.16 + 0.34 * Math.random();
+      f.v.set(Math.random() - 0.5, Math.random() * 0.8 - 0.1, Math.random() - 0.5).normalize();
+      f.k = 0.35 + 0.65 * Math.random();
+    }
+    const head = P('head');
+    const torso = P('torso');
+    if (!head || !torso) return;
+    const grip = (b: CANNON.Body, to: THREE.Vector3, rate: number): void => {
+      const h = Math.min(1, dt * 11) * k;
+      b.velocity.x += ((to.x - b.position.x) * rate - b.velocity.x) * h;
+      b.velocity.y += ((to.y - b.position.y) * rate - b.velocity.y + 1.2) * h;
+      b.velocity.z += ((to.z - b.position.z) * rate - b.velocity.z) * h;
+    };
+    const face = e.faceWorld(V(0, 1.55, -0.16), 0, V(0, 0, 0));
+    const chest = e.boneWorld('Chest');
+    const front = face.clone().sub(e.boneWorld('Head')).setY(0).normalize();
+    for (const [n, a] of [['foreL', 0], ['foreR', 1.7]] as const) {
+      const b = P(n);
+      if (!b) continue;
+      // One at his face, the other at his chest; then out, clutching at nothing; and round again
+      const c = (s * 0.62 + a * 0.6 + i * 0.4) % 2;
+      const to = c < 0.95 ? face.clone() : c < 1.5 ? chest.clone().addScaledVector(front, 0.2) : chest.clone().addScaledVector(front, 0.55).add(V(0, 0.42, 0));
+      to.add(V(0.06 * Math.sin(s * 19 + a), 0.05 * Math.sin(s * 23 + a * 2), 0.06 * Math.cos(s * 17 + a)));
+      grip(b, to, 9);
+    }
+    const kick = dt * 26 * k * f.k;
+    torso.angularVelocity.x += f.v.x * kick * 1.1;
+    torso.angularVelocity.z += f.v.z * kick * 1.1;
+    torso.velocity.y += dt * 9 * k * f.k * Math.max(0, f.v.y + 0.2);
+    head.angularVelocity.x += f.v.z * kick * 1.5;
+    head.angularVelocity.y += Math.sin(s * 13 + i) * kick * 1.6;
+    for (const [n, a] of [['shinL', 0], ['shinR', 2.4]] as const) {
+      const b = P(n);
+      if (!b) continue;
+      const go = Math.max(0, Math.sin(s * 8.3 + a + i));
+      b.velocity.y += dt * 30 * k * go;
+      b.velocity.x += dt * 14 * k * go * f.v.x;
+      b.velocity.z += dt * 14 * k * go * f.v.z;
+    }
+  }
+
+  /** Stood there watching it. */
+  private doMelt(dt: number, _g: number): void {
+    const t = this.bt;
+    const a = this.man('a');
+    const d = this.man('d');
+    if (this.once('in')) {
+      this.lullFrom = this.eye.clone();
+      this.arms.noLegs();
+      this.breath = 1.2;
+      this.h.audio.splash(true);
+      for (const [s, g] of [['r', guardR], ['l', guardL]] as const) {
+        const down = key(1.5, V(0.27, -0.6, -0.1), V(0, 0.1, -1), V(-1, 0, 0), V(0.6, -1, 0.3), SH, HAND.relaxed);
+        this.arms.play(s, [g(0), g(0.7), s === 'r' ? down : mirrorKey(down)], 0.2);
+      }
+    }
+    // Over to it, a step at a time, no nearer than he has to be
+    const side = V(-TO_TANK.z, 0, TO_TANK.x);
+    const near = TANK.clone().addScaledVector(TO_TANK, -2.75).addScaledVector(side, 0.3).setY(EYE);
+    const go = smooth((t - 0.15) / 1.9);
+    this.eye.lerpVectors(this.lullFrom, near, go);
+    this.eye.y = EYE - 0.018 * Math.abs(Math.sin(go * 9));
+    this.roll *= 1 - Math.min(1, dt * 3);
+    this.slip.multiplyScalar(1 - Math.min(1, dt * 3));
+    this.slipRoll *= 1 - Math.min(1, dt * 3);
+    if (t > 0.25) this.slowTo(0.45, 3);
+    if (t > 0.9) this.slowTo(1, 2);
+    const A = a.e.boneWorld('UpperChest').lerp(a.e.boneWorld('Head'), 0.6);
+    const D = d.e.boneWorld('UpperChest').lerp(d.e.boneWorld('Head'), 0.6);
+    // The two of them; the one; the other; and what's left of the pair of them
+    const mid = A.clone().add(D).multiplyScalar(0.5);
+    const on = t < 1.5 ? mid : t < 3.6 ? D : t < 6 ? A : mid;
+    this.star = t < 3.6 && t > 1.5 ? d : a;
+    this.look(on, dt, 3.2);
+    this.fovWant = t < 1.5 ? 43 : t < 6 ? 36 - 4 * smooth((t - 2) / 3) : 50;
+    if (this.passed(0.7) || this.passed(1.5)) this.h.audio.scuff();
+    if (t > 7.5) this.go('lull');
+  }
 
   /** The front kick: the knee up into the view, the leg out long into his breastbone at `t`, held there, and down. */
   private legKeys(t: number): LegKeys {
@@ -2552,16 +2890,19 @@ export class LabBrawl {
     };
   }
 
-  // ================================================================ 8. and breathe
+  // ================================================================ 9. and breathe
 
   private doLull(dt: number, _g: number): void {
-    const t = this.bt;
+    // (it's as far back to the gun as it is: the walk takes as long as it takes)
+    const far = this.lullFar;
+    const t = this.bt < 1.3 ? this.bt : Math.max(1.3, this.bt - far);
     if (this.once('in')) {
       this.slowTo(1, 5);
       this.breath = 1.6;
       this.fovWant = 74;
       this.arms.noLegs();
       this.lullFrom = this.eye.clone();
+      this.lullFar = Math.max(0, (this.eye.distanceTo(this.h.gun.position) - 3) / 3.1);
       // His fists come down, and he has a look at them
       const look = (s: number): ReturnType<typeof key>[] => {
         const a = locked(key(0.55, V(0.13, -0.2, -0.34), V(-0.35, 0.62, -0.7), V(-0.25, 0.2, 0.95), V(0.8, -0.9, 0.1), SH, HAND.fist), 0.3);
@@ -2573,7 +2914,7 @@ export class LabBrawl {
       this.arms.play('r', look(1), 0.1);
       this.arms.play('l', look(-1), 0.1);
     }
-    if (this.passed(0.1) || this.passed(1.0) || this.passed(2.0)) this.h.audio.groan(0.35);
+    if (this.passed(1.0)) this.h.audio.groan(0.3);
     const back = V(STAND.x, EYE, STAND.z);
     const mess = V(TANK.x - 0.6, 0.5, TANK.z - 0.8);
     const gun = this.h.gun.position;
@@ -2584,12 +2925,12 @@ export class LabBrawl {
     else this.look(V(-1.2, 1.35, 8.5), dt, 5);
     // Over to the gun, down for it, and back up with it
     const near = gun.clone().add(V(-0.25, 0, 0.5)).setY(EYE);
-    const go = smooth((t - 1.3) / 0.75);
+    const go = smooth((this.bt - 1.3) / (0.75 + far));
     const on = smooth((t - 2.35) / 0.7);
     this.eye.lerpVectors(this.lullFrom, near, go).lerp(back, on);
     const dip = Math.sin(Math.PI * clamp01((t - 1.75) / 0.85));
     this.eye.y = EYE - 0.86 * dip * dip - 0.02 * Math.abs(Math.sin(go * 7)) - 0.02 * Math.abs(Math.sin(on * 6));
-    if (t > 1.72 && this.once('reach')) {
+    if (t > 1.72 && this.bt > 1.72 + far && this.once('reach')) {
       const g = this.h.gun;
       this.arms.grab('r', () => {
         const p = g.getWorldPosition(V(0, 0, 0));
@@ -2613,6 +2954,7 @@ export class LabBrawl {
     }
   }
   private lullFrom = V(0, 0, 0);
+  private lullFar = 0;
 
   // ================================================================ the rest
 
@@ -2620,27 +2962,44 @@ export class LabBrawl {
   aftermath(): void {
     this.beat = 'done';
     const spots: [Man['name'], number, number, number][] = [
-      ['a', 2.75, 6.75, 2.4],
+      ['a', TANK.x, TANK.z, this.faceYaw(TANK, RING)],
       ['b', 1.25, 2.9, 1.0],
       ['c', -0.7, 3.9, -0.3],
-      ['d', 2.2, 6.3, 2.0]
+      ['d', TANK.x - 0.55, TANK.z - 0.55, this.faceYaw(TANK, RING) + 2.6]
     ];
+    this.openTank();
+    // (the first of them, as he was once he'd got up again)
+    this.man('a').e.removeCorpse();
+    this.man('a').e = this.again;
     for (const [n, x, z, y] of spots) {
       const m = this.man(n);
       m.e.root.visible = true;
       this.stand(m, x, z, y);
+      if (n === 'a') {
+        // Sat down in it, his back to what's left of the glass and his legs out over the front
+        m.e.position.y = -0.34;
+        m.e.pose = { handR: V(0.34, 0.95, -0.25), handL: V(-0.36, 0.92, -0.12), elbow: V(1, 0, 0.4), curl: 0.3, liftL: 1.32, liftR: 1.18, lean: 0.12, head: new THREE.Euler(-0.3, 0.35, 0.2) };
+        m.e.ragdollFromPose = m.e.ragdollKeepBends = true;
+      }
       m.e.bleed(1);
+      if (n === 'c') {
+        m.e.crushJaw(1);
+        this.breakMouth();
+      }
       m.e.update(1 / 60);
-      m.e.die(m.e.headWorld(V(0, 0, 0)), V(Math.random() - 0.5, 0.1, Math.random() - 0.5).normalize(), this.h.world, 'head', 0.5, { wound: false });
+      const way = n === 'a' ? TO_TANK.clone() : V(Math.random() - 0.5, 0.1, Math.random() - 0.5).normalize();
+      m.e.die(m.e.headWorld(V(0, 0, 0)), way, this.h.world, 'head', 0.5, { wound: false });
       if (m.syr) {
         m.syr.removeFromParent();
         m.syr = null;
       }
     }
+    for (const m of this.melts) m.eat = 1;
+    this.burnT = 60;
     this.openDoors(1);
     const tank = this.h.level.tanks.find((q) => Math.hypot(q.x - TANK.x, q.z - TANK.z) < 0.3);
     if (tank) {
-      this.h.tanks.smash(tank, TO_TANK, true);
+      this.h.tanks.smash(tank, TO_TANK, true, true);
       const i = this.h.level.shootables.indexOf(tank.glass);
       if (i >= 0) this.h.level.shootables.splice(i, 1);
     }
@@ -2648,6 +3007,8 @@ export class LabBrawl {
 
   /** After it's over: what's still wet, and still running down his face. */
   after(dt: number, sdt: number): void {
+    this.burn(sdt);
+    this.burnt(sdt);
     this.wet.update(sdt);
     this.lens.update(dt);
   }
@@ -2666,7 +3027,7 @@ export class LabBrawl {
     this.smashAt = null;
     this.slip.set(0, 0, 0);
     this.slipRoll = this.roll = 0;
-    const order: BrawlBeat[] = ['burst', 'tackle', 'floor', 'up', 'hook', 'slip', 'kick', 'lull'];
+    const order: BrawlBeat[] = ['burst', 'tackle', 'floor', 'up', 'hook', 'slip', 'kick', 'melt', 'lull'];
     const n = order.indexOf(b);
     for (const m of this.men) {
       m.e.root.visible = true;
@@ -2700,6 +3061,10 @@ export class LabBrawl {
     this.wet.dispose();
     this.lens.dispose();
     this.arms.dispose();
+    this.sizzle?.stop();
+    for (const m of this.melts) m.dispose();
+    this.xray.dispose();
+    this.maw?.dispose();
     this.stuck?.removeFromParent();
   }
 }

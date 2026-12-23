@@ -18,7 +18,7 @@ const RAW = new THREE.Color(0x6d0508);
  * One tooth: its biting edge at the origin, the crown up +Y to 1, then the
  * root, bloody, tapering to nothing at `1 + root`. 1 wide, `deep` through.
  */
-function tooth(root: number, deep: number, molar: boolean, seed: number): THREE.BufferGeometry {
+export function tooth(root: number, deep: number, molar: boolean, seed: number): THREE.BufferGeometry {
   const RING = 14;
   const rows: [number, number, number, THREE.Color][] = [
     // y, half width, half depth, colour

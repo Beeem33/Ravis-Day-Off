@@ -37,9 +37,13 @@ export class PoseBlend {
       liftL: n(c.liftL, w.liftL),
       liftR: n(c.liftR, w.liftR),
       shift: (c.shift ?? V(0, 0, 0)).clone().lerp(w.shift ?? V(0, 0, 0), k),
-      curl: n(c.curl, w.curl, 0.3),
-      elbow: w.elbow ? (c.elbow ?? w.elbow).clone().lerp(w.elbow, k) : undefined
+      curl: n(c.curl, w.curl, 0.3)
     };
+    // Each elbow swings from where it was sent to where it's sent now; one that's let go of has the hand to say where it goes
+    const er = w.elbowR ?? w.elbow;
+    const el = w.elbowL ?? w.elbow;
+    if (er && w.handR) out.elbowR = (c.elbowR ?? er).clone().lerp(er, k);
+    if (el && w.handL) out.elbowL = (c.elbowL ?? el).clone().lerp(el, k);
     if (w.lean !== undefined || c.lean !== undefined) {
       out.lean = n(c.lean, w.lean, -0.04);
       if (w.lean === undefined && Math.abs(out.lean + 0.04) < 0.03) delete out.lean;

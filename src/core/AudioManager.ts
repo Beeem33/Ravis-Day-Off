@@ -1589,6 +1589,23 @@ export class AudioManager {
     setTimeout(() => this.tone('sine', 5280, 5280, 0.12, 0.015), 60);
   }
 
+  /** Window blinds: the slats ticking up on to each other as the cord's pulled, or let go of all at once and clacking down. */
+  blinds(dist: number, up: boolean): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, dist, 0.5, 0.2);
+    const r = Math.random;
+    const dur = up ? 0.95 : 0.3;
+    const n = up ? 13 : 18;
+    for (let i = 0; i < n; i++) {
+      const at = (up ? i / n : Math.sqrt(i / n)) * dur + r() * 0.015;
+      this.burst(out, { at, D: 0.02, type: 'bandpass', f: 2300 + r() * 1900, q: 3, gain: up ? 0.09 : 0.17, attack: 0.001 });
+    }
+    if (!up) {
+      this.burst(out, { at: dur, D: 0.07, type: 'bandpass', f: 1300, q: 1, gain: 0.45, attack: 0.001 });
+      this.burst(out, { at: dur + 0.09, D: 0.04, type: 'bandpass', f: 1700, q: 1.5, gain: 0.16, attack: 0.001 });
+    }
+  }
+
   /** A button on the vending machine's panel. */
   vendClick(): void {
     this.noise(0.018, 'bandpass', 3200, 0.16, true, 2);

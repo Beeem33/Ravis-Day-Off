@@ -212,7 +212,7 @@ export function monitorModel(): THREE.Group {
   const m = flatMonitor(dead, 0.5, 0.3, 0.33);
   m.position.y = 0.33;
   g.add(m);
-  const kb = keyboardSet(-1);
+  const kb = keyboardSet();
   kb.rotation.y = Math.PI;
   kb.position.z = 0.28;
   g.add(kb);

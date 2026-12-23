@@ -15,6 +15,21 @@ export const ACT_LEN: Record<DeskAct, number> = { stretch: 3.2, ear: 2.6, chin: 
 
 export type Pose = NonNullable<Enemy['pose']>;
 
+/**
+ * A phone for a hand (Enemy.holdProp's frame: +X up the thumb, −Y out of the
+ * palm): stood along the thumb, its back in the palm and its screen the way
+ * the palm faces, which is at his ear or at his eyes, whichever it's held to.
+ */
+export function handPhone(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.01, 0.072), new THREE.MeshLambertMaterial({ color: 0x15171a })));
+  const s = new THREE.Mesh(new THREE.PlaneGeometry(0.134, 0.062), new THREE.MeshBasicMaterial({ color: 0xc4e0ff, transparent: true }));
+  s.rotation.x = Math.PI / 2;
+  s.position.y = -0.0056;
+  g.add(s);
+  return g;
+}
+
 /** What a desk act looks like at `u` seconds in. Sat, body frame (his head's about 1.25 up, sat). */
 export function deskActPose(act: DeskAct, u: number, ph: number): Pose {
   const w = Math.sin(u * 5 + ph);

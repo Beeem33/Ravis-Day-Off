@@ -228,6 +228,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
       e.setSitting(true, true);
       this.addStaff(e);
       this.life.desk(e, i % 3 === 2, i * 1.7 + 0.4);
+      this.level.chairs.sit(e, s.pos);
     });
     const cw = this.level.coolerWorker;
     const atCooler = new Enemy(cw.pos, cw.yaw, 9, { name: 'STAFF', civilian: true });
@@ -610,6 +611,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.flinching.delete(e);
     e.pose = null;
     e.setSitting(false);
+    this.level.chairs.leap(e, e.yaw);
     this.staffAI.get(e)?.dispose();
     // Straight down under the desk they were sat at, rooted to the spot,
     // tripping over their own chair; most of them, off somewhere
@@ -853,6 +855,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
   /** Take a member of staff out of every pose set and drop their AI. */
   private staffDown(victim: Enemy): void {
     this.life.release(victim);
+    this.level.chairs.free(victim);
     this.flinching.delete(victim);
     victim.pose = null;
     this.staffAI.get(victim)?.dispose();
@@ -1157,6 +1160,10 @@ export class Level3Scene extends CombatScene<Level3Data> {
         if (!this.flinching.has(e)) this.staffAI.get(e)?.update(dt);
       } else this.poolCorpse(e);
     }
+    const chairs = this.level.chairs;
+    chairs.meet(this.player.position, 0.26);
+    for (const list of [this.staff, this.agents]) for (const e of list) if (e.alive) chairs.meet(e.position, 0.2);
+    chairs.update(dt, this.level.colliders);
     this.gunner?.update(dt);
     if (this.gunner && !this.gunner.alive) this.poolCorpse(this.gunner);
     for (let i = 0; i < this.agents.length; i++) {

@@ -32,6 +32,10 @@ export interface HandGoal {
   palm: THREE.Vector3 | null;
   /** 0 open and relaxed .. 1 closed round a grip. */
   curl: number;
+  /** The furthest the wrist may fold off the line of the forearm, radians. The hand is turned back to that if it's asked for more. */
+  wrist?: number;
+  /** World direction the elbow goes off the line of the arm. Without it, the way the rig's own does (which is no way at all once that's straight). */
+  pole?: THREE.Vector3 | null;
   /**
    * A point in the model's rest frame on his own head — under the chin,
    * say. When set, `at` is worked out from where his head is this frame,
@@ -173,6 +177,8 @@ interface HandRest {
   thumb: THREE.Vector3;
   /** Out of the palm. */
   palm: THREE.Vector3;
+  /** Along the hand, from the wrist to the knuckles. */
+  down: THREE.Vector3;
   /** From the wrist to the middle of the closed fist. */
   grip: THREE.Vector3;
 }
@@ -310,7 +316,7 @@ export class HitmanVisual {
       const palm = new THREE.Vector3().crossVectors(down, thumb).normalize();
       if (palm.x * wrist.x > 0) palm.negate();
       const grip = down.clone().multiplyScalar(0.085).addScaledVector(palm, 0.026);
-      return { thumb, palm, grip };
+      return { thumb, palm, grip, down };
     };
     HitmanVisual.handRest = { L: hand('L'), R: hand('R') };
 
@@ -4045,12 +4051,77 @@ export class HitmanVisual {
   private static _a = new THREE.Vector3();
   private static _b = new THREE.Vector3();
   private static _c = new THREE.Vector3();
+  private static _along = new THREE.Vector3();
+  private static _want = new THREE.Vector3();
   private static _qh = new THREE.Quaternion();
   private static _qua = new THREE.Quaternion();
   private static _qfa = new THREE.Quaternion();
   private static _r = new THREE.Quaternion();
   private static _bRest = new THREE.Matrix4();
   private static _bGoal = new THREE.Matrix4();
+
+  /** His trunk, about its own middle in the rest frame: half as wide and half as deep, with a sleeve's thickness on it. */
+  private static readonly TRUNK = { x: 0.165 + 0.03, z: 0.115 + 0.032, lo: 0.94, hi: 1.46 };
+  /** How far round each elbow has been swung to keep the arm out of his own chest. */
+  private swivel = { L: 0, R: 0 };
+  private static _tq = new THREE.Quaternion();
+  private static _tp = new THREE.Vector3();
+  private static _tr = new THREE.Vector3();
+  private static _tv = new THREE.Vector3();
+
+  /** Ready _tq/_tp/_tr to take points into the frame his trunk had at rest. */
+  private trunkFrame(): void {
+    const H = HitmanVisual;
+    const c = this.byName.get('Chest')!;
+    H._tq.copy(c.rest.modelQ).multiply(H._q.copy(c.q).invert());
+    H._tp.copy(c.p);
+    H._tr.copy(c.rest.modelP);
+  }
+
+  /** How deep a point is in his trunk: 0 at the skin and outside, 1 at the very middle. */
+  private inTrunk(p: THREE.Vector3): number {
+    const H = HitmanVisual;
+    const v = H._tv.copy(p).sub(H._tp).applyQuaternion(H._tq).add(H._tr);
+    const T = H.TRUNK;
+    if (v.y < T.lo || v.y > T.hi) return 0;
+    const r = Math.hypot(v.x / T.x, v.z / T.z);
+    return r < 1 ? 1 - r : 0;
+  }
+
+  /** A wrist asked for inside his own chest comes out through the nearer of the front and the back. */
+  private outOfTrunk(p: THREE.Vector3): void {
+    const H = HitmanVisual;
+    if (this.inTrunk(p) <= 0) return;
+    const v = H._tv;
+    const T = H.TRUNK;
+    v.z = Math.sign(v.z || -1) * T.z * Math.sqrt(Math.max(0, 1 - (v.x / T.x) ** 2));
+    p.copy(v.sub(H._tr).applyQuaternion(H._q.copy(H._tq).invert())).add(H._tp);
+  }
+
+  /**
+   * Which way round to swing the elbow, from `pole`, so that neither it nor
+   * the forearm goes through his own chest: the least turn that will do.
+   */
+  private clearSwivel(S: THREE.Vector3, dir: THREE.Vector3, dist: number, along: number, out: number, pole: THREE.Vector3): number {
+    const H = HitmanVisual;
+    let best = 0;
+    let bestCost = Infinity;
+    for (let i = 0; i <= 16; i++) {
+      const a = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.2;
+      const n = H._a.copy(pole).applyAxisAngle(dir, a);
+      const E = H._E.copy(S).addScaledVector(dir, along).addScaledVector(n, out);
+      const W = H._b.copy(S).addScaledVector(dir, dist);
+      let deep = 1.2 * this.inTrunk(E);
+      for (const k of [0.3, 0.6, 0.85]) deep += this.inTrunk(H._c.lerpVectors(E, W, k));
+      const cost = deep * 4 + Math.abs(a) * 0.35;
+      if (cost < bestCost - 1e-4) {
+        bestCost = cost;
+        best = a;
+      }
+      if (i === 0 && deep === 0) break;
+    }
+    return best;
+  }
 
   /**
    * Two-bone reach for one arm onto its goal, blended in by the goal's
@@ -4081,38 +4152,70 @@ export class HitmanVisual {
       qh.copy(hd.q);
     }
 
-    // Where the wrist has to be for the fist to close on the point
-    const target = H._W.copy(g.at).applyMatrix4(H._rootInv);
-    const rot = H._q.copy(qh).multiply(H._q2.copy(hd.rest.modelQ).invert());
-    target.sub(H._v2.copy(rest.grip).applyQuaternion(rot));
+    // The upper arm and forearm that put the fist on the point, with the hand
+    // turned that way. A hand asked for further round than a wrist folds gives
+    // way, which moves the wrist: so again from there, till it sits
+    const qua = H._qua;
+    const qfa = H._qfa;
+    const want = H._want;
+    for (let pass = 0; ; pass++) {
+      // Where the wrist has to be for the fist to close on the point
+      const target = H._W.copy(g.at).applyMatrix4(H._rootInv);
+      const rot = H._q.copy(qh).multiply(H._q2.copy(hd.rest.modelQ).invert());
+      target.sub(H._v2.copy(rest.grip).applyQuaternion(rot));
+      const along = H._along.copy(rest.down).applyQuaternion(rot);
+      if (g.pole) {
+        this.trunkFrame();
+        this.outOfTrunk(target);
+      }
 
-    const S = H._S.copy(ua.p);
-    const lenA = fa.rest.localP.length();
-    const lenB = hd.rest.localP.length();
-    const dir = H._dir.copy(target).sub(S);
-    const dist = THREE.MathUtils.clamp(dir.length(), Math.abs(lenA - lenB) + 1e-3, (lenA + lenB) * 0.999);
-    dir.normalize();
+      const S = H._S.copy(ua.p);
+      const lenA = fa.rest.localP.length();
+      const lenB = hd.rest.localP.length();
+      const dir = H._dir.copy(target).sub(S);
+      const dist = THREE.MathUtils.clamp(dir.length(), Math.abs(lenA - lenB) + 1e-3, (lenA + lenB) * 0.999);
+      dir.normalize();
 
-    // Bend towards where the rig's elbow is, relative to its shoulder
-    const pole = H._pole.setFromMatrixPosition(rigFore.matrixWorld).sub(H._c.setFromMatrixPosition(rigArm.matrixWorld));
-    pole.applyQuaternion(H._qRootInv);
-    pole.addScaledVector(dir, -pole.dot(dir));
-    if (pole.lengthSq() < 1e-6) pole.set(sd === 'L' ? -0.4 : 0.4, -1, 0.3).addScaledVector(dir, -dir.y);
-    pole.normalize();
-    const cosA = THREE.MathUtils.clamp((lenA * lenA + dist * dist - lenB * lenB) / (2 * lenA * dist), -1, 1);
-    const sinA = Math.sqrt(1 - cosA * cosA);
-    const E = H._E.copy(S).addScaledVector(dir, lenA * cosA).addScaledVector(pole, lenA * sinA);
-    const W = H._v.copy(S).addScaledVector(dir, dist);
+      // Bend towards where the rig's elbow is, relative to its shoulder
+      const pole = H._pole;
+      if (g.pole) pole.copy(g.pole);
+      else pole.setFromMatrixPosition(rigFore.matrixWorld).sub(H._c.setFromMatrixPosition(rigArm.matrixWorld));
+      pole.applyQuaternion(H._qRootInv);
+      pole.addScaledVector(dir, -pole.dot(dir));
+      if (pole.lengthSq() < 1e-6) pole.set(sd === 'L' ? -0.4 : 0.4, -1, 0.3).addScaledVector(dir, -dir.y);
+      pole.normalize();
+      const cosA = THREE.MathUtils.clamp((lenA * lenA + dist * dist - lenB * lenB) / (2 * lenA * dist), -1, 1);
+      const sinA = Math.sqrt(1 - cosA * cosA);
+      if (g.pole) {
+        if (pass === 0) this.swivel[sd] += (this.clearSwivel(S, dir, dist, lenA * cosA, lenA * sinA, pole) - this.swivel[sd]) * 0.22;
+        pole.applyAxisAngle(dir, this.swivel[sd]);
+      }
+      const E = H._E.copy(S).addScaledVector(dir, lenA * cosA).addScaledVector(pole, lenA * sinA);
+      const W = H._v.copy(S).addScaledVector(dir, dist);
 
-    // Upper arm: turned from where it points onto the elbow
-    const was = H._a.copy(fa.p).sub(S).normalize();
-    H._r.setFromUnitVectors(was, H._b.copy(E).sub(S).normalize());
-    const qua = H._qua.copy(H._r).multiply(ua.q);
-    // Forearm: carried by that, then turned onto the wrist
-    const qfa = H._qfa.copy(H._r).multiply(fa.q);
-    const fdir = H._a.copy(hd.p).sub(fa.p).normalize().applyQuaternion(H._r);
-    const want = H._b.copy(W).sub(E).normalize();
-    qfa.premultiply(H._q.setFromUnitVectors(fdir, want));
+      // Upper arm: turned from where it points onto the elbow
+      const was = H._a.copy(fa.p).sub(S).normalize();
+      H._r.setFromUnitVectors(was, H._b.copy(E).sub(S).normalize());
+      qua.copy(H._r).multiply(ua.q);
+      // Forearm: carried by that, then turned onto the wrist
+      qfa.copy(H._r).multiply(fa.q);
+      const fdir = H._a.copy(hd.p).sub(fa.p).normalize().applyQuaternion(H._r);
+      want.copy(W).sub(E).normalize();
+      qfa.premultiply(H._q.setFromUnitVectors(fdir, want));
+
+      if (g.wrist === undefined || pass >= 5) break;
+      if (!(g.thumb && g.palm)) {
+        // Nobody's said how the hand is turned: it goes on along the forearm as it was
+        if (pass >= 3) break;
+        qh.copy(qfa).multiply(H._q.copy(fa.q).invert()).multiply(hd.q);
+        continue;
+      }
+      const off = along.angleTo(want);
+      if (off <= g.wrist + 0.01) break;
+      const about = H._c.crossVectors(along, want);
+      if (about.lengthSq() < 1e-8) break;
+      qh.premultiply(H._q.setFromAxisAngle(about.normalize(), off - g.wrist));
+    }
     // Hand half the wrist's twist to the forearm
     const local = H._q2.copy(qfa).invert().multiply(qh).multiply(H._q.copy(hd.rest.localQ).invert());
     const axis = H._c.copy(want).applyQuaternion(H._q.copy(qfa).invert());

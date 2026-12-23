@@ -4,6 +4,7 @@ import type { AudioManager } from '../core/AudioManager';
 import type { Collider, Waypoint } from '../environment/OfficeLevelBuilder';
 import { EventBus, Events } from '../core/EventBus';
 import { NavGrid } from './NavGrid';
+import { handPhone } from '../scenes/StaffPoses';
 import { PoseBlend, type HeldPose } from './PoseBlend';
 
 const RUN = 4.5;
@@ -125,6 +126,7 @@ export class CivilianAI {
     this.side = Math.random() < 0.5 ? 1 : -1;
     this.lastPos.copy(civ.position);
     civ.setScared();
+    civ.naturalArms = true;
     if (first && world) this.begin(first);
     else this.bolt();
     this.unsub = bus.on<{ position: THREE.Vector3; radius: number; kind: string }>(Events.Sound, (s) => {
@@ -391,12 +393,7 @@ export class CivilianAI {
   /** A phone out of a pocket. Kept once made: it's only hidden when it's put away. */
   private phone(): void {
     if (!this.prop) {
-      const g = new THREE.Group();
-      g.add(new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.15, 0.074), new THREE.MeshLambertMaterial({ color: 0x15171a })));
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(0.062, 0.134), new THREE.MeshBasicMaterial({ color: 0x9cc8f0 }));
-      s.position.x = 0.0068;
-      s.rotation.y = Math.PI / 2;
-      g.add(s);
+      const g = handPhone();
       this.prop = g;
       this.civ.holdProp(g, 0.02, 'L');
     }
@@ -594,8 +591,8 @@ export class CivilianAI {
       case 'duck':
         // Bent double, one arm over his head and the other out feeling along
         return this.side > 0
-          ? { lean: -0.62, shift: V(0, -0.11, -0.24), handR: V(0.03, 1.52 + 0.01 * j, -0.27), elbow: V(1, 0.3, -0.7), handL: V(-0.28, 0.95 + 0.05 * j, -0.5), curl: 0.35, head: new THREE.Euler(-0.18, 0.15 * Math.sin(t * 2.1), 0) }
-          : { lean: -0.62, shift: V(0, -0.11, -0.24), handL: V(-0.03, 1.52 + 0.01 * j, -0.27), elbow: V(1, 0.3, -0.7), handR: V(0.28, 0.95 - 0.05 * j, -0.5), curl: 0.35, head: new THREE.Euler(-0.18, 0.15 * Math.sin(t * 2.1), 0) };
+          ? { lean: -0.62, shift: V(0, -0.11, -0.24), handR: V(0.03, 1.52 + 0.01 * j, -0.27), elbowR: V(1, 0.3, -0.7), handL: V(-0.28, 0.95 + 0.05 * j, -0.5), curl: 0.35, head: new THREE.Euler(-0.18, 0.15 * Math.sin(t * 2.1), 0) }
+          : { lean: -0.62, shift: V(0, -0.11, -0.24), handL: V(-0.03, 1.52 + 0.01 * j, -0.27), elbowL: V(1, 0.3, -0.7), handR: V(0.28, 0.95 - 0.05 * j, -0.5), curl: 0.35, head: new THREE.Euler(-0.18, 0.15 * Math.sin(t * 2.1), 0) };
       case 'lookback': {
         // Over his shoulder every other stride or so
         const k = smooth((Math.sin(t * 1.9) + 0.25) * 2.2);
@@ -619,7 +616,7 @@ export class CivilianAI {
     // Afterwards: arms wrapped round himself, or a hand to the back of his neck, looking at the floor
     return this.side > 0
       ? { handR: V(-0.15, 1.19, -0.15), handL: V(0.15, 1.14, -0.16), curl: 0.6, shift: V(0, -0.02, -0.03), head: new THREE.Euler(-0.28 + 0.05 * Math.sin(t), 0.2 * Math.sin(t * 0.5), 0) }
-      : { handR: V(0.05, 1.55, 0.07), elbow: V(1, 0.4, -0.3), curl: 0.6, head: new THREE.Euler(-0.3, 0.25 * Math.sin(t * 0.6), 0) };
+      : { handR: V(0.05, 1.55, 0.07), elbowR: V(1, 0.4, -0.3), curl: 0.6, head: new THREE.Euler(-0.3, 0.25 * Math.sin(t * 0.6), 0) };
   }
 
   private doing(dt: number): { pose: HeldPose | null; rate?: number } {
@@ -659,7 +656,7 @@ export class CivilianAI {
               shift: V(0, -0.06, -0.1),
               handL: V(-0.12, 1.2 + 0.17 * k, -0.17),
               palmL: V(1, 0, 0.2).normalize(),
-              thumbL: V(0, 1, 0.15).normalize(),
+              thumbL: V(0, 1, 0.8).normalize(),
               handR: V(0.03, 1.1 + 0.17 * k + shake, -0.35),
               palmR: V(-0.3, 0, 1).normalize(),
               thumbR: V(0, 1, 0),
@@ -897,7 +894,7 @@ export class CivilianAI {
           case 2:
             return { rate: 4, pose: { handR: V(-0.14, 1.18 + b, -0.12), handL: V(0.14, 1.15 + b, -0.13), curl: 0.8, shift: V(0, -0.02, -0.02) } };
           default:
-            return { rate: 4, pose: { handR: V(0.04, 1.58, 0.06), elbow: V(1, 0.5, -0.2), curl: 0.6, handL: V(-0.2, 0.92, -0.06) } };
+            return { rate: 4, pose: { handR: V(0.04, 1.58, 0.06), elbowR: V(1, 0.5, -0.2), curl: 0.6, handL: V(-0.2, 0.92, -0.06) } };
         }
       }
 
@@ -905,7 +902,7 @@ export class CivilianAI {
       case 'watch': {
         const b = 0.006 * Math.sin(t * 2);
         // The phone (afterwards), or the time off his wrist
-        if (this.mood === 'concerned') return { rate: 5, pose: { handL: V(-0.05, 1.18 + b, -0.31), palmL: V(0.25, 0.35, 0.9).normalize(), thumbL: V(0.9, 0.3, -0.35).normalize(), handR: V(0.09, 1.14 + 0.01 * Math.max(0, Math.sin(t * 8)), -0.29), curl: 0.5, shift: V(0, -0.01, -0.02), head: new THREE.Euler(-0.42, 0, 0) } };
+        if (this.mood === 'concerned') return { rate: 5, pose: { handL: V(-0.05, 1.18 + b, -0.31), palmL: V(0.1, 0.35, 0.93).normalize(), thumbL: V(0, 0.93, -0.35).normalize(), handR: V(0.09, 1.14 + 0.01 * Math.max(0, Math.sin(t * 8)), -0.29), curl: 0.5, shift: V(0, -0.01, -0.02), head: new THREE.Euler(-0.42, 0, 0) } };
         const k = smooth(u / 0.4) * (1 - smooth((u - this.actLen + 0.6) / 0.5));
         return { rate: 7, pose: { handL: V(0.02 - 0.2 * (1 - k), 1.17, -0.29), palmL: V(0, -0.8, 0.6).normalize(), thumbL: V(1, 0, 0), curl: 0.5, head: new THREE.Euler(-0.4 * k, 0.12 * k, 0) } };
       }

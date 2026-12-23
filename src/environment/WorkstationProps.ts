@@ -261,25 +261,27 @@ function keyCaps(): THREE.CanvasTexture {
 }
 
 /**
- * Keyboard, mouse and mat, on a desk top at y = 0 and facing whoever sits
- * on −Z: a case tipped up at the back on its feet, the keys on it, the
- * mouse (a squashed egg with its buttons and wheel) on a mat to the right.
+ * Keyboard, mouse and mat, on a desk top at y = 0, for whoever sits on −Z
+ * looking +Z: a case tipped up at the far side on its feet, the space bar
+ * nearest them and the number row furthest, the mouse (a squashed egg, its
+ * buttons and wheel away from the hand) on a mat by their right hand, −X.
  */
-export function keyboardSet(mouseSide = 1): THREE.Group {
+export function keyboardSet(): THREE.Group {
   const k = new Kit();
   const P = M.plastic();
   k.round(0.45, 0.022, 0.155, 0.006, P, 0, 0.013, 0, -0.06);
   k.box(0.43, 0.004, 0.02, M.black(), 0, 0.018, 0.07);
   for (const s of [-1, 1]) k.box(0.03, 0.012, 0.015, M.black(), s * 0.19, 0.006, 0.065);
   // the mat, its rounded corners, and the mouse
-  const mx = mouseSide * 0.36;
+  const mx = -0.36;
   k.round(0.23, 0.004, 0.2, 0.0019, std(0x1d2a3c, 0.95), mx, 0.002, 0.01);
   k.add(new THREE.SphereGeometry(0.032, 14, 10), P, mx, 0.013, 0.0, 0, 0, 0, 0.66, 0.42, 1);
-  k.box(0.002, 0.004, 0.03, M.black(), mx, 0.026, -0.018);
-  k.cyl(0.004, 0.004, 0.008, M.black(), mx, 0.027, -0.02, 0, 0, Math.PI / 2, 8);
+  k.box(0.002, 0.004, 0.03, M.black(), mx, 0.026, 0.018);
+  k.cyl(0.004, 0.004, 0.008, M.black(), mx, 0.027, 0.02, 0, 0, Math.PI / 2, 8);
   const g = k.build();
-  const keys = new THREE.Mesh(new THREE.PlaneGeometry(0.425, 0.135), std(0xffffff, 0.6, 0, { map: keyCaps() }));
-  keys.rotation.x = -Math.PI / 2 - 0.06;
+  // (the picture of the keys is the right way up for them: its top edge away, its left on their left, +X)
+  const keys = new THREE.Mesh(new THREE.PlaneGeometry(0.425, 0.135).rotateX(-Math.PI / 2).rotateY(Math.PI), std(0xffffff, 0.6, 0, { map: keyCaps() }));
+  keys.rotation.x = -0.06;
   keys.position.set(0, 0.0245, 0.002);
   g.add(keys);
   return g;

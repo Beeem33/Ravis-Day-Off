@@ -1563,6 +1563,43 @@ export class ParticleManager {
     this.sparks(pos, d, 9, floorY);
   }
 
+  /**
+   * Something let go under pressure, a puff of it: steam off a boiler, the
+   * powder out of an extinguisher. Out along `dir` hard, swelling, slowing
+   * and hanging. `size` its spread in metres, `shade` how white (0..1),
+   * `lift` for what rises (steam) or settles (powder, below zero).
+   */
+  vapour(pos: THREE.Vector3, dir: THREE.Vector3, size = 0.6, shade = 0.9, alpha = 0.4, speed = 4, lift = 0.5, floorY = NO_FLOOR): void {
+    const d = this.unit(dir);
+    const p = this.smoke.spawn();
+    p.pos.copy(pos);
+    const v = speed * (0.7 + Math.random() * 0.6);
+    p.vel.set(d.x * v + (Math.random() - 0.5) * speed * 0.3, d.y * v + (Math.random() - 0.5) * speed * 0.3, d.z * v + (Math.random() - 0.5) * speed * 0.3);
+    p.drag = 2.6;
+    p.lift = lift;
+    p.life = 1.1 + Math.random() * 1.3;
+    p.size0 = 0.07 + size * 0.1;
+    p.size1 = size * (0.8 + Math.random() * 0.6);
+    p.alpha = alpha * (0.7 + Math.random() * 0.5);
+    p.fadeIn = 0.03;
+    const c = shade * (0.92 + Math.random() * 0.1);
+    p.color.setRGB(c, c, c);
+    p.floorY = floorY;
+    p.wind = 0.1;
+  }
+
+  /** Water, or anything thin, thrown out along `dir`: drops that arc and fall. */
+  squirt(pos: THREE.Vector3, dir: THREE.Vector3, count: number, speed: number, floorY: number, tint = 0xa8c4d2): void {
+    const c = ParticleManager.tmpC.set(tint);
+    const d = this.unit(dir);
+    const vel = ParticleManager.tmpV;
+    for (let i = 0; i < count; i++) {
+      const v = speed * (0.6 + Math.random() * 0.6);
+      vel.set(d.x * v + (Math.random() - 0.5) * speed * 0.35, d.y * v + (Math.random() - 0.5) * speed * 0.35, d.z * v + (Math.random() - 0.5) * speed * 0.35);
+      this.solid.spawn(pos, vel, 0.5 + Math.random() * 0.6, 0.02 + Math.random() * 0.035, c, 10, 0.5, floorY);
+    }
+  }
+
   /** One billow of pale building dust pushed along `dir` (no ring, no fire): the front of a blast in a corridor. */
   dustPuff(pos: THREE.Vector3, dir: THREE.Vector3, size = 1, floorY = 0): void {
     const d = this.unit(dir).clone();

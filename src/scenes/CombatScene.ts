@@ -1304,6 +1304,9 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     this.decals.place('blood', hit.point, n, size * falloff, d, stretch, hit.object);
   }
 
+  /** Below this it's fallen out of the world (a level with a floor further down says so). */
+  protected debrisFloor = -5;
+
   protected updateDebris(dt: number): void {
     // Two of the queued blood casts a frame
     for (let k = 0; k < 2 && this.splats.length; k++) {
@@ -1316,7 +1319,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       d.mesh.position.set(d.body.position.x, d.body.position.y, d.body.position.z);
       d.mesh.quaternion.set(d.body.quaternion.x, d.body.quaternion.y, d.body.quaternion.z, d.body.quaternion.w);
       // Fell out of the world (void / through a gap)? Don't simulate forever.
-      if (d.life <= 0 || d.body.position.y < -5) {
+      if (d.life <= 0 || d.body.position.y < this.debrisFloor) {
         this.world.removeBody(d.body);
         this.scene.remove(d.mesh);
         this.debris.splice(i, 1);

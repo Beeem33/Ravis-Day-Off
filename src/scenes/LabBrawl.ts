@@ -2171,9 +2171,17 @@ export class LabBrawl {
     if (fall > 0) {
       const T = 0.72;
       const k = clamp01(fall / T);
-      e.root.rotation.set(1.5 * Math.pow(k, 2.3) + 0.05 * k, e.yaw, 0.05 * k, 'YXZ');
+      e.root.rotation.set(1.5 * Math.pow(k, 2.3) + 0.05 * k, e.yaw + 0.5 * smooth(k * 1.3), 0.05 * k, 'YXZ');
+      // (over his heels, but it's his back that meets the floor, not the middle of him; and
+      // his head's left behind by it, chin on his chest, till there's a floor to whip back onto)
+      e.root.position.y = 0.15 * Math.pow(k, 2.3);
+      const tuck = smooth((k - 0.25) / 0.6);
+      p.lean! *= 1 - tuck;
+      (p.head as THREE.Euler).x += (-0.4 - (p.head as THREE.Euler).x) * tuck;
       if (k >= 1 && this.once('flat')) {
         this.drop(m, V(dir.x * 0.4, 0.2, dir.z * 0.4), V(0, 0, 0));
+        const over = V(0, 1, 0).cross(dir).normalize().multiplyScalar(9);
+        e.ragdollParts().get('head')!.angularVelocity.set(over.x, over.y, over.z);
         this.h.audio.bodyThud(1);
         this.h.audio.bodyThud(1);
         this.h.shake(0.35);

@@ -407,7 +407,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.particles = new ParticleManager(this.scene);
     this.flashPool = new MuzzleFlashPool(this.scene);
     Enemy.flashPool = this.flashPool;
-    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 240 });
+    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 480 });
     this.goo = { orange: new BloodDecalSystem(this.scene, { lit: true, max: 120, orange: true }), green: new BloodDecalSystem(this.scene, { lit: true, max: 120, alien: true }) };
     this.setupTakedown();
     this.uzis = new DualUziViewmodel(this.player.camera);

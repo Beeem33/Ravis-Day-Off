@@ -998,9 +998,9 @@ export class Level4Scene extends CombatScene<Level4Data> {
     for (let i = 0; i < this.agents.length; i++) {
       const e = this.agents[i];
       e.update(dt);
+      this.poolWhenStill(e);
       if (!e.alive) {
         this.beams.kill(i);
-        this.poolCorpse(e);
         continue;
       }
       if (this.phase === 'play') this.agentAI[i].update(dt);
@@ -1153,18 +1153,6 @@ export class Level4Scene extends CombatScene<Level4Data> {
       else if (m === right) e.position.x = b.max.x + R;
       else if (m === back) e.position.z = b.min.z - R;
       else e.position.z = b.max.z + R;
-    }
-  }
-
-  private pooled = new Set<Enemy>();
-
-  /** Bodies stop being simulated once they have settled. */
-  private poolCorpse(e: Enemy): void {
-    if (this.pooled.has(e)) return;
-    this.pooled.add(e);
-    for (const p of e.parts) {
-      const i = this.level.shootables.indexOf(p);
-      if (i >= 0) this.level.shootables.splice(i, 1);
     }
   }
 

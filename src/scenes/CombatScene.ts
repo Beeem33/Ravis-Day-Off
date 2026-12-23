@@ -19,7 +19,7 @@ import type { Gun } from '../entities/Arsenal';
 import { Supplies } from '../core/Supplies';
 import { Volley, type PelletHit } from './Volley';
 import { RangeGore } from './RangeGore';
-import { RangeDeaths } from './RangeDeaths';
+import { Deck, RangeDeaths, type DeathsHall } from './RangeDeaths';
 import { RangeBlood } from './RangeBlood';
 
 /**
@@ -407,8 +407,19 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       if (enemyRef && Volley.hits && shooter === null) {
         firstOfBlast = !Volley.hits.some((h) => h.e === enemyRef);
         downedByBlast = Volley.hits.some((h) => h.e === enemyRef && h.alive);
-        Volley.hits.push({ e: enemyRef, part: (obj.userData.part as string) ?? 'torso', point: point.clone(), alive: enemyRef.alive });
+        Volley.hits.push({ e: enemyRef, part: (obj.userData.part as string) ?? 'torso', point: point.clone(), alive: enemyRef.breathing });
         Volley.settle = this.settleBound;
+        // Dying already, of this blast or something before it: what the lot of it does to him is
+        // settled once it's all in (settleVolley)
+        if (enemyRef.staggering) {
+          if (!this.blasted.has(enemyRef)) {
+            this.blasted.set(enemyRef, {});
+            this.spatter(point, dir, true);
+            audio.fleshHit();
+            bus.emit(Events.HitMarker, { lethal: true });
+          }
+          return point;
+        }
       }
 
       // ---- On his feet with a round already in him (staggering): this one puts him down where he is
@@ -439,14 +450,25 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       if (enemyRef) {
         const part = (obj.userData.part as string) ?? 'torso';
         if (this.absorbHit(enemyRef, point, dir, shooter, part)) return point;
-        // One round from Ravi into the body (not the head, not a blast of pellets): now and
-        // then he doesn't drop, but clutches it and staggers off a few steps first
-        const stagger = shooter === null && part !== 'head' && !Volley.hits && Math.random() < this.staggerChance && this.canStagger(enemyRef);
-        if (stagger) Enemy.deferDeath = this.deferBound;
+        // One round from Ravi into the body (not the head): two in five he doesn't drop, but
+        // clutches it and staggers off a few steps first — every time, if it's only an arm or a
+        // leg. A blast's pellets: held till they're all in (settleVolley), in case it's taken a
+        // leg off him and he's to crawl
+        if (shooter === null && this.slowDeaths && !this.ownDeaths && this.canStagger(enemyRef)) {
+          this.deferPart = part;
+          if (Volley.hits) Enemy.deferDeath = this.holdBound;
+          else if (part !== 'head' && (part === 'arm' || part === 'leg' || this.slowNext())) Enemy.deferDeath = this.deferBound;
+        }
+        const bled = this.spatters;
         try {
           this.killEnemy(enemyRef, point, dir, shooter === null, part === 'head', part);
         } finally {
           Enemy.deferDeath = null;
+        }
+        // The blood and the sound of it, in a level that's left it to us (none when it's a war off in the distance)
+        if (!enemyRef.alive && this.spatters === bled && (shooter === null || point.distanceTo(this.player.position) < 25)) {
+          if (shooter === null) audio.fleshHit();
+          this.spatter(point, dir, true);
         }
         // Ravi's round dropped him: the crosshair flashes red (every level, whether or not it says so itself)
         if (shooter === null && !enemyRef.alive && !enemyRef.civilian) bus.emit(Events.HitMarker, { lethal: true });
@@ -503,16 +525,31 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   // ------------------------------------------- staggering, and the shotgun's gore
 
   /**
-   * How often a single round into the body has a man clutch it and stagger
-   * off a few steps before he goes down (RangeDeaths, the range's slow
-   * deaths, here on a roll). 0 turns it off (the range has its own switch).
+   * The slow deaths (RangeDeaths), the same in every level and the range: a
+   * man shot in the body clutches it and staggers off a few steps before he
+   * goes down, two in five of them; one shot in an arm or a leg always
+   * does, and longer; and one who's lost a leg to Shotgun V2 is left
+   * crawling, two in five. The range turns them off and on (Y).
    */
-  protected staggerChance = 0.2;
+  protected slowDeaths = true;
+  /** The range's: its dummies' deaths are started by its own killEnemy, not by castBullet. */
+  protected ownDeaths = false;
+  private static readonly slowDeck = new Deck();
+  private static readonly crawlDeck = new Deck();
+  protected slowNext(): boolean {
+    return CombatScene.slowDeck.next();
+  }
+  /** Men a blast has done for, its pellets still landing: how the level would have had them die (nothing: dying already). */
+  private blasted = new Map<Enemy, { opts?: { wound?: boolean; keepWeapon?: boolean } }>();
+  /** The part the round being dealt with went into (some levels tell die() only head or not). */
+  private deferPart = 'torso';
+  /** How many times spatter's been called: whether a level's own killEnemy threw any blood. */
+  private spatters = 0;
   private staggers: RangeDeaths | null = null;
   private bleeders: RangeBlood | null = null;
 
   /** The staggering men's wounds, pouring as they go (the range's). */
-  private staggerBlood(): RangeBlood {
+  protected staggerBlood(): RangeBlood {
     if (!this.bleeders) {
       this.bleeders = new RangeBlood({
         particles: () => this.particles,
@@ -523,12 +560,17 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     return this.bleeders;
   }
   private levelGore: RangeGore | null = null;
-  private readonly deferBound = (e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string, impulse: number, opts: { wound?: boolean }): boolean =>
-    opts.wound !== false && impulse <= 1.5 && this.staggerDeaths().start(e, point, dir, part, true);
+  private readonly deferBound = (e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, _part: string, impulse: number, opts: { wound?: boolean }): boolean =>
+    opts.wound !== false && impulse <= 1.5 && !e.ragdollFromPose && this.staggerDeaths().start(e, point, dir, this.deferPart, true);
+  private readonly holdBound = (e: Enemy, _point: THREE.Vector3, _dir: THREE.Vector3, _part: string, _impulse: number, opts: { wound?: boolean; keepWeapon?: boolean }): boolean => {
+    if (opts.wound === false || e.ragdollFromPose) return false;
+    this.blasted.set(e, { opts });
+    return true;
+  };
   private readonly settleBound = (hits: PelletHit[], eye: THREE.Vector3, fwd: THREE.Vector3): { hit: boolean; kill: boolean } =>
     this.settleVolley(hits, eye, fwd);
 
-  /** Whether he's in any state to stagger: stood on the floor of the level, his own man, nothing scripted on him. */
+  /** Whether he's in any state to stagger (or crawl): stood on the floor of the level, his own man, nothing scripted on him. */
   protected canStagger(e: Enemy): boolean {
     return (
       !e.civilian &&
@@ -545,23 +587,39 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
 
   /**
    * Whether melee V3 can take him off his feet: the same, bar anyone at a
-   * mounted gun. A level adds its own (a man on a rope, one in the air).
+   * mounted gun. A level adds its own (one in the air).
    */
   protected canCarry(e: Enemy): boolean {
     return this.canStagger(e) && !e.gunner;
   }
 
-  private staggerDeaths(): RangeDeaths {
+  /** The range's hall, for its dummies to stay in. */
+  protected deathsHall(): DeathsHall {
+    return {};
+  }
+
+  protected staggerDeaths(): RangeDeaths {
     if (!this.staggers) {
+      const hall = this.deathsHall();
       // eslint-disable-next-line @typescript-eslint/no-this-alias
       const self = this;
       this.staggers = new RangeDeaths({
         get world() {
           return self.world;
         },
+        drunk: true,
+        limbsLinger: true,
+        halfW: hall.halfW,
+        back: hall.back,
+        front: hall.front,
         blocked: (a, b) => this.staggerBlocked(a, b),
-        owned: () => false,
-        fall: (e, at, dir, part, impulse) => e.die(at, dir, this.world, part, impulse, { wound: false }),
+        blockedLow: (a, b) => this.wallBetween(a, b, CombatScene.LOW) || Math.abs((this.floorUnder(b) ?? 1e3) - a.y) > 0.2,
+        floor: (p) => this.floorUnder(p),
+        owned: hall.owned ?? (() => false),
+        fall: (e, at, dir, part, impulse) => {
+          e.die(at, dir, this.world, part, impulse, { wound: false });
+          this.levelGore?.afterDeath(e);
+        },
         // (as loud as he is near)
         voice: (e, kind, k) => {
           const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
@@ -578,6 +636,11 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     return this.staggers;
   }
 
+  /** The floor at a man's feet there, a step up or down allowed for (null: a drop, or a wall's top). */
+  private floorUnder(p: THREE.Vector3): number | null {
+    return this.surfaceBelow(new THREE.Vector3(p.x, p.y + 0.55, p.z), 1.2)?.point.y ?? null;
+  }
+
   /** A wall, a desk or a drop between him and where he's lurching to. */
   private staggerBlocked(a: THREE.Vector3, b: THREE.Vector3): boolean {
     if (this.wallBetween(a, b)) return true;
@@ -587,13 +650,18 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
 
   /** Another round into a man staggering off his first: down now, in the shape he's in. */
   private finishStagger(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string): void {
+    this.dropDying(e, point, dir, part, 1.1);
+  }
+
+  private dropDying(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string, impulse: number): void {
     this.staggers?.forget(e);
     e.ragdollFromPose = true;
     e.ragdollKeepBends = true;
-    e.die(point, dir, this.world, part === 'head' ? 'head' : 'torso', 1.1);
+    e.die(point, dir, this.world, part, impulse);
+    this.levelGore?.afterDeath(e);
   }
 
-  private shotgunGore(): RangeGore {
+  protected shotgunGore(): RangeGore {
     return (this.levelGore ??= new RangeGore({
       scene: this.scene,
       world: () => this.world,
@@ -607,6 +675,80 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   }
 
   /**
+   * A blast's leg shot clean off a man (and nothing in his head): two in
+   * five, he's down on his face, crawling, rather than dead. Where it came
+   * off, if so.
+   */
+  protected tryCrawl(e: Enemy, list: PelletHit[], eye: THREE.Vector3, dir: THREE.Vector3, deferred: boolean): THREE.Vector3 | null {
+    const deaths = this.staggerDeaths();
+    if (!this.slowDeaths || deaths.has(e) || list.some((h) => h.part === 'head')) return null;
+    const gore = this.shotgunGore();
+    const dist = e.position.distanceTo(eye);
+    const fall = THREE.MathUtils.clamp(1.3 - dist / 40, 0.5, 1);
+    const off = this.cutsIn(e, list).find(([cut, c]) => cut.includes('Leg_') && (c.n >= 2 || dist < 8));
+    if (!off) return null;
+    const way = deaths.crawlWay(e, dir);
+    if (way === null || !CombatScene.crawlDeck.next()) return null;
+    if (!gore.severAlive(e, off[0], off[1].point, dir, 0.8 + 0.2 * off[1].n * fall)) return null;
+    return deaths.crawl(e, way, deferred) ? off[1].point : null;
+  }
+
+  /** The limbs a blast's pellets found on him, the most pellets first. */
+  private cutsIn(e: Enemy, list: PelletHit[]): [string, { n: number; point: THREE.Vector3 }][] {
+    const cuts = new Map<string, { n: number; point: THREE.Vector3 }>();
+    for (const h of list) {
+      const cut = this.shotgunGore().cutAt(e, h.point, h.part);
+      if (!cut) continue;
+      const c = cuts.get(cut) ?? { n: 0, point: h.point };
+      c.n++;
+      cuts.set(cut, c);
+    }
+    return [...cuts].sort((a, b) => b[1].n - a[1].n);
+  }
+
+  /** The way the pellets that found him were going, between them. */
+  protected blastDir(list: PelletHit[], eye: THREE.Vector3): THREE.Vector3 {
+    return list.reduce((d, h) => d.add(h.point.clone().sub(eye).normalize()), new THREE.Vector3()).normalize();
+  }
+
+  /**
+   * What a blast does to a body: thrown back, if it's what killed him, and
+   * the limbs it took off him — two at most, and three to a blast (`tally`,
+   * the ones it's had already).
+   */
+  protected blastBody(e: Enemy, list: PelletHit[], eye: THREE.Vector3, fwd: THREE.Vector3, killed: boolean, tally: { off: number }): void {
+    const gore = this.shotgunGore();
+    const dist = e.position.distanceTo(eye);
+    const fall = THREE.MathUtils.clamp(1.3 - dist / 40, 0.5, 1);
+    const n = list.length;
+    const dir = this.blastDir(list, eye);
+    if (killed && e.ragdollParts().size) {
+      // Thrown: the more pellets, the further
+      const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize();
+      const k = (2 + n * 0.45) * fall;
+      e.launch(new THREE.Vector3(flat.x * k, 1 + k * 0.25, flat.z * k));
+      e.unleash(0.8, 12);
+    }
+    // What came off him
+    const near = killed ? 8 : 6;
+    let mine = 0;
+    for (const [cut, c] of this.cutsIn(e, list)) {
+      if (mine >= 2 || tally.off >= 3) break;
+      if (c.n < 2 && dist >= near) continue;
+      if (gore.sever(e, cut, c.point, killed ? dir : fwd, killed ? 0.8 + 0.2 * c.n * fall : 0.7)) {
+        mine++;
+        tally.off++;
+      }
+    }
+    if (killed && mine === 0 && n >= 5 && dist < 10) {
+      // A torso full of it at close range: a mist and a big spray out of the back
+      const main = list.find((h) => h.part === 'torso') ?? list[0];
+      this.particles.bloodMist(main.point, dir, true, this.surfaceBelow(main.point, 6)?.point.y ?? main.point.y - 1.2);
+      this.spatter(main.point.clone().addScaledVector(dir, 0.2), dir, true);
+    }
+  }
+
+  /**
    * Shotgun V2's blast, all its pellets down (they went through castBullet,
    * so the level's own rules have already said who died): the men it killed
    * are thrown back, harder the more of it they took and the closer they
@@ -615,7 +757,6 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
    * a blast, and the meat a couple of big lumps: it's gore, not a slideshow.
    */
   protected settleVolley(hits: PelletHit[], eye: THREE.Vector3, fwd: THREE.Vector3): { hit: boolean; kill: boolean } {
-    const gore = this.shotgunGore();
     const byEnemy = new Map<Enemy, PelletHit[]>();
     for (const h of hits) {
       const l = byEnemy.get(h.e) ?? [];
@@ -623,48 +764,30 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       byEnemy.set(h.e, l);
     }
     let kill = false;
-    let severed = 0;
+    const tally = { off: 0 };
     for (const [e, list] of byEnemy) {
+      const held = this.blasted.get(e);
+      this.blasted.delete(e);
       // Still on his feet (armour, a boss): the level's had its say, and that's all
-      if (e.alive || e.staggering) continue;
+      if (e.alive || (e.staggering && !held)) continue;
+      if (held) {
+        // The man it's done for: crawling, or dead of it now
+        const dir = this.blastDir(list, eye);
+        if (held.opts && this.tryCrawl(e, list, eye, dir, true)) {
+          tally.off++;
+          kill = true;
+          continue;
+        }
+        const main = list.find((h) => h.part === 'head') ?? list.find((h) => h.part === 'torso') ?? list[0];
+        const impulse = 1.8 + 0.12 * list.length * THREE.MathUtils.clamp(1.3 - e.position.distanceTo(eye) / 40, 0.5, 1);
+        if (held.opts) {
+          e.die(main.point, dir, this.world, main.part, impulse, held.opts);
+          this.levelGore?.afterDeath(e);
+        } else this.dropDying(e, main.point, dir, main.part, impulse);
+      }
       const wasAlive = list[0].alive;
       if (wasAlive) kill = true;
-      const dist = e.position.distanceTo(eye);
-      const fall = THREE.MathUtils.clamp(1.3 - dist / 40, 0.5, 1);
-      const n = list.length;
-      const dir = list.reduce((d, h) => d.add(h.point.clone().sub(eye).normalize()), new THREE.Vector3()).normalize();
-      if (wasAlive && e.ragdollParts().size) {
-        // Thrown: the more pellets, the further
-        const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize();
-        const k = (2 + n * 0.45) * fall;
-        e.launch(new THREE.Vector3(flat.x * k, 1 + k * 0.25, flat.z * k));
-        e.unleash(0.8, 12);
-      }
-      // What came off him
-      const cuts = new Map<string, { n: number; point: THREE.Vector3 }>();
-      for (const h of list) {
-        const cut = gore.cutAt(e, h.point, h.part);
-        if (!cut) continue;
-        const c = cuts.get(cut) ?? { n: 0, point: h.point };
-        c.n++;
-        cuts.set(cut, c);
-      }
-      const near = wasAlive ? 8 : 6;
-      const off = [...cuts.entries()].filter(([, c]) => c.n >= 2 || dist < near).sort((a, b) => b[1].n - a[1].n);
-      let mine = 0;
-      for (const [cut, c] of off) {
-        if (mine >= 2 || severed >= 3) break;
-        if (gore.sever(e, cut, c.point, wasAlive ? dir : fwd, wasAlive ? 0.8 + 0.2 * c.n * fall : 0.7)) {
-          mine++;
-          severed++;
-        }
-      }
-      if (wasAlive && mine === 0 && n >= 5 && dist < 10) {
-        // A torso full of it at close range: a mist and a big spray out of the back
-        const main = list.find((h) => h.part === 'torso') ?? list[0];
-        this.particles.bloodMist(main.point, dir, true, this.surfaceBelow(main.point, 6)?.point.y ?? main.point.y - 1.2);
-        this.spatter(main.point.clone().addScaledVector(dir, 0.2), dir, true);
-      }
+      this.blastBody(e, list, eye, fwd, wasAlive, tally);
     }
     return { hit: hits.length > 0, kill };
   }
@@ -835,10 +958,13 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
 
   private static _wr = new THREE.Ray();
   private static _wp = new THREE.Vector3();
+  /** Heights looked along for a man on his feet, and for one on his face. */
+  private static readonly UPRIGHT = [0.9, 1.4];
+  private static readonly LOW = [0.25, 0.6];
   /** Is there level geometry between the two, at waist and chest height? */
-  protected wallBetween(a: THREE.Vector3, b: THREE.Vector3): boolean {
+  protected wallBetween(a: THREE.Vector3, b: THREE.Vector3, heights = CombatScene.UPRIGHT): boolean {
     const ray = CombatScene._wr;
-    for (const h of [0.9, 1.4]) {
+    for (const h of heights) {
       ray.origin.set(a.x, a.y + h, a.z);
       ray.direction.set(b.x - a.x, 0, b.z - a.z);
       const d = ray.direction.length();
@@ -1141,6 +1267,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   protected bloodHue = 0.995;
 
   protected spatter(point: THREE.Vector3, dir: THREE.Vector3, big: boolean): void {
+    this.spatters++;
     // Cast against current matrices: update() runs before render(), so world
     // transforms are otherwise a frame stale and splatter can miss.
     this.level.group.updateMatrixWorld(true);
@@ -1322,6 +1449,14 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         this.debris.splice(i, 1);
       }
     }
+  }
+
+  private stilled = new WeakSet<Enemy>();
+  /** Call after his update, every frame: the pool under him once he's dead and lying still. */
+  protected poolWhenStill(e: Enemy): void {
+    if (e.alive || !e.settled || this.stilled.has(e)) return;
+    this.stilled.add(e);
+    this.poolUnder(e);
   }
 
   /** Blood pool under a corpse that has come to rest. */

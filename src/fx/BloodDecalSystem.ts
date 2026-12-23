@@ -33,10 +33,10 @@ interface Growing {
  * to the face they land on (no overhang into doorways), wall splatter
  * grows slow drips, and pools spread out over a few seconds.
  *
- * In a dark level the decals are `lit`: shaded by the scene's lights like
- * the surface under them, so blood is only seen where a light (the torch,
- * a muzzle flash) actually falls. Unlit, they show at full strength
- * whatever the lighting — right for the bright floors, a glow in the dark.
+ * The decals are `lit`: shaded by the scene's lights like the surface
+ * under them, so blood looks the same wherever it's spilt, and in the dark
+ * is only seen where a light (the torch, a muzzle flash) actually falls.
+ * `lit: false` shows them at full strength whatever the lighting.
  */
 export class BloodDecalSystem {
   private bloodMats: THREE.Material[] = [];
@@ -84,7 +84,7 @@ export class BloodDecalSystem {
     private scene: THREE.Scene,
     opts: { lit?: boolean; max?: number; alien?: boolean; orange?: boolean } = {}
   ) {
-    this.lit = opts.lit ?? false;
+    this.lit = opts.lit ?? true;
     this.alien = opts.alien ?? false;
     this.orange = opts.orange ?? false;
     if (opts.max) {

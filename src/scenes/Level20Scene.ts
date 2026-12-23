@@ -18,7 +18,8 @@ import { ShallowFocus } from '../fx/ShallowFocus';
 import { ParticleManager } from '../fx/ParticleManager';
 import { FPSHUD } from '../ui/FPSHUD';
 import { buildBeach, sandY, type Beach } from '../environment/Level19Beach';
-import { lucilleBat, bloodyBat, rollableSleeves, beatenFace, bloodPool, type Sleeves, type BeatenFace, type BloodPool } from '../environment/Level20Props';
+import { lucilleBat, bloodyBat, rollableSleeves, beatenFace, type Sleeves, type BeatenFace } from '../environment/Level20Props';
+import { SoakSand } from '../fx/SoakSand';
 import { Level20Ring, handFlare, handSign, oilDrum } from '../environment/Level20Ring';
 import { smooth, clamp01, wrapAngle, yawPitchTo } from './cutscene';
 
@@ -82,6 +83,10 @@ const KNOB = V(0.16, -0.36, 0.27);
 const REACH = 1.02;
 /** Her nearly there: how long before she lands the picture cuts in close (s, at full speed). */
 const CUT_IN = 0.034;
+/** The end of the swing, back in his own eyes: her round over his left shoulder. */
+const THROUGH: BatKey = { p: V(-0.36, -0.36, -0.34), axis: V(-0.62, 0.7, 0.3), face: V(0.5, 0.6, 0.6) };
+/** How long he's watched going round and down, before it's back to Ravi's eyes (s, his own time). */
+const SPIN_SHOT = 1.3;
 /** After it: in on his face, then from the side with it all coming past, till he goes over (s, real). */
 const SHOT_FACE = 2.9;
 const SHOT_TEETH = 4.9;
@@ -90,7 +95,7 @@ const SLOW_IN = 0.045;
 const SLOW_FACE = 0.043;
 const SLOW_TEETH = 0.075;
 /** How long he's been going over when it's cut to him in the sand, and how long that's held. */
-const DOWN_AT = 1.9;
+const DOWN_AT = 2.9;
 const DOWN_HOLD = 3.1;
 const MOUTH = V(0, 1.541, -0.082);
 /** Who in the crowd has what: the ones along the front, and the row behind them, by their place round it. */
@@ -142,6 +147,38 @@ const FACE = { at: 0.85, far: 0.245, back: 0.15, fov: 44, aim: -0.013, lean: -1.
 const RAVI_DMG = { l: [1.6, 2.6], r: [2.6, 4.2] } as const;
 
 const ground = (x: number, z: number): number => sandY(x, z);
+
+/** How she sends him: round (rad/s), over sideways, along the way she was going, and up off his knees (m/s). */
+const SPIN = { turn: 12, tip: 2.6, away: 1.2, up: 2.8 };
+/** Where he bleeds from once she's landed: a name for it, the bone or the spot on his face, how much of it (drops a second), and how far it creeps out in the sand he's lying in. */
+const BLEEDS: [string, string, THREE.Vector3 | null, number, number][] = [
+  ['mouth', 'Head', V(0.01, 1.536, -0.082), 17, 0.13],
+  ['chin', 'Head', V(0.022, 1.5, -0.07), 12, 0.13],
+  ['nose', 'Head', V(0, 1.572, -0.1), 8, 0.05],
+  ['ear', 'Head', V(-0.085, 1.58, 0), 6, 0.08],
+  ['brow', 'Head', V(0.035, 1.635, -0.08), 4, 0.05],
+  ['chest', 'Chest', null, 6, 0.17],
+  ['belly', 'Spine', null, 4, 0.07],
+  ['handR', 'Hand_R', null, 7, 0.05],
+  ['handL', 'Hand_L', null, 6, 0.045],
+  ['elbow', 'LowerArm_R', null, 4, 0.05],
+  ['knee', 'LowerLeg_L', null, 2, 0.04]
+];
+/** What of him's in the sand: spots along each limb (its own frame) and how thick it is there. */
+const LIMBS_IN_SAND: [string, [number, number][], number][] = [
+  ['torso', [[0, 0.12], [-0.12, 0.08], [0.12, 0.08], [0, -0.1]], 0.125],
+  ['pelvis', [[-0.08, 0], [0.08, 0]], 0.125],
+  ['head', [[0, 0.02]], 0.105],
+  ['armL', [[0, -0.05]], 0.06],
+  ['armR', [[0, -0.05]], 0.06],
+  ['foreL', [[0, 0.05], [0, -0.13]], 0.05],
+  ['foreR', [[0, 0.05], [0, -0.13]], 0.05],
+  ['legL', [[0, 0.1], [0, -0.12]], 0.08],
+  ['legR', [[0, 0.1], [0, -0.12]], 0.08],
+  ['shinL', [[0, 0.1], [0, -0.16]], 0.065],
+  ['shinR', [[0, 0.1], [0, -0.16]], 0.065]
+];
+const SAND_Q = new THREE.Quaternion();
 
 interface Fan {
   e: Enemy;
@@ -327,7 +364,8 @@ export class Level20Scene implements GameScene {
   /** The close shots are set up round where his head was: its middle, the way his face looked, and his right. */
   private shot: { c: THREE.Vector3; fw: THREE.Vector3; r: THREE.Vector3 } | null = null;
   private downShot: { from: THREE.Vector3; at: THREE.Vector3 } | null = null;
-  private pool: BloodPool | null = null;
+  /** The sand he goes down in. */
+  private bed: SoakSand | null = null;
   /** His cap, off his head with the jerk of it. */
   private cap: { o: THREE.Object3D; v: THREE.Vector3; spin: THREE.Vector3; down: boolean } | null = null;
   private tossBase = 0;
@@ -396,6 +434,7 @@ export class Level20Scene implements GameScene {
     this.eyeBlood?.dispose();
     this.focus.dispose();
     this.wet.dispose();
+    this.bed?.dispose();
     this.lens.dispose();
     this.mouth?.dispose();
     for (const u of this.unsubs) u();
@@ -457,6 +496,9 @@ export class Level20Scene implements GameScene {
           const s = mm as THREE.MeshStandardMaterial;
           if (!/Suit|Shirt|Tie/.test(s.name)) return;
           const c = s.clone();
+          // (a copy leaves behind what's painted into the cloth: the sand on him, the blood that'll soak it)
+          c.onBeforeCompile = s.onBeforeCompile;
+          c.customProgramCacheKey = s.customProgramCacheKey;
           c.color.multiplyScalar(0.72);
           c.roughness = Math.min(c.roughness, 0.5);
           if (Array.isArray(m.material)) m.material[i] = c;
@@ -591,8 +633,20 @@ export class Level20Scene implements GameScene {
     };
     this.mess.add(this.wet.group, this.lens.mesh);
     this.scene.add(this.mess);
-    this.pool = bloodPool(2.8);
-    this.scene.add(this.pool.mesh);
+    const sand = this.beach.scene.children.find((o) => (o as THREE.Mesh).isMesh && ((o as THREE.Mesh).geometry as THREE.PlaneGeometry).parameters?.width > 200 && (o as THREE.Mesh).geometry.attributes.color) as THREE.Mesh | undefined;
+    if (sand) {
+      // (the footprints all over the ring, laid on it)
+      const tracks = this.scene.children.find((o) => ((o as THREE.Mesh).geometry as THREE.PlaneGeometry)?.parameters?.widthSegments === 56) as THREE.Mesh | undefined;
+      const bed = (this.bed = new SoakSand(sand, tracks));
+      bed.place(this.bp.x, this.bp.z);
+      bed.mesh.visible = bed.on = false;
+      this.scene.add(bed.group);
+      this.wet.floorAt = (x, z) => (bed.on ? bed.top(x, z) : ground(x, z));
+      this.wet.soaks = true;
+      this.wet.onFloor = (at, r, kind, v) => {
+        if (kind === 'blood' || kind === 'pink') bed.drop(at.x, at.z, r, v, kind === 'pink' ? 0.4 : 0.85);
+      };
+    }
   }
 
   private buildUI(): void {
@@ -1541,7 +1595,10 @@ export class Level20Scene implements GameScene {
             this.eyeBlood?.hit(d.onEye.x, d.onEye.y, d.onEye.size);
             d.onEye = undefined;
           }
-        } else if (d.p.y < ground(d.p.x, d.p.z)) d.life = 0;
+        } else if (d.p.y < ground(d.p.x, d.p.z)) {
+          d.life = 0;
+          this.bed?.drop(d.p.x, d.p.z, 0.004, d.v);
+        }
       }
       if (d.life > 0) {
         alive++;
@@ -2495,16 +2552,22 @@ export class Level20Scene implements GameScene {
   /**
    * Lucille, `t` seconds from landing (Ravi's eyes' frame): from back over his right shoulder she comes
    * round level, faster all the way, the knob leading and her end whipping after it, till she's flat
-   * along the side of his jaw; into it, his face going on without her, and she's knocked back off the bone of it.
+   * along the side of his jaw; into it, dragging his face round with her, and off the end of it, on
+   * round Ravi's left and up over that shoulder, all the way through.
    */
   private swingKey(t: number): BatKey {
     const s = this.swing!;
     const x = clamp01(-t / SWING);
     let a = WIND * (1 - (1 - x) * (1 - x));
     let back = 0;
+    let up = 0;
     if (t > 0) {
-      a = -0.085 * (1 - Math.exp(-t / 0.009)) + 0.62 * smooth((t - 0.011) / 0.06);
-      back = 0.16 * smooth((t - 0.012) / 0.07);
+      // (held up for an instant by the bone, then it's gone)
+      const u = Math.max(0, t - 0.007);
+      a = -0.05 * (1 - Math.exp(-t / 0.004)) - 2.35 * (1 - Math.exp(-u / 0.17));
+      // (drawn in across the front of his face as she tears loose, not through the back of it)
+      back = 0.13 * smooth(u / 0.03) * (1 - 0.6 * smooth((u - 0.08) / 0.2));
+      up = smooth((-a - 0.7) / 1.6);
     }
     const round = (r: number, f: number, th: number): THREE.Vector3 => s.fw.clone().multiplyScalar(f * Math.cos(th) - r * Math.sin(th)).addScaledVector(s.rt, r * Math.cos(th) + f * Math.sin(th));
     // (as she lands: knob to jaw, exactly)
@@ -2512,8 +2575,8 @@ export class Level20Scene implements GameScene {
     const along = s.hit.clone().sub(knob0).normalize();
     knob0.copy(s.hit).addScaledVector(along, -SWEET);
     const kr = knob0.clone().sub(s.eye);
-    const knob = s.eye.clone().add(round(kr.dot(s.rt), kr.dot(s.fw), a * 0.42)).add(V(0, kr.y + 0.16 * smooth(a / WIND), 0));
-    const axis = round(along.dot(s.rt), along.dot(s.fw), a).setY(along.y + 0.75 * smooth(a / WIND));
+    const knob = s.eye.clone().add(round(kr.dot(s.rt), kr.dot(s.fw), a * 0.42)).add(V(0, kr.y + 0.16 * smooth(a / WIND) + 0.13 * up, 0));
+    const axis = round(along.dot(s.rt), along.dot(s.fw), a).setY(along.y + 0.75 * smooth(a / WIND) + 0.62 * up);
     knob.addScaledVector(s.fw, -back);
     // Her name up and out, to be read as she comes
     const face = V(0, 0.8, 0).addScaledVector(s.rt, -0.6);
@@ -2581,6 +2644,7 @@ export class Level20Scene implements GameScene {
     audio.skullCrush(true);
     bloodyBat(this.arms.bat);
     this.ring.scatter();
+    this.bledT = 0;
     this.mouth?.show(true);
     this.jawV = 26;
     const s = this.shot!;
@@ -2623,7 +2687,6 @@ export class Level20Scene implements GameScene {
   private phys: CANNON.World | null = null;
   private ragT = -1;
   private thudDone = false;
-  private poolDone = false;
   /** Which way his face looks, in his head bone's frame (for once his head's no longer on the rig's terms). */
   private faceInHead: THREE.Vector3 | null = null;
 
@@ -2673,7 +2736,7 @@ export class Level20Scene implements GameScene {
     this.impactT += dt;
     const it = this.impactT;
     const past = (t: number): boolean => it >= t && was < t;
-    this.slow = it < SHOT_FACE ? SLOW_FACE : it < SHOT_TEETH ? SLOW_TEETH : Math.min(1, 0.3 + (it - SHOT_TEETH) * 1.4);
+    this.slow = it < SHOT_FACE ? SLOW_FACE : it < SHOT_TEETH ? SLOW_TEETH : Math.min(1, 0.3 + Math.max(0, it - SHOT_TEETH - 1.1) * 0.5);
     const sdt = dt * this.slow;
     this.sT += sdt;
     this.jolt = Math.max(0, this.jolt - dt * 1.6);
@@ -2698,16 +2761,18 @@ export class Level20Scene implements GameScene {
       return;
     }
     if (past(SHOT_TEETH)) {
-      // Back in Ravi's head, her end still ringing; and he goes
-      this.view = this.cam;
+      // From down by the sand: he goes, round and round after his own jaw
+      const s = this.shot!;
+      this.spinFrom = V(this.bp.x, 0, this.bp.z).addScaledVector(s.fw, 2.05).addScaledVector(s.r, -0.35);
+      this.spinFrom.y = ground(this.spinFrom.x, this.spinFrom.z) + 0.44;
+      this.spinAt.copy(this.headFrame().c).add(V(0, -0.25, 0));
+      this.arms.hideArms(true);
       this.focus.focus(null);
       this.lens.clear();
       audio.hushSfx(false, 0.5);
       audio.crowdOoh(0.8);
       for (let i = 0; i < 3; i++) audio.gullCry(9 + i * 5);
       this.ragdollBoss();
-      this.arms.batTo_('ready', 0.01);
-      this.arms.knock(V(0.05, -0.05, 0.05), 1);
     }
     this.updateDown(dt, sdt, j);
   }
@@ -2718,24 +2783,20 @@ export class Level20Scene implements GameScene {
     const b = this.boss;
     const it = this.impactT;
     this.ragT += sdt;
+    for (const c of this.knees) c.angle = THREE.MathUtils.lerp(2.75, 0.85, smooth(this.ragT / 0.7));
     this.phys!.step(1 / 120, sdt, 12);
     const torso = b.ragdollPart('torso');
-    const head = b.ragdollPart('head');
-    if (torso && !this.thudDone && torso.position.y < ground(torso.position.x, torso.position.z) + 0.3) {
+    if (torso && !this.thudDone && this.ragT > 0.3 && torso.position.y < ground(torso.position.x, torso.position.z) + 0.38) {
       this.thudDone = true;
       audio.bodyThud(3);
-      this.particles.dust(V(torso.position.x, ground(torso.position.x, torso.position.z) + 0.05, torso.position.z), 0.3, 0.4);
       this.roar?.set(1);
     }
-    if (head && !this.poolDone && (this.ragT > 1.1 || (this.thudDone && head.velocity.length() < 0.4))) {
-      this.poolDone = true;
-      const m = b.faceWorld(MOUTH, 1);
-      this.pool!.at(m.x, m.z, ground);
-    }
-    if (this.poolDone) this.pool!.grow(0.72 * smooth(this.ragT / 9));
-    this.eyesTo(0.42);
-    this.screamTo(0.55);
-    b.setGaze(0.2, 0.95);
+    // Wide awake to it as he goes round; and nobody there by the time he's down
+    if (this.thudDone) this.goneT += sdt;
+    const gone = smooth(this.goneT / 0.9);
+    this.eyesTo(1.05 - 0.63 * gone);
+    this.screamTo(0.8 - 0.25 * gone);
+    b.setGaze(0.2, 0.95 * gone);
     const fr = this.headFrame();
     const eye = V(this.pos.x, ground(this.pos.x, this.pos.z) + EYE, this.pos.z);
     const look = fr.c.clone();
@@ -2747,9 +2808,154 @@ export class Level20Scene implements GameScene {
     this.knockV.set(0, 0, 0);
     this.vel.set(0, 0, 0);
     this.placeCamera(0);
+    if (this.ragT < SPIN_SHOT) {
+      // (kept on him, a little behind him)
+      if (torso) this.spinAt.lerp(V(torso.position.x, torso.position.y + 0.12, torso.position.z).lerp(fr.c, 0.35), Math.min(1, sdt * 9));
+      const from = this.spinFrom.clone().add(V(0, 0, 0).copy(this.shot!.r).multiplyScalar(0.25 * smooth(this.ragT / SPIN_SHOT)));
+      from.y += (this.thudDone && this.goneT < 0.2 ? 0.02 * Math.sin(it * 90) * (1 - this.goneT / 0.2) : 0);
+      this.view = this.cine;
+      this.lookFrom(from, this.spinAt.clone().add(V(0, -0.1 * smooth(this.ragT / 0.25), 0)), 50);
+    } else if (this.ragT - sdt < SPIN_SHOT) {
+      // Back in Ravi's head, her still up over his shoulder where the swing's left her
+      this.view = this.cam;
+      this.arms.hideArms(false);
+      this.arms.setBat(THROUGH);
+      this.arms.batTo_('ready', 1.2);
+      this.yaw = yp.yaw + 0.16;
+      this.pitch = yp.pitch;
+    }
     if (this.ragT > DOWN_AT) this.sandShot(this.ragT - DOWN_AT);
     if (this.ragT > DOWN_AT + DOWN_HOLD) this.startCelebration();
   }
+
+  /** Where the spin's watched from, and what at. */
+  private spinFrom = new THREE.Vector3();
+  private spinAt = new THREE.Vector3();
+  /** How long he's been down (s). */
+  private goneT = 0;
+  /** Where it's in his clothes (see HitmanVisual.addBlood), and how far each goes. */
+  private soaked: { slot: number; r: number; run: number; at: number }[] = [];
+  private bledT = -1;
+  private bleedAcc = 0;
+  private bleedWas = new Map<string, THREE.Vector3>();
+
+  /**
+   * It coming out of him and off him, all over: his mouth and nose and chin, his ear, his hair, down
+   * his arms and off his fingers, off the front of his shirt. In the air it goes with whatever let go
+   * of it, so spinning he slings it round the ring; lying there it drips off what's clear of the sand
+   * and creeps out into it from what isn't.
+   */
+  private bleedOut(dt: number): void {
+    const bed = this.bed;
+    const h = this.bossHV;
+    if (!bed || !h || this.bledT < 0 || dt <= 0) return;
+    const b = this.boss;
+    this.bledT += dt;
+    const t = this.bledT;
+    if (!this.soaked.length) {
+      for (const [x, y, z, r, run, at] of [
+        [0.02, 1.37, -0.13, 0.105, 0.32, 0],
+        [0.13, 1.4, -0.09, 0.085, 0.24, 0.05],
+        [0.27, 1.27, -0.04, 0.045, 0.2, 0.25],
+        [-0.1, 1.24, -0.13, 0.06, 0.18, 0.3],
+        [-0.28, 1.12, -0.04, 0.035, 0.16, 0.5],
+        [0.06, 1.06, -0.13, 0.055, 0.2, 0.8],
+        [-0.1, 0.72, -0.08, 0.045, 0.16, 1.2]
+      ])
+        this.soaked.push({ slot: h.addBloodAt(V(x, y, z), 0.001), r, run, at });
+    }
+    for (const s of this.soaked) {
+      const k = 1 - Math.exp(-Math.max(0, t - s.at) / 1.6);
+      h.setBlood(s.slot, 0.001 + s.r * k, s.run * k);
+    }
+    const ease = 0.22 + 0.78 * Math.exp(-t / 5);
+    // Lying there, it runs down his cheek and out into the sand under his head, and goes on doing
+    if (this.goneT > 0.25) {
+      const m = b.faceWorld(MOUTH, 0.8);
+      const c = this.headFrame().c;
+      bed.seep('under', c.x + (m.x - c.x) * 0.7, c.z + (m.z - c.z) * 0.7, dt, 0.25);
+      bed.seep('neck', c.x + (m.x - c.x) * -0.4, c.z + (m.z - c.z) * -0.4, dt * 0.7, 0.17);
+    }
+    for (const [id, bone, at, share, max] of BLEEDS) {
+      const p = at ? b.faceWorld(at, 0.8) : b.boneWorld(bone);
+      if (!at && !bone.startsWith('Hand')) p.y -= 0.06;
+      const was = this.bleedWas.get(id);
+      const v = was ? p.clone().sub(was).divideScalar(dt) : V(0, 0, 0);
+      this.bleedWas.set(id, p.clone());
+      if (v.length() > 7) v.setLength(7);
+      const over = p.y - bed.top(p.x, p.z);
+      // Lying in it: straight in, and out through the grains
+      if (over < 0.05) {
+        bed.seep(id, p.x, p.z, dt * ease, max);
+        continue;
+      }
+      // (slung off him, the faster he's going the more)
+      this.bleedAcc += dt * 1.35 * share * ease * (1 + 2.2 * Math.min(1, v.length() / 2.5));
+      while (this.bleedAcc >= 1) {
+        this.bleedAcc--;
+        const from = p.clone().add(V((Math.random() - 0.5) * 0.03, -0.008, (Math.random() - 0.5) * 0.03));
+        const dv = v.clone().multiplyScalar(0.85 + 0.3 * Math.random());
+        dv.add(V((Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.35));
+        const fast = v.length() > 1.6;
+        if (fast && Math.random() < 0.16) this.wet.fling(from, dv, 0.07 + Math.random() * 0.1, { kind: 'blood', r: 0.0014 + Math.random() * 0.0016 });
+        else this.wet.drop(from, dv, 0.0011 + 0.004 * Math.random() ** 3, 'blood', { life: 4 });
+      }
+    }
+  }
+
+  /** The sand under him: shoved about by whatever of him's on it, thrown up by whatever hits it or drags through it. */
+  private shiftSand(dt: number): void {
+    const bed = this.bed;
+    if (!bed || dt <= 0) return;
+    const b = this.boss;
+    if (!this.phys) {
+      // On his knees in it: they, his shins and his toes sunk in a little, swaying
+      if (b.pose && this.fStep > 0)
+        for (const sd of ['L', 'R']) {
+          const knee = b.boneWorld(`LowerLeg_${sd}`);
+          const foot = b.boneWorld(`Foot_${sd}`);
+          for (const k of [0, 0.45, 0.95]) bed.press(knee.clone().lerp(foot, k).setY(bed.y(knee.x, knee.z) + 0.045), 0.075);
+        }
+      return;
+    }
+    for (const [name, half, r] of LIMBS_IN_SAND) {
+      const p = b.ragdollPart(name);
+      if (!p) continue;
+      const q = SAND_Q.set(p.quaternion.x, p.quaternion.y, p.quaternion.z, p.quaternion.w);
+      const v = p.velocity;
+      const flat = Math.hypot(v.x, v.z);
+      for (const [x, y] of half) {
+        const c = V(x, y, 0).applyQuaternion(q).add(V(p.position.x, p.position.y, p.position.z));
+        const under = bed.top(c.x, c.z) - (c.y - r);
+        if (under < -0.01) continue;
+        const m = bed.press(c, r, v);
+        if (m <= 0) continue;
+        const hit = Math.max(0, -v.y);
+        if (flat + hit < 0.35) continue;
+        // Up out of from under it: ahead and to the sides, higher the harder it's hit
+        const dir = V(v.x, 0, v.z).multiplyScalar(0.55).add(V((Math.random() - 0.5) * 0.7, 0.45 + 0.5 * hit, (Math.random() - 0.5) * 0.7));
+        const speed = Math.min(2.6, 0.6 + 0.55 * flat + 0.6 * hit);
+        const at = c.clone().addScaledVector(dir.clone().setY(0).normalize(), r * 0.8);
+        at.y = bed.top(at.x, at.z) + 0.004;
+        bed.kick(at, dir.normalize(), Math.min(40, Math.ceil((flat + 1.5 * hit) * dt * 900)), speed, 0.5, 0.09);
+      }
+    }
+    if (this.thudDone && !this.crown) {
+      // The whole of him, flat: a skirt of it out all round
+      this.crown = true;
+      const o = b.ragdollPart('torso')!.position;
+      for (let i = 0; i < 46; i++) {
+        const a = (i / 46) * Math.PI * 2 + Math.random() * 0.1;
+        const d = V(Math.cos(a), 0, Math.sin(a));
+        const at = V(o.x, 0, o.z).addScaledVector(d, 0.24 + Math.random() * 0.14);
+        at.y = bed.top(at.x, at.z) + 0.01;
+        bed.kick(at, d.setY(0.75 + Math.random() * 0.6).normalize(), 40, 1.3 + Math.random() * 1.5, 0.35, 0.12);
+      }
+    }
+  }
+  private crown = false;
+  /** His knees, which come undone as he goes round. */
+  private knees: CANNON.ConeTwistConstraint[] = [];
 
   /** Down at the sand in front of his face: what's left of it, and what isn't there any more. */
   private sandShot(t: number): void {
@@ -2757,15 +2963,32 @@ export class Level20Scene implements GameScene {
     if (!this.downShot) {
       const m = b.faceWorld(MOUTH, 0.6);
       const fr = this.headFrame();
-      // The way he's looking,
-      const out = fr.fw.clone().setY(0);
-      // and round from the rest of him, which would be in the way
-      const t0 = b.ragdollPart('torso');
-      if (t0) out.addScaledVector(fr.c.clone().sub(V(t0.position.x, 0, t0.position.z)).setY(0).normalize(), 0.75);
-      out.normalize();
+      // As near as can be to straight into his face, however he's ended up, with none of the rest of him in the way
+      const rest = ['torso', 'pelvis', 'armL', 'armR', 'foreL', 'foreR', 'legL', 'legR', 'shinL', 'shinR'].map((n) => b.ragdollPart(n)).filter((p): p is CANNON.Body => !!p);
+      let out = fr.fw.clone().setY(0).normalize();
+      let rise = 0.28;
+      let best = -Infinity;
+      for (let i = 0; i < 24; i++)
+        for (const el of [0.28, 0.5, 0.75, 1]) {
+          const a = (i / 24) * Math.PI * 2;
+          const d = V(Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el));
+          let k = d.dot(fr.fw) - 0.12 * el;
+          for (const p of rest) {
+            const c = V(p.position.x, p.position.y, p.position.z).sub(fr.c);
+            const along = clamp01(c.dot(d) / 0.7) * 0.7;
+            const near = c.addScaledVector(d, -along).length();
+            const [thick, soft] = p.mass > 9 ? [0.27, 0.12] : [0.16, 0.07];
+            if (along > 0.08) k -= 1.2 * clamp01((thick - near) / soft);
+          }
+          if (k > best) {
+            best = k;
+            out = V(Math.cos(a), 0, Math.sin(a));
+            rise = el;
+          }
+        }
       const side = V(-out.z, 0, out.x);
-      const from = m.clone().addScaledVector(out, 0.56).addScaledVector(side, 0.1);
-      from.y = ground(from.x, from.z) + 0.2;
+      const from = m.clone().addScaledVector(out, 0.62 * Math.cos(rise)).addScaledVector(side, 0.08);
+      from.y = Math.max(ground(from.x, from.z) + 0.14, m.y + 0.62 * Math.sin(rise));
       this.downShot = { from, at: fr.c.clone().lerp(m, 0.6) };
       this.view = this.cine;
       this.arms.hideArms(true);
@@ -2790,6 +3013,12 @@ export class Level20Scene implements GameScene {
 
   /** All that's in the air, on the world's slowed clock; his jaw, once he's down, hanging whichever way down is. */
   private updateMess(dt: number): void {
+    if (this.phase === 'finish' && this.bed) {
+      if (!this.bed.on && this.fStep > 0) this.bed.place(this.bp.x, this.bp.z);
+      this.shiftSand(dt * this.slow);
+      this.bleedOut(dt * this.slow);
+      this.bed.update(dt * this.slow);
+    }
     if (this.impactT < 0 && this.celebT < 0) return;
     const sdt = dt * this.slow;
     this.bits.update(sdt);
@@ -2822,7 +3051,7 @@ export class Level20Scene implements GameScene {
     const w = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
     w.allowSleep = true;
     // The sand where he is, every rise and dip of it
-    w.addBody(groundBody(ground, this.bp.x, this.bp.z));
+    w.addBody(groundBody((x, z) => this.bed?.y(x, z) ?? ground(x, z), this.bp.x, this.bp.z, 6, 0.2, 0.004));
     this.phys = w;
     this.ragT = 0;
     // (his face, in his head's own frame, to keep the gore and the dent the right way round)
@@ -2832,22 +3061,48 @@ export class Level20Scene implements GameScene {
     b.ragdollFromPose = true;
     // Off his knees and round, the way she drove him: over to his right, and a little back
     const away = this.shot!.r.clone().addScaledVector(this.shot!.fw, -0.3).normalize();
-    const side = new THREE.Vector3();
     b.die(fr.c.clone(), away.clone().add(V(0, -0.25, 0)).normalize(), w, 'head', 0.3, { wound: false, keepWeapon: true, liveFace: true });
-    // And all of him with it, turning as he goes
-    const torso = b.ragdollPart('torso');
-    const pelvis = b.ragdollPart('pelvis');
-    const tipAxis = new THREE.Vector3().crossVectors(V(0, 1, 0), away).normalize();
-    if (torso) {
-      torso.velocity.vadd(new CANNON.Vec3(away.x * 1.5 + side.x, 0.2, away.z * 1.5 + side.z), torso.velocity);
-      torso.angularVelocity.vadd(new CANNON.Vec3(tipAxis.x * 2.6, -3.2, tipAxis.z * 2.6), torso.angularVelocity);
+    // And all of him with it: up off his knees and right round after his own jaw, every bit of him going
+    // about the middle of him, so his arms and legs are thrown out by it; over sideways as he comes down
+    const parts = ['torso', 'pelvis', 'head', 'armL', 'armR', 'foreL', 'foreR', 'legL', 'legR', 'shinL', 'shinR'].map((n) => b.ragdollPart(n)).filter((p): p is CANNON.Body => !!p);
+    const mid = new THREE.Vector3();
+    let mass = 0;
+    for (const p of parts) {
+      mid.addScaledVector(V(p.position.x, p.position.y, p.position.z), p.mass);
+      mass += p.mass;
     }
-    if (pelvis) pelvis.velocity.vadd(new CANNON.Vec3(away.x * 0.6, 0.1, away.z * 0.6), pelvis.velocity);
+    mid.divideScalar(mass);
+    const tipAxis = new THREE.Vector3().crossVectors(V(0, 1, 0), away).normalize();
+    const turn = V(0, -SPIN.turn, 0).addScaledVector(tipAxis, SPIN.tip);
+    for (const p of parts) {
+      const arm = V(p.position.x, p.position.y, p.position.z).sub(mid);
+      const v = turn.clone().cross(arm).addScaledVector(away, SPIN.away).add(V(0, SPIN.up, 0));
+      // (his top half first, his legs dragged round after it)
+      const k = p.position.y > mid.y ? 1 : 0.82;
+      p.velocity.set(v.x * k, v.y, v.z * k);
+      p.angularVelocity.set(turn.x * k, turn.y * k, turn.z * k);
+      p.angularDamping = Math.min(p.angularDamping, 0.12);
+      p.wakeUp();
+    }
+    // The sand off his knees and toes
+    if (this.bed)
+      for (const n of ['shinL', 'shinR']) {
+        const p = b.ragdollPart(n);
+        if (!p) continue;
+        for (let i = 0; i < 9; i++) {
+          const at = V(p.position.x, 0, p.position.z).add(V((Math.random() - 0.5) * 0.3, 0, (Math.random() - 0.5) * 0.3));
+          at.y = this.bed.top(at.x, at.z) + 0.01;
+          this.bed.kick(at, away.clone().multiplyScalar(0.5).add(V((Math.random() - 0.5) * 1.6, 0.9, (Math.random() - 0.5) * 1.6)).normalize(), 70, 2.1, 0.45, 0.1);
+        }
+      }
     // He was knelt: his knees folded right up, past what the joints let a standing man go to
     const legs = ['legL', 'legR'].map((k) => b.ragdollPart(k));
     const shins = ['shinL', 'shinR'].map((k) => b.ragdollPart(k));
     for (const c of w.constraints) {
-      if (c instanceof CANNON.ConeTwistConstraint && legs.includes(c.bodyA) && shins.includes(c.bodyB)) c.angle = 2.75;
+      if (c instanceof CANNON.ConeTwistConstraint && legs.includes(c.bodyA) && shins.includes(c.bodyB)) {
+        c.angle = 2.75;
+        this.knees.push(c);
+      }
     }
   }
 
@@ -2871,12 +3126,6 @@ export class Level20Scene implements GameScene {
     if (this.cam.fov !== this.baseFov) {
       this.cam.fov = this.baseFov;
       this.cam.updateProjectionMatrix();
-    }
-    if (!this.poolDone && this.pool) {
-      this.poolDone = true;
-      const hd = this.boss.ragdollPart('head');
-      const at = hd ? V(hd.position.x, 0, hd.position.z) : this.bp;
-      this.pool.at(at.x, at.z, ground);
     }
     if (this.worldBat) {
       const wb = this.worldBat;
@@ -2984,7 +3233,6 @@ export class Level20Scene implements GameScene {
     }
     this.cam.rotation.order = 'YXZ';
     this.cam.rotation.set(this.pitch, this.yaw, this.roll * (c > 4 ? 1 : 0));
-    if (this.pool) this.pool.grow(Math.min(1, 0.6 + c * 0.05));
   }
 
   private startCredits(): void {
@@ -3217,7 +3465,8 @@ export class Level20Scene implements GameScene {
       const wb = lucilleBat();
       wb.position.copy(C).add(V(0, 1, 0));
       this.scene.add(wb);
-      this.pool!.mesh.visible = true;
+      const bed = this.bed;
+      if (bed) bed.mesh.visible = true;
       this.mouth?.show(true);
       this.lens.mesh.visible = true;
       renderer.compile(this.scene, this.view);
@@ -3226,7 +3475,7 @@ export class Level20Scene implements GameScene {
       this.focus.render(renderer, this.scene, this.view, 0.02);
       this.focus.focus(null);
       this.scene.remove(wb);
-      this.pool!.mesh.visible = false;
+      if (bed) bed.mesh.visible = bed.on;
       this.mouth?.show(false);
       this.lens.mesh.visible = false;
     }

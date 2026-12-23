@@ -8,7 +8,7 @@ import type { Debris } from '../fx/Debris';
 import type { LabTanks } from '../environment/LabTanks';
 import { STAND, type Level14Data } from '../environment/Level14Builder';
 import { Enemy } from '../entities/Enemy';
-import { HAND } from '../entities/RaviVisual';
+import { HAND, type HandShape } from '../entities/RaviVisual';
 import { BrawlArms, upperL, type LegKeys } from '../entities/BrawlArms';
 import { guardL, guardR, hookL, key, locked, mirrorKey, nk, SH } from '../entities/MeleeV3Arms';
 import { HAND_HOOK, HAND_OPEN } from '../entities/WorldHandsViewmodel';
@@ -19,6 +19,12 @@ import type { BrokenMouth } from '../fx/BrokenMouth';
 import { JawXray } from '../fx/JawXray';
 import type { PoseSnapshot } from '../entities/HitmanVisual';
 import { clamp01, smooth, track, wrapAngle, yawPitchTo } from './cutscene';
+
+/** Where his hands go down on the floor, either side of Ravi's head (at x), once the syringe's gone. */
+const PLANT_R = (x: number): THREE.Vector3 => new THREE.Vector3(x + 0.6, 0.07, 0.72);
+const PLANT_L = (x: number): THREE.Vector3 => new THREE.Vector3(x - 0.6, 0.07, 0.72);
+/** A hand braced on a shoulder: the palm flat on it, the fingers spread and hooked over the top. */
+const HAND_BRACE: HandShape = { fingers: [[20, 26, 14], [24, 28, 14], [26, 30, 16], [28, 32, 18]], thumb: [0.05, 0.2, 0.15], spread: 7 };
 
 /**
  * LabBrawl — the four scientists.
@@ -1342,6 +1348,39 @@ export class LabBrawl {
     this.arms.grab('l', grip('l'), 0.16);
   }
 
+  private bracing = 0;
+  /** A hand flat on the front of each of the man's shoulders, fingers up over the top of them, holding the weight of him off. */
+  private holdShoulders(): void {
+    const e = this.man('a').e;
+    this.bracing = 0;
+    const grip = (side: 'l' | 'r') => () => {
+      const cam = this.h.player.camera;
+      const r = V(1, 0, 0).applyQuaternion(cam.quaternion);
+      const A = e.boneWorld('UpperArm_R');
+      const B = e.boneWorld('UpperArm_L');
+      // (his chest's own frame, whichever way it's leaning: across him, up him, and out of the front of him)
+      const across = A.clone().sub(B).normalize();
+      const up = e.boneWorld('Neck').sub(e.boneWorld('Chest'));
+      up.addScaledVector(across, -up.dot(across)).normalize();
+      const front = up.clone().cross(across).normalize();
+      const s = side === 'r' ? 1 : -1;
+      // (they're face to face: Ravi's right hand's on the shoulder that's to Ravi's right)
+      const mine = A.clone().sub(B).dot(r) * s > 0 ? A : B;
+      const inward = mine === A ? across.clone().negate() : across.clone();
+      const j = this.t;
+      const give = 0.004 * Math.sin(j * 29 + s) + 0.003 * Math.sin(j * 43);
+      // (his arms come down past Ravi's either side as he drops in close: in from the points of them then, by his collar)
+      const c = (this.bracing += ((this.stage === 'close' || this.stage === 'butt' ? 1 : 0) - this.bracing) * 0.05);
+      const at = mine.clone().addScaledVector(front, 0.078 + 0.03 * c + give).addScaledVector(inward, 0.022 + 0.035 * c).addScaledVector(up, -0.012 + 0.02 * c);
+      const palm = front.clone().negate().addScaledVector(inward, 0.16).normalize();
+      const along = up.clone().addScaledVector(inward, -0.3);
+      along.addScaledVector(palm, -along.dot(palm)).normalize();
+      return { p: at.addScaledVector(palm, -0.03).addScaledVector(along, -0.082), along, palm, pole: V(0.95 * s, -0.8, 0.15), shape: HAND_BRACE };
+    };
+    this.arms.grab('r', grip('r'), 0.22);
+    this.arms.grab('l', grip('l'), 0.26);
+  }
+
   /** One good heave against it. */
   private shoved = false;
   private mashT = 0;
@@ -1429,8 +1468,7 @@ export class LabBrawl {
           this.h.audio.enemyScream(0.9);
           this.h.audio.effortGrunt(1);
           this.unweb(a);
-          this.arms.play('r', [locked(key(0, V(0.24, 0.02, -0.4), V(0, 0.9, -0.4), V(-0.5, 0, -0.9), V(0.8, -0.8, 0.2), SH, HAND.open)), locked(key(0.3, V(0.27, -0.1, -0.38), V(0, 0.85, -0.5), V(-0.5, 0, -0.9), V(0.8, -0.8, 0.2), SH, HAND.open))], 0.14);
-          this.arms.play('l', [mirrorKey(locked(key(0, V(0.2, 0.05, -0.42), V(0, 0.9, -0.4), V(-0.5, 0, -0.9), V(0.8, -0.8, 0.2), SH, HAND.open))), mirrorKey(locked(key(0.3, V(0.25, -0.08, -0.38), V(0, 0.85, -0.5), V(-0.5, 0, -0.9), V(0.8, -0.8, 0.2), SH, HAND.open)))], 0.14);
+          this.holdShoulders();
         }
       }
       return;
@@ -1516,14 +1554,15 @@ export class LabBrawl {
       this.pin(a, near, 0.3);
       const s = this.stab(STUCK, STUCK_AXIS, V(-1, 0, 0));
       e.pose = {
-        handR: this.toBody(e, s.wrist),
-        palmR: s.palm,
-        thumbR: STUCK_AXIS,
-        handL: this.toBody(e, V(-0.5, 0.07, 0.6)),
+        // (let go of it: both hands down on the floor, wide either side of Ravi's head, all his weight on Ravi's)
+        handR: this.toBody(e, s.wrist.clone().lerp(PLANT_R(this.floorX), smooth(sr / 0.45))),
+        palmR: s.palm.clone().lerp(V(0, -1, 0), smooth(sr / 0.45)).normalize(),
+        thumbR: STUCK_AXIS.clone().lerp(V(-1, 0, 0), smooth(sr / 0.45)).normalize(),
+        handL: this.toBody(e, V(-0.5, 0.07, 0.6).lerp(PLANT_L(this.floorX), smooth(sr / 0.45))),
         palmL: V(0, -1, 0),
         thumbL: V(1, 0, 0),
-        elbow: V(1, 0.1, 0.2),
-        curl: 0.85,
+        elbow: V(1, 0.6, 0.2),
+        curl: 0.85 - 0.5 * smooth(sr / 0.45),
         lean: -0.85,
         head: this.gazeAt(a, this.camP, 0.12 * Math.sin(j * 1.3))
       };
@@ -1577,9 +1616,9 @@ export class LabBrawl {
       e.root.rotation.set(L(-0.5, 0.02, b), 0, 0, 'YXZ');
       this.pin(a, V(this.floorX + 0.015, 0.655, 0.47).lerp(V(-0.17, 1.06, 1.0), b), 0.6);
       e.pose = {
-        handR: this.toBody(e, this.stab(STUCK, STUCK_AXIS, V(-1, 0, 0)).wrist).lerp(this.toBody(e, this.face(a, V(0.05, 1.5, -0.17))), b),
-        handL: this.toBody(e, V(-0.5, 0.07, 0.6)).lerp(this.toBody(e, this.face(a, V(-0.06, 1.47, -0.18))), b),
-        elbow: V(0.8, -1, 0),
+        handR: this.toBody(e, PLANT_R(this.floorX)).lerp(this.toBody(e, this.face(a, V(0.05, 1.5, -0.17))), b),
+        handL: this.toBody(e, PLANT_L(this.floorX)).lerp(this.toBody(e, this.face(a, V(-0.06, 1.47, -0.18))), b),
+        elbow: V(L(1, 0.8, b), L(0.6, -1, b), L(0.2, 0, b)),
         curl: 0.5,
         lean: L(-0.85, -0.1, b),
         head: this.gazeAt(a, this.eye)
@@ -1608,6 +1647,13 @@ export class LabBrawl {
         return;
       }
       if (u > 0.06) this.slowTo(0.2, 5);
+      // Shoved off by the shoulders as he goes, and let go of once he's out at the end of Ravi's
+      // arms: they come down either side of him, out of the way (never left stuck up in the air)
+      if (u > 0.13 && this.once('letgo')) {
+        const down = key(0.16, V(0.36, -0.36, -0.2), V(0.12, 0.35, -0.93), V(-0.35, -0.9, -0.2), V(1, -0.3, 0.4), SH, HAND.relaxed);
+        this.arms.play('r', [down], 0.1);
+        this.arms.play('l', [mirrorKey(down)], 0.1);
+      }
       // His head goes back, and he goes after it: up off him, hands to his face
       this.struck(a, g);
       this.slipRoll *= 1 - Math.min(1, dt * 3);

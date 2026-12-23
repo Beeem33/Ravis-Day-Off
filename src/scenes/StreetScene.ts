@@ -3580,7 +3580,7 @@ export class StreetScene implements GameScene {
     const e = off.e;
     e.die(at, dir, this.ensureRunWorld(), part, 1.3);
     this.runOvers.push({ e, t: 0, cracked: true, ravi: false });
-    this.particles.bloodSpray(at, StreetScene.tmpC.copy(dir), part === 'head', off.at.y);
+    this.particles.bloodSpray(at, StreetScene.tmpC.copy(dir), true, off.at.y);
     this.ctx.audio.fleshHit();
     this.hitMark = 1;
   }

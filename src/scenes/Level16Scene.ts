@@ -547,7 +547,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
     this.particles = new ParticleManager(this.scene);
     this.flashPool = new MuzzleFlashPool(this.scene, 4);
-    this.decals = new BloodDecalSystem(this.scene, { alien: true });
+    this.decals = new BloodDecalSystem(this.scene, { alien: true, lit: false });
     this.arsenal = new Arsenal(
       {
         player: this.player,

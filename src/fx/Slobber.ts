@@ -147,7 +147,10 @@ export class Slobber {
   private tB: THREE.BufferAttribute;
   /** What reaches the lens is told here: where on the glass (0..1 across, 0..1 down), how big, what it is. */
   onLens: ((x: number, y: number, size: number, kind: Wet) => void) | null = null;
-  onFloor: ((at: THREE.Vector3, r: number, kind: Wet) => void) | null = null;
+  onFloor: ((at: THREE.Vector3, r: number, kind: Wet, v: THREE.Vector3) => void) | null = null;
+  /** The ground, where it isn't flat; and whether it drinks what lands on it, rather than being left with it lying there. */
+  floorAt: ((x: number, z: number) => number) | null = null;
+  soaks = false;
 
   constructor(
     private camera: THREE.PerspectiveCamera,
@@ -368,12 +371,18 @@ export class Slobber {
           continue;
         }
       }
-      if (d.p.y < this.floorY + d.r * 0.4) {
-        d.p.y = this.floorY + 0.002;
+      const floor = this.floorAt ? this.floorAt(d.p.x, d.p.z) : this.floorY;
+      if (d.p.y < floor + d.r * 0.4) {
+        d.p.y = floor + 0.002;
+        if (this.soaks) {
+          d.life = 0;
+          this.onFloor?.(d.p, d.r, d.kind, d.v);
+          continue;
+        }
         d.down = true;
         d.life = Math.min(d.life, 2.4);
         d.life = Math.max(d.life, 1.6);
-        this.onFloor?.(d.p, d.r, d.kind);
+        this.onFloor?.(d.p, d.r, d.kind, d.v);
       }
     }
   }
@@ -418,7 +427,8 @@ export class Slobber {
           q.addScaledVector(_a, -(fa === 0 ? 1 : 1 - fa));
         }
       }
-      for (const n of r.n) if (n.p.y < this.floorY + 0.002) n.p.y = this.floorY + 0.002;
+      const under = this.floorAt ? this.floorAt(r.n[0].p.x, r.n[0].p.z) : this.floorY;
+      for (const n of r.n) if (n.p.y < under + 0.002) n.p.y = under + 0.002;
       if (r.gone > 0) continue;
       const long = this.length(r);
       if (long > r.len * r.give || r.t > r.life) r.gone = 1e-5;

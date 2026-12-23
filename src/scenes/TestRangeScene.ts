@@ -26,12 +26,12 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { RangeTouchControls } from '../ui/RangeTouchControls';
 import { TOUCH } from '../core/Touch';
 import { RangeBlaster } from './RangeBlaster';
-import { RangeGore } from './RangeGore';
-import { RangeDeaths } from './RangeDeaths';
-import { RangeBlood } from './RangeBlood';
+import type { RangeGore } from './RangeGore';
+import type { DeathsHall, RangeDeaths } from './RangeDeaths';
+import type { RangeBlood } from './RangeBlood';
 import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
 import { ParenCrosshair } from '../ui/ParenCrosshair';
-import { Volley } from './Volley';
+import { Volley, type PelletHit } from './Volley';
 import * as CANNON from 'cannon-es';
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -117,46 +117,14 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private v2Bloom = 0;
   private v2Ret!: ParenCrosshair;
   /** While V2's pellets are in the air: who they hit, where. */
-  private v2Shot: { e: Enemy; part: string; point: THREE.Vector3; cut: string | null }[] | null = null;
-  private v2Corpse: { e: Enemy; point: THREE.Vector3; cut: string | null }[] = [];
+  private v2Shot: PelletHit[] | null = null;
+  private v2Corpse: PelletHit[] = [];
+  /** The gore, the slow deaths (a killing round has him clutch it and stagger before he goes down; Y turns them off) and their blood: every level's, CombatScene's. */
   private gore!: RangeGore;
   /** U: new dummies come in plate carriers and helmets. */
   private armourMode = false;
-  /** Y: a killing round has him clutch it and stagger before he goes down. On from the start; Y turns it off. */
-  private slowDeaths = true;
   private deaths!: RangeDeaths;
   private blood!: RangeBlood;
-  /**
-   * Which of the next legs shot off leave a man crawling: dealt from a
-   * shuffled five, two of them crawls, so it's two in five as it's played —
-   * not a coin that can come up crawl eight times running.
-   */
-  private crawlDeck: boolean[] = [];
-  private crawlNext(): boolean {
-    if (!this.crawlDeck.length) {
-      this.crawlDeck = [true, true, false, false, false];
-      for (let i = this.crawlDeck.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [this.crawlDeck[i], this.crawlDeck[j]] = [this.crawlDeck[j], this.crawlDeck[i]];
-      }
-    }
-    return this.crawlDeck.pop()!;
-  }
-  /**
-   * Which of the next killing rounds he walks a little way with — clutching it, staggering — and
-   * which drop him there and then: from a shuffled five, two of them slow (40/60 as it's played).
-   */
-  private slowDeck: boolean[] = [];
-  private slowNext(): boolean {
-    if (!this.slowDeck.length) {
-      this.slowDeck = [true, true, false, false, false];
-      for (let i = this.slowDeck.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [this.slowDeck[i], this.slowDeck[j]] = [this.slowDeck[j], this.slowDeck[i]];
-      }
-    }
-    return this.slowDeck.pop()!;
-  }
   private hp = new Map<Enemy, number>();
   private uziFiring = false;
   /** Phones: the range's own buttons over the game's. */
@@ -186,8 +154,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
   constructor(ctx: GameContext) {
     super(ctx);
-    // (the range's slow deaths are its own, on Y, for every round: not the levels' one in five)
-    this.staggerChance = 0;
+    // (started here, in killEnemy, where what else might have hold of a dummy is known)
+    this.ownDeaths = true;
   }
 
   /** Either drop kick under way. */
@@ -198,6 +166,11 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   /** QuickMelee (melee V3) stands down while MELEE V2 is on: H is the range's then. */
   get ownQuickMelee(): boolean {
     return this.meleeV2Mode || this.cutT >= 0;
+  }
+
+  /** The hall for the slow deaths to stay in, and whoever the alien arms have hold of theirs. */
+  protected deathsHall(): DeathsHall {
+    return { halfW: HALF_W, back: BACK, front: FRONT, owned: (e) => this.blaster.owns(e) };
   }
 
   /** (nor one something of the range's has hold of) */
@@ -477,46 +450,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         this.v2Shells = Math.min(V2_TUBE, this.v2Shells + 1);
       }
     };
-    this.gore = new RangeGore({
-      scene: this.scene,
-      world: () => this.world,
-      particles: () => this.particles,
-      decals: () => this.decals,
-      audio,
-      spatter: (point, dir, big) => this.spatter(point, dir, big),
-      floorAt: (p) => this.surfaceBelow(p, 6)?.point.y ?? 0,
-      addDebris: (m, b) => this.addDebris(m, b)
-    });
-
-    this.blood = new RangeBlood({
-      particles: () => this.particles,
-      decals: () => this.decals,
-      floorAt: (p) => this.surfaceBelow(p, 3)?.point.y ?? 0
-    });
-    this.deaths = new RangeDeaths({
-      world: this.world,
-      drunk: true,
-      limbsLinger: true,
-      halfW: HALF_W,
-      back: BACK,
-      front: FRONT,
-      owned: (e) => this.blaster.owns(e),
-      fall: (e, at, dir, part, impulse) => {
-        e.die(at, dir, this.world, part, impulse, { wound: false });
-        this.gore.afterDeath(e);
-      },
-      // (as loud as he is near: a man screaming across the hall is still a man screaming, just further off)
-      voice: (e, kind, k) => {
-        const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
-        if (kind === 'scream') audio.enemyScream(k * near);
-        else audio.groan(k * near);
-      },
-      wounded: (e, kind, box, local, out, hands) => this.blood.start(e, kind, box, local, out, hands),
-      bleed: (at) => {
-        const y = this.surfaceBelow(at, 3)?.point.y ?? 0;
-        this.decals.place('blood', V(at.x, y + 0.012, at.z), V(0, 1, 0), 0.3 + Math.random() * 0.25);
-      }
-    });
+    this.gore = this.shotgunGore();
+    this.blood = this.staggerBlood();
+    this.deaths = this.staggerDeaths();
 
     // The alien arms (6)
     this.blaster = new RangeBlaster({
@@ -869,7 +805,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   protected absorbHit(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null, part: string): boolean {
     if (shooter !== null) return false;
     if (this.v2Shot) {
-      this.v2Shot.push({ e, part, point: point.clone(), cut: this.gore.cutAt(e, point, part) });
+      this.v2Shot.push({ e, part, point: point.clone(), alive: true });
       return true;
     }
     const hp = this.hp.get(e);
@@ -1060,7 +996,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       const dead = first?.object.userData.enemy as Enemy | undefined;
       if (first && dead && !dead.alive) {
         const part = (first.object.userData.part as string) ?? 'torso';
-        this.v2Corpse.push({ e: dead, point: first.point.clone(), cut: this.gore.cutAt(dead, first.point, part) });
+        this.v2Corpse.push({ e: dead, part, point: first.point.clone(), alive: false });
       }
       const end = this.castBullet(eye, dir, null);
       if (i % 2 === 0) this.particles.tracer(muzzle, end);
@@ -1081,7 +1017,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.v2Shot = null;
     const anyHit = hits.length > 0 || this.v2Corpse.length > 0;
     let anyKill = false;
-    const byEnemy = new Map<Enemy, typeof hits>();
+    const tally = { off: 0 };
+    const byEnemy = new Map<Enemy, PelletHit[]>();
     for (const h of hits) {
       const l = byEnemy.get(h.e) ?? [];
       l.push(h);
@@ -1095,49 +1032,23 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       let dmg = 0;
       for (const h of list) dmg += (V2_DAMAGE[h.part] ?? V2_DAMAGE.torso) * fall * (armoured ? V2_VS_ARMOUR : 1);
       const hp = this.hp.get(e);
-      const dir = list.reduce((d, h) => d.add(h.point.clone().sub(eye).normalize()), V()).normalize();
+      const dir = this.blastDir(list, eye);
       const n = list.length;
       if (hp === undefined || dmg >= hp) {
         // Down, and thrown: the pellet that found the head if one did, else the one nearest his middle
         const main = list.find((h) => h.part === 'head') ?? list.find((h) => h.part === 'torso') ?? list[0];
-        // Slow deaths: a leg taken clean off him (and nothing in his head) — two in five, he's down on his face, crawling (else it's the end of him)
-        if (this.slowDeaths && !this.deaths.has(e) && !this.reacts.has(e) && !this.blaster.owns(e) && !list.some((h) => h.part === 'head')) {
-          const legs = new Map<string, { n: number; point: THREE.Vector3 }>();
-          for (const h of list) {
-            if (!h.cut || !h.cut.includes('Leg_')) continue;
-            const c = legs.get(h.cut) ?? { n: 0, point: h.point };
-            c.n++;
-            legs.set(h.cut, c);
-          }
-          const off = [...legs].sort((a, b) => b[1].n - a[1].n).find(([, c]) => c.n >= 2 || dist < 8);
-          if (off && this.crawlNext() && this.gore.severAlive(e, off[0], off[1].point, dir, 0.8 + 0.2 * off[1].n * fall) && this.deaths.crawl(e, dir)) {
-            this.scoreKill(e, off[1].point, dir, true, false, true);
-            anyKill = true;
-            continue;
-          }
+        // Slow deaths: a leg taken clean off him, and he's down on his face, crawling
+        const crawls = !this.reacts.has(e) && !this.blaster.owns(e) ? this.tryCrawl(e, list, eye, dir, false) : null;
+        if (crawls) {
+          tally.off++;
+          this.hp.delete(e);
+          this.scoreKill(e, crawls, dir, true, false, true);
+          anyKill = true;
+          continue;
         }
         this.killEnemy(e, main.point, dir, true, main.part === 'head', main.part, 1.8 + 0.12 * n * fall);
-        const flat = V(dir.x, 0, dir.z).normalize();
-        const k = (2 + n * 0.45) * fall;
-        e.launch(V(flat.x * k, 1 + k * 0.25, flat.z * k));
-        e.unleash(0.8, 12);
+        this.blastBody(e, list, eye, fwd, true, tally);
         anyKill = true;
-        // What came off him: a limb two pellets found, or one close in
-        const cuts = new Map<string, { n: number; point: THREE.Vector3 }>();
-        for (const h of list) {
-          if (!h.cut) continue;
-          const c = cuts.get(h.cut) ?? { n: 0, point: h.point };
-          c.n++;
-          cuts.set(h.cut, c);
-        }
-        for (const [cut, c] of cuts) {
-          if (c.n >= 2 || dist < 8) this.gore.sever(e, cut, c.point, dir, 0.8 + 0.2 * c.n * fall);
-        }
-        if (cuts.size === 0 && n >= 5 && dist < 10) {
-          // A torso full of it at close range: a mist and a big spray out of the back
-          this.particles.bloodMist(main.point, dir, true, this.surfaceBelow(main.point, 6)?.point.y ?? 0);
-          this.spatter(main.point.clone().addScaledVector(dir, 0.2), dir, true);
-        }
       } else {
         this.hp.set(e, hp - dmg);
         const plated = list.some((h) => h.part === 'torso' || h.part === 'head');
@@ -1152,18 +1063,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       }
     }
     // Bodies already down: a limb two pellets found comes off
-    const corpseCuts = new Map<string, { e: Enemy; n: number; point: THREE.Vector3 }>();
-    for (const h of this.v2Corpse) {
-      if (!h.cut) continue;
-      const key = `${h.e.name}|${h.cut}`;
-      const c = corpseCuts.get(key) ?? { e: h.e, n: 0, point: h.point };
-      c.n++;
-      corpseCuts.set(key, c);
-    }
-    for (const [key, c] of corpseCuts) {
-      const dist = c.point.distanceTo(eye);
-      if (c.n >= 2 || dist < 6) this.gore.sever(c.e, key.split('|')[1], c.point, fwd, 0.7);
-    }
+    for (const e of new Set(this.v2Corpse.map((h) => h.e))) this.blastBody(e, this.v2Corpse.filter((h) => h.e === e), eye, fwd, false, tally);
     this.v2Corpse = [];
     if (anyKill) this.v2Ret.flash('kill');
     else if (anyHit) this.v2Ret.flash('hit');
@@ -1669,11 +1569,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     }
 
     // ---- The dummies and the world
-    this.deaths.update(dt);
-    this.blood.update(dt);
     this.reacts.update(dt);
     this.updateDummies(dt);
-    this.gore.update(dt);
     this.hud.setHealth(p.health, p.regenProgress);
     this.rockets.update(dt);
     this.updateDebris(dt);

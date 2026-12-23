@@ -420,10 +420,6 @@ export class StairwellScene extends CombatScene<StairwellData> {
       if (!e.alive && e.settled && !this.pooled.has(e)) {
         this.pooled.add(e);
         this.poolUnder(e);
-        for (const p of e.parts) {
-          const k = this.level.shootables.indexOf(p);
-          if (k >= 0) this.level.shootables.splice(k, 1);
-        }
       }
     }
   }

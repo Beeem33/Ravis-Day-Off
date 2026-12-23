@@ -212,7 +212,7 @@ export class RangeGore {
   severAlive(e: Enemy, cutName: string, point: THREE.Vector3, dir: THREE.Vector3, power = 1): boolean {
     const cut = CUTS[cutName];
     const model = e.model;
-    if (!cut || !cut.limb.startsWith('leg') || !model || !model.parent || !e.alive) return false;
+    if (!cut || !cut.limb.startsWith('leg') || !model || !model.parent || !e.breathing) return false;
     const done = this.cut.get(e) ?? new Set<string>();
     if (done.has(cut.limb)) return false;
     model.updateWorldMatrix(true, true);

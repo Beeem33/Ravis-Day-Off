@@ -1469,6 +1469,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
     const active = this.phase === 'play' || this.phase === 'run' || this.phase === 'out' || this.phase === 'pilots' || this.phase === 'knock';
     for (const g of this.guards) {
       g.e.update(dt);
+      this.poolWhenStill(g.e);
       if (!g.e.alive) continue;
       if (!active || !this.player.alive) {
         g.e.setWalk(0);

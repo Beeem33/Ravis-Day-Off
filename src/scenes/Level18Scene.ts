@@ -423,7 +423,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.particles = new ParticleManager(this.scene);
     this.flashPool = new MuzzleFlashPool(this.scene);
     Enemy.flashPool = this.flashPool;
-    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 240 });
+    this.decals = new BloodDecalSystem(this.scene, { lit: true, max: 480 });
     this.setupTakedown();
     this.setupKit();
     this.setupSetPieces();
@@ -2917,8 +2917,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
   }
 
   /** (not one on a rope) */
-  protected canCarry(e: Enemy): boolean {
-    if (!super.canCarry(e)) return false;
+  protected canStagger(e: Enemy): boolean {
+    if (!super.canStagger(e)) return false;
     if (this.swingers.some((w) => w.g?.e === e && w.phase !== 'wait' && w.phase !== 'run' && w.phase !== 'done')) return false;
     return !this.rappellers.some((r) => r.g.e === e && r.on);
   }

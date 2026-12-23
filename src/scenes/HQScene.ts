@@ -307,7 +307,7 @@ export class HQScene extends CombatScene<HQData> {
     this.particles = new ParticleManager(this.scene, { smoke: 1000 });
     this.flashPool = new MuzzleFlashPool(this.scene, 3);
     Enemy.flashPool = this.flashPool;
-    this.decals = new BloodDecalSystem(this.scene, { max: 180 });
+    this.decals = new BloodDecalSystem(this.scene, { max: 420 });
     this.debrisFx = new Debris(this.particles, () => 0, 15);
 
     this.buildLights();
@@ -1997,10 +1997,6 @@ export class HQScene extends CombatScene<HQData> {
       if (!e.alive && e.settled && !a.pooled) {
         a.pooled = true;
         this.poolUnder(e);
-        for (const p of e.parts) {
-          const k = this.level.shootables.indexOf(p);
-          if (k >= 0) this.level.shootables.splice(k, 1);
-        }
         this.corpses.push(a);
       }
     }
@@ -2010,6 +2006,8 @@ export class HQScene extends CombatScene<HQData> {
       if (this.jets.some((j) => j.e === this.corpses[0].e)) break;
       const old = this.corpses.shift()!;
       old.e.removeCorpse();
+      const gone = new Set<THREE.Object3D>(old.e.parts);
+      this.level.shootables = this.level.shootables.filter((o) => !gone.has(o));
       this.agentOf.delete(old.e);
       const k = this.agents.indexOf(old);
       if (k >= 0) this.agents.splice(k, 1);

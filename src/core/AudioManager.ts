@@ -6882,6 +6882,18 @@ export class AudioManager {
     this.crowdSyllable(t + 0.3, 'i', 'v', level * 1.1, 0.34);
   }
 
+  /** Oil drums, under the chant: a bar of it, boom-ba-boom-boom, `beat` seconds long. */
+  oilDrums(level = 0.3, beat = 0.92): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 3, level, 0.2);
+    for (const [at, k, f] of [[0, 1, 92], [0.375, 0.45, 128], [0.5, 0.8, 92], [0.75, 0.7, 104]] as const) {
+      const t = 0.02 + at * beat;
+      this.partial(out, { at: t, D: 0.34, type: 'sine', f: f * 1.5, f1: f * 0.55, gain: 0.85 * k, attack: 0.003 });
+      this.partial(out, { at: t, D: 0.4, type: 'triangle', f: f * 3.1, f1: f * 2.9, gain: 0.1 * k, attack: 0.002 });
+      this.burst(out, { at: t, D: 0.05, type: 'bandpass', f: 900, q: 1.2, gain: 0.35 * k, attack: 0.001 });
+    }
+  }
+
   /** The whole ring going "ooooh" as one, sliding down. */
   crowdOoh(level = 0.45): void {
     if (!this.ctx) return;

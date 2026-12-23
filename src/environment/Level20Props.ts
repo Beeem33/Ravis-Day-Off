@@ -3,7 +3,7 @@ import { RaviVisual, type RaviRig } from '../entities/RaviVisual';
 
 /**
  * Level 20's props and effects: Lucille (the bat), the sleeves he rolls up,
- * the boss's head giving under her, and what comes out of it into the sand.
+ * the boss's face getting worse, and what comes out of it into the sand.
  */
 
 // ------------------------------------------------------------------ Lucille
@@ -37,6 +37,40 @@ export function lucilleBat(): THREE.Group {
   const g = new THREE.Group();
   g.add(bat);
   return g;
+}
+
+/** What she's been in: blood over the end of the barrel, splashed and run, and hair-fine spatter down from it. */
+export function bloodyBat(bat: THREE.Group): void {
+  const m = (bat.children[0] as THREE.Mesh | undefined)?.material as THREE.MeshStandardMaterial | undefined;
+  const t = m?.map as THREE.CanvasTexture | undefined;
+  const cv = t?.image as HTMLCanvasElement | undefined;
+  if (!m || !t || !cv?.getContext) return;
+  const g = cv.getContext('2d')!;
+  const W = cv.width;
+  const H = cv.height;
+  const spot = (x: number, y: number, r: number, a: number): void => {
+    g.fillStyle = `rgba(${70 + Math.random() * 40},${2 + Math.random() * 5},4,${a})`;
+    // (the canvas goes twice round the barrel for every bit of its length: a round spot on it is squashed here)
+    for (const dx of [-W, 0, W]) {
+      g.beginPath();
+      g.ellipse(x + dx, y, r * 2.4, r, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+  };
+  // Where she landed: a smear along her, thickest a hand from the end
+  for (let i = 0; i < 150; i++) {
+    const u = Math.random() * Math.random();
+    spot(W * 0.5 + (Math.random() - 0.5) * 90 + W * 0.16, H * 0.12 + (Math.random() - 0.5) * H * 0.2, 2 + 15 * (1 - u) * Math.random(), 0.75);
+  }
+  for (let i = 0; i < 260; i++) spot(Math.random() * W, Math.pow(Math.random(), 1.7) * H * 0.62, 0.6 + Math.random() * Math.random() * 4, 0.85);
+  // and run round her
+  for (let i = 0; i < 9; i++) {
+    const y = H * (0.04 + Math.random() * 0.18);
+    const x = W * (0.55 + Math.random() * 0.2);
+    for (let k = 0; k < 60; k++) spot(x + k * 2.6, y + Math.sin(k * 0.13 + i) * 3, 1.8 + (k > 52 ? 1.4 : 0), 0.6);
+  }
+  t.needsUpdate = true;
+  m.roughness = 0.42;
 }
 
 /** Around the bat across, along it up; the top of the canvas is the barrel's end. */
@@ -347,17 +381,14 @@ float bloodRun(vec2 p, vec2 a, float len, float w, float s) {
   return (1.0 - smoothstep(ww * 0.45, ww, abs(p.x - x))) * smoothstep(-0.004, 0.0, d) * (1.0 - smoothstep(0.96, 1.04, t));
 }`;
 
-export interface HeadCave {
-  /** 0 a head .. 1 the bat's whole depth into it. Call every frame it's > 0, after the boss has posed. */
-  update(k: number, beat?: number, stain?: number): void;
+export interface BeatenFace {
+  /**
+   * How beaten his face is, how much of it's run down his front, and what the bat's done to his
+   * jaw (each 0..1). Call every frame any of them is > 0, after the boss has posed.
+   */
+  update(beat: number, stain?: number, jaw?: number): void;
 }
 
-/**
- * The boss's head, crushed: a trough pressed down into the top of his skull
- * from front to back, the sides left standing — a U, seen from in front —
- * and the inside of it dark with blood. Done in his own materials (cloned,
- * so nobody else's head goes with his), after the skinning.
- */
 const CAVE_NOISE = `
 float cvHash(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
@@ -393,9 +424,14 @@ function markArms(m: THREE.SkinnedMesh): void {
   g.setAttribute('aArm', new THREE.BufferAttribute(a, 1));
 }
 
-export function headCave(model: THREE.Object3D, head: () => Frame, skip: (o: THREE.Object3D) => boolean = () => false, chest?: () => Frame): HeadCave {
+/**
+ * What the fight does to the boss's face: bruises, splits, blood from his nose and brow and lip and
+ * down his shirt, and at the end of it the bat's mark on his jaw and what's come out of his mouth.
+ * Painted on in his own materials (cloned, so nobody else's face goes with his), after the skinning.
+ */
+export function beatenFace(model: THREE.Object3D, head: () => Frame, skip: (o: THREE.Object3D) => boolean = () => false, chest?: () => Frame): BeatenFace {
   const uni = {
-    uCave: { value: 0 },
+    uJaw: { value: 0 },
     uBeat: { value: 0 },
     uStain: { value: 0 },
     uChestC: { value: new THREE.Vector3() },
@@ -405,10 +441,8 @@ export function headCave(model: THREE.Object3D, head: () => Frame, skip: (o: THR
     uCaveC: { value: new THREE.Vector3() },
     uCaveU: { value: new THREE.Vector3(0, 1, 0) },
     uCaveF: { value: new THREE.Vector3(0, 0, 1) },
-    uCaveR: { value: new THREE.Vector3(1, 0, 0) },
-    uMeshInv: { value: new THREE.Matrix4() }
+    uCaveR: { value: new THREE.Vector3(1, 0, 0) }
   };
-  const meshes: THREE.SkinnedMesh[] = [];
   model.traverse((o) => {
     const m = o as THREE.SkinnedMesh;
     if (!m.isMesh) return;
@@ -416,6 +450,7 @@ export function headCave(model: THREE.Object3D, head: () => Frame, skip: (o: THR
     if (m.isSkinnedMesh) markArms(m);
     const patch = (src: THREE.Material): THREE.Material => {
       const c = src.clone();
+      if (src.name === 'HM_Beard') c.defines = { ...c.defines, BEARD: 1 };
       c.onBeforeCompile = (sh, r) => {
         src.onBeforeCompile?.call(src, sh, r);
         Object.assign(sh.uniforms, uni);
@@ -423,65 +458,43 @@ export function headCave(model: THREE.Object3D, head: () => Frame, skip: (o: THR
           .replace(
             '#include <common>',
             `#include <common>
-uniform float uCave;
 uniform float uBeat;
 uniform vec3 uCaveC, uCaveU, uCaveF, uCaveR;
-uniform mat4 uMeshInv;
 attribute float aArm;
 uniform float uStain;
 uniform vec3 uChestC, uChestU, uChestF, uChestR;
-varying float vDent;
-varying float vDentAll;
 varying vec3 vCave;
 varying vec3 vChest;
-${CAVE_NOISE}`
+varying vec3 vRest;`
           )
           .replace(
             '#include <skinning_vertex>',
             `#include <skinning_vertex>
-vDent = 0.0;
-vDentAll = 0.0;
+// (where it is on him at rest: a mark on flesh that's moving goes with the flesh)
+vRest = vec3(0.0);
+#ifdef USE_SKINNING
+if (aArm < 0.5) vRest = position;
+#endif
 vCave = vec3(0.0, 0.0, -1.0);
 vChest = vec3(0.0, 0.0, -1.0);
 if (uStain > 0.0) {
   vec3 sd = (modelMatrix * vec4(transformed, 1.0)).xyz - uChestC;
   vChest = vec3(dot(sd, uChestR), dot(sd, uChestU), dot(sd, uChestF));
 }
-if (uBeat > 0.0 && uCave <= 0.0 && aArm < 0.5) {
+if (uBeat > 0.0 && aArm < 0.5) {
   vec3 cd = (modelMatrix * vec4(transformed, 1.0)).xyz - uCaveC;
   vCave = vec3(dot(cd, uCaveR), dot(cd, uCaveU), dot(cd, uCaveF));
 }
-if (uCave > 0.0) {
-  vec4 cw = modelMatrix * vec4(transformed, 1.0);
-  vec3 cd = cw.xyz - uCaveC;
-  float cx = dot(cd, uCaveR);
-  float cy = dot(cd, uCaveU);
-  float cz = dot(cd, uCaveF);
-  float inHead = 1.0 - smoothstep(0.12, 0.16, length(vec3(cx, cy * 0.8, cz)));
-  float top = smoothstep(-0.035, 0.07, cy);
-  // The bat's width, its edges broken and splintered rather than clean
-  float jag = cvNoise(vec3(cz * 38.0, cy * 20.0, sign(cx) * 3.0));
-  float hw = 0.07 * (0.78 + 0.5 * jag);
-  float groove = max(0.0, 1.0 - (cx * cx) / (hw * hw));
-  float along = 1.0 - smoothstep(0.08, 0.15, abs(cz));
-  float dent = uCave * inHead * top * along;
-  vDent = dent * groove;
-  vDentAll = dent;
-  vCave = vec3(cx, cy, cz);
-  // Down the middle, caved in (its floor lumpy with what's under it); the walls of the U burst out either side
-  float floorN = cvNoise(vec3(cx * 55.0, cz * 55.0, 1.7));
-  cw.xyz += -uCaveU * dent * groove * (0.112 + floorN * 0.028) + uCaveR * sign(cx) * dent * (1.0 - groove) * (0.026 + jag * 0.022) - uCaveU * dent * 0.02;
-  transformed = (uMeshInv * cw).xyz;
-}`
+`
           );
         sh.fragmentShader = sh.fragmentShader
           .replace('#include <common>', `#include <common>
 uniform float uBeat;
 uniform float uStain;
-varying float vDent;
-varying float vDentAll;
+uniform float uJaw;
 varying vec3 vCave;
 varying vec3 vChest;
+varying vec3 vRest;
 float vWet = 0.0;
 ${CAVE_NOISE}
 ${BLOOD_RUN}`)
@@ -532,44 +545,81 @@ if (uStain > 0.0 && vChest.z > 0.02 && vChest.z < 0.24 && vChest.y < -0.02 && vC
   // and spots where drops landed
   float spots = smoothstep(0.8 - 0.06 * uStain, 0.84 - 0.06 * uStain, cvNoise(c * 75.0)) * (1.0 - smoothstep(0.07, 0.13, abs(c.x))) * step(-0.36, c.y) * smoothstep(0.2, 0.45, uStain);
   float st = clamp(max(max(soak * smoothstep(0.0, 0.25, uStain), runs), spots), 0.0, 1.0) * (1.0 - smoothstep(0.17, 0.24, c.z));
+  // (from under his chin down; soaked or not, nothing pink between)
+  st = smoothstep(0.22, 0.6, st) * smoothstep(-0.03, -0.055, c.y);
   vWet = max(vWet, st);
   vec3 blood = mix(vec3(0.42, 0.03, 0.03), vec3(0.22, 0.01, 0.01), n);
   diffuseColor.rgb = mix(diffuseColor.rgb, blood, st * 0.9);
 }
-if (vDentAll > 0.001) {
-  vec3 q = vCave * 95.0;
-  float g = clamp(vDent / max(vDentAll, 1e-4), 0.0, 1.0);
-  // In the trough: what was inside him, folded and pink-grey, and blood pooled through it
-  float folds = smoothstep(0.38, 0.62, cvNoise(q) * 0.65 + cvNoise(q * 2.3 + 7.1) * 0.35);
-  vec3 brain = mix(vec3(0.5, 0.24, 0.24), vec3(0.8, 0.55, 0.53), folds);
-  vec3 blood = vec3(0.24, 0.01, 0.008);
-  float pooled = smoothstep(0.42, 0.68, cvNoise(q * 0.55 + 3.0));
-  vec3 inside = mix(brain, blood, pooled * 0.75);
-  // At its edges: broken skull, white through the blood
-  float shard = smoothstep(0.1, 0.28, g) * (1.0 - smoothstep(0.38, 0.62, g)) * step(0.66, cvNoise(q * 0.8 + 2.0));
-  vec3 rim = mix(blood * 1.5, vec3(0.88, 0.82, 0.72), shard);
-  vec3 gore = mix(rim, inside, smoothstep(0.45, 0.75, g));
-  // And over the rest of the top of him, blood
-  float k = clamp(vDentAll * 1.8, 0.0, 1.0) * (g > 0.08 ? 1.0 : 0.8);
-  diffuseColor.rgb = mix(diffuseColor.rgb, g > 0.08 ? gore : blood * (0.8 + 0.4 * cvNoise(q * 0.4)), k);
+// Where the bat caught him, and what came out of his mouth (his face's own rest frame: his left −X, the
+// mouth at y 1.544, z out behind him)
+if (uJaw > 0.0 && vRest.y > 1.46 && vRest.y < 1.64 && vRest.z < 0.02) {
+  vec3 r = vRest;
+  vec2 m = vec2(r.x, r.y - 1.544);
+  float front = 1.0 - smoothstep(-0.05, -0.028, r.z);
+  float side = 1.0 - smoothstep(-0.012, 0.012, r.z);
+  float n = cvNoise(r * 160.0);
+  float n2 = cvNoise(r * 420.0 + 9.0);
+  // The whole of that cheek and jaw: swelling dark, the weal of the barrel redder across the middle of it
+  vec2 q = vec2(r.z + 0.03, r.y - 1.552);
+  float left = 1.0 - smoothstep(-0.034, -0.02, r.x);
+  float weal = left * side * exp(-dot(q * vec2(20.0, 38.0), q * vec2(20.0, 38.0)));
+  float deep = left * side * exp(-dot(q * vec2(15.0, 21.0), q * vec2(15.0, 21.0)));
+#ifdef BEARD
+  // (soaked into it, not lying on it; and no seeing the skin under it)
+  weal *= 0.35;
+  deep = 0.0;
+#endif
+  vec3 hurt = mix(vec3(0.3, 0.07, 0.15), vec3(0.11, 0.025, 0.08), n);
+  diffuseColor.rgb = mix(diffuseColor.rgb, hurt, clamp(deep * (0.75 + 0.5 * n), 0.0, 0.86) * uJaw);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.03, 0.035), clamp(weal * smoothstep(0.25, 0.7, n * 0.6 + n2 * 0.5) * 1.1, 0.0, 0.85) * uJaw);
+  // Split open along the bone: ragged, dark down in it, wet at the lips of it
+  float gx = r.z + 0.034;
+  float line = abs(r.y - 1.549 - gx * 0.42 - 0.0035 * (cvNoise(vec3(gx * 260.0, 3.0, 1.0)) - 0.5) * 2.0);
+  float open = 0.0042 * (1.0 - smoothstep(0.004, 0.021, abs(gx))) * (0.7 + 0.6 * n);
+  float gash = left * (1.0 - smoothstep(open * 0.6, open + 0.0009, line)) * step(0.0004, open);
+  float lipG = left * (1.0 - smoothstep(open + 0.0006, open + 0.0042, line)) * step(0.0004, open);
+  // From his mouth: over both lips, down his chin in sheets and strings, flung across his far cheek
+  float pour = 0.0;
+  if (front > 0.0) {
+    float wide = 0.021 + 0.012 * cvNoise(vec3(r.y * 90.0, 2.0, 5.0));
+    float sheet = (1.0 - smoothstep(wide * 0.75, wide, abs(m.x - 0.003))) * smoothstep(0.0135, 0.008, m.y);
+    float gone = 0.02 + 0.075 * uJaw;
+    float ends = smoothstep(-gone, -gone + 0.02 + 0.03 * cvNoise(vec3(r.x * 150.0, 1.0, 8.0)), m.y);
+    pour = sheet * ends * smoothstep(0.26, 0.48, cvNoise(vec3(r.x * 120.0, r.y * 38.0, 4.0)) + 0.3 * smoothstep(-0.03, 0.0, m.y));
+    pour = max(pour, bloodRun(m, vec2(-0.02, 0.002), 0.085 * uJaw, 0.0048, 61.0));
+    pour = max(pour, bloodRun(m, vec2(0.021, 0.0), 0.075 * uJaw, 0.0044, 73.0));
+    pour = max(pour, bloodRun(m, vec2(0.012, -0.012), 0.085 * uJaw, 0.004, 89.0));
+    pour *= front * smoothstep(1.468, 1.49, r.y);
+  }
+  float flung = smoothstep(-0.01, 0.03, r.x) * side * smoothstep(0.7, 0.76, cvNoise(r * 210.0 + 6.0) * 0.7 + cvNoise(r * 70.0) * 0.3) * smoothstep(1.6, 1.575, r.y) * smoothstep(1.485, 1.5, r.y);
+  float run = left * side * bloodRun(vec2(r.z, r.y - 1.6), vec2(-0.036, -0.05), 0.07 * uJaw, 0.0042, 97.0);
+  float b = clamp(max(max(pour, flung), max(run, lipG * 0.85)), 0.0, 1.0) * smoothstep(0.0, 0.3, uJaw);
+  // (thin where it's run over him, near black where it lies thick)
+  float thick = smoothstep(0.3, 0.75, cvNoise(vec3(r.x * 75.0, r.y * 45.0, 3.0)) * 0.7 + n2 * 0.3);
+  vec3 blood = mix(vec3(0.25, 0.011, 0.01), vec3(0.055, 0.001, 0.003), smoothstep(0.35, 1.0, b) * thick);
+#ifdef BEARD
+  blood *= 0.4;
+#endif
+  diffuseColor.rgb = mix(diffuseColor.rgb, blood, smoothstep(0.0, 0.5, b) * 0.96);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.002, 0.004), gash * uJaw);
+  vWet = max(vWet, max(b, gash * uJaw));
 }`
           )
           .replace(
             '#include <roughnessmap_fragment>',
             `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.28, clamp(vDentAll * 1.6, 0.0, 1.0));
-roughnessFactor = mix(roughnessFactor, 0.32, vWet);`
+roughnessFactor = mix(roughnessFactor, 0.36 + 0.3 * cvNoise(vRest * 230.0), vWet);`
           );
       };
-      c.customProgramCacheKey = () => `headCave:${src.customProgramCacheKey?.() ?? ''}`;
+      c.customProgramCacheKey = () => `beatenFace:${src.customProgramCacheKey?.() ?? ''}`;
       return c;
     };
     m.material = Array.isArray(m.material) ? m.material.map(patch) : patch(m.material);
-    if ((m as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(m);
   });
   return {
-    update(k: number, beat = 0, stain = 0) {
-      uni.uCave.value = k;
+    update(beat: number, stain = 0, jaw = 0) {
+      uni.uJaw.value = jaw;
       uni.uBeat.value = beat;
       uni.uStain.value = chest ? stain : 0;
       if (chest && stain > 0) {
@@ -580,18 +630,13 @@ roughnessFactor = mix(roughnessFactor, 0.32, vWet);`
         uni.uChestF.value.copy(fw);
         uni.uChestR.value.crossVectors(fw, f.up).normalize();
       }
-      if (k <= 0 && beat <= 0) return;
+      if (beat <= 0) return;
       const h = head();
       uni.uCaveC.value.copy(h.c);
       uni.uCaveU.value.copy(h.up);
       const f = h.fw.clone().addScaledVector(h.up, -h.fw.dot(h.up)).normalize();
       uni.uCaveF.value.copy(f);
       uni.uCaveR.value.crossVectors(f, h.up).normalize();
-      const m0 = meshes[0];
-      if (m0) {
-        m0.updateWorldMatrix(true, false);
-        uni.uMeshInv.value.copy(m0.matrixWorld).invert();
-      }
     }
   };
 }

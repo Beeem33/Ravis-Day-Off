@@ -156,6 +156,15 @@ const CHAIN: [string, Drive][] = [
   ['Toe_R', 'rest']
 ];
 
+/** A broken jaw: what it hangs from, how it's turned (rad, about each axis) and shoved (m) once it's off, and which way it swings. */
+const JAW = {
+  hinge: new THREE.Vector3(0, 1.575, 0),
+  turn: new THREE.Vector3(-0.22, -0.16, 0.26),
+  shift: new THREE.Vector3(0.008, -0.009, 0.002),
+  swingTurn: new THREE.Vector3(-0.1, -0.5, 0.42),
+  none: new THREE.Vector3()
+} as const;
+
 const FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'];
 
 /** A bone as the rest pose has it, shared by every copy. */
@@ -1593,9 +1602,56 @@ export class HitmanVisual {
     return out;
   }
 
-  /** A face mesh's geometry with the punch's four keys added after the ones it has. */
-  private static mashed(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  /** How far `p` is turned and shoved, a rigid thing knocked loose: about the hinges of the jaw, up in front of the ears. */
+  private static hinged(turn: THREE.Vector3, shift: THREE.Vector3, x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+    const ry = y - JAW.hinge.y;
+    const rz = z - JAW.hinge.z;
+    return out.set(turn.y * rz - turn.z * ry + shift.x, turn.z * x - turn.x * rz + shift.y, turn.x * ry - turn.y * x + shift.z);
+  }
+
+  /**
+   * A jaw broken by something coming in from his left (−X), the shape keys
+   * for it at full weight (rest frame, face to −Z):
+   *  0  the whole of it off its hinge on that side: dropped, shoved across to his right and hanging
+   *     crooked, the cheek stove in where it was hit and the end of the bone standing out on the other side;
+   *  1  it swinging on what's left, to his right (either sign).
+   * `part` is which of the face's meshes it's for: the skin tears nowhere, so it stretches from
+   * what stays to what goes; a lip is one or the other ('upper', 'lower').
+   */
+  private static jawAt(kind: number, part: string, x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+    const S = HitmanVisual.smoothstep;
+    const ax = Math.abs(x);
+    let w: number;
+    if (part === 'upper') return out.set(0, 0, 0);
+    else if (part === 'lower') {
+      return kind === 1 ? HitmanVisual.hinged(JAW.swingTurn, JAW.none, x, y, z, out) : HitmanVisual.hinged(JAW.turn, JAW.shift, x, y, z, out);
+    } else if (part === 'HitmanFace_2' || part === 'throat') w = 1 - S(1.538, 1.562, y);
+    else if (part === 'HitmanFace_4' || part === 'HitmanFace_5') w = 0;
+    else {
+      // (a line round the mouth, and further up the cheek the further out: the flesh there's slung from the cheekbone)
+      const c = S(0.024, 0.056, ax);
+      w = 1 - S(1.534 - 0.012 * c, 1.556 + 0.04 * c, y);
+    }
+    w *= S(1.466, 1.5, y) * (1 - S(-0.022, 0.014, z));
+    if (kind === 1) return HitmanVisual.hinged(JAW.swingTurn, JAW.none, x, y, z, out).multiplyScalar(w);
+    HitmanVisual.hinged(JAW.turn, JAW.shift, x, y, z, out).multiplyScalar(w);
+    if (part === 'throat') return out;
+    const f = 1 - S(-0.02, 0.012, z);
+    const cave = Math.exp(-(((x + 0.06) / 0.021) ** 2 + ((y - 1.553) / 0.019) ** 2)) * f;
+    const bone = Math.exp(-(((x - 0.062) / 0.014) ** 2 + ((y - 1.548) / 0.012) ** 2)) * f;
+    out.x += 0.012 * cave + 0.0085 * bone;
+    out.z += 0.007 * cave - 0.002 * bone;
+    return out;
+  }
+
+  /** A face mesh's geometry with the punch's four keys added after the ones it has (and the broken jaw's two, for `jaw`: the name of the mesh it is). */
+  private static mashed(src: THREE.BufferGeometry, jaw: string | null = null): THREE.BufferGeometry {
+    let part = jaw!;
+    const key = (kind: number, x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 =>
+      kind < 4 ? HitmanVisual.mashAt(kind, x, y, z, out) : HitmanVisual.jawAt(kind - 4, part, x, y, z, out);
     const g = src.clone();
+    // Which lip: his bottom one's what drops when his mouth opens
+    const open = jaw === 'HitmanFace_3' ? g.morphAttributes.position?.[0] : undefined;
     const pos = g.attributes.position;
     const nor = g.attributes.normal;
     const keys = (g.morphAttributes.position ??= []);
@@ -1605,26 +1661,27 @@ export class HitmanVisual {
     const e = new THREE.Vector3();
     const n = new THREE.Vector3();
     const H = 0.0012;
-    for (let kind = 0; kind < 4; kind++) {
+    for (let kind = 0; kind < (jaw ? 6 : 4); kind++) {
       const P = new Float32Array(pos.count * 3);
       const N = new Float32Array(pos.count * 3);
       for (let v = 0; v < pos.count; v++) {
         const x = pos.getX(v);
         const y = pos.getY(v);
         const z = pos.getZ(v);
-        HitmanVisual.mashAt(kind, x, y, z, d).toArray(P, v * 3);
+        if (open) part = open.getY(v) < -0.005 ? 'lower' : 'upper';
+        key(kind, x, y, z, d).toArray(P, v * 3);
         if (!nor) continue;
         // The way the surface turns with it: n − (∇d)ᵀn
         n.fromBufferAttribute(nor, v);
         const t = [0, 0, 0];
         for (let a = 0; a < 3; a++) {
-          HitmanVisual.mashAt(kind, x + (a === 0 ? H : 0), y + (a === 1 ? H : 0), z + (a === 2 ? H : 0), e).sub(d);
+          key(kind, x + (a === 0 ? H : 0), y + (a === 1 ? H : 0), z + (a === 2 ? H : 0), e).sub(d);
           t[a] = -e.dot(n) / H;
         }
         N.set(t, v * 3);
       }
       const at = new THREE.BufferAttribute(P, 3);
-      at.name = `Mash${kind}`;
+      at.name = kind < 4 ? `Mash${kind}` : `Jaw${kind - 4}`;
       keys.push(at);
       if (nor) g.morphAttributes.normal!.push(new THREE.BufferAttribute(N, 3));
     }
@@ -1636,20 +1693,27 @@ export class HitmanVisual {
   private mash: { inf: number[]; at: number }[] | null = null;
   private mashNow = [0, 0, 0, 0];
 
-  /** This one's face is going to be hit: give it the shape keys for it (the geometry's made once, for all of them). */
-  mashable(): void {
+  /**
+   * This one's face is going to be hit: give it the shape keys for it (the geometry's made once, for
+   * all of them). `jaw`: and his jaw's going to be broken (see setJaw).
+   */
+  mashable(jaw = false): void {
     if (this.mash) return;
-    this.fists();
+    if (!jaw) this.fists();
     const list: { inf: number[]; at: number }[] = [];
     this.mash = list;
     this.model.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
-      if (!m.isMesh || !m.name.startsWith('HitmanFace') || !m.morphTargetInfluences) return;
+      const beard = m.name === 'HitmanBeard';
+      if (!m.isMesh || !(beard || (m.name.startsWith('HitmanFace') && m.morphTargetInfluences))) return;
       const src = m.geometry;
-      m.geometry = HitmanVisual.outfitGeo(`mash:${m.name}${this.enraged ? ':rage' : ''}`, () => HitmanVisual.mashed(src));
+      m.geometry = HitmanVisual.outfitGeo(`mash:${m.name}${this.enraged ? ':rage' : ''}${jaw ? ':jaw' : ''}`, () => HitmanVisual.mashed(src, jaw ? m.name : null));
       const at = m.geometry.userData.mashFrom as number;
+      // (his beard had none of its own: it goes with the skin it's grown out of)
+      if (!m.morphTargetInfluences) m.updateMorphTargets();
+      if (!m.morphTargetInfluences) return;
       // (the same array, longer: the mouth's own keys go on writing to it)
-      while (m.morphTargetInfluences.length < at + 4) m.morphTargetInfluences.push(0);
+      while (m.morphTargetInfluences.length < at + (jaw ? 6 : 4)) m.morphTargetInfluences.push(0);
       list.push({ inf: m.morphTargetInfluences, at });
     });
   }
@@ -1733,6 +1797,45 @@ export class HitmanVisual {
     for (const m of this.mash) for (let i = 0; i < 4; i++) m.inf[m.at + i] = this.mashNow[i];
   }
 
+  private jawNow = [0, 0];
+  /** After mashable(true): his jaw broken (0..1), and swinging loose to his right (+) and left (−). */
+  setJaw(broken: number, swing: number): void {
+    if (!this.mash) return;
+    this.jawNow = [broken, swing];
+    for (const m of this.mash) for (let i = 0; i < 2; i++) m.inf[m.at + 4 + i] = this.jawNow[i];
+    // (what's in it goes with the lips by the same keys; and as far as his mouth's open)
+    this.jawBone?.position.set(0, -0.022 * this.screamNow, 0.0019 * this.screamNow);
+  }
+  private jawBone: THREE.Group | null = null;
+
+  /**
+   * Things for inside his mouth, built in the model's rest frame (their meshes with no transforms
+   * of their own): one lot goes with his skull, one with his jaw, each of them knocked about with
+   * the flesh in front of it. After mashable(true). A mesh named 'throat' hangs between the two.
+   */
+  fillMouth(skull: THREE.Object3D, jaw: THREE.Object3D): void {
+    for (const [g, part] of [[skull, 'upper'], [jaw, 'lower']] as const)
+      g.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const src = m.geometry;
+        m.geometry = HitmanVisual.mashed(src, m.name === 'throat' ? 'throat' : part);
+        src.dispose();
+        m.updateMorphTargets();
+        m.frustumCulled = false;
+        if (m.morphTargetInfluences) this.mash?.push({ inf: m.morphTargetInfluences, at: 0 });
+      });
+    this.hang(skull, 'Head');
+    const holder = new THREE.Group();
+    this.jawBone = new THREE.Group();
+    this.jawBone.add(jaw);
+    holder.add(this.jawBone);
+    this.hang(holder, 'Head');
+    // (in place of the strip the model has)
+    const own = this.model.getObjectByName('HitmanFace_4');
+    if (own) own.visible = false;
+  }
+
   /** Where his pupils sit in his eyes: across (+ his right) and up, −1..1. */
   setGaze(x: number, y: number): void {
     for (const e of this.eyes) {
@@ -1745,12 +1848,14 @@ export class HitmanVisual {
   /**
    * A point of his face, in the world: given in the model's rest frame, and
    * carried with his head, his jaw (`jaw` 0..1: how much it goes with the
-   * mouth opening) and whatever a punch is doing to the flesh there.
+   * mouth opening, broken or not) and whatever a punch is doing to the flesh there.
    */
   faceWorld(rest: THREE.Vector3, jaw: number, out: THREE.Vector3): THREE.Vector3 {
     const d = HitmanVisual._fp;
     out.copy(rest);
     if (this.mash) for (let i = 0; i < 4; i++) if (this.mashNow[i]) out.addScaledVector(HitmanVisual.mashAt(i, rest.x, rest.y, rest.z, d), this.mashNow[i]);
+    if (jaw && this.jawNow[0]) out.addScaledVector(HitmanVisual.hinged(JAW.turn, JAW.shift, rest.x, rest.y, rest.z, d), this.jawNow[0] * jaw);
+    if (jaw && this.jawNow[1]) out.addScaledVector(HitmanVisual.hinged(JAW.swingTurn, JAW.none, rest.x, rest.y, rest.z, d), this.jawNow[1] * jaw);
     out.y -= 0.022 * this.screamNow * jaw;
     out.z += 0.0019 * this.screamNow * jaw;
     const bone = HitmanVisual.template!.getObjectByName('Head')!;

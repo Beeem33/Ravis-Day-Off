@@ -2837,9 +2837,14 @@ export class Enemy {
     if (this.civilian) this.hitman?.enrage(false);
   }
 
-  /** Model only: his face can be hit (see mash). */
-  mashable(): void {
-    this.hitman?.mashable();
+  /** Model only: his face can be hit (see mash), and with `jaw` his jaw broken (see breakJaw). */
+  mashable(jaw = false): void {
+    this.hitman?.mashable(jaw);
+  }
+
+  /** Model only, after mashable(true): how broken his jaw is (0..1), and which way it's swinging. */
+  breakJaw(k: number, swing = 0): void {
+    this.hitman?.setJaw(k, swing);
   }
 
   /** Model only: his face driven to his right, to his left, flattened, and rippling. */

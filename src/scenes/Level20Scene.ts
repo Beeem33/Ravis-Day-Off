@@ -90,11 +90,11 @@ const BLOCK = { hold: 0.24, hit: 0.13, wait: 0.5, regain: 0.38, back: 0.4 };
 const FACE_HOLD = 3.2;
 /**
  * Him bent down over Ravi: where his head comes to (`at` off straight up, toward Ravi's feet, so it's
- * his own chest behind it; `far` from Ravi's eyes, drawing `back` a little for the finger), how much
+ * his own chest behind it; `far` from Ravi's eyes, drawing `back` for the finger, so the whole hand's seen), how much
  * Ravi's view closes in, how far down his face it looks, where the finger goes in that view, and how
  * he's folded to get there.
  */
-const FACE = { at: 0.85, far: 0.245, back: 0.03, fov: 40.5, aim: -0.013, lean: -1.1, hand: new THREE.Vector3(-0.034, -0.044, 0.175), shift: new THREE.Vector3(0, -0.24, -0.42), tip: 0.8 };
+const FACE = { at: 0.85, far: 0.245, back: 0.15, fov: 44, aim: -0.013, lean: -1.1, hand: new THREE.Vector3(-0.098, -0.045, 0.25), shift: new THREE.Vector3(0, -0.24, -0.42), tip: 0.8 };
 /** Ravi's: [to the body, to the head]. */
 const RAVI_DMG = { l: [1.6, 2.6], r: [2.6, 4.2] } as const;
 
@@ -2007,7 +2007,7 @@ export class Level20Scene implements GameScene {
       eye
         .clone()
         .addScaledVector(seen, FACE.hand.z - jab)
-        .addScaledVector(right, FACE.hand.x)
+        .addScaledVector(right, FACE.hand.x * THREE.MathUtils.clamp(this.cam.aspect / 1.7, 0.7, 1))
         .addScaledVector(up, FACE.hand.y - 0.17 * (1 - f) + jab * 0.5)
     );
     const P = this.flipP;
@@ -2047,7 +2047,7 @@ export class Level20Scene implements GameScene {
     }
     const E = this.eyeBlood;
     E.update(dt);
-    E.shut = 0.97 * smooth((over - 0.55) / 0.45);
+    E.shut = (0.97 - 0.77 * smooth(this.fingerK)) * smooth((over - 0.55) / 0.45);
     if (over < 0.9) return;
     this.eyeDripT -= dt;
     if (this.eyeDripT > 0 || E.landed > 11) return;
@@ -2059,8 +2059,8 @@ export class Level20Scene implements GameScene {
     const from = Math.random();
     const R = new THREE.Vector3().crossVectors(fr.fw, fr.up).normalize();
     d.p.copy(fr.c).addScaledVector(fr.fw, 0.1).addScaledVector(fr.up, from < 0.5 ? -0.03 : from < 0.8 ? -0.1 : 0.05).addScaledVector(R, (Math.random() - 0.5) * 0.07);
-    // (not over the finger, once it's up)
-    const x = 0.5 + (this.fingerK <= 0 && Math.random() < 0.5 ? -1 : 1) * (0.13 + Math.random() * 0.2);
+    // (nowhere it'd be in the way of the finger, when that comes up on his left)
+    const x = Math.random() < 0.25 ? 0.07 + Math.random() * 0.08 : 0.62 + Math.random() * 0.24;
     const y = 0.1 + Math.random() * 0.5;
     const near = 0.045;
     const tan = Math.tan(THREE.MathUtils.degToRad(this.cam.fov / 2)) * near;

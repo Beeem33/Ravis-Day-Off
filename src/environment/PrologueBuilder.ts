@@ -48,6 +48,10 @@ export interface RagerDesk {
 }
 /** Which desk that is (row, pod, place). */
 const RAGER_DESK = 'S0-2';
+/** And the one with two feet of call lists on it (its right-hand end clear for them). */
+const PAPER_DESK = 'N2-2';
+/** In this morning, on top of who's there later. */
+const EARLY = new Set(['N1-1', 'N3-1', 'N3-2', 'F1-2', 'S1-0', 'S2-1', 'S3-0', 'T1-0']);
 
 export interface Gate {
   /** The two glass flaps, hinged at the cabinets: closed at scale 1 along their length. */
@@ -102,6 +106,8 @@ export interface PrologueData {
   /** The lobby's glass front, pane by pane (z of each pane's middle in userData.z). */
   frontPanes: THREE.Mesh[];
   ragerDesk: RagerDesk;
+  /** The desk with the pile of call lists on it, by the fan (this morning only). */
+  paperDesk: { pile: THREE.Vector3; fan: THREE.Vector3; seat: Seat } | null;
 }
 
 export interface Stairs {
@@ -117,6 +123,8 @@ export interface Stairs {
   ground: (x: number, z: number) => number | null;
 }
 
+/** How far either side of the middle of the front desk the two on it sit. */
+const RECEPTION_X = 1.1;
 export const SHUTTER_Y = 1.3;
 /** The stairwell: its inside, the flight's foot and head (z), and the door off the corridor (x). */
 export const STAIR = { x0: 49.2, x1: 52.2, z0: -1.71, foot: -3.5, head: -7.9, z1: -9.7, rise: 3.2, top: 6.0, doorX0: 49.9, doorX1: 51.0 };
@@ -509,6 +517,7 @@ export class PrologueBuilder {
     plantPot: std(0x2b2b2b, 0.6)
   };
 
+  private paperDesk: PrologueData['paperDesk'] = null;
   private street: StreetLayout = { x0: LOBBY.x1, stalls: [], seats: [] };
 
   build(): PrologueData {
@@ -531,6 +540,7 @@ export class PrologueBuilder {
       shootables: this.shootables,
       glassPanes: [],
       ragerDesk: this.ragerDesk,
+      paperDesk: this.paperDesk,
       playerSpawn: new THREE.Vector3(92.6, 0, 0.4),
       playerSpawnYaw: Math.PI / 2,
       gates,
@@ -757,25 +767,27 @@ export class PrologueBuilder {
     halo.position.set(86, 3.9, L.z0 + T / 2 + 0.09);
     this.group.add(halo);
     // The desk: a long counter front, raised ledge, and the work surface behind
+    // (low enough to see who's sat at it)
     const dz = -6.3;
-    this.solid(6.2, 1.08, 0.5, 86, 0, dz, M.counter, { surface: 'wood' });
-    this.box(6.3, 0.05, 0.62, 86, 1.08, dz + 0.04, M.counterTop);
+    const ch = 0.86;
+    this.solid(6.2, ch, 0.5, 86, 0, dz, M.counter, { surface: 'wood' });
+    this.box(6.3, 0.05, 0.62, 86, ch, dz + 0.04, M.counterTop);
     this.box(6.2, 0.06, 0.04, 86, 0.1, dz + 0.27, M.ledCool);
-    for (const s of [-1, 1]) this.solid(0.5, 1.08, 1.9, 86 + s * 3.35, 0, dz - 0.7, M.counter, { surface: 'wood' });
+    for (const s of [-1, 1]) this.solid(0.5, ch, 1.9, 86 + s * 3.35, 0, dz - 0.7, M.counter, { surface: 'wood' });
     this.box(6.2, 0.04, 0.7, 86, 0.74, dz - 0.6, M.counterTop);
     // On it: the screens, a phone, the visitors' book, a bell, flowers, a card stand
-    this.monitor(85.8, 0.78, dz - 0.62, Math.PI, 'mail', 0);
-    this.monitor(87.4, 0.78, dz - 0.62, Math.PI + 0.35, 'cctv', 1);
-    // Her keyboard and mouse, at the front of the work surface where she sits
-    {
+    // A screen each, off to the outside of them, and a keyboard and mouse at the front of the work surface
+    for (const s of [-1, 1]) {
+      const x = 86 + s * RECEPTION_X;
+      this.monitor(x + s * 0.66, 0.78, dz - 0.6, Math.PI + s * 0.62, s < 0 ? 'mail' : 'cctv', s < 0 ? 0 : 1);
       const kb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.14), M.black);
-      kb.position.set(85.85, 0.79, dz - 0.87);
+      kb.position.set(x, 0.79, dz - 0.87);
       this.props.add(kb);
       const mouse = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.025, 0.1), M.black);
-      mouse.position.set(85.85 - 0.32, 0.792, dz - 0.85);
+      mouse.position.set(x - 0.32, 0.792, dz - 0.85);
       this.props.add(mouse);
     }
-    this.place(deskPhone(), 86.3, 0.78, dz - 0.6, Math.PI + 0.3);
+    this.place(deskPhone(), 86.0, 0.78, dz - 0.6, Math.PI + 0.1);
     {
       const book = new THREE.Group();
       const cover = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.03, 0.32), lam(0x2a1d14));
@@ -787,29 +799,30 @@ export class PrologueBuilder {
       pen.rotation.set(0, 0.4, Math.PI / 2);
       pen.position.set(0.12, 0.04, 0.05);
       book.add(pen);
-      this.place(book, 84.6, 1.13, dz + 0.05, 0.08);
+      this.place(book, 86.0, ch + 0.05, dz + 0.05, 0.08);
       const bell = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.steel);
-      bell.position.set(87.8, 1.13, dz + 0.08);
+      bell.position.set(86.55, ch + 0.05, dz + 0.08);
       this.props.add(bell);
       const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.05, 0.3, 14), new THREE.MeshStandardMaterial({ color: 0x9fc6c4, roughness: 0.05, transparent: true, opacity: 0.55 }));
-      vase.position.set(88.5, 1.28, dz + 0.02);
+      vase.position.set(88.75, ch + 0.2, dz + 0.02);
       this.group.add(vase);
       for (let i = 0; i < 7; i++) {
         const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.42, 4), lam(0x3f6b2e));
         const a = (i / 7) * Math.PI * 2;
-        stem.position.set(88.5 + Math.cos(a) * 0.03, 1.48, dz + 0.02 + Math.sin(a) * 0.03);
+        stem.position.set(88.75 + Math.cos(a) * 0.03, ch + 0.4, dz + 0.02 + Math.sin(a) * 0.03);
         stem.rotation.set(Math.sin(a) * 0.2, 0, Math.cos(a) * 0.2);
         this.props.add(stem);
         const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), lam([0xf2f0ea, 0xe8b4c2, 0xf6e7a8][i % 3]));
-        bloom.position.set(88.5 + Math.cos(a) * 0.07, 1.68 + (i % 2) * 0.04, dz + 0.02 + Math.sin(a) * 0.07);
+        bloom.position.set(88.75 + Math.cos(a) * 0.07, ch + 0.6 + (i % 2) * 0.04, dz + 0.02 + Math.sin(a) * 0.07);
         this.props.add(bloom);
       }
     }
-    // Her chair, and the seat
-    // (turned to face the desk, like the one she's sat in)
-    const rc = officeChair(0.5, lam(0x1e2226));
-    this.place(rc, 85.85, 0, dz - 1.3, Math.PI, this.group);
-    this.seats.push({ pos: new THREE.Vector3(85.85, 0, dz - 1.3), yaw: Math.PI, kind: 'reception', chair: rc });
+    // Their chairs, turned to face the desk, and the seats
+    for (const s of [-1, 1]) {
+      const rc = officeChair(0.46, lam(0x1e2226));
+      this.place(rc, 86 + s * RECEPTION_X, 0, dz - 1.3, Math.PI, this.group);
+      this.seats.push({ pos: new THREE.Vector3(86 + s * RECEPTION_X, 0, dz - 1.3), yaw: Math.PI, kind: 'reception', chair: rc });
+    }
 
     // ---- The directory, and a clock, by the gates
     this.place(wallBoard(directoryCanvas(), 1.2, 1.5, { frame: 0x111111, depth: 0.04 }), L.x0 + T / 2 + 0.17, 1.55, -3.4, Math.PI / 2);
@@ -1038,20 +1051,22 @@ export class PrologueBuilder {
         g.fillStyle = `rgba(${Math.random() < 0.5 ? '70,70,70' : '200,200,190'},0.2)`;
         g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
       }
-    }), 12, 80) });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(14, 160), pave);
+    }), 12, 160) });
+    // (it all runs on a good way past anywhere that can be seen from inside)
+    const LONG = 320;
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(14, LONG), pave);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(x0 + 7, -0.01, 0);
     this.group.add(ground);
-    this.solid(14, 0.3, 160, x0 + 7, -0.31, 0, pave, { collide: false });
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 170), lam(0x3c3d40));
+    this.solid(14, 0.3, LONG, x0 + 7, -0.31, 0, pave, { collide: false });
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, LONG), lam(0x3c3d40));
     road.rotation.x = -Math.PI / 2;
     road.position.set(x0 + 21, -0.12, 0);
     this.group.add(road);
-    for (let z = -84; z < 84; z += 6) if (Math.abs(z) > 4) this.box(0.15, 0.005, 3, x0 + 21, -0.115, z, lam(0xe8e4d6));
+    for (let z = -156; z < 156; z += 6) if (Math.abs(z) > 4) this.box(0.15, 0.005, 3, x0 + 21, -0.115, z, lam(0xe8e4d6));
     // Edge lines along both kerbs
-    for (const ex of [x0 + 14.35, x0 + 27.65]) this.box(0.1, 0.005, 170, ex, -0.116, 0, lam(0xd8d4c6));
-    this.box(0.3, 0.12, 170, x0 + 14.05, -0.12, 0, lam(0x8b8780));
+    for (const ex of [x0 + 14.35, x0 + 27.65]) this.box(0.1, 0.005, LONG, ex, -0.116, 0, lam(0xd8d4c6));
+    this.box(0.3, 0.12, LONG, x0 + 14.05, -0.12, 0, lam(0x8b8780));
     // Bollards along the front
     for (let z = -8; z <= 8; z += 2.2) {
       const b = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.9, 12), this.M.darkSteel);
@@ -1085,18 +1100,44 @@ export class PrologueBuilder {
           g.fillStyle = '#e8e2d6';
           g.fillRect(x * 64 + 31, y * 64 + 15, 2, 36);
         }
-    }), 11, 4);
-    const block = new THREE.Mesh(new THREE.PlaneGeometry(165, 26), new THREE.MeshLambertMaterial({ map: facade }));
-    block.rotation.y = -Math.PI / 2;
-    block.position.set(x0 + 32, 13, 0);
-    this.group.add(block);
-    // Its shopfronts, a dozen of them, and the pavement in front
-    for (let i = 0; i < 20; i++) this.place(shopfront(i, 7.5), x0 + 31.6, 0, -75 + 3.75 + i * 7.5, -Math.PI / 2);
-    const far = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 170), pave);
+    }), 1, 1);
+    // One building after another the whole length of the street, each its own
+    // height and brick (a window every 3.75 m along, 6.5 m of wall to four of
+    // them up), and at both ends one across it, so there's no seeing past
+    const wall = (len: number, h: number, tint: number, x: number, z: number, ry: number): void => {
+      const w = Math.round(len / 15) || 1;
+      const m = facade.clone();
+      m.repeat.set(w, h / 13);
+      m.needsUpdate = true;
+      const front = new THREE.Mesh(new THREE.PlaneGeometry(len, h), new THREE.MeshLambertMaterial({ map: m, color: tint }));
+      front.rotation.y = ry;
+      front.position.set(x, h / 2, z);
+      this.group.add(front);
+      // The cornice along the top, and the side and roof behind it
+      const deep = 14;
+      const back = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), ry);
+      const side = lam(new THREE.Color(0x8c6a55).multiply(new THREE.Color(tint)).getHex());
+      const bulk = this.box(len, h + 0.6, deep, x + back.x * (deep / 2 + 0.05), 0, z + back.z * (deep / 2 + 0.05), side, ry);
+      bulk.name = 'block';
+      this.box(len, 0.7, 0.7, x - back.x * 0.2, h - 0.2, z - back.z * 0.2, lam(0xcfc6b4), ry);
+    };
+    const run: [number, number, number, number][] = [
+      // [from z, to z, height, brick]
+      [-165, -112.5, 32.5, 0xd8c8b8], [-112.5, -67.5, 26, 0xffe6cc], [-67.5, -22.5, 39, 0xe8dcd0], [-22.5, 22.5, 29.25, 0xffffff],
+      [22.5, 60, 35.75, 0xd6c2ae], [60, 112.5, 26, 0xffeedd], [112.5, 165, 39, 0xe0d0c4]
+    ];
+    for (const [a, b, h, tint] of run) wall(b - a, h, tint, x0 + 32, (a + b) / 2, -Math.PI / 2);
+    for (const s of [-1, 1]) wall(75, 32.5, 0xd8c8b8, x0 + 16, s * 158, s > 0 ? Math.PI : 0);
+    // Taller ones a street or two back, over the roofs
+    for (const [z, w, h, c] of [[-128, 26, 62, 0x9a8f86], [-84, 18, 74, 0x8b8f96], [-41, 24, 58, 0xa39684], [6, 20, 66, 0x8f8a86], [47, 28, 56, 0x9a8f80], [92, 18, 78, 0x878d94], [131, 24, 60, 0xa0948a]] as const)
+      this.box(20, h, w, x0 + 74, 0, z, lam(c));
+    // Their shopfronts, all the way along, and the pavement in front
+    for (let i = 0; i < 40; i++) this.place(shopfront((i + 10) % 20, 7.5), x0 + 31.6, 0, -150 + 3.75 + i * 7.5, -Math.PI / 2);
+    const far = new THREE.Mesh(new THREE.PlaneGeometry(4.4, LONG), pave);
     far.rotation.x = -Math.PI / 2;
     far.position.set(x0 + 30.2, -0.005, 0);
     this.group.add(far);
-    this.box(0.3, 0.12, 170, x0 + 27.95, -0.12, 0, lam(0x8b8780));
+    this.box(0.3, 0.12, LONG, x0 + 27.95, -0.12, 0, lam(0x8b8780));
   }
 
   /**
@@ -1719,10 +1760,14 @@ export class PrologueBuilder {
           const desk = officeDesk(1.4);
           this.place(desk, x, 0, deskZ, deskYaw);
           const key = `${id}${gi}-${k}`;
-          const occ = occupied.has(key);
+          const later = occupied.has(key);
+          const occ = later || (!this.aftermath && EARLY.has(key));
+          const pile = key === PAPER_DESK && !this.aftermath;
           // (his desk's things kept loose, each tagged with what it is)
           const rager = key === RAGER_DESK;
           const into = rager ? this.ragerGroup : this.props;
+          // (the end of the desk the pile's on is kept clear for it)
+          const right = pile ? new THREE.Group() : into;
           const tag = (o: THREE.Object3D, kind: string): void => {
             if (rager) o.userData.kind = kind;
           };
@@ -1732,9 +1777,9 @@ export class PrologueBuilder {
           const sz = deskZ + fwd * 0.17;
           const screenYaw = userYaw === 0 ? 0 : Math.PI;
           const kind = kinds[Math.floor(r() * kinds.length)];
-          if (occ || r() < 0.5) {
+          if (later || r() < 0.5) {
             this.monitor(x - 0.18, 0.745, sz, screenYaw + 0.12, kind, Math.floor(r() * 3), undefined, undefined, into);
-            if (r() < 0.6) this.monitor(x + 0.36, 0.745, sz + fwd * -0.04, screenYaw - 0.25, kinds[Math.floor(r() * kinds.length)], Math.floor(r() * 3), undefined, undefined, into);
+            if (r() < 0.6) this.monitor(x + 0.36, 0.745, sz + fwd * -0.04, screenYaw - 0.25, kinds[Math.floor(r() * kinds.length)], Math.floor(r() * 3), undefined, undefined, right);
           } else {
             this.monitor(x, 0.745, sz, screenYaw, 'sheet', 0, undefined, undefined, into);
           }
@@ -1759,18 +1804,24 @@ export class PrologueBuilder {
             const hs = headset();
             this.place(hs, x + 0.05, 0.77, deskZ - fwd * 0.1, r() * 3);
           }
-          if (r() < 0.5) tag(this.place(paperStack(4 + Math.floor(r() * 5)), x + 0.5, 0.745, deskZ - fwd * 0.05, r() * 6, into), 'papers');
-          if (r() < 0.45) tag(this.place(ecMug(r() < 0.5), x + 0.58, 0.745, deskZ - fwd * 0.22, r() * 6, into), 'mug');
+          if (r() < 0.5) tag(this.place(paperStack(4 + Math.floor(r() * 5)), x + 0.5, 0.745, deskZ - fwd * 0.05, r() * 6, right), 'papers');
+          if (r() < 0.45) tag(this.place(ecMug(r() < 0.5), x + 0.58, 0.745, deskZ - fwd * 0.22, r() * 6, right), 'mug');
           if (r() < 0.35) tag(this.place(penCup(), x - 0.6, 0.745, deskZ + fwd * 0.2, 0, into), 'pens');
-          if (r() < 0.3) tag(this.place(flowerPot(r() < 0.5 ? 'bushy' : 'dying'), x + 0.58, 0.745, deskZ + fwd * 0.22, r() * 6, into), 'plant');
+          if (r() < 0.3) tag(this.place(flowerPot(r() < 0.5 ? 'bushy' : 'dying'), x + 0.58, 0.745, deskZ + fwd * 0.22, r() * 6, right), 'plant');
           if (r() < 0.6) this.place(pcTower(), x + 0.48, 0, deskZ + fwd * 0.05, screenYaw);
           if (r() < 0.25) tag(this.place(namePlate(['DESMOND', 'GARETH', 'ANIL', 'MEERA', 'JOE', 'TARIQ', 'NEHA', 'KIRAN'][Math.floor(r() * 8)]), x - 0.35, 0.745, deskZ - fwd * 0.3, screenYaw, into), 'plate');
           // The chair: pulled out where someone's sat in it, pushed in where not
           const chair = officeChair(0.46, lam([0x2b2f36, 0x33302c, 0x2a3340][Math.floor(r() * 3)]));
           const cz = occ ? userZ : deskZ + (userZ - deskZ) * 0.62;
-          const cyaw = userYaw + (occ ? 0 : (r() - 0.5) * 0.8);
+          const askew = later ? 0 : (r() - 0.5) * 0.8;
+          const cyaw = userYaw + (occ ? 0 : askew);
           this.place(chair, x, 0, cz, cyaw, occ ? this.group : this.props);
           if (occ) this.seats.push({ pos: new THREE.Vector3(x, 0, userZ), yaw: userYaw, kind: 'desk', chair });
+          if (pile) {
+            const fan = new THREE.Vector3(x + 1.42, 0, divZ - 0.6);
+            this.paperDesk = { pile: new THREE.Vector3(x + 0.53, 0.745, deskZ + 0.1), fan, seat: this.seats[this.seats.length - 1] };
+            this.block(fan.x - 0.22, fan.z - 0.22, fan.x + 0.22, fan.z + 0.22, 1.5);
+          }
         }
       });
     }
@@ -1785,6 +1836,8 @@ export class PrologueBuilder {
         }
         this.block(gx - 2.15, divZ - 0.85, gx + 2.15, divZ + 0.85, 1.2);
       }
+
+    if (!this.aftermath) this.litter();
 
     // ---- Round the walls
     // The cooler and the kitchen corner, north wall
@@ -1901,13 +1954,47 @@ export class PrologueBuilder {
     }
   }
 
+  /** How the floor's carpet and desks look by half past nine: lists dropped, balled up, piled anywhere there's room. */
+  private litter(): void {
+    const r = rng(977);
+    const paper = [lam(0xf4f2ea), lam(0xe9e6da), lam(0xf3e9b8)];
+    // (kept off the way down the middle, and from where the pile's sheets come down)
+    for (let i = 0; i < 90; i++) {
+      const x = 15.5 + r() * 27.5;
+      const z = (r() < 0.5 ? -1 : 1) * (r() < 0.45 ? 1.5 + r() * 1.7 : 5.6 + r() * 2.6);
+      if (x > 33.4 && x < 36.2 && z < -1 && z > -3.4) continue;
+      if (r() < 0.72) this.box(0.21, 0.0015, 0.29, x, 0.001 + i * 0.00012, z, paper[Math.floor(r() * 3)], r() * 6);
+      else {
+        const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.03 + r() * 0.012, 1), paper[Math.floor(r() * 2)]);
+        b.position.set(x, 0.03, z);
+        b.rotation.set(r() * 6, r() * 6, 0);
+        b.scale.set(1, 0.85, 1.1);
+        this.props.add(b);
+      }
+    }
+    // Boxes of more of them, one with its lid off
+    for (const [x, z, ry] of [[28.6, -4.5, 0.2], [29.0, 4.6, -0.3], [29.35, 5.2, 0.5], [22.75, 5.0, 0.1], [42.6, -5.2, 0.4]]) {
+      this.place(cardboardBox(0.42, 0.3, 0.34), x, 0, z, ry);
+      this.block(x - 0.26, z - 0.26, x + 0.26, z + 0.26, 0.35);
+      this.place(paperStack(9, 0.05), x, 0.302, z, ry);
+    }
+    // And piles of them stood on the floor at the ends of the desks, going over a bit
+    const edge = lam(0xe2ddce);
+    for (const [x, z, h] of [[21.6, -4.35, 0.5], [30.15, -4.05, 0.62], [21.65, 4.5, 0.36], [36.95, 4.1, 0.55], [23.55, -3.9, 0.3], [41.75, 4.4, 0.48]]) {
+      for (let y = 0; y < h; y += 0.05) this.box(0.215, 0.05, 0.28, x + 0.02 * Math.sin(y * 9 + x), y, z + 0.018 * Math.cos(y * 7 + x), r() < 0.4 ? paper[0] : edge, (r() - 0.5) * 0.16);
+      this.block(x - 0.16, z - 0.18, x + 0.16, z + 0.18, h);
+    }
+  }
+
   // -------------------------------------------------------------------- lights
 
   private buildLights(): void {
     const g = this.group;
     // Daylight through the front, and a fill everywhere
-    g.add(new THREE.HemisphereLight(0xdfe8f2, 0x4a4238, 0.75));
-    const sun = new THREE.DirectionalLight(0xfff1d8, 1.1);
+    // (this morning's comes through a sandstorm)
+    const storm = !this.aftermath;
+    g.add(new THREE.HemisphereLight(storm ? 0xeddcc2 : 0xdfe8f2, 0x4a4238, 0.75));
+    const sun = new THREE.DirectionalLight(storm ? 0xffd093 : 0xfff1d8, storm ? 0.85 : 1.1);
     sun.position.set(140, 40, -30);
     sun.target.position.set(80, 0, 0);
     g.add(sun, sun.target);
@@ -1919,6 +2006,8 @@ export class PrologueBuilder {
     // Lobby
     lamp(86, 5.2, 0, 14, 18, 0xf4f7ff);
     lamp(86, 4.4, -7.2, 10, 10, 0xffe2b8);
+    // (a soft one over the front desk, on the two behind it)
+    lamp(86, 2.5, -4.9, 3.2, 6, 0xffeedd);
     lamp(79, 5.0, 6.5, 8, 12);
     lamp(91, 4.6, 6, 8, 11);
     lamp(78, 3.6, -3, 6, 8);

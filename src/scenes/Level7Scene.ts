@@ -6,6 +6,7 @@ import { Events } from '../core/EventBus';
 import { Level7Builder, drawStatic, type Level7Data } from '../environment/Level7Builder';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
+import { bulletHoleCanvas } from '../fx/BulletHoleArt';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { FPSPlayer } from '../entities/FPSPlayer';
@@ -1356,16 +1357,13 @@ export class Level7Scene extends CombatScene<Level7Data> {
    * decals they would be fifty-odd draws on their own.
    */
   private bakeBulletHoles(holes: { pos: THREE.Vector3; normal: THREE.Vector3 }[]): void {
+    // Four different ones side by side, each hole one of them
+    const N = 192;
     const c = document.createElement('canvas');
-    c.width = c.height = 64;
+    c.width = N * 4;
+    c.height = N;
     const g = c.getContext('2d')!;
-    const grad = g.createRadialGradient(32, 32, 1, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(8,8,8,1)');
-    grad.addColorStop(0.22, 'rgba(22,20,18,0.95)');
-    grad.addColorStop(0.42, 'rgba(70,64,58,0.55)');
-    grad.addColorStop(1, 'rgba(110,104,96,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 4; i++) g.drawImage(bulletHoleCanvas('plaster', i + 1), i * N, 0);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.MeshLambertMaterial({
@@ -1379,9 +1377,11 @@ export class Level7Scene extends CombatScene<Level7Data> {
     const q = new THREE.Quaternion();
     const Z = new THREE.Vector3(0, 0, 1);
     const geos = holes.map((h, i) => {
-      const s = 0.07 + ((i * 37) % 10) * 0.006;
+      const s = 0.1 + ((i * 37) % 10) * 0.005;
       const geo = new THREE.PlaneGeometry(s, s);
-      geo.rotateZ(i * 1.7);
+      const uv = geo.attributes.uv;
+      for (let k = 0; k < uv.count; k++) uv.setX(k, (uv.getX(k) + (i % 4)) / 4);
+      geo.rotateZ(Math.abs(h.normal.y) > 0.7 ? i * 1.7 : Math.sin(i * 1.7) * 0.35);
       geo.applyQuaternion(q.setFromUnitVectors(Z, h.normal));
       geo.translate(h.pos.x + h.normal.x * 0.004, h.pos.y + h.normal.y * 0.004, h.pos.z + h.normal.z * 0.004);
       return geo;

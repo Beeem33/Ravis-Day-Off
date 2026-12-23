@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BloodStyle } from './BloodStyle';
+import { SprayPool } from './BloodSpray';
 
 interface Particle {
   alive: boolean;
@@ -763,7 +764,8 @@ const TYRE_SMOKE_CAP = 18;
  * and (in pools of their own) smoke, dust and metal sparks.
  */
 export class ParticleManager {
-  private solid: ParticlePool; // blood, chips, glass (normal blending)
+  private solid: ParticlePool; // chips, glass, spit (normal blending)
+  private spray: SprayPool; // blood in the air
   private smoke: SmokePool; // tyre smoke, exhaust, dust clouds (soft cards)
   private glow: ParticlePool; // muzzle sparks (additive)
   private streaks: SparkPool; // metal sparks (additive lines)
@@ -797,6 +799,7 @@ export class ParticleManager {
     this.solid = new ParticlePool(scene, 1600, false, opts.lit ?? false);
     // Made between the two point pools, so it draws after the blood and
     // before the glow: sparks stay bright in front of a cloud.
+    this.spray = new SprayPool(scene, 6000, opts.lit ?? false);
     this.smoke = new SmokePool(scene, opts.smoke ?? 720, opts.lit ?? false);
     this.glow = new ParticlePool(scene, 400, true);
     this.streaks = new SparkPool(scene, 320);
@@ -809,6 +812,7 @@ export class ParticleManager {
     // the frame after — a burnout that starts with a stutter of no smoke.
     if (dt > 0) this.frameDt = Math.min(0.1, dt);
     this.solid.update(dt);
+    this.spray.update(dt);
     this.smoke.update(dt);
     this.glow.update(dt);
     this.streaks.update(dt);
@@ -878,44 +882,127 @@ export class ParticleManager {
 
   /**
    * Wound spray. Most of it is an EXIT jet continuing along the bullet's
-   * path (tight cone, fast), with a smaller entry splash back toward the
-   * shooter and a little mist — so every kill reads as "bullet went
-   * through" in that direction, and no two look alike.
+   * path, with a smaller entry splash back toward the shooter — so every
+   * kill reads as "bullet went through" in that direction, and no two look
+   * alike. Heavier drops than the mist (BloodStyle), and fewer of the fine.
    */
   bloodSpray(pos: THREE.Vector3, dir: THREE.Vector3, big: boolean, floorY: number, hue = 0.995): void {
-    if (BloodStyle.mode === 'mist') {
-      this.bloodMist(pos, dir, big, floorY, hue);
-      return;
+    if (BloodStyle.mode === 'mist') this.bloodMist(pos, dir, big, floorY, hue);
+    else {
+      this.bloodBurst(pos, dir, floorY, hue, big ? [460, 64, 18] : [230, 30, 8], big ? 10 : 8);
+      this.bloodHaze(pos, dir, false, floorY, hue);
     }
-    const lit = hue === 0.995 ? 0 : 0.12;
-    const jet = (big ? 34 : 14) + Math.floor(Math.random() * 10);
-    const exitSpeed = 5 + Math.random() * 3.5;
-    const cone = 0.35 + Math.random() * 0.3; // per-kill variation in how tight the jet is
-    const exitPos = pos.clone().addScaledVector(dir, 0.18); // start just behind the body
-    for (let i = 0; i < jet; i++) {
-      const c = new THREE.Color().setHSL(hue, 0.9, 0.1 + lit + Math.random() * 0.2);
-      this.solid.spawn(
-        exitPos,
-        this.scatter(dir, cone, exitSpeed),
-        0.4 + Math.random() * 0.55,
-        0.12 + Math.random() * 0.22,
-        c,
-        13,
-        0.5,
-        floorY
-      );
+  }
+
+  /**
+   * The other blood (BloodStyle 'mist'): blown to a fine spray. Hundreds of
+   * specks too small to make out one by one, out fast along the hit and
+   * stopped by the air within an arm's length or two, hanging and drifting
+   * down as they thin; a few drops with weight to them going on through it.
+   */
+  bloodMist(pos: THREE.Vector3, dir: THREE.Vector3, big: boolean, floorY: number, hue = 0.995): void {
+    this.bloodBurst(pos, dir, floorY, hue, big ? [760, 60, 12] : [380, 28, 5], big ? 12 : 9.5);
+    this.bloodHaze(pos, dir, big, floorY, hue);
+  }
+
+  /**
+   * What the finest of it comes to, all together: a stain on the air along
+   * the way it went, thin enough to see through, gone in half a breath.
+   */
+  private bloodHaze(pos: THREE.Vector3, dir: THREE.Vector3, big: boolean, floorY: number, hue: number): void {
+    for (let i = 0; i < (big ? 9 : 6); i++) {
+      const p = this.smoke.spawn();
+      const k = Math.random();
+      p.pos.copy(pos).addScaledVector(dir, 0.16 + k * 0.22);
+      p.vel.copy(this.scatter(dir, 1.1, (big ? 6 : 4.6) * (0.35 + k)));
+      p.drag = 7 + Math.random() * 3;
+      p.lift = -0.5;
+      p.life = 0.22 + Math.random() * 0.3;
+      p.size0 = 0.07 + Math.random() * 0.06;
+      p.size1 = 0.3 + Math.random() * (big ? 0.32 : 0.2);
+      p.alpha = 0.09 + Math.random() * 0.08;
+      p.fadeIn = 0.02;
+      if (hue === 0.995) p.color.setRGB(0.42, 0.03, 0.035);
+      else p.color.setHSL(hue, 0.8, 0.26);
+      p.floorY = floorY === -1 ? NO_FLOOR : floorY;
+      p.wind = 0.3;
     }
-    // Entry splash: a few drops kicked back toward the shooter
-    const back = dir.clone().negate();
-    for (let i = 0; i < (big ? 8 : 4); i++) {
-      const c = new THREE.Color().setHSL(hue, 0.9, 0.15 + lit + Math.random() * 0.15);
-      this.solid.spawn(pos, this.scatter(back, 1.6, 1.8), 0.3 + Math.random() * 0.3, 0.1 + Math.random() * 0.12, c, 12, 0.8, floorY);
-    }
-    // Fine mist hanging at the wound, drifting with the exit direction
-    for (let i = 0; i < (big ? 18 : 8); i++) {
-      const c = new THREE.Color().setHSL(hue === 0.995 ? 0.99 : hue, 0.85, 0.22 + lit);
-      this.solid.spawn(pos, this.scatter(dir, 1.8, 1.6), 0.18 + Math.random() * 0.25, 0.08, c, 5, 1.6, floorY);
-    }
+  }
+
+  /** `count`: how many of [mist, droplets, drops]. */
+  private bloodBurst(pos: THREE.Vector3, dir: THREE.Vector3, floorY: number, hue: number, count: number[], speed: number): void {
+    const red = hue === 0.995;
+    const floor = floorY === -1 ? NO_FLOOR : floorY;
+    const f = this.unit(dir).clone();
+    const u = new THREE.Vector3(-f.z, 0, f.x);
+    if (u.lengthSq() < 1e-4) u.set(1, 0, 0);
+    u.normalize();
+    const w = new THREE.Vector3().crossVectors(f, u);
+    // It comes out in threads, not evenly: a handful of ways it goes, each with a share of it and a reach of its own
+    const threads = Array.from({ length: 5 + Math.floor(Math.random() * 4) }, () => {
+      const a = Math.random() * Math.PI * 2;
+      const off = Math.sqrt(Math.random()) * 0.55;
+      return { x: Math.cos(a) * off, y: Math.sin(a) * off, wide: 0.05 + Math.random() * 0.16, reach: 0.45 + Math.random() * 0.75 };
+    });
+    const c = ParticleManager.tmpC;
+    count.forEach((n, kind) => {
+      for (let i = 0; i < n; i++) {
+        const back = Math.random() < (kind === 0 ? 0.26 : 0.16);
+        const loose = kind === 0 && Math.random() < 0.38;
+        const t = threads[Math.floor(Math.random() * threads.length)];
+        const g1 = (Math.random() + Math.random() + Math.random() - 1.5) * 1.3;
+        const g2 = (Math.random() + Math.random() + Math.random() - 1.5) * 1.3;
+        const wide = back ? 0.75 : loose ? 1 : t.wide;
+        const x = (loose || back ? 0 : t.x) + g1 * wide;
+        const y = (loose || back ? 0 : t.y) + g2 * wide;
+        const m = (back ? -0.36 : 1) * speed * (loose ? 0.6 : t.reach) * (kind === 0 ? 0.15 + Math.random() * 1.05 : 0.3 + Math.random() * 0.6) / Math.sqrt(1 + x * x + y * y);
+        const d = this.spray.spawn();
+        d.vx = (f.x + u.x * x + w.x * y) * m;
+        d.vy = (f.y + u.y * x + w.y * y) * m;
+        d.vz = (f.z + u.z * x + w.z * y) * m;
+        // (some of it already on its way: it isn't all let go of at one point)
+        const lead = Math.random() * 0.012;
+        const from = back ? 0.02 : 0.2;
+        d.x = pos.x + f.x * from + d.vx * lead + (Math.random() - 0.5) * 0.03;
+        d.y = pos.y + f.y * from + d.vy * lead + (Math.random() - 0.5) * 0.03;
+        d.z = pos.z + f.z * from + d.vz * lead + (Math.random() - 0.5) * 0.03;
+        d.floorY = floor;
+        let l: number;
+        if (kind === 0) {
+          d.r = 0.0014 + Math.random() * Math.random() * 0.0032;
+          d.drag = 6 + Math.random() * 9;
+          d.gravity = 4.5;
+          d.life = 0.6 + Math.random() * Math.random() * 1.9;
+          d.alpha = 0.5 + Math.random() * 0.4;
+          l = 0.36 + Math.random() * 0.2;
+        } else if (kind === 1) {
+          d.r = 0.0022 + Math.random() * 0.0028;
+          d.drag = 2 + Math.random() * 2;
+          d.gravity = 9.8;
+          d.life = 0.5 + Math.random() * 0.7;
+          d.alpha = 0.92;
+          l = 0.26 + Math.random() * 0.14;
+        } else {
+          d.r = 0.004 + Math.random() * 0.0045;
+          d.drag = 0.5;
+          d.gravity = 9.8;
+          d.life = 0.9 + Math.random() * 0.9;
+          d.alpha = 1;
+          d.stays = true;
+          l = 0.2 + Math.random() * 0.1;
+        }
+        if (red) {
+          d.cr = l;
+          d.cg = l * 0.045;
+          d.cb = l * 0.06;
+        } else {
+          c.setHSL(hue, 0.85, l * 0.75);
+          d.cr = c.r;
+          d.cg = c.g;
+          d.cb = c.b;
+        }
+      }
+    });
   }
 
   /**
@@ -923,65 +1010,24 @@ export class ParticleManager {
    * clutching it): falls as anything does and lies where it lands, a while.
    */
   bloodDrop(pos: THREE.Vector3, vel: THREE.Vector3, size: number, floorY: number): void {
-    const l = 0.07 + Math.random() * 0.09;
-    this.dropColor.setRGB(l * 2.4, l * 0.1, l * 0.11);
-    this.solid.spawn(pos, vel, 1.4 + Math.random() * 0.8, size, this.dropColor, 9.8, 0.08, floorY);
-  }
-  private dropColor = new THREE.Color();
-
-  /**
-   * The other blood (BloodStyle 'mist'): a cloud rather than a spray. Soft
-   * dark-red puffs blown out along the hit, swelling and slowing hard as the
-   * air takes them, hanging a moment and sinking as they thin; a darker core
-   * at the wound; and only a scatter of heavy drops falling out of it.
-   */
-  bloodMist(pos: THREE.Vector3, dir: THREE.Vector3, big: boolean, floorY: number, hue = 0.995): void {
-    const red = hue === 0.995;
-    const floor = floorY === -1 ? NO_FLOOR : floorY;
-    const exit = pos.clone().addScaledVector(dir, 0.12);
-    // The cloud: out along the hit, fanning, braking
-    const n = big ? 16 : 9;
-    for (let i = 0; i < n; i++) {
-      const p = this.smoke.spawn();
-      const along = Math.random();
-      p.pos.copy(exit).addScaledVector(dir, along * 0.25);
-      p.vel.copy(this.scatter(dir, 0.9 + Math.random() * 0.6, (big ? 6.5 : 4.5) * (0.5 + along)));
-      p.drag = 4.2 + Math.random() * 2;
-      p.lift = -0.35 - Math.random() * 0.3;
-      p.life = 0.9 + Math.random() * (big ? 1.1 : 0.7);
-      p.size0 = 0.08 + Math.random() * 0.08;
-      p.size1 = (big ? 0.75 : 0.5) + Math.random() * (big ? 0.7 : 0.4);
-      p.alpha = 0.5 + Math.random() * 0.3;
-      p.fadeIn = 0.03;
-      const l = 0.07 + Math.random() * 0.08;
-      if (red) p.color.setRGB(l * 3.2, l * 0.28, l * 0.3);
-      else p.color.setHSL(hue, 0.85, 0.12 + l);
-      p.floorY = floor;
-      p.wind = 0.4;
-    }
-    // A darker knot right at the wound, there for a breath
-    for (let i = 0; i < (big ? 4 : 2); i++) {
-      const p = this.smoke.spawn();
-      p.pos.copy(pos);
-      p.vel.copy(this.scatter(dir, 1.4, 1.2));
-      p.drag = 6;
-      p.lift = -0.2;
-      p.life = 0.45 + Math.random() * 0.3;
-      p.size0 = 0.12;
-      p.size1 = 0.32 + Math.random() * 0.2;
-      p.alpha = 0.8;
-      p.fadeIn = 0.01;
-      if (red) p.color.setRGB(0.2, 0.012, 0.015);
-      else p.color.setHSL(hue, 0.9, 0.12);
-      p.floorY = floor;
-      p.wind = 0.2;
-    }
-    // A few heavy drops falling out of it
-    const lit = red ? 0 : 0.12;
-    for (let i = 0; i < (big ? 12 : 5); i++) {
-      const c = new THREE.Color().setHSL(hue, 0.9, 0.1 + lit + Math.random() * 0.12);
-      this.solid.spawn(exit, this.scatter(dir, 0.7, 3.5), 0.4 + Math.random() * 0.5, 0.1 + Math.random() * 0.14, c, 13, 0.5, floorY);
-    }
+    const l = 0.17 + Math.random() * 0.13;
+    const d = this.spray.spawn();
+    d.x = pos.x;
+    d.y = pos.y;
+    d.z = pos.z;
+    d.vx = vel.x;
+    d.vy = vel.y;
+    d.vz = vel.z;
+    d.r = 0.0026 + size * 0.024;
+    d.drag = 0.08;
+    d.gravity = 9.8;
+    d.life = 1.4 + Math.random() * 0.8;
+    d.alpha = 1;
+    d.stays = true;
+    d.floorY = floorY === -1 ? NO_FLOOR : floorY;
+    d.cr = l;
+    d.cg = l * 0.045;
+    d.cb = l * 0.055;
   }
 
   /**
@@ -1656,6 +1702,7 @@ export class ParticleManager {
   /** Drop every live particle and tracer — used after the shader warm-up. */
   clear(): void {
     this.solid.clear();
+    this.spray.clear();
     this.smoke.clear();
     this.glow.clear();
     this.streaks.clear();

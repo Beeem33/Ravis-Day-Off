@@ -479,7 +479,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       if (obj.userData.pierce && pierces < 1) {
         pierces++;
         this.impactPuff(point, normal, 'panel');
-        if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal);
+        if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal, undefined, undefined, 1, undefined, 'panel');
         // Exit-side puff
         this.impactPuff(point.clone().addScaledVector(dir, 0.1), dir, 'panel');
         remaining -= hit.distance + 0.12;
@@ -493,7 +493,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       // Decals live in world space, not on what they hit — so nothing that
       // moves gets one (`noDecal`: the cars, which get thrown; a hole would be
       // left hanging in the air where the car had been).
-      if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal);
+      if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal, undefined, undefined, 1, undefined, surface);
       audio.ricochet(point.distanceTo(this.player.position));
       return point;
     }

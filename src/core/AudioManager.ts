@@ -1684,60 +1684,51 @@ export class AudioManager {
 
   /** A fist going past: shorter and higher than legs. */
   /**
-   * An office at work, under everything: the air handling, and a floor of
-   * voices too far off to make out, rising and falling. `set(k)` is how
-   * much of the floor he's in earshot of (0 in the lobby, 1 among the desks).
+   * An office's air: the vents, low and steady, under everything. `set(k)` is
+   * how much of the floor he's in (0 in the lobby, 1 among the desks). (The
+   * voices are the people's own: hiss swelling and falling to stand in for a
+   * crowd of them came out as boots, marching.)
    */
   officeRoom(): { set(k: number): void; stop(): void } {
+    return this.steadyAir([[320, 0.05]], 0.75, 0.25);
+  }
+
+  /** A fan stood blowing: its rush, and the motor under it. `set(k)` how near. */
+  fanHum(): { set(k: number): void; stop(): void } {
+    return this.steadyAir([[900, 0.09], [210, 0.12]], 0, 1);
+  }
+
+  /** Wind and sand at the glass, from inside: `set(k)` how hard, how near. */
+  sandWind(): { set(k: number): void; stop(): void } {
+    return this.steadyAir([[260, 0.3], [620, 0.09], [5200, 0.018]], 0, 1, 1.1);
+  }
+
+  /** Noise with nothing going on in it: a layer per [lowpass, gain], as loud as `floor + k * reach`. */
+  private steadyAir(layers: [number, number][], floor: number, reach: number, ease = 0.5): { set(k: number): void; stop(): void } {
     const idle = { set: (): void => {}, stop: (): void => {} };
     if (!this.ctx) return idle;
     const ctx = this.ctx;
     const out = ctx.createGain();
     out.gain.value = 0;
     out.connect(this.sfxBus);
-    out.gain.setTargetAtTime(1, ctx.currentTime, 0.8);
-    const srcs: AudioScheduledSourceNode[] = [];
-    // The air: low, steady
-    const air = ctx.createBufferSource();
-    air.buffer = this.noiseBuffer;
-    air.loop = true;
-    const airF = ctx.createBiquadFilter();
-    airF.type = 'lowpass';
-    airF.frequency.value = 320;
-    const airG = ctx.createGain();
-    airG.gain.value = 0.05;
-    air.connect(airF).connect(airG).connect(out);
-    air.start();
-    srcs.push(air);
-    // The voices: noise through a vowel-ish band, its loudness wandering
-    const talk = ctx.createGain();
-    talk.gain.value = 0;
-    talk.connect(out);
-    for (const [f, q] of [[480, 2.2], [1150, 3], [2400, 4]] as const) {
+    const srcs = layers.map(([f, gain], i) => {
       const n = ctx.createBufferSource();
       n.buffer = this.noiseBuffer;
       n.loop = true;
-      n.playbackRate.value = 0.8 + Math.random() * 0.3;
-      const bf = ctx.createBiquadFilter();
-      bf.type = 'bandpass';
-      bf.frequency.value = f;
-      bf.Q.value = q;
+      n.playbackRate.value = 1 - i * 0.13;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = f;
       const g = ctx.createGain();
-      g.gain.value = f < 1000 ? 0.16 : 0.07;
-      const lfo = ctx.createOscillator();
-      lfo.frequency.value = 0.7 + Math.random() * 1.6;
-      const lg = ctx.createGain();
-      lg.gain.value = g.gain.value * 0.6;
-      lfo.connect(lg).connect(g.gain);
-      n.connect(bf).connect(g).connect(talk);
-      n.start(ctx.currentTime, Math.random());
-      lfo.start();
-      srcs.push(n, lfo);
-    }
+      g.gain.value = gain;
+      n.connect(lp).connect(g).connect(out);
+      n.start(0, Math.random());
+      return n;
+    });
     let alive = true;
     return {
       set: (k: number): void => {
-        if (alive) talk.gain.setTargetAtTime(Math.max(0, Math.min(1, k)), ctx.currentTime, 0.6);
+        if (alive) out.gain.setTargetAtTime(floor + reach * Math.max(0, Math.min(1, k)), ctx.currentTime, ease);
       },
       stop: (): void => {
         if (!alive) return;
@@ -1746,6 +1737,110 @@ export class AudioManager {
         for (const x of srcs) x.stop(ctx.currentTime + 1.5);
       }
     };
+  }
+
+  /** A fist on a glass door, from the other side of it: the pane booming, the frame and its handles rattling. */
+  glassPound(dist: number, pan = 0, strength = 1): void {
+    if (!this.ctx) return;
+    const a = this.atten(dist, 30);
+    if (a <= 0.02) return;
+    const out = this.place(this.ctx, dist, 1.15 * a * strength, 0.28, pan);
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    for (const [f0, f1, D, g] of [[118, 64, 0.26, 0.6], [236, 190, 0.13, 0.22]] as const) {
+      const o = ctx.createOscillator();
+      o.frequency.setValueAtTime(f0 * (0.95 + Math.random() * 0.1), t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + D);
+      const e = ctx.createGain();
+      e.gain.setValueAtTime(0.0001, t);
+      e.gain.exponentialRampToValueAtTime(g, t + 0.005);
+      e.gain.exponentialRampToValueAtTime(0.0001, t + D);
+      o.connect(e).connect(out);
+      o.start(t);
+      o.stop(t + D + 0.03);
+    }
+    this.burst(out, { D: 0.05, type: 'bandpass', f: 760, q: 1.2, gain: 0.4, attack: 0.002 });
+    for (let i = 0; i < 4; i++) this.burst(out, { at: 0.03 + i * 0.034 + Math.random() * 0.01, D: 0.03, type: 'bandpass', f: 2300 + Math.random() * 900, q: 5, gain: 0.16 * (1 - i * 0.2), attack: 0.002 });
+  }
+
+  /**
+   * Somebody screaming out in the storm, through the glass. 'help' is the
+   * word: a breath of H, the vowel, the L closing over it, and the lips
+   * shutting on the P; 'aah' just goes on for `D` seconds, falling away.
+   */
+  stormScream(kind: 'help' | 'aah', dist: number, pan = 0, base = 210, D = 0.75): void {
+    if (!this.ctx) return;
+    const a = this.atten(dist, 60);
+    if (a <= 0.02) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const out = this.place(ctx, dist, 0.95 * a, 0.3, pan);
+    const thru = ctx.createBiquadFilter();
+    thru.type = 'lowpass';
+    thru.frequency.value = 2900;
+    thru.connect(out);
+    const help = kind === 'help';
+    const h = help ? 0.07 : 0.02;
+    const end = t + h + D;
+    const amp = ctx.createGain();
+    amp.gain.setValueAtTime(0.0001, t);
+    amp.gain.setValueAtTime(0.0001, t + h * 0.6);
+    amp.gain.exponentialRampToValueAtTime(0.55, t + h + 0.05);
+    amp.gain.setValueAtTime(0.55, t + h + D * 0.62);
+    if (help) {
+      amp.gain.exponentialRampToValueAtTime(0.26, end - 0.05);
+      amp.gain.exponentialRampToValueAtTime(0.0001, end);
+    } else amp.gain.exponentialRampToValueAtTime(0.0001, end);
+    amp.connect(thru);
+    // [at the start, held, closing on the L]
+    const bands: [number, number, number, number, number][] = help
+      ? [[560, 640, 420, 5, 1], [1700, 1780, 980, 7, 0.75], [2550, 2600, 2650, 8, 0.35]]
+      : [[760, 860, 700, 5, 1], [1250, 1320, 1120, 6, 0.8], [2700, 2750, 2600, 8, 0.35]];
+    const throat = ctx.createGain();
+    for (const [f0, f1, f2, q, g] of bands) {
+      const b = ctx.createBiquadFilter();
+      b.type = 'bandpass';
+      b.Q.value = q;
+      b.frequency.setValueAtTime(f0, t);
+      b.frequency.linearRampToValueAtTime(f1, t + h + 0.08);
+      b.frequency.setValueAtTime(f1, t + h + D * 0.6);
+      b.frequency.linearRampToValueAtTime(f2, t + h + D * 0.86);
+      const e = ctx.createGain();
+      e.gain.value = g;
+      throat.connect(b).connect(e).connect(amp);
+    }
+    const vib = ctx.createOscillator();
+    vib.frequency.value = 7.2;
+    const deep = ctx.createGain();
+    deep.gain.value = base * 0.06;
+    vib.connect(deep);
+    vib.start(t);
+    vib.stop(end + 0.05);
+    for (const detune of [-8, 7]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.detune.value = detune;
+      o.frequency.setValueAtTime(base * 1.25, t);
+      o.frequency.exponentialRampToValueAtTime(base * 1.95, t + h + 0.12);
+      o.frequency.exponentialRampToValueAtTime(base * 1.75, t + h + D * 0.6);
+      o.frequency.exponentialRampToValueAtTime(base * (help ? 1.3 : 0.95), end);
+      deep.connect(o.frequency);
+      o.connect(throat);
+      o.start(t);
+      o.stop(end + 0.05);
+    }
+    this.burst(thru, { D: 0.12, type: 'bandpass', f: 1500, q: 0.8, gain: 0.25, attack: 0.02 });
+    this.burst(thru, { at: h, D: D * 0.9, type: 'bandpass', f: 1900, q: 0.8, gain: 0.09, attack: 0.05 });
+    if (help) this.burst(thru, { at: h + D + 0.05, D: 0.06, type: 'bandpass', f: 900, q: 0.7, gain: 0.3, attack: 0.002 });
+  }
+
+  /** A sheet of paper snatched up by a draught, or off a pile. */
+  paperFlick(dist = 0): void {
+    if (!this.ctx) return;
+    const a = this.atten(dist, 12);
+    if (a <= 0.02) return;
+    const out = this.place(this.ctx, dist, 0.4 * a, 0.1);
+    for (let i = 0; i < 5; i++) this.burst(out, { at: i * 0.045 + Math.random() * 0.03, D: 0.05 + Math.random() * 0.05, type: 'bandpass', f: 2600 + Math.random() * 2600, q: 0.9, gain: 0.35 - i * 0.05, attack: 0.006 });
   }
 
   /** A desk phone ringing, twice: the warble of two tones flipping fast, `distance` metres off. */

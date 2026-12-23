@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js';
+import { bulletHoleCanvas, type HoleKind } from './BulletHoleArt';
 
 export type DecalKind = 'blood' | 'bullethole' | 'pool';
 
@@ -40,7 +41,9 @@ interface Growing {
 export class BloodDecalSystem {
   private bloodMats: THREE.Material[] = [];
   private poolMats: THREE.Material[] = [];
-  private holeMat!: THREE.Material;
+  /** Bullet holes, a few of each kind of surface's. */
+  private holeMats: Record<HoleKind, THREE.Material[]>;
+  private holeSet = new Set<THREE.Material>();
   private dripMat: THREE.Material;
   private lit: boolean;
   /** Alien blood: yellow-green, not red. */
@@ -90,7 +93,12 @@ export class BloodDecalSystem {
     }
     for (let i = 0; i < 6; i++) this.bloodMats.push(this.makeMaterial(this.drawSplatter(i * 7 + 1, false), 0.65));
     for (let i = 0; i < 4; i++) this.poolMats.push(this.makeMaterial(this.drawSplatter(i * 13 + 3, true), 0.58));
-    this.holeMat = this.makeMaterial(this.drawBulletHole(), 0.9);
+    const holes = (kind: HoleKind, n: number): THREE.Material[] => Array.from({ length: n }, (_, i) => {
+      const m = this.makeMaterial(bulletHoleCanvas(kind, i + 1), 0.9);
+      this.holeSet.add(m);
+      return m;
+    });
+    this.holeMats = { plaster: holes('plaster', 5), metal: holes('metal', 3), wood: holes('wood', 3) };
     this.dripMat = this.material(0.65, {
       color: this.orange ? 0xb0500a : this.alien ? 0x6a7a10 : 0x5a0a0c,
       transparent: true,
@@ -286,28 +294,6 @@ export class BloodDecalSystem {
     return c;
   }
 
-  private drawBulletHole(): HTMLCanvasElement {
-    const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const g = c.getContext('2d')!;
-    const grad = g.createRadialGradient(32, 32, 1, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(10,8,6,0.95)');
-    grad.addColorStop(0.25, 'rgba(28,24,20,0.8)');
-    grad.addColorStop(0.6, 'rgba(60,55,48,0.28)');
-    grad.addColorStop(1, 'rgba(60,55,48,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 64, 64);
-    g.strokeStyle = 'rgba(20,17,14,0.6)';
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2 + Math.random();
-      g.beginPath();
-      g.moveTo(32 + Math.cos(a) * 5, 32 + Math.sin(a) * 5);
-      g.lineTo(32 + Math.cos(a) * (12 + Math.random() * 10), 32 + Math.sin(a) * (12 + Math.random() * 10));
-      g.stroke();
-    }
-    return c;
-  }
-
   /**
    * Clip a decal's footprint to the face of the surface it's on, so it
    * can't hang past a wall's end into a doorway or off a desk edge.
@@ -386,7 +372,7 @@ export class BloodDecalSystem {
   private instance(mat: THREE.Material, mesh: THREE.Mesh): number {
     let p = this.pools.get(mat);
     if (!p) {
-      const cap = mat === this.holeMat ? 700 : 220;
+      const cap = this.holeSet.has(mat) ? 260 : 220;
       const im = new THREE.InstancedMesh(this.geo, mat, cap);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.count = 0;
@@ -487,7 +473,9 @@ export class BloodDecalSystem {
     /** Optional travel direction: the splatter is stretched along it (projected onto the surface). */
     stretchDir?: THREE.Vector3,
     stretch = 1,
-    surface?: THREE.Object3D
+    surface?: THREE.Object3D,
+    /** What a bullet hole is in: a `surface` name (metal, wood; anything else is plaster). */
+    into?: string
   ): void {
     let mat: THREE.Material;
     let scale: number;
@@ -498,7 +486,8 @@ export class BloodDecalSystem {
       mat = this.poolMats[Math.floor(Math.random() * this.poolMats.length)];
       scale = size ?? 1.2 + Math.random() * 0.8;
     } else {
-      mat = this.holeMat;
+      const of = this.holeMats[into === 'metal' || into === 'wood' ? into : 'plaster'];
+      mat = of[Math.floor(Math.random() * of.length)];
       scale = size ?? 0.1 + Math.random() * 0.05;
     }
     const mesh = new THREE.Mesh(this.geo, mat);
@@ -515,7 +504,8 @@ export class BloodDecalSystem {
       mesh.scale.set(scale * stretch, scale * (0.55 + Math.random() * 0.25), 1);
       mesh.position.addScaledVector(proj, scale * stretch * 0.3);
     } else {
-      mesh.rotateZ(Math.random() * Math.PI * 2);
+      // (a hole's painted lit from above: on a wall it stays about the right way up)
+      mesh.rotateZ(kind === 'bullethole' && Math.abs(n.y) < 0.7 ? (Math.random() - 0.5) * 0.7 : Math.random() * Math.PI * 2);
     }
 
     // On a surface that isn't flat (a cave's rock, marked `projectDecals`): laid over its folds,

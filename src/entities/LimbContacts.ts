@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { BodyPile, nearest, type PileBody, type PilePart } from './BodyPile';
 
 /**
  * A ragdoll's limbs kept out of each other. The bodies cannon knows about
@@ -66,44 +67,19 @@ for (const s of ['L', 'R'] as const) {
 
 const _v = new THREE.Vector3();
 const _spineQ = new THREE.Quaternion();
-const _d1 = new THREE.Vector3();
-const _d2 = new THREE.Vector3();
-const _r = new THREE.Vector3();
-
-/** The nearest points of two segments. */
-function nearest(a0: THREE.Vector3, a1: THREE.Vector3, b0: THREE.Vector3, b1: THREE.Vector3, pa: THREE.Vector3, pb: THREE.Vector3): number {
-  _d1.subVectors(a1, a0);
-  _d2.subVectors(b1, b0);
-  _r.subVectors(a0, b0);
-  const a = Math.max(1e-8, _d1.lengthSq());
-  const e = Math.max(1e-8, _d2.lengthSq());
-  const f = _d2.dot(_r);
-  const c = _d1.dot(_r);
-  const b = _d1.dot(_d2);
-  const den = a * e - b * b;
-  const clamp = THREE.MathUtils.clamp;
-  // (side by side, anywhere along them is as near: the middle, rather than flicking end to end)
-  let s = den > 1e-5 * a * e ? clamp((b * f - c * e) / den, 0, 1) : 0.5;
-  let t = (b * s + f) / e;
-  if (t < 0 || t > 1) {
-    t = clamp(t, 0, 1);
-    s = clamp((b * t - c) / a, 0, 1);
-  }
-  pa.copy(a0).addScaledVector(_d1, s);
-  pb.copy(b0).addScaledVector(_d2, t);
-  return pa.distanceTo(pb);
-}
 
 /** Every limb of one ragdoll as it's drawn, worked out once a step for all its contacts. */
-class DrawnLimbs {
+class DrawnLimbs implements PileBody {
   readonly at = new Map<Part, [THREE.Vector3, THREE.Vector3]>();
   /** Limbs that have come off him: no longer where the bones would say. */
   readonly loose = new Set<string>();
+  /** The same, for whoever falls across him (see BodyPile). */
+  readonly parts: PilePart[] = [];
   private step = -1;
   private pos = new Map<string, THREE.Vector3>();
   private quat = new Map<string, THREE.Quaternion>();
 
-  constructor(private bodies: ReadonlyMap<string, CANNON.Body>) {
+  constructor(readonly bodies: ReadonlyMap<string, CANNON.Body>, readonly onWake?: () => boolean, readonly kept?: () => boolean) {
     for (const n of bodies.keys()) {
       this.pos.set(n, new THREE.Vector3());
       this.quat.set(n, new THREE.Quaternion());
@@ -112,6 +88,7 @@ class DrawnLimbs {
       for (const k of ['thigh', 'shin', 'foot', 'arm', 'fore', 'chest', 'belly'] as const) this.at.set(`${k}${s}`, [new THREE.Vector3(), new THREE.Vector3()]);
     }
     this.at.set('skull', [new THREE.Vector3(), new THREE.Vector3()]);
+    for (const [k, [p0, p1]] of this.at) if (bodies.has(bodyOf(k))) this.parts.push({ body: bodyOf(k), p0, p1, r: radiusOf(k) });
   }
 
   refresh(step: number): void {
@@ -242,9 +219,10 @@ export class LimbContact extends CANNON.Constraint {
   }
 }
 
-/** Everything that can meet on this ragdoll, put into the world with it. */
-export function addLimbContacts(world: CANNON.World, bodies: ReadonlyMap<string, CANNON.Body>): void {
-  const limbs = new DrawnLimbs(bodies);
+/** Everything that can meet on this ragdoll, put into the world with it; and he's one of the dead who can fall on each other there. */
+export function addLimbContacts(world: CANNON.World, bodies: ReadonlyMap<string, CANNON.Body>, onWake?: () => boolean, kept?: () => boolean): void {
+  const limbs = new DrawnLimbs(bodies, onWake, kept);
+  BodyPile.add(world, limbs);
   for (const [a, b] of PAIRS) {
     const A = bodies.get(bodyOf(a[0]));
     const B = bodies.get(bodyOf(b[0]));

@@ -1,3 +1,4 @@
+import { SEA_GLSL, seaTile } from '../fx/SeaTile';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm } from './Level16Builder';
@@ -231,6 +232,13 @@ export function buildBeach(): Beach {
   wg.rotateX(-Math.PI / 2);
   wg.translate(0, 0, 640);
   const wp = wg.getAttribute('position') as THREE.BufferAttribute;
+  // (its points packed in along the shore where he is, a few hundred metres apart by the horizon: the
+  // waves break along lines of its depth, and those want to be curves)
+  for (let i = 0; i < wp.count; i++) {
+    const u = wp.getX(i) / 1200;
+    wp.setX(i, Math.sign(u) * Math.pow(Math.abs(u), 1.8) * 1200);
+    wp.setZ(i, -10 + 1300 * Math.pow((wp.getZ(i) + 10) / 1300, 2.3));
+  }
   const depth = new Float32Array(wp.count);
   for (let i = 0; i < wp.count; i++) depth[i] = -sandY(wp.getX(i), Math.min(wp.getZ(i), 120)) - Math.max(0, wp.getZ(i) - 120) * 0.12;
   wg.setAttribute('aDepth', new THREE.BufferAttribute(depth, 1));
@@ -239,11 +247,12 @@ export function buildBeach(): Beach {
     depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
+      uTile: { value: seaTile() },
       uSun: { value: BEACH_SUN.clone() },
-      uShallow: { value: new THREE.Color(0x6fe3d6) },
-      uMid: { value: new THREE.Color(0x14b2c4) },
-      uDeep: { value: new THREE.Color(0x0b4f8c) },
-      uSky: { value: new THREE.Color(0xbfe0f2) },
+      uShallow: { value: new THREE.Color(0x4cc6b6) },
+      uMid: { value: new THREE.Color(0x0f8fa8) },
+      uDeep: { value: new THREE.Color(0x064468) },
+      uSky: { value: new THREE.Color(0x5f9fd0) },
       uFog: { value: new THREE.Color(0xcfe6f2) }
     },
     vertexShader: /* glsl */ `
@@ -269,34 +278,54 @@ export function buildBeach(): Beach {
       uniform vec3 uSun, uShallow, uMid, uDeep, uSky, uFog;
       varying float vDepth;
       varying vec3 vWorld;
-      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float n2(vec2 p) {
-        vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y);
-      }
+      ${SEA_GLSL}
       void main() {
         float wash = sin(uTime * 0.55) * 0.035 + 0.01;
         float d = vDepth + wash;
         if (d < -0.02) discard;
         vec2 p = vWorld.xz;
-        float rip = n2(p * 0.9 + vec2(uTime * 0.25, uTime * 0.1)) * 0.6 + n2(p * 2.3 - vec2(uTime * 0.3, 0.0)) * 0.4;
-        vec3 n = normalize(vec3((rip - 0.5) * 0.35, 1.0, (n2(p * 1.7 + 3.0 + uTime * 0.2) - 0.5) * 0.35));
         vec3 toCam = cameraPosition - vWorld;
         float dist = length(toCam);
         vec3 v = toCam / dist;
-        float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-        vec3 body = mix(uShallow, uMid, smoothstep(0.2, 3.0, d));
-        body = mix(body, uDeep, smoothstep(4.0, 22.0, d));
-        vec3 col = mix(body, uSky, fres * 0.7);
-        float spec = pow(max(dot(reflect(-v, n), uSun), 0.0), 160.0);
-        col += vec3(1.0, 0.97, 0.9) * spec * 1.8;
-        // Foam where it breaks on the sand, a line of it that comes and goes
-        float edge = 1.0 - smoothstep(0.0, 0.12 + rip * 0.08, d);
-        float lace = smoothstep(0.45, 0.75, n2(p * 3.0 + uTime * 0.4));
-        float band = smoothstep(0.55, 0.8, sin(d * 9.0 - uTime * 1.6) * 0.5 + 0.5) * (1.0 - smoothstep(0.2, 0.9, d)) * lace;
-        col = mix(col, vec3(0.97, 0.99, 1.0), clamp(edge * 0.9 + band * 0.6, 0.0, 1.0));
-        float alpha = mix(0.45, 0.96, smoothstep(0.0, 1.6, d));
-        alpha = max(alpha, edge * 0.85);
+        float fp = max(length(dFdx(p)), length(dFdy(p)));
+        // Hardly a ripple in the shallows, the breeze on it further out
+        float patchy = texture2D(uTile, p / 410.0 + uTime * 0.0012).b;
+        Sea w = seaAt(p + vec2(0.0, uTime * -0.7), fp, mix(0.42, 1.0, smoothstep(0.4, 14.0, d)) * (0.72 + 0.56 * patchy));
+        vec3 n = normalize(vec3(-w.g.x, 1.0, -w.g.y));
+
+        // Clear over the sand, going green and then blue as the bottom drops away
+        vec3 body = mix(uShallow, uMid, 1.0 - exp(-d * 0.55));
+        body = mix(body, uDeep, 1.0 - exp(-max(d - 2.0, 0.0) * 0.16));
+        // Weed and rock down there, in patches
+        float beds = smoothstep(0.52, 0.66, texture2D(uTile, p / 173.0 + 0.31).b * 0.6 + texture2D(uTile, p / 61.0).b * 0.4);
+        body *= 1.0 - 0.34 * beds * smoothstep(0.7, 1.8, d) * (1.0 - smoothstep(6.0, 14.0, d));
+        // The sun through the ripples, netted over the sand
+        float net = abs(texture2D(uTile, p / 7.0 + vec2(uTime * 0.035, 0.0)).b + texture2D(uTile, p.yx / 6.1 - vec2(0.0, uTime * 0.03)).b - 1.0);
+        float caus = pow(1.0 - clamp(net * 2.6, 0.0, 1.0), 5.0) * smoothstep(0.05, 0.4, d) * exp(-d * 0.7) * (1.0 - smoothstep(15.0, 90.0, dist));
+        body += vec3(0.34, 0.36, 0.27) * caus;
+        body += vec3(0.0, 0.05, 0.05) * max(w.h, 0.0) * smoothstep(1.0, 5.0, d);
+
+        float fres = seaFresnel(max(dot(n, v), 0.02), w.rough);
+        vec3 r = reflect(-v, n);
+        vec3 col = mix(body, mix(uFog, uSky, pow(clamp(abs(r.y) + sqrt(w.rough) * 0.75, 0.0, 1.0), 0.55)), fres);
+        float glit = min(seaGlitter(w.g, v, uSun, w.rough) * 1.2, 4.0);
+        col += vec3(1.0, 0.95, 0.84) * glit;
+
+        // Foam where it breaks on the sand: small waves rolling in one behind another, each with a
+        // bright front and a net of old foam trailing out after it, and the last of it thin on the sand
+        float lace = texture2D(uTile, p / 5.3 + vec2(0.0, uTime * 0.012)).b * 0.55 + texture2D(uTile, p.yx / 2.3 + uTime * 0.01).b * 0.45;
+        float holes = 1.0 - smoothstep(0.02, 0.1, abs(lace - 0.5));
+        float along = (texture2D(uTile, vec2(p.x / 95.0, uTime * 0.006)).b - 0.5) * 2.2;
+        float ph = fract(d * 1.05 + uTime * 0.13 + along * 0.55);
+        float shoaling = smoothstep(0.03, 0.16, d) * (1.0 - smoothstep(0.55, 1.25, d));
+        float front = smoothstep(0.0, 0.035, ph) * (1.0 - smoothstep(0.07, 0.17, ph));
+        float trail = (1.0 - smoothstep(0.12, 0.75, ph)) * holes;
+        float edge = 1.0 - smoothstep(0.012, 0.05 + 0.06 * lace, d);
+        float foam = clamp(front * shoaling * smoothstep(0.3, 0.55, lace + 0.12) + trail * shoaling * 0.62 + edge * (0.35 + 0.65 * holes), 0.0, 1.0);
+        // Out past that, the odd crest going over
+        foam = max(foam, smoothstep(0.46, 0.6, w.fold + (lace - 0.5) * 0.3 + (patchy - 0.5) * 0.4) * smoothstep(5.0, 14.0, d) * (1.0 - smoothstep(1.0, 6.0, fp)) * 0.8);
+        col = mix(col, vec3(0.95, 0.97, 0.98), foam * 0.94);
+        float alpha = clamp(max(mix(0.2, 0.97, 1.0 - exp(-max(d, 0.0) * 1.15)), max(fres, foam * 0.94)) + min(glit, 1.0) * 0.5, 0.0, 1.0);
         float fogF = smoothstep(260.0, 1800.0, dist);
         col = mix(col, uFog, fogF);
         gl_FragColor = vec4(col, alpha);

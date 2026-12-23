@@ -332,6 +332,21 @@ if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR
 
 // ------------------------------------------------------------------ the head
 
+/**
+ * A run of blood down a face, from `a`, `len` long and about `w` either side: it wanders, thickens
+ * and thins, and ends in the bead it's running from.
+ */
+const BLOOD_RUN = /* glsl */ `
+float bloodRun(vec2 p, vec2 a, float len, float w, float s) {
+  float d = a.y - p.y;
+  if (d < -0.004 || len < 0.002) return 0.0;
+  float t = d / len;
+  float x = a.x + (cvNoise(vec3(p.y * 55.0, s, 1.0)) - 0.5) * 0.013 * smoothstep(0.0, 0.025, d);
+  float b = (t - 0.93) / 0.07;
+  float ww = w * (mix(1.2, 0.62, smoothstep(0.0, 0.6, t)) + 0.6 * exp(-b * b)) * (0.7 + 0.6 * cvNoise(vec3(p.y * 170.0, s, 4.0)));
+  return (1.0 - smoothstep(ww * 0.45, ww, abs(p.x - x))) * smoothstep(-0.004, 0.0, d) * (1.0 - smoothstep(0.96, 1.04, t));
+}`;
+
 export interface HeadCave {
   /** 0 a head .. 1 the bat's whole depth into it. Call every frame it's > 0, after the boss has posed. */
   update(k: number, beat?: number, stain?: number): void;
@@ -362,6 +377,22 @@ float cvNoise(vec3 x) {
 `;
 
 type Frame = { c: THREE.Vector3; up: THREE.Vector3; fw: THREE.Vector3 };
+/** Marks a skinned mesh's hands and arms (`aArm` 1), so what's on his face isn't on a fist held up by it. */
+function markArms(m: THREE.SkinnedMesh): void {
+  const g = m.geometry;
+  const si = g.getAttribute('skinIndex');
+  const sw = g.getAttribute('skinWeight');
+  if (!si || !sw || g.getAttribute('aArm')) return;
+  const arm = m.skeleton.bones.map((b) => /Arm|Hand|Thumb|Index|Middle|Ring|Little|Pinky/i.test(b.name));
+  const a = new Float32Array(si.count);
+  for (let i = 0; i < si.count; i++) {
+    let w = 0;
+    for (let k = 0; k < 4; k++) if (arm[si.getComponent(i, k)]) w += sw.getComponent(i, k);
+    a[i] = w > 0.5 ? 1 : 0;
+  }
+  g.setAttribute('aArm', new THREE.BufferAttribute(a, 1));
+}
+
 export function headCave(model: THREE.Object3D, head: () => Frame, skip: (o: THREE.Object3D) => boolean = () => false, chest?: () => Frame): HeadCave {
   const uni = {
     uCave: { value: 0 },
@@ -382,6 +413,7 @@ export function headCave(model: THREE.Object3D, head: () => Frame, skip: (o: THR
     const m = o as THREE.SkinnedMesh;
     if (!m.isMesh) return;
     for (let p: THREE.Object3D | null = o; p; p = p.parent) if (skip(p)) return;
+    if (m.isSkinnedMesh) markArms(m);
     const patch = (src: THREE.Material): THREE.Material => {
       const c = src.clone();
       c.onBeforeCompile = (sh, r) => {
@@ -395,6 +427,7 @@ uniform float uCave;
 uniform float uBeat;
 uniform vec3 uCaveC, uCaveU, uCaveF, uCaveR;
 uniform mat4 uMeshInv;
+attribute float aArm;
 uniform float uStain;
 uniform vec3 uChestC, uChestU, uChestF, uChestR;
 varying float vDent;
@@ -414,7 +447,7 @@ if (uStain > 0.0) {
   vec3 sd = (modelMatrix * vec4(transformed, 1.0)).xyz - uChestC;
   vChest = vec3(dot(sd, uChestR), dot(sd, uChestU), dot(sd, uChestF));
 }
-if (uBeat > 0.0 && uCave <= 0.0) {
+if (uBeat > 0.0 && uCave <= 0.0 && aArm < 0.5) {
   vec3 cd = (modelMatrix * vec4(transformed, 1.0)).xyz - uCaveC;
   vCave = vec3(dot(cd, uCaveR), dot(cd, uCaveU), dot(cd, uCaveF));
 }
@@ -450,7 +483,8 @@ varying float vDentAll;
 varying vec3 vCave;
 varying vec3 vChest;
 float vWet = 0.0;
-${CAVE_NOISE}`)
+${CAVE_NOISE}
+${BLOOD_RUN}`)
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
@@ -466,13 +500,20 @@ if (uBeat > 0.0 && vCave.z > 0.02) {
   float b4 = (1.0 - smoothstep(0.008, 0.03, length((f.xy - vec2(0.045, -0.07)) * vec2(1.2, 1.0)))) * smoothstep(0.7, 0.9, uBeat);
   float bruise = clamp(max(max(b1, b2), max(b3, b4)) * (0.7 + 0.4 * n), 0.0, 1.0) * front;
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.36, 0.13, 0.24), vec3(0.16, 0.05, 0.11), n), bruise * 0.78);
-  float nose = (1.0 - smoothstep(0.008, 0.013 + 0.004 * n, abs(f.x))) * step(f.y, -0.026) * step(-0.07 - 0.03 * smoothstep(0.35, 0.7, uBeat) - 0.01 * n, f.y) * smoothstep(0.22, 0.38, uBeat);
-  float brow = (1.0 - smoothstep(0.004, 0.009, length(f.xy - vec2(0.032, 0.05))))
-    + (1.0 - smoothstep(0.003, 0.006, abs(f.x - 0.046 - 0.005 * sin(f.y * 90.0)))) * step(f.y, 0.05) * step(0.05 - 0.13 * smoothstep(0.55, 0.95, uBeat), f.y);
-  brow *= smoothstep(0.55, 0.7, uBeat);
-  float lip = (1.0 - smoothstep(0.003, 0.006, abs(f.x + 0.022 + 0.004 * sin(f.y * 70.0)))) * step(f.y, -0.068) * step(-0.068 - 0.06 * smoothstep(0.45, 0.85, uBeat), f.y) * smoothstep(0.45, 0.6, uBeat);
-  float bl = clamp(nose + brow + lip, 0.0, 1.0) * front;
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.4, 0.02, 0.02) * (0.8 + 0.3 * n), bl * 0.92);
+  // (from both nostrils, one worse than the other, over his lips and down his chin; caught and smeared round his mouth)
+  float far = smoothstep(0.35, 0.7, uBeat);
+  float nose = max(bloodRun(f.xy, vec2(0.0055, -0.043), 0.034 + 0.035 * far, 0.0048, 3.0), bloodRun(f.xy, vec2(-0.0055, -0.043), 0.02 + 0.03 * far, 0.0036, 11.0));
+  nose = max(nose, bloodRun(f.xy, vec2(0.012, -0.05), 0.02 + 0.03 * far, 0.0028, 23.0));
+  float smear = 1.0 - length((f.xy - vec2(0.003, -0.05)) * vec2(52.0, 95.0));
+  nose = max(nose, smoothstep(0.42, 0.62, smear * 0.7 + cvNoise(f * 230.0) * 0.45) * 0.75);
+  nose *= smoothstep(0.22, 0.38, uBeat);
+  float brow = 1.0 - smoothstep(0.004, 0.009, length(f.xy - vec2(0.032, 0.05)) + 0.004 * (n - 0.5));
+  brow = max(brow, bloodRun(f.xy, vec2(0.036, 0.05), 0.13 * smoothstep(0.55, 0.95, uBeat), 0.004, 37.0)) * smoothstep(0.55, 0.7, uBeat);
+  float lip = bloodRun(f.xy, vec2(-0.02, -0.066), 0.06 * smoothstep(0.45, 0.85, uBeat), 0.0036, 51.0) * smoothstep(0.45, 0.6, uBeat);
+  float bl = clamp(max(nose, max(brow, lip)), 0.0, 1.0) * front;
+  // Thick and dark down the middle of a run, thinner and redder at its edges
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.34, 0.016, 0.012), vec3(0.15, 0.004, 0.005), smoothstep(0.35, 1.0, bl) * (0.55 + 0.45 * n)), smoothstep(0.0, 0.45, bl) * 0.95);
+  vWet = bl;
 }
 // What's run off his chin: down the front of him from under his collar, soaked into the
 // shirt and the suit, more of it the longer it goes on (chest frame: origin the base of his
@@ -491,7 +532,7 @@ if (uStain > 0.0 && vChest.z > 0.02 && vChest.z < 0.24 && vChest.y < -0.02 && vC
   // and spots where drops landed
   float spots = smoothstep(0.8 - 0.06 * uStain, 0.84 - 0.06 * uStain, cvNoise(c * 75.0)) * (1.0 - smoothstep(0.07, 0.13, abs(c.x))) * step(-0.36, c.y) * smoothstep(0.2, 0.45, uStain);
   float st = clamp(max(max(soak * smoothstep(0.0, 0.25, uStain), runs), spots), 0.0, 1.0) * (1.0 - smoothstep(0.17, 0.24, c.z));
-  vWet = st;
+  vWet = max(vWet, st);
   vec3 blood = mix(vec3(0.42, 0.03, 0.03), vec3(0.22, 0.01, 0.01), n);
   diffuseColor.rgb = mix(diffuseColor.rgb, blood, st * 0.9);
 }

@@ -9,6 +9,7 @@ import { FirstPersonArms, HAND, grip, mixShape } from '../entities/RaviVisual';
 import { DropKickLegs } from '../entities/DropKickLegs';
 import { ParticleManager } from '../fx/ParticleManager';
 import { airliner, exhaustTrail, type Aircraft } from '../environment/Level19Sky';
+import * as Cabin from '../environment/Level19Cabin';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import { smooth, wrapAngle } from './cutscene';
 
@@ -56,6 +57,8 @@ const PITCH = 0.86;
 const ROWS = 23;
 const ROW_LAST = ROW0 + (ROWS - 1) * PITCH;
 const SEAT_X = [0.66, 1.1, 1.54];
+/** How far below the floor they stand for their soles to be on it, sat down. */
+const SOLES = 0.036;
 const DOOR_Z0 = 8.45;
 const DOOR_Z1 = 9.35;
 const DOOR_ZC = (DOOR_Z0 + DOOR_Z1) / 2;
@@ -82,6 +85,7 @@ const COPILOT = V(0.55, FLOOR, -15.95);
 const DIVE = -0.2;
 const DIVE_OUT = -0.6;
 const PAPERS = 190;
+const TROUSERS = [0x2f4a7a, 0x23262d, 0x8a7a5c, 0x54585f, 0x1d2d4a, 0x6a5240, 0x3f4a3a, 0x9a9488];
 /**
  * The dropkick: back across the aisle for a run at the door, two strides, off
  * the floor — both boots into it at IMPACT — and down flat on his back; up
@@ -256,6 +260,7 @@ export class PlaneEvent {
   private papers!: THREE.InstancedMesh;
   private paper: { p: THREE.Vector3; v: THREE.Vector3; r: THREE.Euler; w: THREE.Vector3 }[] = [];
   private lights!: THREE.MeshBasicMaterial;
+  private vault!: THREE.MeshStandardMaterial;
   private runPhase = 0;
   private runK = 0;
   private joltT = 1;
@@ -293,7 +298,7 @@ export class PlaneEvent {
 
     // ---- the cabin
     const sc = this.cabin;
-    sc.add(new THREE.HemisphereLight(0xfff6ea, 0x4a4844, 1.5));
+    sc.add(new THREE.HemisphereLight(0xfff6ea, 0x77726a, 1.5));
     const key = new THREE.DirectionalLight(0xfff1dc, 1.4);
     key.position.set(0.6, 1, -0.4);
     sc.add(key);
@@ -330,16 +335,21 @@ export class PlaneEvent {
     this.panic = new PanicArms(this.armsCam);
 
     // The masks, down out of the ceiling over every row, swinging
-    const maskGeo = new THREE.CylinderGeometry(0.05, 0.065, 0.08, 10);
-    maskGeo.translate(0, -0.42, 0);
-    const tube = new THREE.CylinderGeometry(0.006, 0.006, 0.4, 4);
-    tube.translate(0, -0.2, 0);
-    const merged = mergeTwo(maskGeo, tube);
-    this.masks = new THREE.InstancedMesh(merged, new THREE.MeshStandardMaterial({ color: 0xf2c418, roughness: 0.6 }), ROWS * 4);
+    // (a yellow cup with its strap, the bag under it, on a clear tube)
+    const cup = new THREE.CylinderGeometry(0.036, 0.058, 0.075, 14, 1, true);
+    const maskGeo = Cabin.merge([
+      Cabin.piece(cup, 0xf2c418, 0, -0.42, 0),
+      Cabin.piece(new THREE.CircleGeometry(0.036, 14), 0xe0b010, 0, -0.383, 0, -Math.PI / 2),
+      Cabin.piece(new THREE.TorusGeometry(0.058, 0.006, 6, 16), 0xf7d64a, 0, -0.458, 0, Math.PI / 2),
+      Cabin.piece(new THREE.TorusGeometry(0.075, 0.0022, 4, 16, Math.PI), 0xf4f4ee, 0, -0.44, 0.01, 2.5),
+      Cabin.piece(new THREE.SphereGeometry(0.03, 10, 8).scale(1, 1.7, 0.28), 0xcfd8dc, 0.034, -0.35, 0, 0, 0, 0.25),
+      Cabin.piece(new THREE.CylinderGeometry(0.0045, 0.0045, 0.385, 5), 0xdde4e8, 0, -0.1925, 0)
+    ]);
+    this.masks = new THREE.InstancedMesh(maskGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, side: THREE.DoubleSide }), ROWS * 6);
     let mi = 0;
     for (let r = 0; r < ROWS; r++) {
-      for (const x of [-1.1, -0.66, 0.66, 1.1]) {
-        this.maskAt.push(V(x, 0.98, ROW0 + r * PITCH - 0.1));
+      for (const x of [-1.32, -1.2, -1.08, 1.08, 1.2, 1.32]) {
+        this.maskAt.push(V(x, 0.965, ROW0 + r * PITCH - 0.2));
         mi++;
       }
     }
@@ -362,6 +372,15 @@ export class PlaneEvent {
     return m;
   }
 
+  /** One geometry in many places. */
+  private many(geo: THREE.BufferGeometry, mat: THREE.Material, at: THREE.Matrix4[]): THREE.InstancedMesh {
+    const im = new THREE.InstancedMesh(geo, mat, at.length);
+    at.forEach((m, i) => im.setMatrixAt(i, m));
+    im.frustumCulled = false;
+    this.cabin.add(im);
+    return im;
+  }
+
   private solid(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
     this.colliders.push({ box: new THREE.Box3(V(x0, y0, z0), V(x1, y1, z1)) });
   }
@@ -382,65 +401,106 @@ export class PlaneEvent {
     sc.add(shell);
     // Front: the nose bulkhead behind the panel; back: the rear bulkhead
     const dark = new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.7 });
-    const panelMat = new THREE.MeshStandardMaterial({ color: 0x2b2f35, roughness: 0.6 });
     const cream = new THREE.MeshStandardMaterial({ color: 0xd9d5cc, roughness: 0.7 });
     const steel = new THREE.MeshStandardMaterial({ color: 0xa9adb3, roughness: 0.35, metalness: 0.6 });
-    const nose = new THREE.Mesh(new THREE.CircleGeometry(shellR(Z_NOSE) + 0.02, 32), new THREE.MeshStandardMaterial({ color: 0x484d55, roughness: 0.75 }));
+    // (only up to the bottom of the windscreen: over that it's a hole, and the sky)
+    const noseR = shellR(Z_NOSE) + 0.02;
+    const low = Math.asin(0.2 / noseR);
+    const nose = new THREE.Mesh(new THREE.CircleGeometry(noseR, 32, Math.PI - low, Math.PI + low * 2), new THREE.MeshStandardMaterial({ color: 0x484d55, roughness: 0.75 }));
     nose.position.set(0, 0, Z_NOSE);
     sc.add(nose);
     this.box(4, 3.2, 0.1, 0, 0.4, Z_TAIL - 0.05, cream);
 
-    // The floor: a blue carpet, a lighter strip down the aisle
-    this.box(3.8, 0.1, Z_TAIL - Z_NOSE, 0, FLOOR - 0.05, (Z_TAIL + Z_NOSE) / 2, new THREE.MeshStandardMaterial({ color: 0x2c3a58, roughness: 0.95 }));
-    this.box(0.62, 0.012, ROW_LAST - ROW0 + 1.4, 0, FLOOR + 0.006, (ROW0 + ROW_LAST) / 2, new THREE.MeshStandardMaterial({ color: 0x45557a, roughness: 0.95 }));
+    // The floor: a blue carpet, the patterned runner down the aisle
+    const deep = Z_TAIL - Z_NOSE;
+    const pile = Cabin.carpetTexture(false);
+    pile.repeat.set(5, deep / 0.75);
+    this.box(3.8, 0.1, deep, 0, FLOOR - 0.05, (Z_TAIL + Z_NOSE) / 2, new THREE.MeshStandardMaterial({ map: pile, roughness: 0.97 }));
+    const runner = Cabin.carpetTexture(true);
+    const aisleLen = ROW_LAST - ROW0 + 1.4;
+    runner.repeat.set(1, aisleLen / 0.62);
+    this.box(0.62, 0.012, aisleLen, 0, FLOOR + 0.006, (ROW0 + ROW_LAST) / 2, new THREE.MeshStandardMaterial({ map: runner, roughness: 0.95 }));
 
-    // ---- the seats: three a side, every row (instanced: cushion, back, its white headrest cover)
-    const seatMat = new THREE.MeshStandardMaterial({ color: 0x33415f, roughness: 0.85 });
-    const coverMat = new THREE.MeshStandardMaterial({ color: 0xefefe9, roughness: 0.8 });
-    const cushion = new THREE.BoxGeometry(0.42, 0.13, 0.46);
-    const back = new THREE.BoxGeometry(0.42, 0.66, 0.1);
-    const cover = new THREE.BoxGeometry(0.36, 0.16, 0.105);
-    const n = ROWS * 6;
-    const ic = new THREE.InstancedMesh(cushion, seatMat, n);
-    const ib = new THREE.InstancedMesh(back, seatMat, n);
-    const iv = new THREE.InstancedMesh(cover, coverMat, n);
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.18, 0, 0));
-    let k = 0;
+    // ---- the seats: three a side, every row (instanced: the cloth, everything hard on them, the
+    // lit screens in their backs; the frames and armrests by the three)
+    const at: THREE.Matrix4[] = [];
+    const threes: THREE.Matrix4[] = [];
+    const bags: THREE.Matrix4[] = [];
     for (let r = 0; r < ROWS; r++) {
       const z = ROW0 + r * PITCH;
       for (const s of [-1, 1]) {
-        for (const x of SEAT_X) {
-          m4.makeTranslation(s * x, FLOOR + 0.45, z);
-          ic.setMatrixAt(k, m4);
-          m4.compose(V(s * x, FLOOR + 0.82, z + 0.25), q, V(1, 1, 1));
-          ib.setMatrixAt(k, m4);
-          m4.compose(V(s * x, FLOOR + 1.08, z + 0.3), q, V(1, 1, 1));
-          iv.setMatrixAt(k, m4);
-          k++;
+        for (const x of SEAT_X) at.push(new THREE.Matrix4().makeTranslation(s * x, FLOOR, z));
+        threes.push(new THREE.Matrix4().makeTranslation(s * SEAT_X[1], FLOOR, z));
+        // (their bags, pushed in under the seat in front)
+        for (const x of [0.91, 1.29]) {
+          if (Math.random() > 0.55) continue;
+          const k = 0.85 + Math.random() * 0.25;
+          bags.push(new THREE.Matrix4().makeRotationY((Math.random() - 0.5) * 0.3).scale(V(k, k, k)).setPosition(s * x, FLOOR, z + 0.02));
         }
-        // The legs and the armrest on the aisle, merged into a block under each row's three
-        this.box(1.3, 0.3, 0.06, s * 1.1, FLOOR + 0.2, z + 0.05, steel);
       }
     }
-    for (const im of [ic, ib, iv]) {
-      im.frustumCulled = false;
-      sc.add(im);
-    }
+    this.many(Cabin.seatCloth(), new THREE.MeshStandardMaterial({ vertexColors: true, map: Cabin.clothTexture(), roughness: 0.92 }), at);
+    this.many(Cabin.seatHard(), Cabin.hardMat(0.6), at);
+    this.many(Cabin.rowFrame(SEAT_X[1] - SEAT_X[0]), Cabin.hardMat(0.42, 0.25), threes);
+    const scr = Cabin.seatScreenMatrix();
+    this.many(new THREE.PlaneGeometry(0.235, 0.135), new THREE.MeshBasicMaterial({ map: Cabin.screenTexture() }), at.map((m) => m.clone().multiply(scr)));
+    const bagTint = new THREE.Color();
+    const bagMesh = this.many(Cabin.cabinBag(), Cabin.hardMat(0.85), bags);
+    bags.forEach((_, i) => bagMesh.setColorAt(i, bagTint.setHex([0x2b2f38, 0x6b2f2a, 0x3d5a4a, 0x8a6a45, 0x35507d, 0x1b1b1d, 0x9a9da2][Math.floor(Math.random() * 7)])));
     // In the way: the seat blocks either side of the aisle
     for (const s of [-1, 1]) {
       const [a, b] = s > 0 ? [0.4, 1.9] : [-1.9, -0.4];
       this.solid(a, FLOOR - 0.1, ROW0 - 0.35, b, 1.0, ROW_LAST + 0.4);
     }
 
-    // ---- the overhead bins, and the lights in the ceiling between them
+    // ---- the overhead bins, what's under them, the vault over the aisle and the light up in its coves
+    const mid = (ROW0 + ROW_LAST) / 2;
+    const BINS = 11;
+    const binLen = (ROWS * PITCH + 0.1) / BINS;
+    const binAt: THREE.Matrix4[] = [];
+    for (let i = 0; i < BINS; i++) {
+      for (const s of [-1, 1]) binAt.push(new THREE.Matrix4().makeRotationY(s > 0 ? 0 : Math.PI).setPosition(0, 0, mid + (i - (BINS - 1) / 2) * binLen));
+    }
+    this.many(Cabin.binSegment(binLen), Cabin.hardMat(0.5), binAt);
+    const rowAt: THREE.Matrix4[] = [];
+    for (let r = 0; r < ROWS; r++) rowAt.push(new THREE.Matrix4().makeTranslation(0, 0, ROW0 + r * PITCH));
+    const beltSign = new THREE.MeshBasicMaterial({ map: Cabin.beltSignTexture() });
     for (const s of [-1, 1]) {
-      this.box(0.52, 0.42, ROW_LAST - ROW0 + 1.2, s * 1.18, 1.2, (ROW0 + ROW_LAST) / 2, cream);
-      for (let r = 0; r < ROWS; r += 2) this.box(0.008, 0.36, 0.02, s * 0.915, 1.2, ROW0 + r * PITCH + 0.43, new THREE.MeshStandardMaterial({ color: 0x9c988f }));
+      this.many(Cabin.servicePanel(s), Cabin.hardMat(0.55), rowAt);
+      this.many(Cabin.serviceLights(s), new THREE.MeshBasicMaterial({ vertexColors: true }), rowAt);
+      // (over each row, tipped back to be read from the seats)
+      const sign = new THREE.PlaneGeometry(0.2, 0.05).rotateY(Math.PI).rotateX(0.5).translate(s * 1.2, 0.935, 0.12);
+      this.many(sign, beltSign, rowAt);
     }
     const lightMat = new THREE.MeshBasicMaterial({ color: 0xfff6e2 });
     this.lights = lightMat;
-    for (const s of [-1, 1]) this.box(0.06, 0.02, ROW_LAST - ROW0 + 1.2, s * 0.55, 1.62, (ROW0 + ROW_LAST) / 2, lightMat);
+    for (const s of [-1, 1]) this.box(0.05, 0.03, ROW_LAST - ROW0 + 1.2, s * 0.97, 1.52, mid, lightMat);
+    const vaultLen = 24;
+    const vault = Cabin.ceilingPanel(SHELL_R - 0.03, 0.93, vaultLen);
+    vault.map.repeat.set(1, vaultLen / PITCH);
+    this.vault = new THREE.MeshStandardMaterial({ map: vault.map, emissiveMap: vault.map, emissive: 0xfff0dc, emissiveIntensity: 0.55, roughness: 0.8, side: THREE.BackSide });
+    const vaultMesh = new THREE.Mesh(vault.geo, this.vault);
+    vaultMesh.position.z = -14.4 + vaultLen / 2;
+    sc.add(vaultMesh);
+
+    // ---- the windows: a moulded surround on every one, the blinds down to wherever each was left
+    const wy = 0.22;
+    const tilt = Math.asin(wy / SHELL_R);
+    const winAt: THREE.Matrix4[] = [];
+    const blindAt: THREE.Matrix4[] = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (const s of [-1, 1]) {
+        const wq = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), s * tilt).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), (-s * Math.PI) / 2));
+        const n = V(0, 0, 1).applyQuaternion(wq);
+        const p = V(s * Math.cos(tilt) * SHELL_R, wy, ROW0 + r * PITCH).addScaledVector(n, 0.024);
+        winAt.push(new THREE.Matrix4().compose(p, wq, V(1, 1, 1)));
+        const down = Math.random() < 0.55 ? 0.08 : Math.random() < 0.6 ? 0.25 + Math.random() * 0.35 : 1;
+        const up = V(0, 1, 0).applyQuaternion(wq);
+        blindAt.push(new THREE.Matrix4().compose(p.clone().addScaledVector(n, -0.012).addScaledVector(up, 0.186 * (1 - down)), wq, V(1, down, 1)));
+      }
+    }
+    this.many(Cabin.windowSurround(), Cabin.hardMat(0.55), winAt);
+    this.many(Cabin.windowBlind(), Cabin.hardMat(0.7), blindAt);
     // The emergency strip down the floor, and the red strobe over the doors
     this.strobe = new THREE.MeshBasicMaterial({ color: 0xff2a1a });
     for (const s of [-1, 1]) this.box(0.03, 0.01, ROW_LAST - ROW0 + 1.4, s * 0.33, FLOOR + 0.008, (ROW0 + ROW_LAST) / 2, new THREE.MeshBasicMaterial({ color: 0xffd27a }));
@@ -452,6 +512,20 @@ export class PlaneEvent {
     }
     this.box(2.4, 1.05, 0.5, 0, FLOOR + 0.52, 10.05, steel);
     this.box(2.4, 0.9, 0.5, 0, 1.0, 10.05, cream);
+    this.box(2.4, 0.5, 0.4, 0, 0.32, 10.1, dark);
+    const galleyMat = Cabin.hardMat(0.42, 0.15);
+    const front = (w: number, h: number, counter: boolean, x: number, z: number, ry: number): void => {
+      const m = new THREE.Mesh(Cabin.galleyFront(w, h, counter), galleyMat);
+      m.position.set(x, FLOOR, z);
+      m.rotation.y = ry;
+      sc.add(m);
+    };
+    front(2.4, 2.36, true, 0, 9.79, Math.PI);
+    // (the two up front: their fronts on the way through between them, lockers down their backs)
+    for (const s of [-1, 1]) {
+      front(0.9, 1.9, true, s * 0.845, -14.05, (-s * Math.PI) / 2);
+      front(1.0, 1.9, false, s * 1.35, -13.595, 0);
+    }
     this.solid(-2, FLOOR, 9.8, 2, 3, 12);
 
     // ---- the cockpit: the bulkhead and its door (open), the panel, the two of them in their seats
@@ -461,22 +535,38 @@ export class PlaneEvent {
     }
     this.box(0.9, 0.6, 0.08, 0, 1.25, -14.6, cream);
     this.solid(-2, FLOOR, -19, 2, 3, -15.1);
-    const panel = this.box(1.9, 0.5, 0.5, 0, 0.0, -17.0, panelMat);
-    panel.rotation.x = -0.35;
-    const screenMat = new THREE.MeshBasicMaterial({ color: 0x3fb7d9 });
-    for (const x of [-0.62, -0.22, 0.22, 0.62]) {
-      const sMesh = this.box(0.3, 0.22, 0.01, x, 0.12, -16.8, screenMat);
-      sMesh.rotation.x = -0.35;
-    }
-    this.box(0.36, 0.25, 0.9, 0, -0.55, -16.1, panelMat);
+    const hard = Cabin.hardMat(0.6);
+    const fit = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0): THREE.Mesh => {
+      const m = new THREE.Mesh(g, hard);
+      m.position.set(x, y, z);
+      m.rotation.x = rx;
+      sc.add(m);
+      return m;
+    };
+    const panel = fit(Cabin.mainPanel(), 0, -0.01, -16.8, -0.35);
+    const disp = Cabin.displayTexture();
+    [-0.68, -0.33, 0.33, 0.68].forEach((x, i) => {
+      const g = new THREE.PlaneGeometry(0.29, 0.29);
+      const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+      // (its own quarter of the canvas; the far seat's two the other way about, as they are)
+      const n = [0, 1, 2, 0][i];
+      for (let k = 0; k < uv.count; k++) uv.setX(k, (n + uv.getX(k)) / 4);
+      const scrn = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: disp }));
+      scrn.position.set(x, 0.01, 0.0165);
+      panel.add(scrn);
+    });
+    fit(Cabin.pedestal(), 0, FLOOR, -16.12);
+    fit(Cabin.overheadPanel(), 0, 1.18, -15.75, 0.18);
     for (const s of [-1, 1]) {
-      this.box(0.5, 0.12, 0.5, s * 0.55, FLOOR + 0.45, -15.95, dark);
-      const sb = this.box(0.5, 0.8, 0.1, s * 0.55, FLOOR + 0.85, -15.65, dark);
-      sb.rotation.x = -0.15;
+      fit(Cabin.pilotSeat(), s * 0.55, FLOOR, -15.95);
+      fit(Cabin.yoke(), s * 0.55, FLOOR, -16.5);
     }
     // Over the door: the exit sign, and the strobe
     for (const s of [DOOR_SIDE]) {
-      this.box(0.3, 0.1, 0.02, s * 1.2, 1.25, DOOR_ZC, new THREE.MeshBasicMaterial({ color: 0x2ee06a }));
+      const exit = new THREE.MeshBasicMaterial({ map: Cabin.exitSignTexture() });
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.03), [hard, hard, hard, hard, exit, exit].map((m) => (m === hard ? cream : m)));
+      sign.position.set(s * 1.2, 1.25, DOOR_ZC);
+      sc.add(sign);
       this.box(0.08, 0.08, 0.08, s * 0.9, 1.5, DOOR_ZC - 0.6, this.strobe);
     }
 
@@ -491,6 +581,23 @@ export class PlaneEvent {
       const h = this.box(0.06, 0.07, 0.42, -s * 0.09, 0.22, 0.48, new THREE.MeshStandardMaterial({ color: 0xc0201a, roughness: 0.5 }), g);
       h.name = 'handle';
       this.box(0.02, 0.05, 0.05, -s * 0.07, 0.22, 0.25, new THREE.MeshStandardMaterial({ color: 0x9a9a9a, metalness: 0.7, roughness: 0.4 }), g);
+      // Its lining: a pad over the top half, the slide packed in the bottom, the plates and the bolts round its edge
+      const lining = Cabin.merge([
+        Cabin.piece(new THREE.BoxGeometry(0.016, 0.62, 0.8), 0xdedbd2, -s * 0.055, -0.18, 0.48),
+        Cabin.piece(new THREE.BoxGeometry(0.06, 0.4, 0.84), 0xc4c0b6, -s * 0.075, -0.76, 0.48),
+        Cabin.piece(new THREE.BoxGeometry(0.064, 0.012, 0.85), 0x77746c, -s * 0.075, -0.6, 0.48),
+        Cabin.piece(new THREE.BoxGeometry(0.004, 0.07, 0.34), 0xd9b32c, -s * 0.106, -0.78, 0.48),
+        Cabin.piece(new THREE.BoxGeometry(0.004, 0.16, 0.5), 0xb8231c, -s * 0.0645, 0.02, 0.48),
+        Cabin.piece(new THREE.BoxGeometry(0.004, 0.02, 0.4), 0xffffff, -s * 0.067, 0.05, 0.48),
+        Cabin.piece(new THREE.BoxGeometry(0.004, 0.014, 0.3), 0xffffff, -s * 0.067, 0.0, 0.48),
+        ...[-0.86, -0.4, 0.1, 0.55, 0.95].flatMap((y) => [0.04, 0.92].map((z) => Cabin.piece(new THREE.BoxGeometry(0.03, 0.1, 0.05), 0x868b92, -s * 0.06, y, z)))
+      ]);
+      g.add(new THREE.Mesh(lining, hard));
+      const pane = new THREE.Mesh(Cabin.windowSurround(), hard);
+      pane.scale.setScalar(0.72);
+      pane.position.set(-s * 0.052, 0.62, 0.48);
+      pane.rotation.y = (-s * Math.PI) / 2;
+      g.add(pane);
       this.cabin.add(g);
       this.doors.push({ g, side: s, v: new THREE.Vector3(), spin: new THREE.Vector3(), gone: false });
     }
@@ -516,7 +623,8 @@ export class PlaneEvent {
       if (aisle && live.length < 12 && !live.some((l) => Math.abs(l[1] - st[1]) < 1.6 && Math.sign(l[0]) === Math.sign(st[0]))) live.push(st);
       else if (Math.random() > 0.07) rest.push(st);
     }
-    live.forEach(([x, z], i) => this.person(V(x, FLOOR, z + 0.02), 0, false, 70 + i));
+    live.forEach(([x, z], i) => this.person(V(x, FLOOR - SOLES, z + 0.02), 0, false, 70 + i));
+    this.many(Cabin.lapBelt(), Cabin.hardMat(0.6), [...live, ...rest].map(([x, z]) => new THREE.Matrix4().makeTranslation(x, FLOOR - SOLES, z + 0.02)));
     this.bakeCrowd(rest);
     this.captain = this.person(CAPTAIN.clone(), 0, true, 90);
     this.copilot = this.person(COPILOT.clone(), 0, true, 91);
@@ -547,12 +655,13 @@ export class PlaneEvent {
    * shirts in all colours.
    */
   private bakeCrowd(seats: [number, number][]): void {
-    type Part = { geo: THREE.BufferGeometry; mats: THREE.Material[]; many: boolean };
-    const variants = [73, 88, 102].map((seed, vi) => {
+    type Part = { geo: THREE.BufferGeometry; mat: THREE.Material };
+    const variants = [73, 88, 102, 115].map((seed, vi) => {
       const e = new Enemy(V(0, FLOOR, 0), 0, seed, { name: 'PASSENGER', civilian: true });
       e.setSitting(true, true);
       e.setScared();
       e.restyleCrew({ cap: false, glasses: vi % 2 === 0, shirt: 0xffffff });
+      e.pose = PlaneEvent.fright(vi);
       this.cabin.add(e.root);
       for (let i = 0; i < 24; i++) e.update(1 / 30);
       e.root.updateMatrixWorld(true);
@@ -569,8 +678,8 @@ export class PlaneEvent {
         const many = Array.isArray(m.material);
         const mats = (many ? m.material : [m.material]) as THREE.Material[];
         if (!mats.some((x) => x.visible)) return;
-        // (nobody sees their feet past the seat in front, nor into their mouths)
-        if (!many && /shoe|sole|teeth|mouth/i.test(mats[0].name)) return;
+        // (nobody sees into their mouths)
+        if (!many && /teeth|mouth/i.test(mats[0].name)) return;
         const src = m.geometry;
         const pos = src.getAttribute('position');
         const out = new Float32Array(pos.count * 3);
@@ -594,26 +703,22 @@ export class PlaneEvent {
           if (name === 'position' || name === 'normal' || name === 'skinIndex' || name === 'skinWeight') continue;
           geo.setAttribute(name, src.getAttribute(name));
         }
-        // Nothing below the knee (behind the seat in front): those triangles dropped, group by group
-        if (src.index) {
-          const idx = src.index.array;
-          const keep: number[] = [];
-          const groups = src.groups.length ? src.groups : [{ start: 0, count: idx.length, materialIndex: 0 }];
-          for (const gr of groups) {
-            const from = keep.length;
-            for (let i = gr.start; i < gr.start + gr.count; i += 3) {
-              const a = idx[i];
-              const b2 = idx[i + 1];
-              const c2 = idx[i + 2];
-              if (out[a * 3 + 1] < 0.42 && out[b2 * 3 + 1] < 0.42 && out[c2 * 3 + 1] < 0.42) continue;
-              keep.push(a, b2, c2);
-            }
-            if (src.groups.length) geo.addGroup(from, keep.length - from, gr.materialIndex ?? 0);
-          }
-          geo.setIndex(keep);
+        // One part to a material (each of theirs takes its own colour per passenger), the finest of it
+        // thinned: a hundred and thirty people, all with fingernails, is most of the frame
+        const n = out.length / 3;
+        const idx = src.index ? Array.from(src.index.array) : Array.from({ length: n }, (_, i) => i);
+        const groups = many && src.groups.length ? src.groups : [{ start: 0, count: idx.length, materialIndex: 0 }];
+        for (const gr of groups) {
+          const mat = mats[gr.materialIndex ?? 0];
+          const own = geo.clone();
+          const cell = /Hand|Shoe|Sole|Button/.test(mat.name) ? 0.006 : /Shirt|Chinos/.test(mat.name) ? 0.012 : 0;
+          if (!mat?.visible) continue;
+          own.setIndex(thinned(out, idx.slice(gr.start, gr.start + gr.count), cell));
+          own.computeVertexNormals();
+          const m2 = mat.clone() as THREE.MeshStandardMaterial;
+          if (/Shirt|Chinos|Shoe|Hair|Brow/.test(m2.name) && m2.color) m2.color.setHex(0xffffff);
+          parts.push({ geo: own, mat: m2 });
         }
-        geo.computeVertexNormals();
-        parts.push({ geo, mats: mats.map((x) => x.clone()), many });
       });
       this.cabin.remove(e.root);
       return parts;
@@ -622,27 +727,40 @@ export class PlaneEvent {
     // Down the cabin in chunks (so the rows behind him aren't drawn), each chunk's people in their own shirts
     const sorted = [...seats].sort((p, q2) => p[1] - q2[1]);
     const chunks = 4;
-    const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
-    let colourN = 0;
+    const hairs = [0x15110e, 0x2a1c12, 0x4a3018, 0x6d4a24, 0x9a7a45, 0x77726c, 0xb8b2a8];
+    const shoes = [0x141415, 0x2c1c12, 0x5a3d25, 0xd8d8d4, 0x24304a];
+    const tint = new THREE.Color();
     for (let c = 0; c < chunks; c++) {
       const mine = sorted.slice(Math.floor((c * sorted.length) / chunks), Math.floor(((c + 1) * sorted.length) / chunks));
+      const pick = mine.map(() => Math.floor(Math.random() * variants.length));
       variants.forEach((parts, vi) => {
-        const at = mine.filter((_, i) => (i + c) % variants.length === vi);
-        if (!at.length) return;
-        const shirt = shirts[colourN++ % shirts.length];
-        for (const part of parts) {
-          const mats = part.mats.map((m) => {
-            if (!/shirt/i.test(m.name)) return m;
-            const own = m.clone() as THREE.MeshStandardMaterial;
-            own.color.setHex(shirt);
-            return own;
+        const at = mine
+          .filter((_, i) => pick[i] === vi)
+          .map(([x, z]) => {
+            const any = (l: number[]): number => l[Math.floor(Math.random() * l.length)];
+            q.setFromAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 0.16);
+            return {
+              // (nobody quite the same size)
+              m: new THREE.Matrix4().compose(V(x, FLOOR - SOLES, z + 0.02), q, V(0.97 + Math.random() * 0.05, 0.98 + Math.random() * 0.045, 1)),
+              shirt: any(shirts),
+              legs: any(TROUSERS),
+              hair: any(hairs),
+              shoe: any(shoes),
+              skin: 0.78 + Math.random() * 0.24
+            };
           });
-          const im = new THREE.InstancedMesh(part.geo, part.many ? mats : mats[0], at.length);
-          at.forEach(([x, z], i) => {
-            q.setFromAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 0.25);
-            m4.compose(V(x, FLOOR, z + 0.02), q, V(1, 1, 1));
-            im.setMatrixAt(i, m4);
+        if (!at.length) return;
+        for (const part of parts) {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, at.length);
+          const n = part.mat.name;
+          at.forEach((a, i) => {
+            im.setMatrixAt(i, a.m);
+            if (/Shirt/.test(n)) im.setColorAt(i, tint.setHex(a.shirt));
+            else if (/Chinos/.test(n)) im.setColorAt(i, tint.setHex(a.legs));
+            else if (/Hair|Brow/.test(n)) im.setColorAt(i, tint.setHex(a.hair));
+            else if (/Shoe/.test(n)) im.setColorAt(i, tint.setHex(a.shoe));
+            else if (/Skin|Hand|Lip/.test(n)) im.setColorAt(i, tint.setRGB(a.skin, a.skin * 0.985, a.skin * 0.97));
           });
           im.computeBoundingSphere();
           this.cabin.add(im);
@@ -652,12 +770,45 @@ export class PlaneEvent {
     }
   }
 
+  /** How somebody's sat, going down: holding on to the arms of the seat, to the one in front, their head in their hands… (body frame, off the floor). */
+  private static fright(n: number): NonNullable<Enemy['pose']> {
+    const grab = { palm: V(0, -1, 0), thumbL: V(1, 0, -0.3), thumbR: V(-1, 0, -0.3) };
+    const armL = { handL: V(-0.225, 0.735, -0.16), palmL: grab.palm, thumbL: grab.thumbL };
+    const armR = { handR: V(0.225, 0.735, -0.16), palmR: grab.palm, thumbR: grab.thumbR };
+    const elbow = V(0.35, -0.6, 0.7);
+    switch (n % 4) {
+      case 0:
+        return { ...armL, ...armR, elbow, curl: 0.8 };
+      case 1:
+        // Both hands to the sides of the face
+        return { handL: V(-0.095, 1.235, -0.1), handR: V(0.095, 1.235, -0.1), palmL: V(1, 0, 0.1), palmR: V(-1, 0, 0.1), thumbL: V(0, 0.2, 1), thumbR: V(0, 0.2, 1), elbow: V(0.6, -0.7, -0.1), curl: 0.2 };
+      case 2:
+        // One on the arm of the seat, one out to the seat in front
+        return { ...armL, handR: V(0.13, 1.02, -0.5), palmR: V(0, -0.1, -1), thumbR: V(-1, 0.2, 0), elbow, curl: 0.45, head: new THREE.Euler(0, -0.5, 0) };
+      default:
+        // Hands clasped, down over the lap, the head bowed
+        return { handL: V(-0.035, 0.8, -0.3), handR: V(0.035, 0.8, -0.3), palmL: V(1, 0, 0), palmR: V(-1, 0, 0), thumbL: V(0, 1, 0), thumbR: V(0, 1, 0), elbow: V(0.7, -0.7, 0.3), curl: 0.75, head: new THREE.Euler(-0.4, 0, 0) };
+    }
+  }
+
   private person(at: THREE.Vector3, yaw: number, pilot: boolean, seed: number): Enemy {
     const e = new Enemy(at, yaw, seed, { name: pilot ? 'PILOT' : 'PASSENGER', civilian: true });
     e.setSitting(true, true);
     e.setScared();
     if (pilot) e.restyleCrew({ cap: true, shirt: 0xf2f2f2 });
     else {
+      e.pose = PlaneEvent.fright(seed);
+      const legs = new THREE.Color(TROUSERS[seed % TROUSERS.length]);
+      e.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const own = (t: THREE.Material): THREE.Material => {
+          if (t.name !== 'HM_Chinos') return t;
+          const c = t.clone() as THREE.MeshStandardMaterial;
+          c.color.copy(legs);
+          return c;
+        };
+        if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
+      });
       // Holidaymakers: no caps, all sorts of shirts
       const shirts = [0xc0392b, 0x2e86c1, 0xf1c40f, 0x27ae60, 0x8e44ad, 0xe67e22, 0x16a085, 0xd35400, 0x7f8c8d, 0xe84393, 0x34495e];
       e.restyleCrew({ cap: false, glasses: seed % 3 === 0, shirt: shirts[seed % shirts.length] });
@@ -743,7 +894,9 @@ export class PlaneEvent {
     this.sound?.setDistance(this.stage === 'door' || this.stage === 'exit' || this.stage === 'leap' ? 25 : 45);
     this.strobe.color.setHex(Math.sin(this.T * 9) > 0.2 ? 0xff2a1a : 0x3a0a06);
     // The cabin lights stuttering
-    this.lights.color.setHex(Math.random() < 0.06 ? 0x5a5650 : 0xfff6e2);
+    const dip = Math.random() < 0.06;
+    this.lights.color.setHex(dip ? 0x5a5650 : 0xfff6e2);
+    this.vault.emissiveIntensity = dip ? 0.2 : 0.55;
     this.updatePeople(dt);
     this.updateCopilot(dt);
     this.updateMasks();
@@ -1583,18 +1736,23 @@ export class PlaneEvent {
   }
 }
 
-/** Two geometries as one (both non-indexed or both indexed, same attributes). */
-function mergeTwo(a: THREE.BufferGeometry, b: THREE.BufferGeometry): THREE.BufferGeometry {
-  const ai = a.toNonIndexed();
-  const bi = b.toNonIndexed();
-  const out = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'uv']) {
-    const x = ai.getAttribute(name) as THREE.BufferAttribute;
-    const y = bi.getAttribute(name) as THREE.BufferAttribute;
-    const arr = new Float32Array(x.array.length + y.array.length);
-    arr.set(x.array as Float32Array, 0);
-    arr.set(y.array as Float32Array, x.array.length);
-    out.setAttribute(name, new THREE.BufferAttribute(arr, x.itemSize));
+/** An index over the same vertices with everything finer than `cell` welded together (0: as it is). */
+function thinned(pos: Float32Array, idx: number[], cell: number): number[] {
+  if (!cell) return idx;
+  const first = new Map<string, number>();
+  const to = (i: number): number => {
+    const k = `${Math.round(pos[i * 3] / cell)},${Math.round(pos[i * 3 + 1] / cell)},${Math.round(pos[i * 3 + 2] / cell)}`;
+    const f = first.get(k);
+    if (f !== undefined) return f;
+    first.set(k, i);
+    return i;
+  };
+  const out: number[] = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = to(idx[i]);
+    const b = to(idx[i + 1]);
+    const c = to(idx[i + 2]);
+    if (a !== b && b !== c && a !== c) out.push(a, b, c);
   }
   return out;
 }

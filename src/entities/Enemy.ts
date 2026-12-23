@@ -4,6 +4,7 @@ import * as CANNON from 'cannon-es';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { HitmanVisual, type HandGoal, type HitmanDrive } from './HitmanVisual';
+import { addLimbContacts } from './LimbContacts';
 
 const AMERICAN_NAMES = [
   'Chuck', 'Randy', 'Brad', 'Kyle', 'Dale', 'Hank', 'Wayne', 'Earl', 'Gary', 'Todd', 'Bubba', 'Cody'
@@ -2289,6 +2290,7 @@ export class Enemy {
         // Ragdoll parts don't collide with EACH OTHER (group 2 only hits group 1:
         // the level, mags, guns). Thigh/shin and arm boxes overlap at every
         // joint, so self-collision was jamming the knees and elbows stiff.
+        // What keeps his limbs out of each other is addLimbContacts, below.
         collisionFilterGroup: 2,
         collisionFilterMask: 1
       });
@@ -2379,6 +2381,8 @@ export class Enemy {
     joint('pelvis', 'legR', new THREE.Vector3(0.115, 0.82, 0), { angle: 0.6, twist: 0.25 });
     joint('legL', 'shinL', new THREE.Vector3(-0.115, 0.41, 0), { angle: 0.55, twist: 0.15 }); // knees
     joint('legR', 'shinR', new THREE.Vector3(0.115, 0.41, 0), { angle: 0.55, twist: 0.15 });
+    // And his arms and legs stop against each other, and against the rest of him
+    addLimbContacts(world, this.ragdollByName);
 
     // The bullet's punch goes into whichever part it struck, plus a smaller
     // shove to the torso so the whole body goes with it.
@@ -3590,6 +3594,10 @@ export class Enemy {
    * the model and the gun off the stage.
    */
   removeCorpse(): void {
+    if (this.world) {
+      const mine = new Set<CANNON.Body>(this.ragdoll.map((r) => r.body));
+      for (const c of this.world.constraints.filter((k) => mine.has(k.bodyA) || mine.has(k.bodyB))) this.world.removeConstraint(c);
+    }
     for (const { body, container } of this.ragdoll) {
       this.world?.removeBody(body);
       container.removeFromParent();

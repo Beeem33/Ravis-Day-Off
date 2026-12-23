@@ -10,6 +10,7 @@ import { FightArms, type BatKey } from '../entities/FightArms';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
 import { PoseRagdoll, groundBody, captureLimbs, applyLimbs, blendLimbs, layoutPose, type LimbPose, type Layout } from '../entities/PoseRagdoll';
 import type { FPSPlayer } from '../entities/FPSPlayer';
+import { EyeBlood } from '../fx/EyeBlood';
 import { ParticleManager } from '../fx/ParticleManager';
 import { FPSHUD } from '../ui/FPSHUD';
 import { buildBeach, sandY, type Beach } from '../environment/Level19Beach';
@@ -50,6 +51,8 @@ const C = V(-21, 0, -2.5);
 /** Neither of them gets further than this from the middle: the crowd's in the way. */
 const RING = 3.6;
 const EYE = 1.62;
+/** Ravi's view, up and down, degrees. */
+const FOV = 72;
 const MAX_HP = 100;
 const BOSS_HP = 150;
 /** Seconds the bat's up in the air, thrown from the crowd. */
@@ -77,6 +80,21 @@ const BLOW: Record<Attack, { wind: number; strike: number; dmg: number }> = {
   cross: { wind: 0.36, strike: 0.13, dmg: 4.4 },
   hook: { wind: 0.42, strike: 0.16, dmg: 6 }
 };
+/**
+ * Covering up costs him: stamina a second for holding it, and for every blow
+ * taken on it; `wait` seconds after his arms come down it starts back, at
+ * `regain` a second. Out of it, he can't till it's back to `back`.
+ */
+const BLOCK = { hold: 0.24, hit: 0.13, wait: 0.5, regain: 0.38, back: 0.4 };
+/** Ravi dead: how long the boss just looks at him, nose to nose, before the finger. */
+const FACE_HOLD = 3.2;
+/**
+ * Him bent down over Ravi: where his head comes to (`at` off straight up, toward Ravi's feet, so it's
+ * his own chest behind it; `far` from Ravi's eyes, drawing `back` for the finger, so the whole hand's seen), how much
+ * Ravi's view closes in, how far down his face it looks, where the finger goes in that view, and how
+ * he's folded to get there.
+ */
+const FACE = { at: 0.85, far: 0.245, back: 0.15, fov: 44, aim: -0.013, lean: -1.1, hand: new THREE.Vector3(-0.098, -0.045, 0.25), shift: new THREE.Vector3(0, -0.24, -0.42), tip: 0.8 };
 /** Ravi's: [to the body, to the head]. */
 const RAVI_DMG = { l: [1.6, 2.6], r: [2.6, 4.2] } as const;
 
@@ -100,7 +118,7 @@ export class Level20Scene implements GameScene {
   readonly warmFrames = 3;
   private scene!: THREE.Scene;
   private beach!: Beach;
-  private cam = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.03, 4000);
+  private cam = new THREE.PerspectiveCamera(FOV, window.innerWidth / window.innerHeight, 0.03, 4000);
   private cine = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.03, 4000);
   private view: THREE.PerspectiveCamera = this.cine;
   private particles!: ParticleManager;
@@ -135,6 +153,13 @@ export class Level20Scene implements GameScene {
   private yaw = Math.PI / 2;
   private pitch = 0;
   private hp = MAX_HP;
+  /** What he's got left in his arms for covering up (0..1): goes as he holds them up and with every blow on them; back once they're down. */
+  private stamina = 1;
+  /** Run right out: his guard's gone till he's got some of it back. */
+  private spent = false;
+  private sinceBlock = 9;
+  private stamEl!: HTMLElement;
+  private stamFill!: HTMLElement;
   private stepAcc = 0;
   private bobT = 0;
   /** A blow taken: the head knocked (camera offset and its spring). */
@@ -192,7 +217,7 @@ export class Level20Scene implements GameScene {
   private gPose: LimbPose | undefined;
   /** Blood off his chin, and what it's done to his shirt (0..1). */
   private drops!: THREE.InstancedMesh;
-  private drop: { p: THREE.Vector3; v: THREE.Vector3; life: number; stopY: number; shirt: boolean }[] = [];
+  private drop: { p: THREE.Vector3; v: THREE.Vector3; life: number; stopY: number; shirt: boolean; onEye?: { x: number; y: number; size: number } }[] = [];
   private dripT = 1;
   private stainK = 0;
   private wipeCd = 3;
@@ -296,6 +321,7 @@ export class Level20Scene implements GameScene {
   }
 
   exit(): void {
+    this.eyeBlood?.dispose();
     for (const u of this.unsubs) u();
     document.removeEventListener('keydown', this.keyHandler);
     document.removeEventListener('click', this.clickHandler);
@@ -379,6 +405,12 @@ export class Level20Scene implements GameScene {
     const head = h.boneWorld('Head', new THREE.Vector3());
     const neck = h.boneWorld('Neck', new THREE.Vector3());
     const up = head.clone().sub(neck).normalize();
+    // (bent over Ravi, his head's tipped right back on his neck: the neck's no guide to it either)
+    const own = this.headIn && this.headQuat();
+    if (own) {
+      const crown = this.headIn!.up.clone().applyQuaternion(own);
+      return { c: head.clone().addScaledVector(crown, 0.085), up: crown, fw: this.headIn!.fw.clone().applyQuaternion(own) };
+    }
     const qh = this.faceInHead ? this.headQuat() : null;
     if (qh) return { c: head.clone().addScaledVector(up, 0.085), up, fw: this.faceInHead!.clone().applyQuaternion(qh) };
     // (in the sand, getting up: his root's no guide to where his face is; his head is)
@@ -525,6 +557,13 @@ export class Level20Scene implements GameScene {
         .l20-prompt { position:absolute; left:50%; bottom:24%; transform:translateX(-50%); color:#fff; font-size:26px; letter-spacing:3px; text-shadow:0 2px 6px #000, 0 0 2px #000;
           opacity:0; transition:opacity .25s; white-space:nowrap; }
         .l20-prompt b { display:inline-block; min-width:30px; padding:2px 8px; margin-right:10px; border:2px solid #ffd54a; border-radius:5px; color:#ffd54a; }
+        .l20-stam { position:absolute; left:50%; bottom:31%; width:230px; margin-left:-115px; opacity:0; transition:opacity .18s; }
+        .l20-stam span { display:block; margin-bottom:5px; text-align:center; color:#fff; font-size:13px; letter-spacing:4px; text-shadow:0 1px 4px #000, 0 0 2px #000; }
+        .l20-stam div { height:9px; background:rgba(8,10,14,.62); border:1px solid rgba(255,255,255,.55); border-radius:2px; overflow:hidden; box-shadow:0 2px 8px rgba(0,0,0,.45); }
+        .l20-stam i { display:block; height:100%; width:100%; background:#ffc93c; transform-origin:0 50%; }
+        .l20-stam.low i { background:#ff7a2e; }
+        .l20-stam.spent i { background:#d8302a; }
+        .l20-stam.spent span { color:#ff6a5e; }
         .l20-credits { position:absolute; inset:0; background:#000; overflow:hidden; display:none; color:#e8e4dc; text-align:center; font-family: 'Courier New', monospace; }
         .l20-roll { position:absolute; left:0; right:0; top:0; }
         .l20-roll h1 { font-family: Impact, 'Arial Black', sans-serif; font-size:72px; letter-spacing:8px; margin:0 0 10px; color:#fff; }
@@ -538,6 +577,7 @@ export class Level20Scene implements GameScene {
       <div class="l20-dizzy"></div>
       <div class="l20-big"></div>
       <div class="l20-prompt"><b>F</b>SAND IN HIS EYES</div>
+      <div class="l20-stam"><span>STAMINA</span><div><i></i></div></div>
       <div class="l20-sub"></div>
       <div class="l20-fade"></div>
       <div class="l20-credits"><div class="l20-roll">
@@ -568,6 +608,8 @@ export class Level20Scene implements GameScene {
     this.fadeEl = q('.l20-fade');
     this.dizzyEl = q('.l20-dizzy');
     this.promptEl = q('.l20-prompt');
+    this.stamEl = q('.l20-stam');
+    this.stamFill = q('.l20-stam i');
     this.creditsEl = q('.l20-credits');
     this.rollEl = q('.l20-roll');
   }
@@ -815,6 +857,8 @@ export class Level20Scene implements GameScene {
   private startFight(fromCheckpoint: boolean): void {
     this.phase = 'fight';
     this.t = 0;
+    this.stamina = 1;
+    this.spent = false;
     this.letterbox.classList.remove('open');
     this.view = this.cam;
     if (this.rig) this.rig.root.visible = false;
@@ -855,7 +899,7 @@ export class Level20Scene implements GameScene {
     const rt = V(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const want = fw.multiplyScalar(f).addScaledVector(rt, s);
     if (want.lengthSq() > 1) want.normalize();
-    const blocking = input.rightHeld;
+    const blocking = this.updateStamina(dt, input.rightHeld);
     want.multiplyScalar((f < 0 ? 2.8 : 3.4) * (blocking ? 0.55 : 1));
     this.vel.lerp(want, Math.min(1, dt * 12));
     this.pos.addScaledVector(this.vel, dt);
@@ -893,6 +937,35 @@ export class Level20Scene implements GameScene {
     this.hud.setHealth(Math.ceil(this.hp));
     this.hud.setBoss('THE BOSS', this.bHp / BOSS_HP);
     if (!input.pointerLocked && input.mouseHeld) input.requestPointerLock();
+  }
+
+  /** Only for covering up: whether he can (he's asking to if `held`), and the bar for it, there only while it matters. */
+  private updateStamina(dt: number, held: boolean): boolean {
+    if (this.spent && this.stamina >= BLOCK.back) this.spent = false;
+    const blocking = held && !this.spent;
+    if (blocking) {
+      this.sinceBlock = 0;
+      this.stamina = Math.max(0, this.stamina - BLOCK.hold * dt);
+      if (this.stamina <= 0) this.guardGone();
+    } else {
+      this.sinceBlock += dt;
+      if (this.sinceBlock > BLOCK.wait) this.stamina = Math.min(1, this.stamina + BLOCK.regain * dt);
+    }
+    const el = this.stamEl;
+    el.style.opacity = blocking || this.stamina < 1 ? '1' : '0';
+    el.classList.toggle('spent', this.spent);
+    el.classList.toggle('low', !this.spent && this.stamina < 0.3);
+    this.stamFill.style.transform = `scaleX(${this.stamina.toFixed(3)})`;
+    return blocking && !this.spent;
+  }
+
+  /** Nothing left to hold them up with: his arms drop. */
+  private guardGone(): void {
+    this.stamina = 0;
+    this.spent = true;
+    this.arms.blocking = false;
+    this.arms.knock(V(0, -0.08, 0.08), 0.8);
+    this.ctx.audio.effortGrunt(0.6);
   }
 
   private throwPunch(sd: 'l' | 'r'): void {
@@ -1055,7 +1128,7 @@ export class Level20Scene implements GameScene {
     this.grains.visible = false;
     this.scene.add(this.grains);
     for (let i = 0; i < N; i++) this.grain.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0 });
-    this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial({ color: 0x700707, roughness: 0.2 }), 24);
+    this.drops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshStandardMaterial({ color: 0x700707, roughness: 0.2 }), 24);
     this.drops.frustumCulled = false;
     this.drops.visible = false;
     this.scene.add(this.drops);
@@ -1406,12 +1479,18 @@ export class Level20Scene implements GameScene {
         if (d.shirt && d.p.y < d.stopY) {
           d.life = 0;
           this.stainK = Math.min(Math.max(cap, this.stainK), this.stainK + 0.025);
+        } else if (d.onEye) {
+          if (d.life <= 0) {
+            this.eyeBlood?.hit(d.onEye.x, d.onEye.y, d.onEye.size);
+            d.onEye = undefined;
+          }
         } else if (d.p.y < ground(d.p.x, d.p.z)) d.life = 0;
       }
       if (d.life > 0) {
         alive++;
         const st = Math.min(2.2, 1 + -d.v.y * 0.35);
-        m.compose(d.p, new THREE.Quaternion(), sc.set(0.0055, 0.0055 * st, 0.0055));
+        const w = d.onEye ? 0.0026 : 0.0055;
+        m.compose(d.p, new THREE.Quaternion(), sc.set(w, w * st, w));
       } else m.makeScale(0, 0, 0);
       this.drops.setMatrixAt(i, m);
     });
@@ -1477,7 +1556,11 @@ export class Level20Scene implements GameScene {
     this.knockV.add(V((Math.random() - 0.5) * 3, 1.2, (Math.random() - 0.5) * 2).multiplyScalar(k));
     this.vel.addScaledVector(d, 2.2 * k);
     this.arms.knock(V(0, -0.05, 0.12), k);
-    if (!blocked) {
+    if (blocked) {
+      // Every one he takes on his arms takes it out of them
+      this.stamina -= BLOCK.hit;
+      if (this.stamina <= 0) this.guardGone();
+    } else {
       this.hitBlur = Math.min(1.5, this.hitBlur + 1);
       bus.emit(Events.PlayerDamaged, { health: this.hp, maxHealth: MAX_HP });
       if (Math.random() < 0.5) audio.groan(0.6);
@@ -1747,6 +1830,16 @@ export class Level20Scene implements GameScene {
   private rRag: { w: CANNON.World; legs: CANNON.Body; chest: CANNON.Body; head: CANNON.Body; off: THREE.Quaternion; thuds: number } | null = null;
   /** Down, the boss walking over to stand over him: where he's headed, and how far into the finger he is. */
   private overK = 0;
+  /** Him right down over Ravi's face: how long he's been there, the finger coming up, how far his whole body's tipped. */
+  private faceT = 0;
+  private fingerK = 0;
+  /** Up out of the top of his head and out of his face, in his head's own frame: had while he's stood straight. */
+  private headIn: { up: THREE.Vector3; fw: THREE.Vector3 } | null = null;
+  private tipK = 0;
+  private sinkY = 0;
+  private beatFloor = 0;
+  private eyeBlood: EyeBlood | null = null;
+  private eyeDripT = 0;
   private flipP = { ...this.guardPose(0) };
 
   private die(): void {
@@ -1754,12 +1847,19 @@ export class Level20Scene implements GameScene {
     this.promptEl.style.opacity = '0';
     this.deadT = 0;
     this.deadAt = performance.now();
-    this.overK = 0;
+    this.overK = this.faceT = this.fingerK = this.tipK = this.sinkY = 0;
     this.arms.root.visible = false;
     this.ctx.input.exitPointerLock();
     this.ctx.audio.stopBossMusic();
     this.boss.pose = this.guardPose(0);
     this.startRaviRag();
+    // (he may have hardly been touched: there's Ravi's blood on him, then)
+    this.beatFloor = 0.32;
+    this.boss.root.rotation.order = 'YXZ';
+    // The death every level has, but the boss has something to say first: the prompt waits for it
+    // (and in colour, going a little dull: it's his blood that's to be seen)
+    this.filterNow = '';
+    this.ctx.death.start(document.getElementById('death-overlay'), { slowFor: 1.8, promptAt: 13500, look: 'saturate(0.86) contrast(1.06) brightness(0.94)' });
     this.ctx.bus.emit(Events.PlayerDied, { killer: 'THE BOSS' });
   }
 
@@ -1809,6 +1909,8 @@ export class Level20Scene implements GameScene {
   private static _rq2 = new THREE.Quaternion();
   private static _rm = new THREE.Matrix4();
 
+  static readonly FACE = FACE;
+
   private updateDead(dt: number): void {
     this.deadT += dt;
     const r = this.rRag;
@@ -1840,44 +1942,136 @@ export class Level20Scene implements GameScene {
     const upQ = Level20Scene._rq2.setFromRotationMatrix(m);
     this.cam.position.copy(eye);
     this.cam.quaternion.copy(ragQ.slerp(upQ, s));
-    // Him: a beat to watch him drop, then over to stand astride him and give him the finger
+
+    if (!this.headIn && this.deadT > 0.8) {
+      const q = this.headQuat()?.invert();
+      const fr = this.headFrame();
+      if (q) this.headIn = { up: fr.up.applyQuaternion(q), fw: fr.fw.applyQuaternion(q) };
+    }
+
+    // Him: a beat to watch him drop, then over to stand right on top of him
     const b = this.boss;
-    const spot = V(r.head.position.x, 0, r.head.position.z).addScaledVector(u, -1.05).add(V(-u.z, 0, u.x).multiplyScalar(0.12));
+    const spot = V(r.head.position.x, 0, r.head.position.z).addScaledVector(u, -0.92);
     const to = spot.clone().sub(this.bp).setY(0);
     const dist = to.length();
     let face = Math.atan2(-(this.pos.x - this.bp.x), -(this.pos.z - this.bp.z));
     let walk = 0;
-    if (this.deadT > 0.9 && dist > 0.05) {
-      const step = Math.min(dist, dt * 1.3 * smooth((this.deadT - 0.9) / 0.5));
-      this.bp.addScaledVector(to.normalize(), step);
-      if (dist > 0.4) face = Math.atan2(-to.x, -to.z);
-      walk = dist > 0.2 ? 0.6 : 0;
-    }
-    if (this.deadT > 0.9 && dist < 0.45) face = Math.atan2(-u.x, -u.z);
-    if (this.deadT > 0.9 && dist < 0.25) this.overK = Math.min(1, this.overK + dt * 1.6);
+    if (this.overK <= 0) {
+      if (this.deadT > 0.9 && dist > 0.05) {
+        const step = Math.min(dist, dt * 1.3 * smooth((this.deadT - 0.9) / 0.5));
+        this.bp.addScaledVector(to.normalize(), step);
+        if (dist > 0.4) face = Math.atan2(-to.x, -to.z);
+        walk = dist > 0.2 ? 0.6 : 0;
+      }
+      if (this.deadT > 0.9 && dist < 0.45) face = Math.atan2(-u.x, -u.z);
+    } else face = Math.atan2(-u.x, -u.z);
+    if (this.deadT > 1.6 && (dist < 0.2 || this.overK > 0)) this.overK = Math.min(1, this.overK + dt / 1.7);
     this.bYaw += wrapAngle(face - this.bYaw) * Math.min(1, dt * 5);
-    b.root.rotation.y = b.yaw = this.bYaw;
-    b.root.position.set(this.bp.x, ground(this.bp.x, this.bp.z), this.bp.z);
-    b.setWalk(walk);
+
+    // Bent right down till his face is all there is: hands on his knees, his head brought over to look
+    // him in the eyes. (Where that comes to is measured off his face as it was drawn, and he's
+    // tipped and moved the rest of the way.)
     const a = smooth(this.overK);
-    const pump = Math.sin(this.deadT * 7) * 0.04 * a;
+    const h = this.headFrame();
+    const breath = Math.sin(this.time * 2.7);
+    const want = eye.clone().add(V(0, Math.cos(FACE.at), 0).addScaledVector(u, -Math.sin(FACE.at)).multiplyScalar(FACE.far + FACE.back * smooth(this.fingerK) + 0.005 * breath));
+    const off = want.clone().sub(h.c);
+    const pull = Math.min(1, dt * 4) * smooth((a - 0.35) / 0.65);
+    this.bp.addScaledVector(V(off.x, 0, off.z), pull);
+    this.tipK = THREE.MathUtils.clamp(this.tipK - off.y * pull * 1.4, 0, FACE.tip);
+    if (this.tipK >= FACE.tip || this.tipK <= 0) this.sinkY = THREE.MathUtils.clamp(this.sinkY + off.y * pull, -0.35, 0.25);
+    b.yaw = this.bYaw;
+    b.root.rotation.set(-this.tipK, this.bYaw, 0);
+    b.root.position.set(this.bp.x, ground(this.bp.x, this.bp.z) + this.sinkY, this.bp.z);
+    b.root.updateMatrixWorld(true);
+    b.setWalk(walk);
+
+    // Ravi's eyes find his, as he comes down into them
+    const seen = h.c.clone().addScaledVector(h.up, FACE.aim * a).sub(eye).normalize();
+    const toHim = Level20Scene._rq2.setFromRotationMatrix(m.lookAt(eye, eye.clone().add(seen), u.clone().applyAxisAngle(seen, 0.07 + 0.03 * Math.sin(this.time * 0.6))));
+    this.cam.quaternion.slerp(toHim, smooth((a - 0.1) / 0.8));
+    // (his eyes pulling in on the face over him)
+    this.cam.fov = THREE.MathUtils.lerp(FOV, FACE.fov, smooth((a - 0.3) / 0.7));
+    this.cam.updateProjectionMatrix();
+    this.cam.updateMatrixWorld(true);
+
+    // A few seconds of just that; then the finger, brought up between them, an inch off his nose
+    if (this.overK >= 1) this.faceT += dt;
+    if (this.faceT > FACE_HOLD) this.fingerK = Math.min(1, this.fingerK + dt / 0.42);
+    const f = smooth(this.fingerK);
+    const rootQ = b.root.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const right = V(1, 0, 0).applyQuaternion(this.cam.quaternion);
+    const up = V(0, 1, 0).applyQuaternion(this.cam.quaternion);
+    const jab = this.fingerK >= 1 ? Math.max(0, Math.sin((this.faceT - FACE_HOLD - 0.42) * 5.2)) * 0.022 * Math.exp(-(this.faceT - FACE_HOLD) * 0.35) : 0;
+    const finger = b.root.worldToLocal(
+      eye
+        .clone()
+        .addScaledVector(seen, FACE.hand.z - jab)
+        .addScaledVector(right, FACE.hand.x * THREE.MathUtils.clamp(this.cam.aspect / 1.7, 0.7, 1))
+        .addScaledVector(up, FACE.hand.y - 0.17 * (1 - f) + jab * 0.5)
+    );
     const P = this.flipP;
-    // Both hands out over him, the backs of them to his face, the fingers up out of them
-    P.handL = V(-0.3, 1.0, -0.1).lerp(V(-0.21, 1.25 + pump, -0.4), a);
-    P.handR = V(0.3, 1.0, -0.1).lerp(V(0.21, 1.25 - pump, -0.4), a);
-    P.palmL = V(1, 0, 0).lerp(V(0, 0.75, 0.65), a).normalize();
-    P.palmR = V(-1, 0, 0).lerp(V(0, 0.75, 0.65), a).normalize();
-    P.thumbL = V(0, 1, 0).lerp(V(-1, 0, 0), a).normalize();
-    P.thumbR = V(0, 1, 0).lerp(V(1, 0, 0), a).normalize();
-    P.curl = 1;
-    P.stance = 0.8 * (1 - a) + 0.9 * a;
-    P.crouch = 0.12 * (1 - a) + 0.05 * a;
-    P.lean = 0.1 - 0.4 * a;
-    P.head = new THREE.Euler(-0.55 * a, 0, 0);
-    P.shift = V(0, 0, -0.06 * a);
+    const G = this.guardPose(0);
+    P.handL = G.handL!.lerp(V(-0.27, 0.5, -0.32), a);
+    P.handR = G.handR!.lerp(V(0.27, 0.5, -0.32), a).lerp(finger, f);
+    P.palmL = V(1, 0, 0).lerp(V(0.2, -1, 0), a).normalize();
+    P.palmR = V(-1, 0, 0).lerp(V(-0.2, -1, 0), a).lerp(seen.clone().addScaledVector(up, 0.12).applyQuaternion(rootQ), f).normalize();
+    P.thumbL = V(0, 1, 0).lerp(V(0.3, 0, -1), a).normalize();
+    P.thumbR = V(0, 1, 0).lerp(V(-0.3, 0, -1), a).lerp(right.clone().negate().applyQuaternion(rootQ), f).normalize();
+    P.curl = 1 - 0.5 * a * (1 - f);
+    P.stance = 0.8 + 0.2 * a;
+    P.crouch = 0.12 + 0.68 * a;
+    P.lean = 0.1 + (FACE.lean - 0.1) * a + 0.02 * breath * a;
+    P.shift = FACE.shift.clone().multiplyScalar(a);
+    // His face square to Ravi's, cocked over a little: sizing up what he's done
+    const cock = (0.13 * Math.sin(this.time * 0.8) + 0.05) * a * (1 - 0.6 * f);
+    const at = seen.clone().applyQuaternion(rootQ);
+    const crown = up.clone().applyAxisAngle(seen, cock).applyQuaternion(rootQ);
+    const hq2 = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(at, new THREE.Vector3(), crown));
+    P.head = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().slerp(hq2, a));
     b.pose = P;
-    b.setMiddleFingers(a > 0.5, a > 0.5);
-    if (a > 0.3) this.screamTo(0.18 + 0.06 * Math.sin(this.deadT * 3));
+    b.setMiddleFingers(false, f > 0.25);
+    if (a > 0.3) {
+      // Blowing, his teeth showing; the eyes on him
+      this.screamTo(0.13 + 0.07 * breath + 0.1 * f);
+      this.eyesTo(0.8);
+    }
+    this.dripOnHim(dt, eye, a);
+  }
+
+  /** What's coming off the boss's face goes where he's bent over: down into Ravi's. */
+  private dripOnHim(dt: number, eye: THREE.Vector3, over: number): void {
+    if (!this.eyeBlood) {
+      this.eyeBlood = new EyeBlood();
+      this.scene.add(this.eyeBlood.mesh);
+    }
+    const E = this.eyeBlood;
+    E.update(dt);
+    E.shut = (0.97 - 0.77 * smooth(this.fingerK)) * smooth((over - 0.55) / 0.45);
+    if (over < 0.9) return;
+    this.eyeDripT -= dt;
+    if (this.eyeDripT > 0 || E.landed > 11) return;
+    this.eyeDripT = (E.landed < 3 ? 0.55 : 1.1) * (0.7 + Math.random() * 0.8) * (1.35 - 0.5 * this.beatK);
+    const d = this.drop.find((q) => q.life <= 0);
+    if (!d) return;
+    const fr = this.headFrame();
+    // Off his nose, his chin or his brow, to somewhere on the front of Ravi's eyes
+    const from = Math.random();
+    const R = new THREE.Vector3().crossVectors(fr.fw, fr.up).normalize();
+    d.p.copy(fr.c).addScaledVector(fr.fw, 0.1).addScaledVector(fr.up, from < 0.5 ? -0.03 : from < 0.8 ? -0.1 : 0.05).addScaledVector(R, (Math.random() - 0.5) * 0.07);
+    // (nowhere it'd be in the way of the finger, when that comes up on his left)
+    const x = Math.random() < 0.25 ? 0.07 + Math.random() * 0.08 : 0.62 + Math.random() * 0.24;
+    const y = 0.1 + Math.random() * 0.5;
+    const near = 0.045;
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.cam.fov / 2)) * near;
+    const to = V((x * 2 - 1) * tan * this.cam.aspect, (1 - y * 2) * tan, -near).applyQuaternion(this.cam.quaternion).add(eye);
+    const T = 0.2;
+    d.v.copy(to).sub(d.p).multiplyScalar(1 / T);
+    d.v.y += 0.5 * 9.8 * T;
+    d.life = T;
+    d.shirt = false;
+    d.onEye = { x, y, size: 0.75 + Math.random() * 0.75 };
+    this.drops.visible = true;
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -2702,6 +2896,7 @@ export class Level20Scene implements GameScene {
         this.updateCredits(dt);
         break;
     }
+    if (this.phase !== 'fight') this.stamEl.style.opacity = '0';
     if (this.phase !== 'credits') {
       this.updateCrowd(dt);
       const bdt = dt * this.slow;
@@ -2712,7 +2907,7 @@ export class Level20Scene implements GameScene {
       this.eyesOv = this.screamOv = null;
       this.updateBossRag(bdt);
       // His face, the more he's taken the worse it gets
-      const beat = this.phase === 'intro' ? 0 : 1 - this.bHp / BOSS_HP;
+      const beat = this.phase === 'intro' ? 0 : Math.max(this.beatFloor, 1 - this.bHp / BOSS_HP);
       this.beatK += (beat - this.beatK) * Math.min(1, dt * 3);
       this.updateDrops(dt);
       this.cave?.update(this.caveK, this.beatK, this.stainK);

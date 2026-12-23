@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm } from './Level16Builder';
+import { SEA_GLSL, seaTile } from '../fx/SeaTile';
 
 /**
  * Level19Sky — everything outside the boss's plane, for the fall: the sky
@@ -85,22 +86,24 @@ export function skyDome(): THREE.Mesh {
 // ================================================================ sea
 
 /**
- * The sea: one huge quad, coloured per pixel — deep blue looking straight
- * down, the sky in it toward the horizon (fresnel), a sun path glittering
- * off a few layers of moving swell, and the haze over all of it with
- * distance. Shallower and greener inside `uShoals` (the islands' reefs).
+ * The sea: one huge quad, coloured per pixel off a real wave spectrum laid
+ * over it at five sizes (see SeaTile) — the deep's own blue looking down,
+ * the sky in it toward the horizon, the sun a road of glitter that breaks
+ * into single sparks close to; wind patches and the clouds' shadows moving
+ * over it, white water where the crests fold. Inside `uShoals` (the
+ * islands' reefs) the bottom comes up and shows through, bluer the deeper.
  */
 export function ocean(shoals: THREE.Vector4[]): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     fog: false,
     uniforms: {
       uTime: { value: 0 },
+      uTile: { value: seaTile() },
       uSun: { value: SUN_DIR.clone() },
       uHaze: { value: HAZE.clone() },
       uHazeDensity: { value: HAZE_DENSITY },
-      uDeep: { value: new THREE.Color(0x06305e) },
-      uSky: { value: new THREE.Color(0x8db6d6) },
-      uShallow: { value: new THREE.Color(0x2fc3b8) },
+      uDeep: { value: new THREE.Color(0x04334f) },
+      uSky: { value: ZENITH.clone() },
       uShoals: { value: shoals.slice(0, 12).concat(Array.from({ length: Math.max(0, 12 - shoals.length) }, () => new THREE.Vector4(0, 0, 0, 0))) }
     },
     vertexShader: /* glsl */ `
@@ -113,78 +116,87 @@ export function ocean(shoals: THREE.Vector4[]): THREE.Mesh {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
-      uniform vec3 uSun, uDeep, uSky, uShallow;
+      uniform vec3 uSun, uDeep, uSky;
       uniform vec4 uShoals[12];
       varying vec3 vWorld;
       ${HAZE_GLSL}
-      float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      ${SEA_GLSL}
+      float hsh(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
       float vnoise(vec2 p) {
         vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y);
       }
-      vec2 wave(vec2 p, vec2 dir, float k, float a, float sp) {
-        float ph = dot(p, dir) * k + uTime * sp;
-        return dir * cos(ph) * a * k;
-      }
+      float fbm3(vec2 p) { return vnoise(p) * 0.57 + vnoise(p * 2.13 + 7.7) * 0.29 + vnoise(p * 4.41 + 3.1) * 0.14; }
       void main() {
         vec2 p = vWorld.xz;
         vec3 toCam = cameraPosition - vWorld;
         float dist = length(toCam);
         vec3 v = toCam / dist;
-        // The finer swells only close to: far off they would shimmer into a moire
-        float f3 = 1.0 - smoothstep(300.0, 1400.0, dist);
-        float f4 = 1.0 - smoothstep(80.0, 500.0, dist);
-        float f2 = 1.0 - smoothstep(1500.0, 5000.0, dist) * 0.7;
-        vec2 g = wave(p, normalize(vec2(1.0, 0.3)), 0.021, 0.45 * f2, 1.1)
-               + wave(p, normalize(vec2(0.3, 1.0)), 0.017, 0.4 * f2, 0.9)
-               + wave(p, normalize(vec2(-0.4, 1.0)), 0.047, 0.25 * f2, 1.7)
-               + (vec2(vnoise(p * 0.004), vnoise(p * 0.004 + 7.3)) - 0.5) * 0.06
-               + wave(p, normalize(vec2(0.8, -0.7)), 0.11, 0.12 * f3, 2.6)
-               + wave(p, normalize(vec2(-0.9, -0.2)), 0.31, 0.035 * f4, 4.1);
-        // Close to, the chop: small broken ripples on the swell, so the sea has a scale as it comes up
-        float near = 1.0 - smoothstep(25.0, 450.0, dist);
-        g += (vec2(vnoise(p * 0.35 + uTime * 0.35), vnoise(p * 0.35 + 17.0 - uTime * 0.3)) - 0.5) * 0.55 * near;
-        g += (vec2(vnoise(p * 1.4 - uTime * 0.6), vnoise(p * 1.4 + 5.0 + uTime * 0.5)) - 0.5) * 0.35 * near;
-        vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
-        float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+        // A pixel's width on the water (as far off, on its own)
+        float fp = max(length(dFdx(p)), length(dFdy(p)));
+
         // Shallow water over the reefs, fading out to the deep
         float sh = 0.0;
         for (int i = 0; i < 12; i++) {
           vec4 s = uShoals[i];
           if (s.w <= 0.0) continue;
           vec2 q = p - s.xy;
+          if (dot(q, q) > s.w * s.w * 3.4) continue;
           // Not rings: the shallows go out further off the bays and the points, broken up along their edge
-          float ang = atan(q.y, q.x);
-          float wob = 1.0 + 0.55 * (vnoise(vec2(cos(ang), sin(ang)) * 1.9 + float(i) * 3.7) - 0.5) + 0.35 * (vnoise(p * 0.004 + float(i)) - 0.5);
-          float d = length(q) / wob;
-          sh = max(sh, 1.0 - smoothstep(s.z, s.w, d));
+          vec2 a = normalize(q + 0.001);
+          float wob = 1.0 + 0.55 * (vnoise(a * 1.9 + float(i) * 3.7) - 0.5) + 0.42 * (fbm3(p * 0.0045 + float(i)) - 0.5);
+          sh = max(sh, 1.0 - smoothstep(s.z, s.w, length(q) / wob));
         }
-        // The deep: a little darker and lighter in great slow patches, so it isn't one flat blue
-        vec3 deep = uDeep * (0.85 + 0.3 * vnoise(p * 0.0007 + 3.0));
-        vec3 body = mix(deep, uShallow, smoothstep(0.0, 0.9, sh) * 0.85);
-        // Over sand, close in: pale turquoise, the bottom showing; darker where there's reef or weed
-        float sandy = smoothstep(0.62, 0.98, sh);
-        float reef = smoothstep(0.55, 0.72, vnoise(p * 0.018 + 11.0)) * smoothstep(0.3, 0.8, sh) * (1.0 - sandy * 0.6);
-        body = mix(body, vec3(0.52, 0.86, 0.78), sandy * 0.55);
-        body *= 1.0 - 0.32 * reef;
-        // Light through the shallows, shimmering on the bottom
-        float caus = pow(abs(sin(vnoise(p * 0.12 + uTime * 0.25) * 9.0 + vnoise(p * 0.07 - uTime * 0.2) * 7.0)), 6.0);
-        body += vec3(0.18, 0.24, 0.2) * caus * sandy * near;
-        // The sky in it: the haze at the horizon going up into deeper blue
+
+        // The wind on it: gusts darkening one stretch and leaving the next slick; less of it in a lagoon
+        float gust = fbm3(p * vec2(0.00115, 0.0019) + uTime * 0.004);
+        float streak = fbm3(vec2(dot(p, vec2(0.95, 0.31)) * 0.0011, dot(p, vec2(-0.31, 0.95)) * 0.0105));
+        float wind = (0.62 + 0.62 * gust + 0.2 * (streak - 0.5)) * (1.0 - 0.6 * smoothstep(0.25, 0.9, sh));
+        Sea w = seaAt(p, fp, wind);
+        vec3 n = normalize(vec3(-w.g.x, 1.0, -w.g.y));
+
+        // Down into it. The deep: nearly all of what comes back up is blue
+        vec3 deep = uDeep * (0.86 + 0.28 * fbm3(p * 0.00042 + 3.0));
+        // Where there's a bottom: sand and dark reef, its light going red first, then green, the deeper it is
+        float depth = 1.5 + 34.0 * pow(1.0 - sh, 1.55) + 1.6 * fbm3(p * 0.013 + 20.0);
+        float reef = smoothstep(0.5, 0.68, fbm3(p * 0.021 + 11.0)) * smoothstep(0.35, 0.62, sh) * (1.0 - smoothstep(0.86, 0.97, sh));
+        float lumps = fbm3(p * 0.07 + 5.0);
+        vec3 bed = mix(vec3(0.60, 0.55, 0.41), vec3(0.10, 0.115, 0.07), reef * (0.6 + 0.4 * lumps));
+        // (the light focused by the waves, playing over it)
+        float near = 1.0 - smoothstep(20.0, 220.0, dist);
+        float caus = pow(1.0 - abs(vnoise(p * 0.55 + vec2(uTime * 0.5, 0.0) + w.g * 6.0) + vnoise(p * 0.63 - vec2(0.0, uTime * 0.45)) - 1.0), 7.0);
+        bed *= 1.0 + (caus * 1.3 - 0.25) * near * exp(-depth * 0.12);
+        vec3 through = exp(-depth * vec3(0.30, 0.052, 0.038) * (1.0 + 1.0 / max(v.y, 0.35)));
+        vec3 scatter = mix(deep, vec3(0.012, 0.16, 0.20), smoothstep(0.02, 0.6, sh) * 0.75);
+        vec3 body = mix(scatter, bed * vec3(0.86, 0.95, 0.98), through * step(0.0001, sh));
+        // The clouds between it and the sun
+        float shade = smoothstep(0.52, 0.74, fbm3(p * 0.00062 + vec2(uTime * 0.0035, 2.0)));
+        // Light through the tops of the waves, on the side away from the sun
+        float crest = max(w.h, 0.0) * (0.35 + 0.65 * pow(max(dot(-v.xz, uSun.xz), 0.0), 2.0));
+        body += vec3(0.0, 0.040, 0.042) * crest * (1.0 - smoothstep(150.0, 1600.0, dist));
+        body *= 1.0 - 0.3 * shade;
+
+        // The sky in it (rougher water reflects from higher up)
         vec3 r = reflect(-v, n);
-        vec3 skyC = mix(uHaze, uSky * 0.95, pow(clamp(r.y, 0.0, 1.0), 0.45));
+        float up = clamp(abs(r.y) + sqrt(w.rough) * 0.75, 0.0, 1.0);
+        vec3 skyC = mix(uHaze, uSky, pow(up, 0.55)) * (1.0 - 0.1 * shade);
+        float fres = seaFresnel(max(dot(n, v), 0.02), w.rough);
         vec3 col = mix(body, skyC, fres);
-        float spec = pow(max(dot(r, uSun), 0.0), 220.0) * 2.4 + pow(max(dot(r, uSun), 0.0), 40.0) * 0.22;
-        col += vec3(1.0, 0.95, 0.82) * spec;
-        // Surf: white water breaking along the shore, rolling in
-        float surf = smoothstep(0.95, 0.99, sh) * (1.0 - smoothstep(0.993, 1.0, sh) * 0.4);
-        float roll = 0.5 + 0.5 * sin(sh * 90.0 - uTime * 1.6 + vnoise(p * 0.05) * 6.0);
-        surf *= smoothstep(0.35, 0.85, roll * vnoise(p * 0.09 + uTime * 0.15) * 1.6);
-        col = mix(col, vec3(0.95, 0.97, 0.98), surf * 0.6);
-        // Whitecaps: little broken streaks of white on the open sea, for a sense of how far down it is
-        float caps = vnoise(p * vec2(0.16, 0.08) + vec2(uTime * 0.03, 0.0)) * vnoise(p * 0.03 - uTime * 0.01);
-        caps = smoothstep(0.6, 0.72, caps) * (1.0 - sh * (1.0 - near * 0.6)) * (1.0 - smoothstep(500.0, 2500.0, dist));
-        col = mix(col, vec3(0.93, 0.96, 0.98), caps * 0.22 * (1.0 - sandy));
+        float glit = seaGlitter(w.g, v, uSun, w.rough);
+        col += vec3(1.0, 0.93, 0.78) * min(glit * 1.5, 5.0) * (1.0 - 0.8 * shade);
+
+        // White water: where the crests are folding over, in the gusts; torn up by the chop; and old foam, thin, behind it
+        float torn = texture2D(uTile, p / 13.0 + uTime * 0.02).b * 0.6 + texture2D(uTile, p.yx / 4.1 - uTime * 0.03).b * 0.4;
+        float brk = w.fold + (gust - 0.5) * 0.42 + (torn - 0.5) * 0.35 * (1.0 - smoothstep(0.5, 6.0, fp));
+        float caps = smoothstep(0.42, 0.56, brk) + 0.3 * smoothstep(0.3, 0.5, brk) * smoothstep(0.45, 0.62, torn);
+        caps *= (1.0 - smoothstep(0.2, 0.7, sh)) * (1.0 - smoothstep(3.0, 14.0, fp));
+        // Surf: it breaks along the outside of the reef, a line of it here and a gap there, another rolling in behind
+        float ragged = sh + 0.05 * (fbm3(p * 0.03 + 9.0) - 0.5) + 0.012 * sin(uTime * 0.5 + p.x * 0.01);
+        float surf = (1.0 - smoothstep(0.0, 0.035, abs(ragged - 0.8))) + 0.7 * (1.0 - smoothstep(0.0, 0.02, abs(ragged - 0.88 - 0.02 * sin(uTime * 0.37 + p.y * 0.012))));
+        surf *= smoothstep(0.42, 0.6, vnoise(p * 0.0085 + 4.0)) * smoothstep(0.3, 0.56, torn + 0.12 * (1.0 - near));
+        float white = clamp(caps * 0.85 + surf * 0.8, 0.0, 0.92);
+        col = mix(col, vec3(0.86, 0.91, 0.94) * (1.0 - 0.22 * shade), white);
+
         col = haze(col, dist);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -192,10 +204,31 @@ export function ocean(shoals: THREE.Vector4[]): THREE.Mesh {
       }
     `
   });
-  const geo = new THREE.PlaneGeometry(200000, 200000, 1, 1);
-  geo.rotateX(-Math.PI / 2);
+  // Rings out from under the camera, wherever that is, each a half as far again as the last: one great
+  // quad, seen from just over the water, ran out of numbers to say where on it a pixel was
+  const AROUND = 72;
+  const pos: number[] = [0, 0, 0];
+  const idx: number[] = [];
+  let rings = 0;
+  for (let r = 0.8; r < 150000; r *= 1.4) {
+    for (let a = 0; a < AROUND; a++) pos.push(Math.cos((a / AROUND) * Math.PI * 2) * r, 0, Math.sin((a / AROUND) * Math.PI * 2) * r);
+    for (let a = 0; a < AROUND; a++) {
+      const out = 1 + rings * AROUND + a;
+      const next = 1 + rings * AROUND + ((a + 1) % AROUND);
+      if (rings === 0) idx.push(0, next, out);
+      else idx.push(out - AROUND, next - AROUND, out, next - AROUND, next, out);
+    }
+    rings++;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
   const m = new THREE.Mesh(geo, mat);
   m.frustumCulled = false;
+  m.onBeforeRender = (_r, _s, camera): void => {
+    m.position.set(camera.matrixWorld.elements[12], m.position.y, camera.matrixWorld.elements[14]);
+    m.updateMatrixWorld(true);
+  };
   m.name = 'sea';
   return m;
 }

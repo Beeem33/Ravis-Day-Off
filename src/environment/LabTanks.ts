@@ -73,6 +73,19 @@ interface Tank {
   low: [number, number];
   high: number;
   phase: number;
+  /** Gone through by a man: seconds since; which way it all went. */
+  gone: number;
+  out: THREE.Vector3;
+}
+
+/** A piece of a tank's glass, loose. */
+interface Shard {
+  p: THREE.Vector3;
+  v: THREE.Vector3;
+  q: THREE.Quaternion;
+  w: THREE.Vector3;
+  s: number;
+  live: boolean;
 }
 
 const G = 9.8;
@@ -80,13 +93,17 @@ const G = 9.8;
 const LEAK = 0.125;
 const MAX_HOLES = 64;
 const MAX_JETS = 160;
-const DROPS = 220;
+const DROPS = 420;
+const SHARDS = 130;
 const PUDDLE = 4.6;
 
 const smooth = (k: number): number => {
   const t = Math.min(1, Math.max(0, k));
   return t * t * (3 - 2 * t);
 };
+
+/** How loud it is running out over the floor, this long after. */
+const go2 = (t: number): number => (t > 5 ? 0 : 1.2 * Math.max(0, 1 - t / 5));
 
 // ------------------------------------------------------------------ the holes
 
@@ -327,6 +344,9 @@ export class LabTanks {
   private drops: THREE.InstancedMesh;
   private drop = Array.from({ length: DROPS }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), s: 0, life: 0 }));
   private nextDrop = 0;
+  private shards: THREE.InstancedMesh;
+  private shard: Shard[] = [];
+  private shardsLive = false;
   private dropsLive = false;
   private sound: { set(k: number, near: number): void; stop(): void } | null = null;
   private static a = new THREE.Vector3();
@@ -404,7 +424,7 @@ export class LabTanks {
           const own = b.min.x < s.x && b.max.x > s.x && b.min.z < s.z && b.max.z > s.z && b.max.y > 1;
           return !own && b.min.x < s.x + 3.5 && b.max.x > s.x - 3.5 && b.min.z < s.z + 3.5 && b.max.z > s.z - 3.5;
         }),
-        low: [hang[0], lying[0]], high: hang[1], phase: i * 1.7
+        low: [hang[0], lying[0]], high: hang[1], phase: i * 1.7, gone: -1, out: new THREE.Vector3(0, 0, -1)
       };
       this.tanks.set(s, t);
       this.fill(t);
@@ -499,6 +519,16 @@ export class LabTanks {
     this.drops.renderOrder = 5;
     this.drops.visible = false;
     this.group.add(this.jets, this.drops);
+    // Its glass, for when one's gone through: curved splinters, the same clear stuff, catching the light
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.45, 0.03, 0.55, -0.3, 0.02, 0.1, 0.62, 0, -0.5, -0.45, -0.03, 0.55, -0.3, -0.04, 0.1, 0.62, -0.05], 3));
+    sg.setIndex([0, 1, 2, 5, 4, 3, 0, 3, 1, 1, 3, 4, 1, 4, 2, 2, 4, 5, 2, 5, 0, 0, 5, 3]);
+    const flat = sg.toNonIndexed();
+    flat.computeVertexNormals();
+    this.shards = new THREE.InstancedMesh(flat, new THREE.MeshStandardMaterial({ color: 0xc8f4ea, roughness: 0.04, metalness: 0.25, emissive: 0x1a4a38, emissiveIntensity: 0.35, transparent: true, opacity: 0.5, side: THREE.DoubleSide }), SHARDS);
+    this.shards.frustumCulled = false;
+    this.shards.visible = false;
+    this.group.add(this.shards);
     // (a puddle of it, so its shader's compiled with the rest and not on the first shot)
     const first = new Puddle(0, 0, new THREE.Color(1, 1, 1));
     first.mesh.visible = false;
@@ -518,6 +548,7 @@ export class LabTanks {
    */
   shot(s: TankSpec, point: THREE.Vector3, dir: THREE.Vector3, pellet: boolean): THREE.Vector3 | null {
     const t = this.tanks.get(s)!;
+    if (t.gone >= 0) return point.clone().addScaledVector(dir, 0.05);
     this.puncture(t, point, pellet ? 0.62 : 1);
     // Across to the far side of the glass
     const ox = point.x - s.x;
@@ -531,6 +562,162 @@ export class LabTanks {
     if (out.y < s.y0 - 0.05 || out.y > s.cap) return null;
     this.puncture(t, out, pellet ? 0.62 : 1);
     return out.addScaledVector(dir, 0.03);
+  }
+
+  /**
+   * Somebody's gone through it: the glass out in pieces and what was in it out over the floor, all
+   * of it away along `dir` or back out the way he came in; the cap left up on its pillars, a
+   * jagged rim round the bottom. `quiet`: it happened a while ago (a restart after the fight).
+   */
+  smash(s: TankSpec, dir: THREE.Vector3, quiet = false): void {
+    const t = this.tanks.get(s);
+    if (!t || t.gone >= 0) return;
+    t.gone = quiet ? 60 : 0;
+    t.out.copy(dir).setY(0).normalize();
+    s.glass.visible = false;
+    t.marks.visible = t.surface.visible = t.line.visible = false;
+    t.holes.length = 0;
+    t.rate = 0;
+    for (const u of s.tubes) u.mesh.visible = false;
+    // What's left stood in the rim, top and bottom
+    const mat = (s.glass.material as THREE.Material) ?? this.shards.material;
+    for (const [y0, up, much] of [[s.y0 - 0.02, 1, 0.42], [s.cap, -1, 0.26]] as const) {
+      const N = 46;
+      const pos: number[] = [];
+      let h = 0.1;
+      const hs: number[] = [];
+      for (let i = 0; i < N; i++) hs.push((h = THREE.MathUtils.clamp(Math.random() < 0.35 ? Math.random() * much : h * (0.45 + Math.random()), 0.012, much)));
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        const b = ((i + 1) / N) * Math.PI * 2;
+        const h0 = hs[i] * up;
+        const h1 = hs[(i + 1) % N] * up;
+        const p = [Math.cos(a) * s.r, 0, Math.sin(a) * s.r];
+        const q = [Math.cos(b) * s.r, 0, Math.sin(b) * s.r];
+        pos.push(...p, ...q, q[0], h1, q[2], ...p, q[0], h1, q[2], p[0], h0, p[2]);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(s.x, y0, s.z);
+      m.renderOrder = 4;
+      this.group.add(m);
+    }
+    if (!t.puddle) {
+      t.puddle = new Puddle(s.x, s.z, s.color);
+      this.group.add(t.puddle.mesh);
+    }
+    if (quiet) {
+      t.level = s.y0;
+      this.fill(t);
+      for (let i = 0; i < 260; i++) t.puddle.pour(s.x + (Math.random() - 0.5) * 2.6, s.z - Math.random() * 1.7, 0.02);
+    }
+    // The splinters: off the whole height of it, most the way he was going, plenty back past him
+    this.shard = [];
+    for (let i = 0; i < SHARDS; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const o = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const p = new THREE.Vector3(s.x + o.x * s.r, s.y0 + Math.random() * (s.cap - s.y0), s.z + o.z * s.r);
+      const back = o.dot(t.out) < 0;
+      const v = o.multiplyScalar(0.8 + Math.random() * 2.4).addScaledVector(t.out, back ? -Math.random() * 2.2 : 0.6 + Math.random() * 2.2);
+      v.y = Math.random() * 2.6 - 0.4;
+      const sh: Shard = { p, v, q: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6)), w: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(22), s: 0.022 + 0.13 * Math.pow(Math.random(), 2.2), live: true };
+      if (quiet) {
+        sh.p.addScaledVector(v, 0.5).setY(0.006);
+        sh.q.setFromEuler(new THREE.Euler(Math.PI / 2, 0, Math.random() * 6));
+        sh.live = false;
+      }
+      this.shard.push(sh);
+    }
+    this.shardsLive = true;
+    this.shards.visible = true;
+    if (!quiet) this.audio.glassShatter(Math.hypot(s.x - this.eye.x, s.z - this.eye.z));
+  }
+
+  /** One that's been gone through: the column of it dropping and spreading, washing out over the floor; what was in it with it. */
+  private flood(t: Tank, dt: number): number {
+    const s = t.s;
+    const was = t.gone;
+    t.gone += dt;
+    const T = 0.42;
+    const k = Math.min(1, t.gone / T);
+    if (was < T) {
+      // Falls as anything falls, going out sideways as fast as it comes down
+      t.level = s.y0 + (s.y1 - s.y0) * Math.max(0, 1 - k * k);
+      this.fill(t);
+      const w = 1 + 0.75 * smooth(k);
+      s.fluid.scale.x = s.fluid.scale.z = w;
+      if (k >= 1) s.fluid.visible = false;
+      let n = Math.random() < (dt * 520) % 1 ? 1 : 0;
+      n += Math.floor(dt * 520);
+      while (n-- > 0) {
+        const a = Math.random() * Math.PI * 2;
+        const o = LabTanks.b.set(Math.cos(a), 0, Math.sin(a));
+        const y = s.y0 + Math.random() * (t.level - s.y0 + 0.1);
+        const i = this.nextDrop++ % DROPS;
+        const d = this.drop[i];
+        d.p.set(s.x + o.x * s.r * w, y, s.z + o.z * s.r * w);
+        d.v.copy(o).multiplyScalar(1 + Math.random() * 2.6).addScaledVector(t.out, (o.dot(t.out) < 0 ? -0.5 : 1) * Math.random() * 1.8);
+        d.v.y = Math.random() * 2.2;
+        d.s = 0.005 + 0.02 * Math.pow(Math.random(), 2);
+        d.life = 1.6;
+        this.drops.setColorAt(i, LabTanks.col.copy(s.color).lerp(LabTanks.white, 0.35));
+        if (this.drops.instanceColor) this.drops.instanceColor.needsUpdate = true;
+        this.dropsLive = true;
+      }
+    }
+    // Over the plinth's edge and across the floor for a while yet
+    if (t.gone < 2.4) {
+      const go = 1 - t.gone / 2.4;
+      const r = 0.6 + 1.5 * Math.sqrt(t.gone / 2.4);
+      let n = Math.floor(dt * 240 * (0.35 + go)) + (Math.random() < 0.5 ? 1 : 0);
+      while (n-- > 0) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.sqrt(Math.random()) * r;
+        t.puddle!.pour(s.x + Math.cos(a) * d, s.z + Math.sin(a) * d, 0.014);
+      }
+    }
+    // What was in it: out over the edge with the first of it, on to the floor, and sat there in the wet
+    const b = s.body;
+    const f = Math.min(1, t.gone / 0.75);
+    const land = 0.13;
+    b.position.set(s.x - t.out.x * 1.15 * f, Math.max(land, s.home + 0.4 * f - (s.home + 0.4 - land) * f * f), s.z - t.out.z * 1.15 * f);
+    b.rotation.set(s.lie * 1.3 * f, b.rotation.y + (f < 1 ? dt * 3 : 0), 0.5 * f);
+    if (f >= 1) b.scale.set(1.08, 0.86 + 0.05 * Math.sin(this.t * 3) * Math.exp(-(t.gone - 0.75) * 1.2), 1.08);
+    return go2(t.gone);
+  }
+
+  private updateShards(dt: number): void {
+    if (!this.shardsLive) return;
+    let live = 0;
+    const m = LabTanks.m;
+    this.shard.forEach((d, i) => {
+      if (d.live) {
+        live++;
+        d.v.y -= G * dt;
+        d.p.addScaledVector(d.v, dt);
+        const w = d.w.length();
+        if (w > 0.01) d.q.premultiply(LabTanks.q.setFromAxisAngle(LabTanks.a.copy(d.w).divideScalar(w), w * dt));
+        if (d.p.y < 0.006) {
+          d.p.y = 0.006;
+          if (d.v.y < -1.2) {
+            d.v.y *= -0.22;
+            d.v.x *= 0.55;
+            d.v.z *= 0.55;
+            d.w.multiplyScalar(0.5);
+          } else {
+            // Flat on the floor, slid to where it stops
+            d.live = false;
+            d.q.setFromEuler(new THREE.Euler(Math.PI / 2, 0, Math.random() * 6));
+          }
+        }
+      }
+      m.compose(d.p, d.q, LabTanks.b.setScalar(d.s));
+      this.shards.setMatrixAt(i, m);
+    });
+    this.shards.instanceMatrix.needsUpdate = true;
+    this.shardsLive = live > 0;
   }
 
   private puncture(t: Tank, at: THREE.Vector3, size: number): void {
@@ -611,6 +798,15 @@ export class LabTanks {
     let loud = 0;
     let near = 99;
     for (const t of this.tanks.values()) {
+      if (t.gone >= 0) {
+        const flow = this.flood(t, dt);
+        if (flow > 0) {
+          loud += flow;
+          near = Math.min(near, Math.hypot(t.s.x - eye.x, t.s.z - eye.z));
+        }
+        t.puddle?.update(dt, flow, t.s, t.s.y0);
+        continue;
+      }
       const flow = this.drain(t, dt);
       if (flow > 0) {
         loud += flow;
@@ -628,6 +824,7 @@ export class LabTanks {
     if (loud > 0 && !this.sound) this.sound = this.audio.leakLoop();
     this.sound?.set(Math.min(1, loud), near);
     this.updateDrops(dt);
+    this.updateShards(dt);
   }
 
   /** Every hole under the level running, the level going down for it. How hard it's all running, 0..1 or so. */

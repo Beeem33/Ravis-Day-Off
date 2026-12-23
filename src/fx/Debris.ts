@@ -23,6 +23,8 @@ export interface DebrisPiece {
   still?: boolean;
   /** Called the first time it hits something, with how hard. Return true if that stops it dead (it bounces no further). */
   onLand?: (p: DebrisPiece, speed: number) => boolean | void;
+  /** Nothing that would strike a spark: a tooth, a pair of glasses. */
+  dull?: boolean;
   /** Never cleared away, however long it lies there (the big pieces worth looking at). */
   keep?: boolean;
   /** Seconds it has lain still. */
@@ -97,7 +99,7 @@ export class Debris {
             p.vel.x *= 0.55;
             p.vel.z *= 0.55;
             p.spin.multiplyScalar(0.5);
-            this.particles.sparks(o.position, _up, Math.min(14, Math.round(hit)), floor);
+            if (!p.dull) this.particles.sparks(o.position, _up, Math.min(14, Math.round(hit)), floor);
             if (p.size > 1) this.particles.dust(o.position, p.size, 0.6);
           } else {
             // Down: it slides to a stop, and settles flat-ish

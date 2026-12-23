@@ -1,4 +1,3 @@
-import { TOUCH } from '../core/Touch';
 import * as THREE from 'three';
 import { Colognes } from '../entities/Colognes';
 import type { GameContext } from '../main';
@@ -15,9 +14,10 @@ import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { Enemy } from '../entities/Enemy';
 import { GRIP_L, GRIP_R } from '../entities/ShotgunViewmodel';
 import { launcherModel } from '../entities/LauncherViewmodel';
-import { FirstPersonArms, RaviVisual, HAND, mixShape, type HandShape, type RaviRig, type Grip, type Side } from '../entities/RaviVisual';
+import { FirstPersonArms, RaviVisual, HAND, type HandShape, type RaviRig, type Grip, type Side } from '../entities/RaviVisual';
 import { FPSHUD } from '../ui/FPSHUD';
 import { RobotArm } from '../entities/RobotArm';
+import { LabBrawl } from './LabBrawl';
 import { smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
 
 /**
@@ -26,24 +26,23 @@ import { smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
  *  1. In through the breach. A typed report on a desk: E to pick it up and
  *     read it, E to put it down.
  *  2. Past the open weapons crate: Ravi takes the quad-barrel out of it.
- *  3. A scientist kicks the door in behind him with a rocket launcher (a
+ *  3. Four scientists come through the south doors and the first of them
+ *     takes him off his feet before he can use it: a brawl, in the first
+ *     person, a key at a time (LabBrawl).
+ *  4. A fifth kicks the door in behind him with a rocket launcher (a
  *     cutscene): Ravi dives, the rocket misses and blows the wall out behind
  *     him, the lab starts to come down and the ceiling lands on the man who
  *     fired it.
- *  4. Run the hallway as it caves in behind him and dive through the fire
+ *  5. Run the hallway as it caves in behind him and dive through the fire
  *     door at the end.
  */
 
-type Phase = 'enter' | 'play' | 'read' | 'pickup' | 'fight' | 'dying' | 'run' | 'exit' | 'dead' | 'done';
+type Phase = 'enter' | 'play' | 'read' | 'pickup' | 'brawl' | 'fight' | 'dying' | 'run' | 'exit' | 'dead' | 'done';
 type FailKind = 'neck' | 'chest' | 'belly';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
-/** How long each key is up for (real seconds): less and less as the fight goes on. */
-const QTE_WIN: Record<string, number> = { stab: 1.3, throw1: 1.1, throw2: 1.0, throw3: 0.95, punch1: 1.0, punch2: 0.9, punch3: 0.85, punch3b: 0.75 };
-const KEY_POOL = 'QRTYUIOPFGHJKLZXCVBNM';
 /** The beats of the fight, in order. */
 const BEATS = ['rocket'] as const;
-type BeatName = (typeof BEATS)[number];
 /** Where his dive takes him: off the rocket's line, away from the crate. */
 const DIVE_TO = V(-2.0, 0, -1.25);
 
@@ -57,54 +56,7 @@ interface HP {
   toward: THREE.Vector3;
   shape: HandShape;
 }
-const hp = (w: [number, number, number], along: [number, number, number], palm: [number, number, number], toward: [number, number, number], shape: HandShape): HP => ({
-  w: V(...w),
-  along: V(...along).normalize(),
-  palm: V(...palm).normalize(),
-  toward: V(...toward).normalize(),
-  shape
-});
-function mixHP(a: HP, b: HP, k: number): HP {
-  return {
-    w: a.w.clone().lerp(b.w, k),
-    along: a.along.clone().lerp(b.along, k).normalize(),
-    palm: a.palm.clone().lerp(b.palm, k).normalize(),
-    toward: a.toward.clone().lerp(b.toward, k).normalize(),
-    shape: mixShape(a.shape, b.shape, k)
-  };
-}
-const FIST = HAND.fist;
-const OPEN = HAND.open;
-const GUARD_R = hp([0.16, -0.18, -0.37], [-0.1, 0.8, -0.6], [-1, 0, -0.2], [0.2, -0.7, 0.65], FIST);
-const GUARD_L = hp([-0.15, -0.16, -0.41], [0.1, 0.8, -0.6], [1, 0, -0.2], [-0.2, -0.7, 0.65], FIST);
-const LOW_R = hp([0.26, -0.5, -0.28], [0, -0.3, -1], [-1, 0, 0], [0.15, -0.5, 0.85], HAND.relaxed);
-const LOW_L = hp([-0.26, -0.5, -0.3], [0, -0.3, -1], [1, 0, 0], [-0.15, -0.5, 0.85], HAND.relaxed);
-/** Left forearm thrown up across over his eyes, taking the stab on it. */
-const BLOCK_L = hp([0.09, 0.08, -0.37], [0.55, 0.6, -0.55], [0, 0.1, -1], [-0.95, -0.3, 0.1], FIST);
-/** Swats: from out to the side, back of the hand leading across. */
-const SWAT_R0 = hp([0.34, -0.02, -0.3], [-0.2, 0.6, -0.75], [-0.9, 0, -0.4], [0.3, -0.6, 0.7], OPEN);
-const SWAT_R1 = hp([-0.2, 0.0, -0.44], [-0.85, 0.35, -0.4], [0.9, 0, 0.3], [0.75, -0.35, 0.55], OPEN);
-const SWAT_L0 = hp([-0.34, -0.02, -0.3], [0.2, 0.6, -0.75], [0.9, 0, -0.4], [-0.3, -0.6, 0.7], OPEN);
-const SWAT_L1 = hp([0.2, 0.0, -0.44], [0.85, 0.35, -0.4], [-0.9, 0, 0.3], [-0.75, -0.35, 0.55], OPEN);
-/** The left forearm sweeping a punch out past his head. */
-const PARRY_L0 = hp([-0.06, -0.06, -0.43], [0.15, 0.9, -0.4], [0.4, 0, -0.9], [-0.3, -0.7, 0.6], FIST);
-const PARRY_L1 = hp([-0.38, 0.02, -0.36], [-0.25, 0.9, -0.3], [-0.8, 0, -0.6], [0.2, -0.75, 0.6], FIST);
-/** The right hook: cocked, then landed. */
-const HOOK_R0 = hp([0.32, -0.12, -0.24], [-0.3, 0.25, -0.9], [-0.3, -1, 0], [0.35, -0.4, 0.85], FIST);
-const HOOK_R1 = hp([0.0, -0.03, -0.53], [-0.8, 0.1, -0.6], [0, -1, 0.1], [0.85, -0.25, 0.45], FIST);
 
-/** Catching a syringe out of the air: open, out in front; then shut on it; then flicking it away. */
-const CATCH_R0 = hp([0.07, -0.1, -0.44], [-0.1, 0.75, -0.65], [-0.15, 0, -1], [0.3, -0.6, 0.7], OPEN);
-const CATCH_R1 = hp([0.06, -0.09, -0.46], [-0.1, 0.75, -0.65], [-0.15, 0, -1], [0.3, -0.6, 0.7], FIST);
-const FLICK_R = hp([0.42, -0.08, -0.3], [0.6, 0.5, -0.6], [-0.5, 0, -0.85], [0.1, -0.6, 0.75], OPEN);
-/** The left hand closing on a fist in front of his face, and hauling it in. */
-const CATCH_L = hp([-0.06, -0.03, -0.4], [0.25, 0.55, -0.8], [0.35, 0, -0.95], [-0.35, -0.6, 0.7], FIST);
-const PULL_L = hp([-0.12, -0.12, -0.3], [0.3, 0.5, -0.8], [0.4, 0, -0.9], [-0.35, -0.7, 0.6], FIST);
-/** Ducked: the left forearm up over his head. */
-const DUCK_L = hp([-0.1, 0.04, -0.36], [0.25, 0.85, -0.45], [0.9, 0, -0.3], [-0.25, -0.75, 0.6], FIST);
-/** The uppercut: low and cocked, then up through his chin. */
-const UPPER_R0 = hp([0.16, -0.44, -0.3], [-0.1, 0.45, -0.9], [-0.35, 0.2, 0.9], [0.2, -0.85, 0.45], FIST);
-const UPPER_R1 = hp([0.03, 0.12, -0.5], [-0.1, 1, -0.15], [-0.25, 0.1, 0.95], [0.1, -0.85, 0.5], FIST);
 
 /** Two of Ravi's arms in front of the camera, each on a hand placed in camera space. */
 class MeleeArms {
@@ -191,16 +143,6 @@ interface Sci {
   mark: THREE.Vector3;
 }
 
-interface QTE {
-  code: string;
-  t: number;
-  /** Real seconds he has to press it. */
-  win: number;
-  state: 'live' | 'ok' | 'fail';
-  hold: number;
-  done: (ok: boolean) => void;
-}
-
 /** What the current beat of the fight is keeping track of. */
 interface BeatState {
   tq?: number;
@@ -262,9 +204,10 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private beatI = 0;
   private bt = 0;
   private bs: BeatState = {};
-  private qte: QTE | null = null;
   private look = new THREE.Vector3();
   private lookRate = 6;
+  /** The four scientists: everything from their door to him getting his gun back. */
+  private brawl!: LabBrawl;
   private gunner: Enemy | null = null;
   private launcher: ReturnType<typeof launcherModel> | null = null;
   private rocket: THREE.Group | null = null;
@@ -274,7 +217,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private body: RaviRig | null = null;
   private bodyMats: THREE.MeshStandardMaterial[] = [];
   private failKind: FailKind = 'neck';
-  private failBy: Enemy | null = null;
+  /** Where he's stood when it gets him. */
+  private failAt = STAND.clone();
   private puffs: THREE.Sprite[] = [];
   private puffTex!: THREE.CanvasTexture;
   // ---- The run
@@ -291,9 +235,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private banner!: HTMLElement;
   private fadeEl!: HTMLElement;
   private letterbox!: HTMLElement;
-  private qteEl!: HTMLElement;
-  private qteKey!: HTMLElement;
-  private qteRing!: SVGCircleElement;
   private tint!: HTMLElement;
   private hintEl!: HTMLElement;
   private unsubs: (() => void)[] = [];
@@ -406,6 +347,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     // The one with the launcher, waiting behind the south door — built now so his materials
     // compile under the loading card, not mid-scene
     if (this.checkpoint < 2) this.makeGunner();
+    this.makeBrawl();
 
     if (this.checkpoint === 0) {
       this.cameArmed = true;
@@ -422,6 +364,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     document.removeEventListener('keydown', this.keyHandler);
     this.rumble?.stop();
     this.klaxon?.stop();
+    this.brawl.dispose();
     this.tanks.dispose();
 
     this.hud.destroy();
@@ -434,24 +377,10 @@ export class Level14Scene extends CombatScene<Level14Data> {
     el.id = 'intro-ui';
     el.innerHTML = `
       <style>
-        .l14-qte { position:absolute; left:50%; top:66%; transform:translate(-50%,-50%); display:none; flex-direction:column; align-items:center; pointer-events:none; }
-        .l14-qte .lbl { font: bold 14px monospace; letter-spacing: 6px; color: #fff; opacity: .85; margin-bottom: 10px; text-shadow: 0 0 8px #000; }
-        .l14-qte .box { position:relative; width:120px; height:120px; }
-        .l14-qte svg { position:absolute; inset:0; transform: rotate(-90deg); }
-        .l14-qte .key { position:absolute; inset:16px; border-radius:16px; background: rgba(10,10,14,.82); border: 3px solid #fff;
-          display:flex; align-items:center; justify-content:center; font: bold 54px Arial, sans-serif; color:#fff;
-          animation: l14-flash .32s infinite alternate; box-shadow: 0 0 24px rgba(255,255,255,.5); }
-        .l14-qte.ok .key { background: rgba(40,200,90,.9); border-color:#bfffcf; animation:none; }
-        .l14-qte.fail .key { background: rgba(220,30,30,.9); border-color:#ffb0b0; animation:none; }
-        @keyframes l14-flash { from { transform: scale(1); filter: brightness(1); } to { transform: scale(1.1); filter: brightness(1.6); border-color:#ffd24a; color:#ffd24a; } }
       </style>
       <div class="l14-tint" style="position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center, rgba(160,60,255,0.15) 0%, rgba(70,10,120,0.85) 100%)"></div>
       <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
-      <div class="l14-qte"><div class="lbl">PRESS</div><div class="box">
-        <svg viewBox="0 0 120 120" width="120" height="120"><circle cx="60" cy="60" r="56" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="5"/>
-        <circle class="ring" cx="60" cy="60" r="56" fill="none" stroke="#ffd24a" stroke-width="5" stroke-dasharray="351.9" stroke-dashoffset="0"/></svg>
-        <div class="key">E</div></div></div>
       <div class="l14-hint" style="position:absolute;left:0;right:0;bottom:7%;text-align:center;font:bold 13px monospace;letter-spacing:4px;color:#fff;opacity:0;transition:opacity .3s;text-shadow:0 0 6px #000;pointer-events:none">[ E ] PUT IT DOWN</div>
       <div class="intro-fade" style="opacity:1"></div>
     `;
@@ -460,20 +389,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.banner = el.querySelector('.intro-objective')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
-    this.qteEl = el.querySelector('.l14-qte')!;
-    this.qteKey = el.querySelector('.l14-qte .key')!;
-    this.qteRing = el.querySelector('.l14-qte .ring')! as SVGCircleElement;
-    if (TOUCH) {
-      // No keyboard on a phone: the flashing key itself is the button
-      el.querySelector('.l14-qte .lbl')!.textContent = 'TAP';
-      const box = el.querySelector<HTMLElement>('.l14-qte .box')!;
-      box.style.pointerEvents = 'auto';
-      box.style.touchAction = 'none';
-      box.addEventListener('touchstart', (e) => {
-        e.preventDefault();
-        if (this.qte?.state === 'live' && !this.ctx.engine.paused) this.resolveQte(true);
-      }, { passive: false });
-    }
     this.tint = el.querySelector('.l14-tint')!;
     this.hintEl = el.querySelector('.l14-hint')!;
   }
@@ -792,6 +707,55 @@ export class Level14Scene extends CombatScene<Level14Data> {
       p.pitch = 0;
       this.fadeIn(0.8);
     }
+    p.update(0, L.colliders);
+    this.phase = 'brawl';
+    this.brawl.begin();
+  }
+
+  /** The four of them, waiting behind their doors (or, past it, lying where he left them). */
+  private makeBrawl(): void {
+    const L = this.level;
+    this.brawl = new LabBrawl({
+      scene: this.scene,
+      player: this.player,
+      audio: this.ctx.audio,
+      particles: this.particles,
+      decals: this.decals,
+      bits: this.bits,
+      world: this.world,
+      tanks: this.tanks,
+      level: L,
+      ui: this.ctx.uiRoot,
+      gun: L.crate.gun,
+      shake: (k) => (this.shake = Math.max(this.shake, k)),
+      disarm: () => {
+        for (const v of this.arsenal.all) v.stow = 1;
+      },
+      rearm: () => {
+        this.arsenal.equip('quad', 0.45);
+        this.arsenal.shotgun.rack();
+      },
+      alarm: () => {
+        this.klaxon ??= this.ctx.audio.klaxonLoop();
+        this.klaxon.set(0.22);
+        this.alarmed = true;
+      },
+      lose: (by, at) => {
+        this.failAt.copy(at).setY(0);
+        this.fail('neck', by);
+      }
+    });
+    for (const m of this.brawl.men) this.enemies.push(m.e);
+  }
+  /** The red lights going round. */
+  private alarmed = false;
+
+  /** All four of them down, the gun back in his hands: and then the other door goes. */
+  private startRocket(): void {
+    const p = this.player;
+    this.phase = 'fight';
+    this.phaseT = 0;
+    this.slow = this.slowWant = 1;
     this.beatI = 0;
     this.bt = 0;
     this.bs = {};
@@ -845,106 +809,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
     e.root.rotation.y = e.yaw;
   }
 
-  /** Run him at `to`; true once he's there. */
-  private runTo(e: Enemy, to: THREE.Vector3, dt: number, speed = 4.4, stopAt = 0.15): boolean {
-    const d = Level14Scene.tmpA.copy(to).sub(e.position).setY(0);
-    const len = d.length();
-    if (len <= stopAt + 0.01) {
-      e.setRun(false);
-      e.setWalk(0);
-      return true;
-    }
-    e.setRun(true);
-    e.setWalk(1);
-    this.faceTo(e, to, dt, 12);
-    e.position.addScaledVector(d.normalize(), Math.min(len - stopAt, speed * dt));
-    return false;
-  }
-
   private get eye(): THREE.Vector3 {
     return this.player.camera.position;
-  }
-
-  /** Ravi's own neck, chest and belly, for where things are aimed and stuck. */
-  private raviPoint(kind: FailKind | 'face'): THREE.Vector3 {
-    const f = this.player.forwardDir(new THREE.Vector3());
-    const base = V(STAND.x, 0, STAND.z).addScaledVector(f, 0.08);
-    return base.setY(kind === 'face' ? 1.6 : kind === 'neck' ? 1.45 : kind === 'chest' ? 1.28 : 1.02);
-  }
-
-  // ---- QTE
-
-  private startQte(code: string, hold: number, done: (ok: boolean) => void, win = 1.2): void {
-    this.qte = { code, t: 0, win, state: 'live', hold, done };
-    this.qteKey.textContent = code.replace('Key', '');
-    this.qteEl.classList.remove('ok', 'fail');
-    this.qteEl.style.display = 'flex';
-    this.slowWant = 0.06;
-    this.ctx.audio.uiBeep(true);
-  }
-
-  private resolveQte(ok: boolean): void {
-    const q = this.qte;
-    if (!q || q.state !== 'live') return;
-    q.state = ok ? 'ok' : 'fail';
-    this.qteEl.classList.add(ok ? 'ok' : 'fail');
-    this.later(0.35, () => {
-      if (this.qte === q) this.qteEl.style.display = 'none';
-    });
-    if (ok) {
-      this.slowWant = 0.42;
-      this.slowHold = 1.3;
-      this.ctx.audio.uiBeep(false);
-    } else {
-      this.slowWant = 1;
-    }
-    q.done(ok);
-  }
-
-  private updateQte(dt: number): void {
-    const q = this.qte;
-    if (!q || q.state !== 'live') return;
-    q.t += dt;
-    this.qteRing.setAttribute('stroke-dashoffset', String(351.9 * Math.min(1, q.t / q.win)));
-    if (q.t >= q.win) this.resolveQte(false);
-  }
-
-  private randomKey(): string {
-    return 'Key' + KEY_POOL[Math.floor(Math.random() * KEY_POOL.length)];
-  }
-
-  /** Ask for a key at the beat's current time; the beat's own clock holds `hold` past it until it's answered. */
-  private ask(code: string, hold = 0.12): void {
-    const bs = this.bs;
-    bs.tq = this.bt;
-    this.startQte(
-      code,
-      this.bt + hold,
-      (ok) => {
-        bs.result = ok;
-        bs.tr = this.bt;
-      },
-      QTE_WIN[BEATS[this.beatI]] ?? 1.1
-    );
-  }
-
-  /** A second key in the same beat, straight after the first. A miss counts as the first missed. */
-  private ask2(code: string, hold = 0.1): void {
-    const bs = this.bs;
-    bs.tq2 = this.bt;
-    this.startQte(
-      code,
-      this.bt + hold,
-      (ok) => {
-        bs.result2 = ok;
-        bs.tr2 = this.bt;
-        if (!ok) {
-          bs.result = false;
-          bs.tr = undefined;
-        }
-      },
-      QTE_WIN[BEATS[this.beatI] + 'b'] ?? 0.8
-    );
   }
 
   /** What the beat does to his head this frame: forward, down, pitched, rolled. Zeroed before every beat. */
@@ -955,9 +821,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private updateFight(dt: number, sdt: number): void {
     const p = this.player;
     const L = this.level;
-    // The beat's clock: slowed with the world, held while a key's waited on
-    if (this.qte?.state === 'live') this.bt = Math.min(this.bt + sdt, this.qte.hold);
-    else this.bt += sdt;
+    // The beat's clock: slowed with the world
+    this.bt += sdt;
     const name = BEATS[this.beatI];
     this.camFx.fwd = this.camFx.down = this.camFx.pitch = this.camFx.roll = 0;
     let done = false;
@@ -997,7 +862,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.beatI++;
     this.bt = 0;
     this.bs = {};
-    this.qte = null;
     if (this.beatI >= BEATS.length) this.startRun();
   }
 
@@ -1020,7 +884,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
       e.position.set(-4, 0, ROOM.z0 + 0.6);
       e.setFurious();
       this.faceTo(e, V(STAND.x, 0, STAND.z), 1, 1);
-      this.klaxon = this.ctx.audio.klaxonLoop();
+      this.klaxon ??= this.ctx.audio.klaxonLoop();
       this.klaxon.set(0.35);
     }
     const e = this.gunner!;
@@ -1228,10 +1092,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.phase = 'dying';
     this.phaseT = 0;
     this.failKind = kind;
-    this.failBy = by;
     this.slowWant = 1;
     this.slow = 1;
-    this.qteEl.style.display = 'none';
     this.melee.set('l', null);
     this.melee.set('r', null);
     for (const v of this.arsenal.all) v.stow = 1;
@@ -1254,7 +1116,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     const rig = RaviVisual.rig('body');
     this.body = rig;
     this.scene.add(rig.root);
-    rig.root.position.set(STAND.x, 0, STAND.z);
+    rig.root.position.copy(this.failAt);
     const d = by.position.clone().sub(rig.root.position);
     rig.root.rotation.y = Math.atan2(d.x, d.z);
     // His own copy of his materials, to turn purple
@@ -1342,8 +1204,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
       this.tint.style.opacity = String(0.35 * k);
       this.shake = Math.max(this.shake, 0.15 * k);
       // Shaking on his feet
-      rig.root.position.x = STAND.x + (Math.random() - 0.5) * 0.02 * k;
-      rig.root.position.z = STAND.z + (Math.random() - 0.5) * 0.02 * k;
+      rig.root.position.x = this.failAt.x + (Math.random() - 0.5) * 0.02 * k;
+      rig.root.position.z = this.failAt.z + (Math.random() - 0.5) * 0.02 * k;
     }
     if (t >= 1.65 && rig.root.visible) this.burst();
     if (t > 2.0 && t - dt <= 2.0) {
@@ -1395,7 +1257,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
       m.scale.set(1, 0.6 + Math.random() * 0.8, 1);
       this.scene.add(m);
       const dir = V(Math.random() - 0.5, Math.random() * 0.9, Math.random() - 0.5).normalize();
-      this.bits.add({ obj: m, vel: dir.multiplyScalar(3 + Math.random() * 6), spin: V(Math.random() * 12, Math.random() * 12, Math.random() * 12), size: s });
+      this.bits.add({ obj: m, vel: dir.multiplyScalar(3 + Math.random() * 6), spin: V(Math.random() * 12, Math.random() * 12, Math.random() * 12), size: s, dull: true });
     }
     if (this.bodySyr) {
       this.scene.attach(this.bodySyr);
@@ -1455,6 +1317,8 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.giveQuad();
     L.rocketDoor.leaf.rotation.y = 1.95;
     L.rocketDoor.collider.disabled = true;
+    // The four he's already been through
+    this.brawl.aftermath();
     L.plug.obj.visible = false;
     L.plug.collider.disabled = true;
     L.plug.edges.visible = true;
@@ -1677,12 +1541,14 @@ export class Level14Scene extends CombatScene<Level14Data> {
 
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
-    // Slow motion: eased toward what's wanted; held a moment after a key lands
+    // Slow motion: eased toward what's wanted; held a moment
     if (this.slowHold > 0) {
       this.slowHold -= dt;
-      if (this.slowHold <= 0 && this.qte?.state !== 'live') this.slowWant = 1;
+      if (this.slowHold <= 0) this.slowWant = 1;
     }
-    this.slow += (this.slowWant - this.slow) * Math.min(1, dt * 12);
+    // (the brawl keeps its own)
+    if (this.phase === 'brawl') this.slow = this.brawl.step(dt);
+    else this.slow += (this.slowWant - this.slow) * Math.min(1, dt * 12);
     const sdt = dt * this.slow;
     this.lastSdt = sdt;
     this.t += dt;
@@ -1696,10 +1562,9 @@ export class Level14Scene extends CombatScene<Level14Data> {
     if (this.playable && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
     const L = this.level;
     const p = this.player;
-    this.updateQte(dt);
 
     const busy = this.phase !== 'play' && this.phase !== 'run';
-    this.arsenal.preUpdate(dt, input, { canSwitch: this.playable && input.pointerLocked, busy, hold: this.phase === 'fight' || this.phase === 'pickup' });
+    this.arsenal.preUpdate(dt, input, { canSwitch: this.playable && input.pointerLocked, busy, hold: this.phase === 'brawl' || this.phase === 'fight' || this.phase === 'pickup' });
     const aiming = !busy && input.rightHeld && input.pointerLocked && this.playable && !this.arsenal.reloading && !this.arsenal.switching;
     p.aiming = aiming;
 
@@ -1708,7 +1573,9 @@ export class Level14Scene extends CombatScene<Level14Data> {
       p.update(dt, L.colliders);
       this.updateRead(dt);
     } else if (this.phase === 'pickup') this.updatePickup(dt);
-    else if (this.phase === 'fight') this.updateFight(dt, sdt);
+    else if (this.phase === 'brawl') {
+      if (this.brawl.update(dt)) this.startRocket();
+    } else if (this.phase === 'fight') this.updateFight(dt, sdt);
     else if (this.phase === 'dying') this.updateDying(dt);
     else if (this.phase === 'exit' || this.phase === 'done') this.updateExit(dt);
     // Everyone in the room: alive and posed, or a ragdoll settling
@@ -1736,7 +1603,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     // The arm keeps working through the fight; once the place starts coming down it jerks about
     this.labArm.agitation = this.crumbleT > 0 || this.phase === 'run' ? 0.6 : 0;
     this.labArm.update(sdt);
-    this.updateAtmosphere(dt);
+    this.updateAtmosphere(dt, sdt);
     this.updatePuffs(sdt);
     this.hud.setHealth(p.health, p.regenProgress);
     this.bits.update(sdt);
@@ -1749,12 +1616,14 @@ export class Level14Scene extends CombatScene<Level14Data> {
     // Last, with the camera where it'll be drawn from: his arms
     p.camera.updateMatrixWorld(true);
     this.melee.update();
+    if (this.phase === 'brawl') this.brawl.late(dt);
+    else this.brawl.after(dt, sdt);
     if (this.phase === 'read' || this.paperOut) this.paperArms.update();
     if (this.pickRoot.visible) this.pickArms.update();
     input.endFrame();
   }
 
-  private updateAtmosphere(dt: number): void {
+  private updateAtmosphere(dt: number, sdt: number): void {
     const L = this.level;
     const fog = this.scene.fog as THREE.FogExp2;
     // Dust in the air once it starts coming down
@@ -1764,7 +1633,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     (this.scene.background as THREE.Color).copy(fog.color);
     // The tanks breathe; the things in them turn
     L.tankGlow.forEach((m, i) => (m.emissiveIntensity = 0.8 + 0.25 * Math.sin(this.t * 1.1 + i)));
-    this.tanks.update(dt, this.player.camera.position);
+    this.tanks.update(sdt, this.player.camera.position);
     // The screens: one redrawn at a time, round and round (all of them at once was a texture upload storm)
     if (Math.floor(this.t * 30) !== Math.floor((this.t - dt) * 30) && L.screens.length) L.screens[this.screenI++ % L.screens.length].draw(this.t);
     // The fittings buzz and flicker; worse once the place is coming down
@@ -1779,7 +1648,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
       const out = f < (bad ? -0.6 : -0.93);
       l.intensity = out ? 0.2 : (l.userData.k as number) * (0.9 + 0.1 * f);
     });
-    if (this.phase === 'run' || this.crumbleT > 0) for (const r of L.lights.red) r.intensity = 1.2 + 1.6 * Math.max(0, Math.sin(this.t * 6));
+    if (this.phase === 'run' || this.crumbleT > 0 || (this.phase === 'brawl' && this.alarmed)) for (const r of L.lights.red) r.intensity = 1.2 + 1.6 * Math.max(0, Math.sin(this.t * 6));
   }
 
   private screenI = 0;
@@ -1844,7 +1713,10 @@ export class Level14Scene extends CombatScene<Level14Data> {
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.restart();
       return;
     }
-    if (this.qte?.state === 'live' && !e.repeat && e.code.startsWith('Key')) this.resolveQte(e.code === this.qte.code);
+    if (this.phase === 'brawl') {
+      if (!e.repeat) this.brawl.press(e.code);
+      return;
+    }
   }
 
   private restart(): void {

@@ -2812,6 +2812,51 @@ export class Enemy {
     this.setMood(open, eyes, smile, frown);
   }
 
+  /** Staff, model only: his brows down hard for good, whatever else his face does. */
+  scowl(): void {
+    if (this.civilian) this.hitman?.enrage(false);
+  }
+
+  /** Model only: his face can be hit (see mash). */
+  mashable(): void {
+    this.hitman?.mashable();
+  }
+
+  /** Model only: his face driven to his right, to his left, flattened, and rippling. */
+  mash(right: number, left: number, flat = 0, wave = 0): void {
+    this.hitman?.setMash(right, left, flat, wave);
+  }
+
+  /** Model only: where he's looking, in his eyes alone: across (+ his right) and up, −1..1. */
+  setGaze(x: number, y: number): void {
+    this.hitman?.setGaze(x, y);
+  }
+
+  /** Model only: a point of his face in the world, from the model's rest frame (`jaw`: how much it goes with the jaw). */
+  faceWorld(rest: THREE.Vector3, jaw = 0, out = new THREE.Vector3()): THREE.Vector3 {
+    return this.hitman ? this.hitman.faceWorld(rest, jaw, out) : this.headWorld(out);
+  }
+
+  /** Model only (after mashable()): blood for his face, and sweat on it; `bleed` lets it come, 0..1. */
+  addGore(kind: 'nose' | 'lip', seed = 0): void {
+    this.hitman?.addGore(kind);
+    this.hitman?.addSweat(seed);
+  }
+  bleed(k: number): void {
+    this.hitman?.setGore(k);
+  }
+
+  /** Model only: his glasses off his face and loose in `into`, to be thrown. */
+  dropGlasses(into: THREE.Object3D): THREE.Object3D | null {
+    return this.hitman?.dropGlasses(into) ?? null;
+  }
+
+  /**
+   * His ragdoll drawn between its physics' steps, not on them (every man, while a
+   * scene has the world running slow: a step is then several frames).
+   */
+  static between = false;
+
   /** Staff only: mouth shut, eyes narrowed, set hard — getting ready for it. */
   setSerious(): void {
     if (!this.civilian) return;
@@ -3370,8 +3415,10 @@ export class Enemy {
       const cap = this.hurlT > 0 ? this.hurlCap : 9;
       const v = body.velocity.length();
       if (v > cap) body.velocity.scale(cap / v, body.velocity);
-      container.position.set(body.position.x, body.position.y, body.position.z);
-      container.quaternion.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+      const bp = Enemy.between ? body.interpolatedPosition : body.position;
+      const bq = Enemy.between ? body.interpolatedQuaternion : body.quaternion;
+      container.position.set(bp.x, bp.y, bp.z);
+      container.quaternion.set(bq.x, bq.y, bq.z, bq.w);
       speed += v + body.angularVelocity.length() * 0.5;
     }
     if (this.gunBody) {

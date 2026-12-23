@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { labCoatGeometry } from './labCoat';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -256,8 +257,8 @@ export class HitmanVisual {
   private static loading: Promise<void> | null = null;
   private static rest = new Map<string, RestBone>();
   private static handRest: { L: HandRest; R: HandRest } | null = null;
-  /** Per finger bone: its local rotation relaxed, and closed round a grip. */
-  private static fingerPose = new Map<string, [THREE.Quaternion, THREE.Quaternion]>();
+  /** Each finger bone loose, round a grip, and shut in a fist. */
+  private static fingerPose = new Map<string, [THREE.Quaternion, THREE.Quaternion, THREE.Quaternion]>();
   /** Materials every copy shares, by the model's material name. */
   private static shared = new Map<string, THREE.Material>();
   private static skinMats = new Map<number, THREE.MeshStandardMaterial>();
@@ -341,7 +342,38 @@ export class HitmanVisual {
           const n = `${f}${k}_${sd}`;
           const r = relax.get(n) ?? HitmanVisual.rest.get(n)?.localQ ?? NO_HAND_POSE;
           const g = grip.get(n) ?? r;
-          HitmanVisual.fingerPose.set(n, [r.clone(), g.clone()]);
+          HitmanVisual.fingerPose.set(n, [r.clone(), g.clone(), g.clone()]);
+        }
+      }
+    }
+    // The model has a hand round a gun's grip, not a fist: that's worked out from
+    // the bones, each joint of a finger folded into the palm and the thumb laid
+    // across the front of them
+    for (const sd of ['L', 'R'] as const) {
+      const { down, palm, thumb } = HitmanVisual.handRest[sd];
+      const axis = new THREE.Vector3().crossVectors(down, palm).normalize();
+      const FOLD = [1.42, 3.05, 4.1];
+      const across = [
+        down.clone().multiplyScalar(0.88).addScaledVector(palm, 0.44).addScaledVector(thumb, 0.08).normalize(),
+        down.clone().multiplyScalar(0.62).addScaledVector(palm, 0.32).addScaledVector(thumb, -0.7).normalize(),
+        down.clone().multiplyScalar(0.18).addScaledVector(palm, 0.08).addScaledVector(thumb, -0.97).normalize()
+      ];
+      for (const f of FINGERS) {
+        const parentOf = bones.get(`${f}1_${sd}`)?.parent;
+        const up = (parentOf && HitmanVisual.rest.get(parentOf.name)?.modelQ) ?? HitmanVisual.rest.get(`Hand_${sd}`)!.modelQ;
+        let parent = up.clone();
+        for (let k = 1; k <= 3; k++) {
+          const rest = HitmanVisual.rest.get(`${f}${k}_${sd}`);
+          if (!rest) break;
+          const turn = new THREE.Quaternion();
+          if (f === 'Thumb') {
+            const a = HitmanVisual.rest.get(`Thumb${Math.min(k, 2)}_${sd}`)!.modelP;
+            const b = HitmanVisual.rest.get(`Thumb${Math.min(k, 2) + 1}_${sd}`)?.modelP;
+            if (b) turn.setFromUnitVectors(b.clone().sub(a).normalize(), across[k - 1]);
+          } else turn.setFromAxisAngle(axis, FOLD[k - 1]);
+          const mq = turn.multiply(rest.modelQ);
+          HitmanVisual.fingerPose.get(`${f}${k}_${sd}`)![2].copy(parent.invert().multiply(mq));
+          parent = mq.clone();
         }
       }
     }
@@ -747,7 +779,7 @@ export class HitmanVisual {
   readonly hitboxes: THREE.Mesh[] = [];
   private joints: Joint[] = [];
   private byName = new Map<string, Joint>();
-  private fingers: { bone: THREE.Bone; relax: THREE.Quaternion; grip: THREE.Quaternion; left: boolean }[] = [];
+  private fingers: { bone: THREE.Bone; relax: THREE.Quaternion; grip: THREE.Quaternion; fist: THREE.Quaternion; left: boolean }[] = [];
   private cull = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.25);
   private curlL = -1;
   private curlR = -1;
@@ -835,8 +867,8 @@ export class HitmanVisual {
       for (const sd of ['L', 'R']) {
         for (let k = 1; k <= 3; k++) {
           const n = `${f}${k}_${sd}`;
-          const [relax, grip] = HitmanVisual.fingerPose.get(n)!;
-          this.fingers.push({ bone: bones.get(n)!, relax, grip, left: sd === 'L' });
+          const [relax, grip, fist] = HitmanVisual.fingerPose.get(n)!;
+          this.fingers.push({ bone: bones.get(n)!, relax, grip, fist, left: sd === 'L' });
         }
       }
     }
@@ -1400,9 +1432,10 @@ export class HitmanVisual {
    * This one's face set in a rage, for good (the mouth and the eyes still move over it): the brows
    * thick and dragged down over the nose, the flesh under them bunched, two deep creases between
    * them, heavy lids cutting down across the eyes toward the nose, his nostrils and upper lip
-   * pulled up off his teeth.
+   * pulled up off his teeth. (`lids` off leaves the lids and creases: a face that's going to be hit
+   * can't have anything stood on it.)
    */
-  enrage(): void {
+  enrage(lids = true): void {
     if (this.enraged) return;
     this.enraged = true;
     const S = HitmanVisual.smoothstep;
@@ -1453,7 +1486,7 @@ export class HitmanVisual {
       // (his mouth opening doesn't lift his brows any more)
       if (brow) this.screamMorphs = this.screamMorphs.filter((q) => q.inf !== m.morphTargetInfluences);
     });
-    if (!skin) return;
+    if (!skin || !lids) return;
     const flesh = new THREE.MeshStandardMaterial({ name: 'HM_Lid', color: (skin as THREE.MeshStandardMaterial).color.clone().multiplyScalar(0.8), roughness: 0.6, side: THREE.DoubleSide });
     const fold = new THREE.MeshStandardMaterial({ name: 'HM_Fold', color: flesh.color.clone().multiplyScalar(0.42), roughness: 0.8 });
     const lid = new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
@@ -1478,6 +1511,410 @@ export class HitmanVisual {
     }
   }
   private enraged = false;
+
+  // ------------------------------------------------------------ a face taking a punch
+
+  /**
+   * How far a point of the face goes for each of the punch's shape keys, at
+   * full weight (rest frame, face to −Z):
+   *  0  everything below the eyes driven to +X, the struck (−X) cheek caved in, the far one bagged out;
+   *  1  the same to −X;
+   *  2  a fist straight on: the nose flat, the lips blown out round it, both cheeks full;
+   *  3  the flesh rippling: bands of it, up the cheeks and round the mouth.
+   */
+  private static mashAt(kind: number, x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+    const S = HitmanVisual.smoothstep;
+    const B = (cx: number, cy: number, rx: number, ry: number): number => Math.exp(-(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2));
+    if (kind === 1) {
+      HitmanVisual.mashAt(0, -x, y, z, out);
+      out.x = -out.x;
+      return out;
+    }
+    const f = 1 - S(-0.055, -0.015, z);
+    const w = f * S(1.494, 1.53, y) * (1 - S(1.598, 1.65, y));
+    const lips = B(0, 1.543, 0.032, 0.015) * f;
+    const nose = B(0, 1.583, 0.018, 0.017) * f;
+    if (kind === 0) {
+      const cave = B(-0.05, 1.56, 0.028, 0.026) * f;
+      const bag = B(0.05, 1.546, 0.026, 0.024) * (1 - S(-0.03, 0.01, z));
+      out.x = 0.0165 * w + 0.0125 * lips + 0.0105 * nose + 0.008 * cave + 0.0125 * bag;
+      out.y = 0.26 * x * lips - 0.003 * bag + 0.005 * cave;
+      out.z = 0.011 * cave - 0.0115 * lips - 0.0055 * bag;
+    } else if (kind === 2) {
+      const bagL = B(-0.05, 1.55, 0.024, 0.022) * (1 - S(-0.03, 0.01, z));
+      const bagR = B(0.05, 1.55, 0.024, 0.022) * (1 - S(-0.03, 0.01, z));
+      out.x = 0.011 * (bagR - bagL) - 0.3 * x * lips + 0.55 * x * nose;
+      out.y = (y > 1.543 ? 0.005 : -0.006) * lips - 0.003 * (bagL + bagR);
+      out.z = 0.0135 * nose - 0.0125 * lips - 0.004 * (bagL + bagR);
+    } else {
+      const ph = ((y - 1.5) * Math.PI * 2) / 0.026 + Math.abs(x) * 95;
+      const a = f * S(1.5, 1.52, y) * (1 - S(1.62, 1.66, y)) * (1 - 0.7 * nose);
+      out.x = Math.sign(x) * 0.0021 * a * Math.cos(ph);
+      out.y = 0.0021 * a * Math.sin(ph + 1);
+      out.z = 0.0034 * a * Math.sin(ph);
+    }
+    return out;
+  }
+
+  /** A face mesh's geometry with the punch's four keys added after the ones it has. */
+  private static mashed(src: THREE.BufferGeometry): THREE.BufferGeometry {
+    const g = src.clone();
+    const pos = g.attributes.position;
+    const nor = g.attributes.normal;
+    const keys = (g.morphAttributes.position ??= []);
+    const had = keys.length;
+    if (nor && !g.morphAttributes.normal) g.morphAttributes.normal = keys.map(() => new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3));
+    const d = new THREE.Vector3();
+    const e = new THREE.Vector3();
+    const n = new THREE.Vector3();
+    const H = 0.0012;
+    for (let kind = 0; kind < 4; kind++) {
+      const P = new Float32Array(pos.count * 3);
+      const N = new Float32Array(pos.count * 3);
+      for (let v = 0; v < pos.count; v++) {
+        const x = pos.getX(v);
+        const y = pos.getY(v);
+        const z = pos.getZ(v);
+        HitmanVisual.mashAt(kind, x, y, z, d).toArray(P, v * 3);
+        if (!nor) continue;
+        // The way the surface turns with it: n − (∇d)ᵀn
+        n.fromBufferAttribute(nor, v);
+        const t = [0, 0, 0];
+        for (let a = 0; a < 3; a++) {
+          HitmanVisual.mashAt(kind, x + (a === 0 ? H : 0), y + (a === 1 ? H : 0), z + (a === 2 ? H : 0), e).sub(d);
+          t[a] = -e.dot(n) / H;
+        }
+        N.set(t, v * 3);
+      }
+      const at = new THREE.BufferAttribute(P, 3);
+      at.name = `Mash${kind}`;
+      keys.push(at);
+      if (nor) g.morphAttributes.normal!.push(new THREE.BufferAttribute(N, 3));
+    }
+    g.morphTargetsRelative = true;
+    g.userData.mashFrom = had;
+    return g;
+  }
+
+  private mash: { inf: number[]; at: number }[] | null = null;
+  private mashNow = [0, 0, 0, 0];
+
+  /** This one's face is going to be hit: give it the shape keys for it (the geometry's made once, for all of them). */
+  mashable(): void {
+    if (this.mash) return;
+    this.fists();
+    const list: { inf: number[]; at: number }[] = [];
+    this.mash = list;
+    this.model.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (!m.isMesh || !m.name.startsWith('HitmanFace') || !m.morphTargetInfluences) return;
+      const src = m.geometry;
+      m.geometry = HitmanVisual.outfitGeo(`mash:${m.name}${this.enraged ? ':rage' : ''}`, () => HitmanVisual.mashed(src));
+      const at = m.geometry.userData.mashFrom as number;
+      // (the same array, longer: the mouth's own keys go on writing to it)
+      while (m.morphTargetInfluences.length < at + 4) m.morphTargetInfluences.push(0);
+      list.push({ inf: m.morphTargetInfluences, at });
+    });
+  }
+
+  /**
+   * Hands that can shut: the model's fingers are skinned to the palm as far as
+   * their middle joints, so a fist folds them half way along and leaves a
+   * claw. His own copy of the hands' skin, each finger on its own bones from
+   * the knuckle out.
+   */
+  private fists(): void {
+    this.model.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (!m.isSkinnedMesh || m.name !== 'HitmanBody_4') return;
+      const src = m.geometry;
+      m.geometry = HitmanVisual.outfitGeo('fists', () => HitmanVisual.knuckled(src));
+    });
+  }
+
+  private static knuckled(src: THREE.BufferGeometry): THREE.BufferGeometry {
+    const H = HitmanVisual;
+    const g = src.clone();
+    const names = H.boneNames;
+    const pos = g.attributes.position;
+    const S = H.smoothstep;
+    const si = g.attributes.skinIndex.clone() as THREE.BufferAttribute;
+    const n = pos.count;
+    const sw = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) sw[i * 4 + k] = g.attributes.skinWeight.getComponent(i, k);
+    const thumbs = new Set(names.map((b, i) => (b.startsWith('Thumb') ? i : -1)));
+    const v = new THREE.Vector3();
+    for (const sd of ['L', 'R'] as const) {
+      const { down, thumb } = H.handRest![sd];
+      const wrist = H.rest.get(`Hand_${sd}`)!.modelP;
+      const hand = names.indexOf(`Hand_${sd}`);
+      const fingers = FINGERS.filter((f) => f !== 'Thumb').map((f) => ({
+        id: [1, 2, 3].map((k) => names.indexOf(`${f}${k}_${sd}`)),
+        at: [1, 2, 3].map((k) => {
+          const p = H.rest.get(`${f}${k}_${sd}`)!.modelP.clone().sub(wrist);
+          return [p.dot(down), p.dot(thumb)];
+        })
+      }));
+      for (let i = 0; i < n; i++) {
+        v.fromBufferAttribute(pos, i).sub(wrist);
+        if (v.lengthSq() > 0.045) continue;
+        const d = v.dot(down);
+        const t = v.dot(thumb);
+        if (d < 0.07) continue;
+        let onThumb = 0;
+        for (let k = 0; k < 4; k++) if (thumbs.has(si.getComponent(i, k))) onThumb += sw[i * 4 + k];
+        if (onThumb > 0.02) continue;
+        // Whose finger it is: the one whose bones run nearest it
+        let best = fingers[0];
+        let near = Infinity;
+        for (const f of fingers) {
+          const [a, b, c] = f.at;
+          const x = d < b[0] ? THREE.MathUtils.lerp(a[1], b[1], (d - a[0]) / (b[0] - a[0])) : THREE.MathUtils.lerp(b[1], c[1], (d - b[0]) / (c[0] - b[0]));
+          if (Math.abs(t - x) < near) {
+            near = Math.abs(t - x);
+            best = f;
+          }
+        }
+        const [a, b, c] = best.at;
+        const w1 = S(a[0] - 0.004, a[0] + 0.01, d);
+        if (w1 <= 0) continue;
+        const w2 = S(b[0] - 0.006, b[0] + 0.006, d);
+        const w3 = S(c[0] - 0.005, c[0] + 0.005, d);
+        si.setXYZW(i, hand, best.id[0], best.id[1], best.id[2]);
+        sw.set([1 - w1, w1 * (1 - w2), w1 * w2 * (1 - w3), w1 * w2 * w3], i * 4);
+      }
+    }
+    g.setAttribute('skinIndex', si);
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    return g;
+  }
+
+  /** Driven to his own right (+X) and left (−X), flattened, and rippling (either sign). */
+  setMash(right: number, left: number, flat: number, wave: number): void {
+    if (!this.mash) return;
+    this.mashNow = [right, left, flat, wave];
+    for (const m of this.mash) for (let i = 0; i < 4; i++) m.inf[m.at + i] = this.mashNow[i];
+  }
+
+  /** Where his pupils sit in his eyes: across (+ his right) and up, −1..1. */
+  setGaze(x: number, y: number): void {
+    for (const e of this.eyes) {
+      const p = e.children[1];
+      if (p) p.position.set(x * 0.0055, y * 0.0062, -0.0048 + 0.0016 * Math.min(1, x * x + y * y));
+    }
+  }
+
+  private static _fp = new THREE.Vector3();
+  /**
+   * A point of his face, in the world: given in the model's rest frame, and
+   * carried with his head, his jaw (`jaw` 0..1: how much it goes with the
+   * mouth opening) and whatever a punch is doing to the flesh there.
+   */
+  faceWorld(rest: THREE.Vector3, jaw: number, out: THREE.Vector3): THREE.Vector3 {
+    const d = HitmanVisual._fp;
+    out.copy(rest);
+    if (this.mash) for (let i = 0; i < 4; i++) if (this.mashNow[i]) out.addScaledVector(HitmanVisual.mashAt(i, rest.x, rest.y, rest.z, d), this.mashNow[i]);
+    out.y -= 0.022 * this.screamNow * jaw;
+    out.z += 0.0019 * this.screamNow * jaw;
+    const bone = HitmanVisual.template!.getObjectByName('Head')!;
+    bone.updateWorldMatrix(true, false);
+    out.applyMatrix4(HitmanVisual._m.copy(bone.matrixWorld).invert());
+    const mine = this.byName.get('Head')!.bone;
+    mine.updateWorldMatrix(true, false);
+    return out.applyMatrix4(mine.matrixWorld);
+  }
+
+  /** What a face gets to look like over a fight, on a sheet laid over the front of it (rest frame: 0.2 m across from −0.1, 0.3 m up from 1.42). */
+  private static goreTex(kind: 'nose' | 'lip'): THREE.CanvasTexture {
+    const W = 512;
+    const Hh = 768;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = Hh;
+    const g = c.getContext('2d')!;
+    const X = (x: number): number => ((x + 0.1) / 0.2) * W;
+    const Y = (y: number): number => (1 - (y - 1.42) / 0.3) * Hh;
+    let s = kind === 'nose' ? 91 : 417;
+    const r = (): number => (s = (s * 16807) % 2147483647) / 2147483647;
+    // The bruise coming up round one eye and along the cheekbone
+    const bx = kind === 'nose' ? 0.034 : -0.04;
+    for (const [dx, y, R, a, col] of [[0, 1.612, 34, 0.5, '74,14,48'], [0.006, 1.6, 44, 0.34, '120,22,34'], [-0.004, 1.622, 24, 0.35, '46,14,58'], [0.012, 1.575, 40, 0.28, '150,30,30']] as const) {
+      const cx = X(bx + dx * Math.sign(bx));
+      const l = g.createRadialGradient(cx, Y(y), 0, cx, Y(y), R);
+      l.addColorStop(0, `rgba(${col},${a})`);
+      l.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = l;
+      g.fillRect(0, 0, W, Hh);
+    }
+    // A run of it: down from (x, y0), as long as it gets, wandering, thick at the end
+    const run = (x: number, y0: number, y1: number, w: number): void => {
+      let px = X(x);
+      const a = Y(y0);
+      const b = Y(y1);
+      const ph = r() * 6;
+      for (let y = a; y < b; y += 1.5) {
+        const k = (y - a) / (b - a);
+        px += Math.sin(y * 0.05 + ph) * 0.35 + (r() - 0.5) * 0.5;
+        const rad = w * (0.75 + 0.25 * Math.sin(y * 0.12 + ph) + (k > 0.92 ? 0.55 : 0));
+        g.fillStyle = `rgba(${92 + r() * 20},${2 + r() * 4},${5 + r() * 4},0.62)`;
+        g.beginPath();
+        g.ellipse(px, y, rad, rad * 1.2, 0, 0, 6.29);
+        g.fill();
+      }
+    };
+    const splat = (x: number, y: number, R: number, n: number, k = 1): void => {
+      for (let i = 0; i < n; i++) {
+        const a = r() * 6.28;
+        const d = Math.pow(r(), 1.6) * R;
+        const q = (1 + r() * 4.5) * k * (1 - (0.6 * d) / R);
+        g.fillStyle = `rgba(${88 + r() * 34},2,6,${0.55 + r() * 0.4})`;
+        g.beginPath();
+        g.ellipse(X(x) + Math.cos(a) * d, Y(y) + Math.sin(a) * d * 0.8, q * (1 + r()), q, a, 0, 6.29);
+        g.fill();
+      }
+    };
+    if (kind === 'nose') {
+      run(0.0075, 1.575, 1.556, 7);
+      run(-0.0075, 1.575, 1.55, 6);
+      run(0.009, 1.56, 1.49, 6.5);
+      run(-0.005, 1.558, 1.505, 5.5);
+      run(0.016, 1.548, 1.462, 4.5);
+      run(-0.013, 1.55, 1.472, 4);
+      splat(0.002, 1.548, 64, 90, 1.1);
+      splat(0.03, 1.565, 70, 40, 0.7);
+    } else {
+      run(-0.021, 1.545, 1.474, 5.5);
+      run(-0.026, 1.542, 1.5, 4);
+      run(-0.004, 1.534, 1.487, 4.5);
+      run(-0.009, 1.574, 1.555, 4);
+      splat(-0.022, 1.545, 46, 70, 1);
+      splat(-0.05, 1.555, 60, 34, 0.7);
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  }
+
+  private gore: { value: number } | null = null;
+
+  /** Call after mashable(): the blood he's going to have on his face, none of it showing yet. */
+  addGore(kind: 'nose' | 'lip'): void {
+    const H = HitmanVisual;
+    const skin = this.model.getObjectByName('HitmanFace_1') as THREE.SkinnedMesh | undefined;
+    if (this.gore || !skin?.isSkinnedMesh) return;
+    const geo = H.outfitGeo('gore:face', () => {
+      const src = skin.geometry;
+      const pos = src.attributes.position;
+      const g = new THREE.BufferGeometry();
+      // (the same vertices, keys and all: it goes wherever the face goes)
+      for (const [k, a] of Object.entries(src.attributes)) if (k !== 'uv') g.setAttribute(k, a);
+      g.morphAttributes = src.morphAttributes;
+      g.morphTargetsRelative = src.morphTargetsRelative;
+      const uv = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        uv[i * 2] = (pos.getX(i) + 0.1) / 0.2;
+        uv[i * 2 + 1] = (pos.getY(i) - 1.42) / 0.3;
+      }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      const idx: number[] = [];
+      const at = src.index!;
+      const nor = src.attributes.normal;
+      for (let i = 0; i < at.count; i += 3) {
+        const t = [at.getX(i), at.getX(i + 1), at.getX(i + 2)];
+        if (t.every((v) => pos.getZ(v) < -0.012 && nor.getZ(v) < 0.25 && pos.getY(v) > 1.43 && pos.getY(v) < 1.7)) idx.push(...t);
+      }
+      g.setIndex(idx);
+      return g;
+    });
+    const k = { value: 0 };
+    this.gore = k;
+    const mat = new THREE.MeshStandardMaterial({ map: H.goreMap(kind), transparent: true, depthWrite: false, roughness: 0.16, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+    mat.name = 'HM_Gore';
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uGore = k;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uGore;')
+        // (it comes out at the nose and works its way down)
+        .replace('#include <map_fragment>', '#include <map_fragment>\n{ float gy = vMapUv.y + 0.03 * sin(vMapUv.x * 70.0); float gf = 0.62 - uGore * 0.72; diffuseColor.a *= smoothstep(gf - 0.02, gf + 0.05, gy) * smoothstep(0.0, 0.12, uGore); }');
+    };
+    mat.customProgramCacheKey = () => 'face-gore';
+    const m = new THREE.SkinnedMesh(geo, mat);
+    m.name = 'HitmanGore';
+    skin.parent!.add(m);
+    m.position.copy(skin.position);
+    m.quaternion.copy(skin.quaternion);
+    m.scale.copy(skin.scale);
+    m.bind(skin.skeleton, skin.bindMatrix);
+    m.boundingSphere = this.cull;
+    m.morphTargetDictionary = skin.morphTargetDictionary;
+    m.morphTargetInfluences = skin.morphTargetInfluences;
+    m.renderOrder = 2;
+  }
+  private static goreMaps = new Map<string, THREE.CanvasTexture>();
+  private static goreMap(kind: 'nose' | 'lip'): THREE.CanvasTexture {
+    let t = HitmanVisual.goreMaps.get(kind);
+    if (!t) HitmanVisual.goreMaps.set(kind, (t = HitmanVisual.goreTex(kind)));
+    return t;
+  }
+
+  /** How much of it's come out, 0..1. */
+  setGore(k: number): void {
+    if (this.gore) this.gore.value = THREE.MathUtils.clamp(k, 0, 1);
+  }
+
+  /** Sweat standing on his forehead, temples and nose: beads of it, some of them started to run. */
+  addSweat(seed: number): void {
+    const H = HitmanVisual;
+    const skin = this.model.getObjectByName('HitmanFace_1') as THREE.SkinnedMesh | undefined;
+    if (!skin?.isSkinnedMesh) return;
+    const geo = H.outfitGeo(`sweat:${seed % 3}`, () => {
+      const pos = skin.geometry.attributes.position;
+      const nor = skin.geometry.attributes.normal;
+      let s = 311 + (seed % 3) * 97;
+      const r = (): number => (s = (s * 16807) % 2147483647) / 2147483647;
+      const parts: THREE.BufferGeometry[] = [];
+      const used: THREE.Vector3[] = [];
+      const p = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      for (let tries = 0; tries < 2600 && parts.length < 46; tries++) {
+        const i = Math.floor(r() * pos.count);
+        p.fromBufferAttribute(pos, i);
+        n.fromBufferAttribute(nor, i);
+        if (p.z > -0.028 || p.y < 1.592 || p.y > 1.712 || n.z > -0.25) continue;
+        if (Math.hypot((Math.abs(p.x) - 0.032) / 0.024, (p.y - 1.634) / 0.02) < 1) continue;
+        if (used.some((q) => q.distanceTo(p) < 0.0075)) continue;
+        used.push(p.clone());
+        const R = 0.0007 + 0.0013 * r() * r();
+        const runs = r() < 0.2;
+        const g = new THREE.SphereGeometry(1, 8, 6);
+        g.scale(R, runs ? R * (2.5 + r() * 3) : R * 1.15, R * 0.62);
+        g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), n));
+        g.translate(p.x + n.x * R * 0.3, p.y + n.y * R * 0.3, p.z + n.z * R * 0.3);
+        parts.push(g);
+      }
+      return mergeGeometries(parts, false)!;
+    });
+    const m = new THREE.Mesh(geo, H.outfitMat('sweat', () => new THREE.MeshStandardMaterial({ name: 'HM_Sweat', color: 0xe8f0f2, roughness: 0.02, metalness: 0.15, transparent: true, opacity: 0.5 })));
+    this.hang(m, 'Head');
+  }
+
+  /** His glasses knocked off him: handed over, where they were, to be thrown (null if he hasn't any). */
+  dropGlasses(into: THREE.Object3D): THREE.Object3D | null {
+    const g = this.model.getObjectByName('HitmanGlasses');
+    if (!g) return null;
+    g.updateWorldMatrix(true, false);
+    // (they were built about the model's feet: a handle at the middle of them to turn about)
+    const at = new THREE.Vector3(0, 1.635, -0.066).applyMatrix4(g.matrixWorld);
+    const h = new THREE.Group();
+    h.position.copy(at);
+    g.getWorldQuaternion(h.quaternion);
+    into.add(h);
+    h.updateMatrixWorld(true);
+    h.attach(g);
+    g.name = 'glasses';
+    return h;
+  }
 
   /** The eyes: white, with a dark iris — the agents' are behind sunglasses and never modelled. */
   private eyes: THREE.Object3D[] = [];
@@ -3257,24 +3694,24 @@ export class HitmanVisual {
       const bridge = new THREE.Mesh(H.outfitGeo('crew:bridge', () => new THREE.BoxGeometry(0.026, 0.003, 0.003)), frame);
       bridge.position.set(0, 1.638, -0.091);
       glasses.add(bridge);
+      glasses.name = 'HitmanGlasses';
       this.hang(glasses, 'Head');
     }
   }
 
   /**
-   * A scientist's lab coat (staff only): his shirt, sleeves and all, let out
-   * 12 mm and skinned to the same bones, so it moves with him; under it a
-   * skirt from the hips to the knees, open down the front, weighted to the
-   * hips and, lower down, a little to each thigh, so it swings with his
-   * legs; and his badge on the chest.
+   * A scientist's lab coat (staff only), cut from his shirt and skinned to
+   * the same bones, so it moves with him (labCoat.ts); and his badge on the
+   * chest.
    */
   addLabCoat(): void {
     const H = HitmanVisual;
+    const tie = H.labCoats++ % H.LAB_TIES.length;
     const body = this.model.getObjectByName('HitmanBody_1') as THREE.SkinnedMesh | undefined;
     if (!body?.isSkinnedMesh) return;
     const coat = new THREE.SkinnedMesh(
-      H.outfitGeo('lab:coat', () => H.labCoat(body.geometry)),
-      H.outfitMat('lab:coat', () => new THREE.MeshStandardMaterial({ name: 'HM_LabCoat', color: 0xf0f0ea, roughness: 0.82, side: THREE.DoubleSide }))
+      H.outfitGeo(`lab:coat:${tie}`, () => labCoatGeometry(body.geometry, H.boneNames, new THREE.Color(H.LAB_TIES[tie]))),
+      H.outfitMat('lab:coat', () => new THREE.MeshStandardMaterial({ name: 'HM_LabCoat', color: 0xf0f0ea, roughness: 0.82, side: THREE.DoubleSide, vertexColors: true }))
     );
     coat.name = 'HitmanLabCoat';
     body.parent!.add(coat);
@@ -3291,85 +3728,13 @@ export class HitmanVisual {
     const photo = new THREE.Mesh(H.outfitGeo('lab:photo', () => new THREE.BoxGeometry(0.02, 0.025, 0.005)), H.outfitMat('lab:photo', () => new THREE.MeshStandardMaterial({ color: 0x8a6a5a, roughness: 0.6 })));
     photo.position.set(-0.012, 0.0, 0);
     badge.add(card, strip, photo);
-    badge.position.set(-0.1, 1.31, -0.138);
+    badge.position.set(-0.118, 1.292, -0.15);
     badge.rotation.x = 0.12;
     this.hang(badge, 'UpperChest');
   }
 
-  private static labCoat(src: THREE.BufferGeometry): THREE.BufferGeometry {
-    const names = HitmanVisual.boneNames;
-    const hips = Math.max(0, names.indexOf('Hips'));
-    const legL = Math.max(0, names.indexOf('UpperLeg_L'));
-    const legR = Math.max(0, names.indexOf('UpperLeg_R'));
-    const pos = src.attributes.position;
-    const nor = src.attributes.normal;
-    const ski = src.attributes.skinIndex;
-    const skw = src.attributes.skinWeight;
-    const idx = src.index!.array;
-    const g0 = src.groups[0] ?? { start: 0, count: idx.length };
-    const P: number[] = [];
-    const N: number[] = [];
-    const SI: number[] = [];
-    const SW: number[] = [];
-    const I: number[] = [];
-    // The coat over the shirt
-    const OFF = 0.012;
-    const map = new Map<number, number>();
-    const vert = (v: number): number => {
-      let j = map.get(v);
-      if (j !== undefined) return j;
-      j = P.length / 3;
-      map.set(v, j);
-      const nx = nor.getX(v);
-      const ny = nor.getY(v);
-      const nz = nor.getZ(v);
-      P.push(pos.getX(v) + nx * OFF, pos.getY(v) + ny * OFF, pos.getZ(v) + nz * OFF);
-      N.push(nx, ny, nz);
-      for (let k = 0; k < 4; k++) {
-        SI.push(ski.getComponent(v, k));
-        SW.push(skw.getComponent(v, k));
-      }
-      return j;
-    };
-    for (let i = g0.start; i < g0.start + g0.count; i += 3) I.push(vert(idx[i]), vert(idx[i + 1]), vert(idx[i + 2]));
-    // The skirt: rows down from the hips, round the back from one front edge to the other
-    const ROWS = 9;
-    const SEG = 30;
-    const OPEN = 0.36;
-    const top = 1.0;
-    const bottom = 0.46;
-    const base = P.length / 3;
-    for (let r = 0; r <= ROWS; r++) {
-      const h = r / ROWS;
-      const y = top + (bottom - top) * h;
-      const rx = 0.212 + 0.06 * h;
-      const rz = 0.132 + 0.05 * h;
-      for (let s = 0; s <= SEG; s++) {
-        const th = OPEN + (s / SEG) * (Math.PI * 2 - OPEN * 2);
-        const x = Math.sin(th) * rx;
-        const z = -Math.cos(th) * rz + 0.006;
-        P.push(x, y, z);
-        const n = new THREE.Vector3(Math.sin(th) / rx, 0, -Math.cos(th) / rz).normalize();
-        N.push(n.x, n.y, n.z);
-        const w = 0.5 * h * Math.min(1, Math.abs(x) / 0.14);
-        SI.push(hips, x < 0 ? legL : legR, 0, 0);
-        SW.push(1 - w, w, 0, 0);
-      }
-    }
-    for (let r = 0; r < ROWS; r++)
-      for (let s = 0; s < SEG; s++) {
-        const a = base + r * (SEG + 1) + s;
-        const b = a + SEG + 1;
-        I.push(a, b, a + 1, a + 1, b, b + 1);
-      }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
-    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4));
-    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4));
-    g.setIndex(I);
-    return g;
-  }
+  private static readonly LAB_TIES = [0x7a1f24, 0x1f3a5c, 0x2f5a3c, 0x4a3a20];
+  private static labCoats = 0;
 
   /** The crew's carrier: the shirt's torso let out 13 mm, its own weights; pouches and grenades on it, weighted like the cloth under them. */
   private static crewVest(src: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -3975,8 +4340,9 @@ export class HitmanVisual {
     j.q.slerp(yaw.multiply(j.rest.modelQ), k);
   }
 
+  /** 0 loose, 1 round something, and on to 2: a fist. */
   private curl(left: boolean, c: number): void {
-    const k = THREE.MathUtils.clamp(c, 0, 1);
+    const k = THREE.MathUtils.clamp(c, 0, 2);
     const up = left ? this.middleUp.L : this.middleUp.R;
     if (Math.abs(k - (left ? this.curlL : this.curlR)) < 0.004 && up === (left ? this.middleWasL : this.middleWasR) && !(left ? this.peaceUp.L : this.peaceUp.R) && !this.fingerWas[left ? 'L' : 'R'] && !this.fingerOut[left ? 'L' : 'R']) return;
     const one = this.fingerOut[left ? 'L' : 'R'];
@@ -3998,6 +4364,7 @@ export class HitmanVisual {
         f.bone.quaternion.copy(f.relax);
         if (f.bone.name.startsWith('Thumb1')) f.bone.quaternion.copy(HitmanVisual.thumbStuckUp(left ? 'L' : 'R', f.relax));
       }
+      else if (k > 1) f.bone.quaternion.slerpQuaternions(f.grip, f.fist, k - 1);
       else f.bone.quaternion.slerpQuaternions(f.relax, f.grip, k);
     }
   }

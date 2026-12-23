@@ -1854,6 +1854,73 @@ export class AudioManager {
     this.noise(0.07, 'bandpass', 1500, 0.17, true, 1.5); // boot on cloth
   }
 
+  // ---- A fight with the world nearly stopped (the laboratory's)
+
+  /**
+   * A blow landing in slow motion: the smack of it pulled out into a smear, a
+   * huge soft boom sinking away under it, and the wet of it after.
+   */
+  slowBlow(heavy = 1): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.85, 0.45);
+    this.partial(out, { D: 1.7, type: 'sine', f: 104, f1: 24, glide: 1.2, gain: 0.9 * heavy, attack: 0.004 });
+    this.partial(out, { D: 0.9, type: 'triangle', f: 62, f1: 30, gain: 0.35 * heavy, attack: 0.01 });
+    this.burst(out, { D: 0.05, type: 'bandpass', f: 1900, q: 1, gain: 0.6, attack: 0.001 });
+    this.burst(out, { D: 0.75, type: 'lowpass', f: 1500, f1: 110, gain: 0.55, attack: 0.006, rate: 0.45 });
+    // Bone and teeth, a long way down
+    for (let i = 0; i < 4; i++) this.burst(out, { at: 0.03 + i * 0.055 + Math.random() * 0.03, D: 0.06, type: 'bandpass', f: 520 + Math.random() * 500, q: 5, gain: 0.3, attack: 0.002, rate: 0.4 });
+    for (let i = 0; i < 9; i++) this.burst(out, { at: 0.12 + Math.random() * 0.8, D: 0.09, type: 'bandpass', f: 380 + Math.random() * 900, q: 2.5, gain: 0.1 + Math.random() * 0.1, attack: 0.006, rate: 0.4 });
+  }
+
+  /** A fist going by his ear, slowly: a long low gust, across from one side to the other. */
+  fistPast(side = 0): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.8, 0.1, side * 0.6);
+    this.burst(out, { D: 0.95, type: 'bandpass', f: 120, f1: 460, q: 0.8, gain: 0.8, attack: 0.5, rate: 0.5 });
+    this.partial(out, { D: 0.9, type: 'sine', f: 70, f1: 46, gain: 0.3, attack: 0.45 });
+  }
+
+  /** Somebody roaring in slow motion: his voice dragged down two octaves, spit rattling in it. */
+  slowRoar(D = 1.6, level = 1, side = 0): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.5 * level, 0.35, side * 0.5);
+    const f = 50 + Math.random() * 12;
+    this.partial(out, { D, type: 'sawtooth', f: f * 0.8, f1: f * 0.62, gain: 0.34, attack: D * 0.3 });
+    this.partial(out, { D, type: 'sawtooth', f: f * 1.21, f1: f * 0.9, gain: 0.2, attack: D * 0.25 });
+    this.burst(out, { D, type: 'bandpass', f: 330, f1: 210, q: 1.6, gain: 0.5, attack: D * 0.3, rate: 0.5 });
+    const n = Math.floor(D / 0.075);
+    for (let i = 0; i < n; i++) this.burst(out, { at: i * 0.075 + Math.random() * 0.03, D: 0.05, type: 'bandpass', f: 420 + Math.random() * 380, q: 3, gain: 0.16 * Math.sin((Math.PI * i) / n), attack: 0.004, rate: 0.6 });
+  }
+
+  /** Spit landing: on the floor, or (`near`) on his own face. */
+  spitSplat(size = 1, near = false): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, near ? 0 : 2, near ? 0.4 : 0.16, 0.08);
+    this.burst(out, { D: 0.05 + 0.04 * size, type: 'bandpass', f: 1500 - 500 * Math.min(1, size), f1: 420, q: 1.4, gain: 0.6, attack: 0.001 });
+    this.partial(out, { D: 0.05, type: 'sine', f: 420, f1: 150, gain: 0.3 * size, attack: 0.002 });
+    this.burst(out, { at: 0.045, D: 0.05, type: 'bandpass', f: 1900, q: 4, gain: 0.16, attack: 0.002 });
+  }
+
+  /** Breath dragged in and out through a mouthful of spit, close to. */
+  slaver(): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.3, 0.05);
+    const D = 0.6 + Math.random() * 0.3;
+    this.burst(out, { D, type: 'bandpass', f: 700 + Math.random() * 300, f1: 1500, q: 0.8, gain: 0.35, attack: D * 0.5 });
+    this.partial(out, { D: D * 0.8, type: 'sawtooth', f: 88, f1: 70, gain: 0.08, attack: 0.1 });
+    for (let i = 0; i < 10; i++) this.burst(out, { at: 0.05 + Math.random() * D * 0.8, D: 0.03, type: 'bandpass', f: 600 + Math.random() * 1300, q: 5, gain: 0.2, attack: 0.002 });
+  }
+
+  /** A needle snapped off in a floor tile. */
+  needleSnap(): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.7, 0.2, -0.5);
+    this.burst(out, { D: 0.03, type: 'highpass', f: 3000, gain: 0.7, attack: 0.001 });
+    for (const f of [2600, 4100, 6900]) this.partial(out, { D: 0.22 + Math.random() * 0.1, type: 'sine', f, gain: 0.16, attack: 0.001 });
+    this.partial(out, { D: 0.12, type: 'sine', f: 210, f1: 80, gain: 0.5, attack: 0.002 });
+    for (let i = 0; i < 6; i++) this.burst(out, { at: 0.05 + Math.random() * 0.3, D: 0.02, type: 'bandpass', f: 3500 + Math.random() * 3000, q: 6, gain: 0.2, attack: 0.001 });
+  }
+
   /**
    * Ravi's own back hitting the floor. No attenuation on this one: it is
    * happening to the player, not somewhere across the room.

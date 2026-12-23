@@ -1110,6 +1110,18 @@ export class FirstPersonLegs extends FirstPersonLimbs {
     return this;
   }
 
+  private seat: THREE.Quaternion | null = null;
+
+  /**
+   * Both legs in their sockets, on hips that face `q` (world, his body's own
+   * frame), halfway between where the two are driven from: when the tops of
+   * them are in sight. Null hangs each by itself.
+   */
+  onHips(q: THREE.Quaternion | null): this {
+    this.seat = q;
+    return this;
+  }
+
   /** Dark trousers vanish on a dark floor; give this copy its own lifted materials. */
   protected built(rig: RaviRig): void {
     if (!this.glow) return;
@@ -1137,6 +1149,22 @@ export class FirstPersonLegs extends FirstPersonLimbs {
     if (!rig) return;
     const { toModel, rot } = this.place();
     rig.clear();
+    const both = !!this.seat && (['l', 'r'] as Side[]).every((sd) => this.drive[sd] && FirstPersonLimbs.shown(this.drive[sd]!.hip, this.parent));
+    if (both) {
+      const mid = new THREE.Vector3();
+      const rest = new THREE.Vector3();
+      const p = new THREE.Vector3();
+      for (const sd of ['l', 'r'] as Side[]) {
+        const h = this.drive[sd]!.hip;
+        h.updateWorldMatrix(true, false);
+        mid.addScaledVector(p.setFromMatrixPosition(h.matrixWorld), 0.5);
+        rest.addScaledVector(RaviVisual.restBone(`thigh_${sd}`).modelP, 0.5);
+      }
+      const root = RaviVisual.restBone('pelvis').modelP;
+      const q = rot.clone().multiply(this.seat!).multiply(new THREE.Quaternion(0, 1, 0, 0));
+      rig.abs('pelvis', q);
+      rig.move('pelvis', mid.applyMatrix4(toModel).sub(rest.sub(root).applyQuaternion(q)).sub(root));
+    }
     for (const side of ['l', 'r'] as Side[]) {
       const d = this.drive[side];
       const on = !!d && FirstPersonLimbs.shown(d.hip, this.parent);
@@ -1150,7 +1178,7 @@ export class FirstPersonLegs extends FirstPersonLimbs {
       const thigh = new THREE.Vector3(0, 0, -1).applyQuaternion(hq);
       const front = new THREE.Vector3(0, 1, 0).applyQuaternion(hq);
       const shin = new THREE.Vector3(0, -Math.sin(k), -Math.cos(k)).applyQuaternion(hq);
-      rig.leg(side, hip, thigh, shin, front);
+      rig.leg(side, hip, thigh, shin, front, !both);
       if (this.reach !== 1) {
         const x = this.reach - 1;
         rig.move(`calf_${side}`, thigh.clone().multiplyScalar(x * RaviRig.len(`thigh_${side}`, `calf_${side}`)));

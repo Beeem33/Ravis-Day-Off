@@ -30,9 +30,12 @@ import { FirstPersonArms, FirstPersonLegs, HAND, elbowToward, mixShape, type Gri
  * along the forearm behind it (`lock`).
  */
 export type Side = 'l' | 'r';
-type Ease = 'io' | 'in' | 'out' | 'lin';
+export type Ease = 'io' | 'in' | 'out' | 'lin';
 
-interface HK {
+/** From the wrist to the front of the knuckles, a fist. */
+export const FIST_AT = 0.085;
+
+export interface HK {
   t: number;
   /** The wrist. */
   p: THREE.Vector3;
@@ -53,7 +56,7 @@ interface HK {
   lock: number;
 }
 
-interface NK {
+export interface NK {
   t: number;
   v: number;
   ease: Ease;
@@ -131,7 +134,7 @@ const FIST = HAND.fist;
 const LOOSE = HAND.relaxed;
 
 /** His right shoulder: where it sits; dropped and back to load an uppercut; driven up and forward into it. */
-const SH = V(0.172, -0.22, 0.08);
+export const SH = V(0.172, -0.22, 0.08);
 const SH_LOAD = V(0.18, -0.27, 0.12);
 const SH_DRIVE = V(0.15, -0.19, -0.02);
 const SH_UP = V(0.15, -0.14, -0.03);
@@ -144,9 +147,9 @@ const SH_UP = V(0.15, -0.14, -0.03);
  */
 const HIP = V(0.17, -0.52, 0.08);
 /** How much longer than his own the kicking leg's drawn (first person wants it): thigh and shin, as drawn. */
-const LEG_K = 1.25;
-const THIGH = 0.426 * LEG_K;
-const SHIN = 0.435 * LEG_K;
+export const LEG_K = 1.25;
+export const THIGH = 0.426 * LEG_K;
+export const SHIN = 0.435 * LEG_K;
 
 /**
  * Where the man stands for the first blow (m, ahead of Ravi's eyes) — and
@@ -159,27 +162,27 @@ const CORE0 = { y: 1.02 - 1.63, z: -MEET + 0.12 };
 /** Where the middle of him is to his chin, upright (hold frame): for an uppercut in the air. */
 const CHIN_UP = 0.45;
 
-function key(t: number, p: THREE.Vector3, along: THREE.Vector3, palm: THREE.Vector3, pole: THREE.Vector3, sh: THREE.Vector3, shape: HandShape, ease: Ease = 'io', lock = 0): HK {
+export function key(t: number, p: THREE.Vector3, along: THREE.Vector3, palm: THREE.Vector3, pole: THREE.Vector3, sh: THREE.Vector3, shape: HandShape, ease: Ease = 'io', lock = 0): HK {
   // (the palm squared to the back of the hand, so the two always make a hand)
   const a = along.clone().normalize();
   const pm = palm.clone().addScaledVector(a, -palm.dot(a)).normalize();
   return { t, p: p.clone(), along: a, palm: pm, pole: pole.clone().normalize(), sh: sh.clone(), shape, ease, lock };
 }
 /** The same key with its hand laid along the forearm. */
-const locked = (k: HK, lock = 0.85): HK => ({ ...k, lock });
+export const locked = (k: HK, lock = 0.85): HK => ({ ...k, lock });
 
 /** The right hand's rest, down out of frame; the left is the mirror of it. */
-const restR = (t: number, ease: Ease = 'io'): HK => key(t, V(0.25, -0.6, -0.1), V(-0.05, 0.25, -1), V(-0.95, -0.2, -0.05), V(0.5, -1, 0.3), SH, LOOSE, ease);
+export const restR = (t: number, ease: Ease = 'io'): HK => key(t, V(0.25, -0.6, -0.1), V(-0.05, 0.25, -1), V(-0.95, -0.2, -0.05), V(0.5, -1, 0.3), SH, LOOSE, ease);
 /** The right fist up in a guard, low by his chin. */
-const guardR = (t: number, ease: Ease = 'io', y = -0.23): HK =>
+export const guardR = (t: number, ease: Ease = 'io', y = -0.23): HK =>
   locked(key(t, V(0.2, y, -0.33), V(-0.25, 0.35, -0.9), V(-0.95, -0.2, 0.18), V(0.7, -1, 0.2), SH, FIST, ease), 0.7);
 
 const MIRROR = (v: THREE.Vector3): THREE.Vector3 => V(-v.x, v.y, v.z);
 
-function mirrorKey(k: HK): HK {
+export function mirrorKey(k: HK): HK {
   return { ...k, p: MIRROR(k.p), along: MIRROR(k.along), palm: MIRROR(k.palm), pole: MIRROR(k.pole), sh: MIRROR(k.sh) };
 }
-const guardL = (t: number, ease: Ease = 'io', y = -0.23): HK => mirrorKey(guardR(t, ease, y));
+export const guardL = (t: number, ease: Ease = 'io', y = -0.23): HK => mirrorKey(guardR(t, ease, y));
 
 /**
  * The right uppercut: down by the hip, the shoulder dropped; up through his
@@ -187,7 +190,7 @@ const guardL = (t: number, ease: Ease = 'io', y = -0.23): HK => mirrorKey(guardR
  * up, driving him off his feet. `y` lifts the whole of it for a chin that's
  * already in the air.
  */
-function uppercutR(t: number, y = 0): HK[] {
+export function uppercutR(t: number, y = 0): HK[] {
   const up = V(0, y, 0);
   const lift = V(0, y * 0.4, 0);
   return [
@@ -210,7 +213,7 @@ function uppercutR(t: number, y = 0): HK[] {
  * `wide`: 0 a short lead hook; up to 1, the long one off the back hand —
  * wound up further back and swung round wider. (Off the right: mirrorKey.)
  */
-function hookL(tLoad: number, tHit: number, h: THREE.Vector3, tGuard: number, wide = 0): HK[] {
+export function hookL(tLoad: number, tHit: number, h: THREE.Vector3, tGuard: number, wide = 0): HK[] {
   const along = V(0.84, -0.1, -0.53).normalize();
   // (knuckles flush on the side of his head, a touch under the middle of it)
   const fist = V(h.x - 0.13, h.y - 0.02, h.z + 0.02);
@@ -234,7 +237,7 @@ function hookL(tLoad: number, tHit: number, h: THREE.Vector3, tGuard: number, wi
   ];
 }
 
-const nk = (t: number, v: number, ease: Ease = 'io'): NK => ({ t, v, ease });
+export const nk = (t: number, v: number, ease: Ease = 'io'): NK => ({ t, v, ease });
 const neg = (ks: NK[]): NK[] => ks.map((k) => ({ ...k, v: -k.v }));
 const none = [nk(0, 0)];
 
@@ -520,20 +523,20 @@ function span<T extends { t: number; ease: Ease }>(ks: T[], t: number): { a: T; 
   return { a: z, b: z, k: 0 };
 }
 
-function num(ks: NK[], t: number): number {
+export function num(ks: NK[], t: number): number {
   const { a, b, k } = span(ks, t);
   return a.v + (b.v - a.v) * k;
 }
 
 /** The hand's turn: −Z its back (wrist to knuckles), −Y its palm. */
-function handQ(along: THREE.Vector3, palm: THREE.Vector3): THREE.Quaternion {
+export function handQ(along: THREE.Vector3, palm: THREE.Vector3): THREE.Quaternion {
   const z = along.clone().negate().normalize();
   const y = palm.clone().negate().addScaledVector(z, palm.dot(z)).normalize();
   const x = new THREE.Vector3().crossVectors(y, z);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
 }
 
-interface Pose {
+export interface Pose {
   p: THREE.Vector3;
   q: THREE.Quaternion;
   pole: THREE.Vector3;
@@ -542,7 +545,7 @@ interface Pose {
   lock: number;
 }
 
-function sample(ks: HK[], t: number): Pose {
+export function sample(ks: HK[], t: number): Pose {
   const { a, b, k } = span(ks, t);
   return {
     p: a.p.clone().lerp(b.p, k),

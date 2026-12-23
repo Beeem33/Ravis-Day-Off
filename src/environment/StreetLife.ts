@@ -136,6 +136,8 @@ export class StreetLife {
   readonly group = new THREE.Group();
   private parts = new Map<PartName, THREE.InstancedMesh>();
   private people: Person[] = [];
+  /** 0..1: how hard a wind's blowing down the street (toward +z) for them to lean into. */
+  wind = 0;
   private cars: { g: THREE.Group; x: number; dir: number; speed: number; z: number; wait: number }[] = [];
   private t = 0;
   // The skeleton every person is posed on in turn
@@ -310,8 +312,8 @@ export class StreetLife {
       }
       c.g.visible = true;
       c.z += c.dir * c.speed * dt;
-      if (Math.abs(c.z) > 80) {
-        c.z = -c.dir * 80;
+      if (Math.abs(c.z) > 145) {
+        c.z = -c.dir * 145;
         c.wait = 2 + Math.random() * 9;
         c.speed = 7 + Math.random() * 4;
       }
@@ -471,6 +473,22 @@ export class StreetLife {
       j.wrist[1].rotation.x = 0.2;
       j.neck.rotation.x = 0.4;
       j.neck.rotation.y = -0.1;
+    }
+    // A gale down the street: bent into it (or shoved along by it), chin down, an arm up across the eyes
+    if (this.wind > 0) {
+      const w = this.wind * (0.9 + 0.1 * Math.sin(t * 2.3));
+      const into = Math.cos(p.yaw); // 1: walking into it (his front's -z), -1: it's at his back
+      const side = Math.sin(p.yaw);
+      if (p.job !== 'sit') {
+        j.torso.rotation.x -= w * (0.2 + 0.22 * Math.max(0, into));
+        j.torso.rotation.z += w * 0.16 * side;
+      }
+      j.neck.rotation.x -= w * 0.22;
+      if (!phone && p.job !== 'vendor' && into > -0.6 && Math.sin(p.seed * 5.1) > -0.45) {
+        j.shoulder[0].rotation.set(1.35 * w, 0, 0.35 * w);
+        j.elbow[0].rotation.x = 1.7 * w;
+        j.elbow[0].rotation.z = 0;
+      }
     }
     j.root.updateMatrixWorld(true);
 

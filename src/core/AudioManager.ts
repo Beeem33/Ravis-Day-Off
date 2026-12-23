@@ -1667,60 +1667,51 @@ export class AudioManager {
 
   /** A fist going past: shorter and higher than legs. */
   /**
-   * An office at work, under everything: the air handling, and a floor of
-   * voices too far off to make out, rising and falling. `set(k)` is how
-   * much of the floor he's in earshot of (0 in the lobby, 1 among the desks).
+   * An office's air: the vents, low and steady, under everything. `set(k)` is
+   * how much of the floor he's in (0 in the lobby, 1 among the desks). (The
+   * voices are the people's own: hiss swelling and falling to stand in for a
+   * crowd of them came out as boots, marching.)
    */
   officeRoom(): { set(k: number): void; stop(): void } {
+    return this.steadyAir([[320, 0.05]], 0.75, 0.25);
+  }
+
+  /** A fan stood blowing: its rush, and the motor under it. `set(k)` how near. */
+  fanHum(): { set(k: number): void; stop(): void } {
+    return this.steadyAir([[900, 0.09], [210, 0.12]], 0, 1);
+  }
+
+  /** Wind and sand at the glass, from inside: `set(k)` how hard, how near. */
+  sandWind(): { set(k: number): void; stop(): void } {
+    return this.steadyAir([[260, 0.3], [620, 0.09], [5200, 0.018]], 0, 1, 1.1);
+  }
+
+  /** Noise with nothing going on in it: a layer per [lowpass, gain], as loud as `floor + k * reach`. */
+  private steadyAir(layers: [number, number][], floor: number, reach: number, ease = 0.5): { set(k: number): void; stop(): void } {
     const idle = { set: (): void => {}, stop: (): void => {} };
     if (!this.ctx) return idle;
     const ctx = this.ctx;
     const out = ctx.createGain();
     out.gain.value = 0;
     out.connect(this.sfxBus);
-    out.gain.setTargetAtTime(1, ctx.currentTime, 0.8);
-    const srcs: AudioScheduledSourceNode[] = [];
-    // The air: low, steady
-    const air = ctx.createBufferSource();
-    air.buffer = this.noiseBuffer;
-    air.loop = true;
-    const airF = ctx.createBiquadFilter();
-    airF.type = 'lowpass';
-    airF.frequency.value = 320;
-    const airG = ctx.createGain();
-    airG.gain.value = 0.05;
-    air.connect(airF).connect(airG).connect(out);
-    air.start();
-    srcs.push(air);
-    // The voices: noise through a vowel-ish band, its loudness wandering
-    const talk = ctx.createGain();
-    talk.gain.value = 0;
-    talk.connect(out);
-    for (const [f, q] of [[480, 2.2], [1150, 3], [2400, 4]] as const) {
+    const srcs = layers.map(([f, gain], i) => {
       const n = ctx.createBufferSource();
       n.buffer = this.noiseBuffer;
       n.loop = true;
-      n.playbackRate.value = 0.8 + Math.random() * 0.3;
-      const bf = ctx.createBiquadFilter();
-      bf.type = 'bandpass';
-      bf.frequency.value = f;
-      bf.Q.value = q;
+      n.playbackRate.value = 1 - i * 0.13;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = f;
       const g = ctx.createGain();
-      g.gain.value = f < 1000 ? 0.16 : 0.07;
-      const lfo = ctx.createOscillator();
-      lfo.frequency.value = 0.7 + Math.random() * 1.6;
-      const lg = ctx.createGain();
-      lg.gain.value = g.gain.value * 0.6;
-      lfo.connect(lg).connect(g.gain);
-      n.connect(bf).connect(g).connect(talk);
-      n.start(ctx.currentTime, Math.random());
-      lfo.start();
-      srcs.push(n, lfo);
-    }
+      g.gain.value = gain;
+      n.connect(lp).connect(g).connect(out);
+      n.start(0, Math.random());
+      return n;
+    });
     let alive = true;
     return {
       set: (k: number): void => {
-        if (alive) talk.gain.setTargetAtTime(Math.max(0, Math.min(1, k)), ctx.currentTime, 0.6);
+        if (alive) out.gain.setTargetAtTime(floor + reach * Math.max(0, Math.min(1, k)), ctx.currentTime, ease);
       },
       stop: (): void => {
         if (!alive) return;
@@ -1729,6 +1720,15 @@ export class AudioManager {
         for (const x of srcs) x.stop(ctx.currentTime + 1.5);
       }
     };
+  }
+
+  /** A sheet of paper snatched up by a draught, or off a pile. */
+  paperFlick(dist = 0): void {
+    if (!this.ctx) return;
+    const a = this.atten(dist, 12);
+    if (a <= 0.02) return;
+    const out = this.place(this.ctx, dist, 0.4 * a, 0.1);
+    for (let i = 0; i < 5; i++) this.burst(out, { at: i * 0.045 + Math.random() * 0.03, D: 0.05 + Math.random() * 0.05, type: 'bandpass', f: 2600 + Math.random() * 2600, q: 0.9, gain: 0.35 - i * 0.05, attack: 0.006 });
   }
 
   /** A desk phone ringing, twice: the warble of two tones flipping fast, `distance` metres off. */

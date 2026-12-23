@@ -58,7 +58,12 @@ const BLOOD = /* glsl */ `
     // A soak on his right, low on the chest
     vec2 c = vec2(-0.105, 1.2);
     vec2 d = (q - c) * vec2(1.0, 0.8);
-    float r = 0.06 + 0.035 * (fbm(q * 30.0 + 3.1) - 0.5) + 0.02 * (fbm(q * 9.0) - 0.5);
+    // (turned and pulled about, so the noise's own grid doesn't square it off)
+    vec2 t = mat2(0.79, 0.61, -0.61, 0.79) * q;
+    vec2 wq = vec2(fbm(t * 26.0 + 5.0), fbm(t * 26.0 + 31.0)) - 0.5;
+    d += wq * 0.055;
+    float an = atan(d.y, d.x);
+    float r = 0.043 + 0.012 * sin(an * 3.0 + 0.8) + 0.008 * sin(an * 5.0 + 2.1) + 0.006 * sin(an * 11.0) + 0.03 * (fbm(t * 70.0 + 3.1) - 0.5);
     float L = length(d);
     float soak = 1.0 - smoothstep(r - 0.018, r, L);
     float halo = (1.0 - smoothstep(r, r + 0.022, L)) * (1.0 - soak);

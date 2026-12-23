@@ -15,6 +15,7 @@ import { lucilleBat, rollableSleeves, headCave, bloodPool } from '../src/environ
 import { battleTank } from '../src/environment/MilitaryProps';
 import { bloodyShirt, skinUnderShirt } from './menuBlood';
 import { Fx, inkTo, type InkOpts } from './ink';
+import { carbine, cigar } from './props';
 
 export const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const log = (s: string): void => { document.getElementById('log')!.textContent = s; };
@@ -89,15 +90,26 @@ export interface Shot {
   far?: number;
 }
 
-/** Photograph `objs`, ink it, and give it back as its own canvas. */
-export function shoot(objs: THREE.Object3D[], s: Shot): HTMLCanvasElement {
-  const scene = s.scene ?? new THREE.Scene();
+/** The camera a shot's taken with. */
+export function lens(s: Shot): THREE.PerspectiveCamera {
   const cam = new THREE.PerspectiveCamera(s.fov, s.w / s.h, s.near ?? 0.05, s.far ?? 4000);
   cam.position.copy(s.at);
   cam.lookAt(s.to);
   if (s.roll) cam.rotateZ(s.roll);
   if (s.shift) cam.setViewOffset(s.w, s.h, s.shift[0] * s.w, s.shift[1] * s.h, s.w, s.h);
   cam.updateMatrixWorld(true);
+  return cam;
+}
+/** Where in the picture a point of the scene comes out (px). */
+export function spot(s: Shot, p: THREE.Vector3): [number, number] {
+  const q = p.clone().project(lens(s));
+  return [(q.x * 0.5 + 0.5) * s.w, (0.5 - q.y * 0.5) * s.h];
+}
+
+/** Photograph `objs`, ink it, and give it back as its own canvas. */
+export function shoot(objs: THREE.Object3D[], s: Shot): HTMLCanvasElement {
+  const scene = s.scene ?? new THREE.Scene();
+  const cam = lens(s);
   const parents = objs.map((o) => o.parent);
   for (const o of objs) scene.add(o);
   const lights: THREE.Object3D[] = [];
@@ -197,7 +209,7 @@ const GLOCK: Grip = (() => {
 const mirror = (g: Grip): Grip => ({ wrist: g.wrist.clone().setX(-g.wrist.x), along: g.along.clone().setX(-g.along.x), palm: g.palm.clone().setX(-g.palm.x), toward: g.toward, shape: g.shape });
 
 export interface Held {
-  kind: 'glock' | 'uzi' | 'bat' | 'none';
+  kind: 'glock' | 'uzi' | 'ar' | 'bat' | 'none';
   /** Where the thing is held (model space), which way it points, which way its top is. */
   at: THREE.Vector3;
   aim: THREE.Vector3;
@@ -205,6 +217,8 @@ export interface Held {
   /** Which way the elbow goes. */
   elbow: THREE.Vector3;
   twist?: number;
+  /** Blued darker, so a strong rim doesn't turn it to brass. */
+  dark?: boolean;
 }
 export interface Free { wrist: THREE.Vector3; along: THREE.Vector3; palm: THREE.Vector3; elbow: THREE.Vector3; shape?: HandShape; twist?: number }
 export interface RaviPose {
@@ -298,10 +312,20 @@ export class Ravi {
         g.palm.set(-sd, 0, 0);
         g.along.copy(side === 'r' ? new THREE.Vector3().crossVectors(g.palm, V(0, 0, -1)) : new THREE.Vector3().crossVectors(V(0, 0, -1), g.palm));
         g.wrist.addScaledVector(g.along, -0.082);
+      } else if (a.kind === 'ar') {
+        o = carbine();
+        g = side === 'r' ? UZI_GRIP_R : UZI_GRIP_L;
       } else if (a.kind === 'uzi') {
         o = uziModel().group;
         g = side === 'r' ? UZI_GRIP_R : UZI_GRIP_L;
         o.traverse((s) => { if ((s as THREE.Sprite).isSprite) s.visible = false; });
+        if (a.dark) o.traverse((s) => {
+          const m = s as THREE.Mesh;
+          if (!m.isMesh) return;
+          const was = m.material as THREE.MeshStandardMaterial;
+          const k = new THREE.MeshLambertMaterial({ map: was.map, color: was.color.clone().multiply(new THREE.Color(0.3, 0.5, 0.86)) });
+          m.material = k;
+        });
       } else {
         o = glock();
         g = side === 'r' ? GLOCK : mirror(GLOCK);
@@ -321,6 +345,27 @@ export class Ravi {
       this.props.push(h.o);
     }
     return this;
+  }
+  /** A lit cigar in the corner of his mouth (`at` and `to` on his face at rest); gives back where its tip is, for the smoke. */
+  smoke(at: THREE.Vector3, to: THREE.Vector3): THREE.Object3D {
+    const c = cigar();
+    c.quaternion.setFromUnitVectors(V(0, 0, 1), to.clone().normalize());
+    c.position.copy(at);
+    c.updateMatrix();
+    const head = this.rig.bones.get('head')!;
+    let inv: THREE.Matrix4 | null = null;
+    this.root.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (inv || !m.isSkinnedMesh) return;
+      const i = m.skeleton.bones.findIndex((b) => b === head);
+      if (i >= 0) inv = m.skeleton.boneInverses[i].clone().multiply(m.bindMatrix);
+    });
+    new THREE.Matrix4().multiplyMatrices(inv!, c.matrix).decompose(c.position, c.quaternion, c.scale);
+    head.add(c);
+    const tip = new THREE.Object3D();
+    tip.position.z = 0.1;
+    c.add(tip);
+    return tip;
   }
   head(): THREE.Vector3 {
     this.root.updateMatrixWorld(true);

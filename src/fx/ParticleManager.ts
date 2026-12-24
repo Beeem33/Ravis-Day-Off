@@ -764,6 +764,8 @@ const TYRE_SMOKE_CAP = 18;
  * and (in pools of their own) smoke, dust and metal sparks.
  */
 export class ParticleManager {
+  /** What colour dust kicked up here is: concrete's, unless the level says. */
+  readonly dustTint = { r: 0.6, g: 0.55, b: 0.47 };
   private solid: ParticlePool; // chips, glass, spit (normal blending)
   private spray: SprayPool; // blood in the air
   private smoke: SmokePool; // tyre smoke, exhaust, dust clouds (soft cards)
@@ -1205,7 +1207,7 @@ export class ParticleManager {
     const d1 = 1.5 + 0.2 * r;
     const tint = (p: Puff): void => {
       const v = 0.88 + Math.random() * 0.22;
-      p.color.setRGB(0.6 * v, 0.55 * v, 0.47 * v);
+      p.color.setRGB(this.dustTint.r * v, this.dustTint.g * v, this.dustTint.b * v);
     };
 
     // The ring. With drag D a puff coasts about v/D before it stops, so each

@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import type * as THREE from 'three';
+import './core/shaderPatches';
 import { GameEngine, type GameScene } from './core/GameEngine';
 import { EventBus, Events, type LevelId } from './core/EventBus';
 import { InputManager } from './core/InputManager';

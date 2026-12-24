@@ -547,6 +547,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.ragdollOnDeath(() => (!this.arsenal.knifeActive && this.arsenal.held.stow < 0.5 ? this.arsenal.active : null));
 
     this.particles = new ParticleManager(this.scene);
+    // (the ground here's violet-grey, and so's what comes up off it)
+    Object.assign(this.particles.dustTint, this.part === 2 ? { r: 0.3, g: 0.29, b: 0.35 } : { r: 0.37, g: 0.36, b: 0.5 });
     this.flashPool = new MuzzleFlashPool(this.scene, 4);
     this.decals = new BloodDecalSystem(this.scene, { alien: true, lit: false });
     this.arsenal = new Arsenal(
@@ -774,6 +776,16 @@ export class Level16Scene extends CombatScene<Level16Data> {
       for (const v of Object.values(m)) if (v && (v as THREE.Texture).isTexture) (v as THREE.Texture).dispose();
       m.dispose();
     }
+    // And everyone and everything else in it: him, his guns, the creatures. (Whatever of it's shared with other levels goes back
+    // up by itself when it's next drawn. Their shaders are kept: compiling them's most of what a retry would wait for.)
+    const pictures = new Set<THREE.Texture>();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+      for (const x of Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) for (const v of Object.values(x)) if (v && (v as THREE.Texture).isTexture) pictures.add(v as THREE.Texture);
+    });
+    for (const t of pictures) t.dispose();
     clearAir();
   }
 
@@ -2073,7 +2085,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
       to.subVectors(e.at, o);
       const along = to.dot(dir);
       if (along < 0.3 || along > Math.min(26, clear + 0.6) || along > bd) continue;
-      const r = 0.3 * e.mesh.scale.x + 0.08;
+      // (a little more room the further off it is: a degree or so)
+      const r = 0.3 * e.mesh.scale.x + 0.08 + along * 0.02;
       if (to.addScaledVector(dir, -along).length() > r) continue;
       bd = along;
       best = e;
@@ -3127,6 +3140,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const up = b.at.clone().addScaledVector(to, 6).add(V(0, 14, 0));
     const aimAcid = this.move === 'mortar' || this.move === 'spray' ? up : p.camera.position.clone();
     const aimGrab = this.bossTongue.state !== 'idle' ? this.bossTongue.tip.clone() : p.camera.position.clone();
+    if (this.eating) {
+      // (eating: its arms down and out of the way of its mouth)
+      const F = V(Math.sin(b.yaw), 0, Math.cos(b.yaw));
+      aimAcid.copy(b.muzzle(0)).addScaledVector(F, 2).add(V(-F.z * -4, -6, F.x * -4));
+      if (this.eating.munches > 1) aimGrab.copy(b.muzzle(1)).addScaledVector(F, 2).add(V(-F.z * 4, -6, F.x * 4));
+    }
     b.update(dt, this.bossVel, [aimAcid, aimGrab]);
     // He's in its way: it shoves him off
     if (dist < 3.4 && p.alive && !this.grabbed && !this.eating) {
@@ -3144,6 +3163,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.moveT += dt;
     const T = this.bossTongue;
     T.from.copy(b.muzzle(1));
+    // (its mouth full: nothing else till he's down)
+    if (this.eating) return;
     switch (this.move) {
       case 'idle': {
         if (this.moveT > (enraged ? 1.3 : 2.1)) {
@@ -3481,6 +3502,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private seize(): void {
     this.grabbed = true;
     this.presses = 0;
+    this.gripT = 0;
     this.bossTongue.state = 'hold';
     this.player.stunned = true;
     this.ctx.audio.houndBite(0);
@@ -3489,6 +3511,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.hud.setPrompt(`[ F ] BREAK FREE  ${BREAK_FREE}`);
   }
 
+  private gripT = 0;
   private updateBossGrip(dt: number): void {
     if (!this.grabbed) return;
     const p = this.player;
@@ -3506,7 +3529,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const to = V(b.at.x - pp.x, 0, b.at.z - pp.z);
     const d = to.length();
     to.normalize();
-    pp.addScaledVector(to, 2.3 * dt);
+    // (hauled, a heave at a time, not drawn along evenly: the same way in all, over a heave)
+    const heave = Math.sin(this.gripT * 5.2) ** 2;
+    this.gripT += dt;
+    pp.addScaledVector(to, 2.3 * (0.35 + 1.3 * heave) * dt);
+    b.kick[1] = Math.max(b.kick[1], heave * 0.5);
     p.velocity.set(0, Math.min(0, p.velocity.y), 0);
     p.boost.set(0, 0, 0);
     T.tip.copy(p.camera.position).add(V(0, -0.5, 0));
@@ -3663,8 +3690,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
     } else {
       b.gape = Math.max(0, b.gape - dt * 3);
     }
-    T.tip.copy(lips);
-    T.len = T.tip.distanceTo(T.from);
+    // (its grabber lets go once its teeth have him)
+    if (e.munches > 1) this.retract(T);
+    else if (T.state === 'hold') {
+      T.tip.copy(lips);
+      T.len = T.tip.distanceTo(T.from);
+    }
     if (e.swallowed && !e.done && tm > CHEW * 6 + 1.2) {
       e.done = true;
       this.retract(T);

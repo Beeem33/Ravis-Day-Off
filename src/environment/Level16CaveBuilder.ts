@@ -6,7 +6,7 @@ import { triplanar, fbm, ridged, periodicFbm, type Level16Data } from './Level16
 import { air, airOn, fold, foldNodes, oneOfEach, paintGlow, part, whole, type Glow } from './AlienAir';
 import { shelves, capCluster, crystalCluster, giantMushroom, hangingRoots, dripstone, pillar, lureThread, glowworms, pools, spores, beams } from './AlienFlora';
 import { wetFlesh } from '../entities/AlienCreatures';
-import { furnishStation, airlock, RECEIVER, type StationAnim } from './Level16Station';
+import { furnishStation, airlock, RECEIVER, type StationAnim, hullPlates } from './Level16Station';
 
 /**
  * Level16CaveBuilder — Level 16, part 2: the cave.
@@ -1565,42 +1565,7 @@ export class Level16CaveBuilder {
    * two lamps on it still burning, and what's inside spilling out of the door.
    */
   private buildFront(g: THREE.Group, r: { x0: number; x1: number; z0: number; h: number }): void {
-    const c = makeCanvas(1024, 400);
-    const x = c.getContext('2d')!;
-    x.fillStyle = '#4c5458';
-    x.fillRect(0, 0, 1024, 400);
-    for (let k = 0; k < 8; k++)
-      for (let j = 0; j < 2; j++) {
-        const v = 66 + Math.random() * 22;
-        x.fillStyle = `rgb(${v},${v + 7},${v + 9})`;
-        x.fillRect(k * 128 + 3, j * 200 + 3, 122, 194);
-        x.fillStyle = 'rgba(0,0,0,0.5)';
-        for (const [a, b] of [[12, 12], [112, 12], [12, 184], [112, 184], [62, 12], [62, 184]]) x.fillRect(k * 128 + a, j * 200 + b, 5, 5);
-      }
-    // Rust out of every seam and down
-    for (let k = 0; k < 260; k++) {
-      const px = Math.random() * 1024;
-      const py = Math.random() < 0.6 ? Math.round(Math.random()) * 200 : Math.random() * 400;
-      const l = 20 + Math.random() * 150;
-      const gr = x.createLinearGradient(0, py, 0, py + l);
-      gr.addColorStop(0, `rgba(${110 + Math.random() * 50},${50 + Math.random() * 20},24,${0.2 + Math.random() * 0.4})`);
-      gr.addColorStop(1, 'rgba(90,44,24,0)');
-      x.fillStyle = gr;
-      x.fillRect(px, py, 2 + Math.random() * 9, l);
-    }
-    const damp = x.createLinearGradient(0, 250, 0, 400);
-    damp.addColorStop(0, 'rgba(10,18,14,0)');
-    damp.addColorStop(1, 'rgba(10,18,14,0.75)');
-    x.fillStyle = damp;
-    x.fillRect(0, 0, 1024, 400);
-    x.font = 'bold 32px Arial';
-    x.fillStyle = 'rgba(216,210,190,0.72)';
-    x.fillText('K09-A', 160, 112);
-    x.font = 'bold 14px Arial';
-    x.fillText('RETURN GATE', 162, 136);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
+    const t = hullPlates('K09-A', 'RETURN GATE', 1);
     const plate = new THREE.MeshStandardMaterial({ map: t, roughness: 0.62, metalness: 0.35 });
     const w = r.x1 - r.x0 + 0.4;
     const z = r.z0 - 0.212;
@@ -1708,7 +1673,7 @@ function caveRock(): THREE.CanvasTexture {
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 4;
+  // (no anisotropy: it's read nine times a pixel, and that was a third of the cave's frame)
   return t;
 }
 

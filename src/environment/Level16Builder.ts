@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { furnishStation, airlock, RECEIVER, type StationAnim } from './Level16Station';
+import { furnishStation, airlock, RECEIVER, type StationAnim, stationHull } from './Level16Station';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collider } from './OfficeLevelBuilder';
 import type { CombatLevel } from '../scenes/CombatScene';
@@ -314,7 +314,8 @@ function baseY(x: number, z: number): number {
     const f = t - Math.floor(t);
     r = (Math.floor(t) + smoothstep(0.25, 0.95, f)) * step;
     r += ridged(x * 0.06, z * 0.06) * 2.5 * smoothstep(0, 6, w);
-    h += Math.min(80, r);
+    // (their crests: peaks and saddles against the sky)
+    h += r > 45 ? Math.min(r, 50 + 38 * ridged(x * 0.031 + 3, z * 0.031) + 9 * ridged(x * 0.12, z * 0.12 + 5)) : r;
   }
   // Flattened: the station's pad, the meadow, the clearing, the cave's mouth
   const flat = (cx2: number, cz: number, r: number, y: number): void => {
@@ -411,6 +412,8 @@ export function triplanar<M extends THREE.MeshStandardMaterial>(mat: M, scale: n
         varying vec3 vTpNrm;
         uniform float tpScale;
         uniform float tpBump;
+        // How high the texture under it stands, if that's been read already (below zero: not yet)
+        float tpH = -1.0;
         vec4 tpSample(sampler2D t, float s) {
           vec3 w = pow(abs(normalize(vTpNrm)), vec3(4.0));
           w /= (w.x + w.y + w.z);
@@ -422,22 +425,25 @@ export function triplanar<M extends THREE.MeshStandardMaterial>(mat: M, scale: n
       .replace(
         '#include <bumpmap_pars_fragment>',
         `#ifdef USE_BUMPMAP
+          // How deep a bumpScale of 1 is, in metres
+          #define TP_DEEP 0.016
           uniform sampler2D bumpMap;
           uniform float bumpScale;
           vec2 dHdxy_fwd() {
-            // (less of it the further off: past where it can be seen it's only glitter)
-            float h = bumpScale * exp(-length(vViewPosition) * 0.045) * tpSample(bumpMap, tpScale * tpBump).x;
-            return vec2(dFdx(h), dFdy(h));
+            float h = bumpScale * TP_DEEP * (tpH >= 0.0 ? tpH : tpSample(bumpMap, tpScale * tpBump).x);
+            // (none where one pixel covers more of it than a bump does: there it'd break up into streaks)
+            return vec2(dFdx(h), dFdy(h)) * (1.0 - smoothstep(0.02, 0.12, length(fwidth(vTpPos)) * tpScale));
           }
+          // The slope of it in metres to the metre. (Three.js takes the rise from one pixel to the next as the slope, whatever a
+          // pixel spans: flat close to, and further off or edge-on so steep it's only noise.)
           vec3 perturbNormalArb( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection ) {
-            vec3 vSigmaX = normalize( dFdx( surf_pos.xyz ) );
-            vec3 vSigmaY = normalize( dFdy( surf_pos.xyz ) );
+            vec3 vSigmaX = dFdx( surf_pos.xyz );
+            vec3 vSigmaY = dFdy( surf_pos.xyz );
             vec3 vN = surf_norm;
             vec3 R1 = cross( vSigmaY, vN );
             vec3 R2 = cross( vN, vSigmaX );
             float fDet = dot( vSigmaX, R1 ) * faceDirection;
-            // (and none where the surface turns edge-on, where a pixel spans more than the grain does)
-            vec3 vGrad = sign( fDet ) * ( dHdxy.x * R1 + dHdxy.y * R2 ) * smoothstep(0.04, 0.4, abs(dot(vN, normalize(surf_pos))));
+            vec3 vGrad = sign( fDet ) * ( dHdxy.x * R1 + dHdxy.y * R2 ) * smoothstep(0.02, 0.2, abs(dot(vN, normalize(surf_pos))));
             return normalize( abs( fDet ) * surf_norm - vGrad );
           }
         #endif`
@@ -518,7 +524,7 @@ function spongeTexture(): THREE.CanvasTexture {
     d[k + 3] = 255;
   });
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 2;
   return t;
 }
 function spongeBump(): THREE.CanvasTexture {
@@ -588,7 +594,7 @@ function rockTexture(): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 2;
   return t;
 }
 
@@ -1833,12 +1839,26 @@ export class Level16Builder {
     // The pad he stands on, a step up
     this.collide(RECEIVER.x - 1.05, fy - 0.1, RECEIVER.z - 1.05, RECEIVER.x + 1.05, fy + 0.122, RECEIVER.z + 1.05);
     // ---- Outside: a roof unit, an antenna mast, a beacon
-    box(1.6, 0.6, 1.2, 1.4, h + 0.45, 135.5, dark);
+    const hull = stationHull(BUILDING, (m) => air(m));
+    oneOfEach(hull.group);
+    fold(hull.group, [hull.dish, hull.fan]);
+    fold(hull.dish);
+    fold(hull.fan);
+    g.add(hull.group);
+    const inside = this.stationAnim;
+    this.stationAnim = {
+      update: (t, dt, ...rest) => {
+        inside.update(t, dt, ...rest);
+        hull.fan.rotation.y += dt * 9;
+        hull.dish.rotation.y = 2.6 + Math.sin(t * 0.11) * 1.1;
+      }
+    };
+    for (const l of hull.lamps) this.glows.push({ x: l.x, z: l.z - 0.6, r: 3.6, color: 0xffb060, k: 0.75 });
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 3, 8), steel);
-    mast.position.set(-2.6, h + 1.6, 136.5);
+    mast.position.set(-3.6, h + 1.6, 132.1);
     g.add(mast);
     const bea = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshStandardMaterial({ color: 0x300000, emissive: 0xff2010, emissiveIntensity: 2.5 }));
-    bea.position.set(-2.6, h + 3.15, 136.5);
+    bea.position.set(-3.6, h + 3.15, 132.1);
     g.add(bea);
     g.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) this.shootables.push(o);

@@ -1609,3 +1609,191 @@ export function airlock(g: THREE.Group, solid: Solid, room: { z0: number; h: num
     }
   };
 }
+
+// ---------------------------------------------------------------- the hull
+
+/** Bolted plates, eight across by two high, a station's name on them; how far gone with rust (0..1). */
+export function hullPlates(name: string, sub: string, rust: number): THREE.CanvasTexture {
+  const c = makeCanvas(1024, 400);
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#4c5458';
+  x.fillRect(0, 0, 1024, 400);
+  for (let k = 0; k < 8; k++)
+    for (let j = 0; j < 2; j++) {
+      const v = 66 + Math.random() * 22;
+      x.fillStyle = `rgb(${v},${v + 7},${v + 9})`;
+      x.fillRect(k * 128 + 3, j * 200 + 3, 122, 194);
+      x.fillStyle = 'rgba(0,0,0,0.5)';
+      for (const [a, b] of [[12, 12], [112, 12], [12, 184], [112, 184], [62, 12], [62, 184]]) x.fillRect(k * 128 + a, j * 200 + b, 5, 5);
+    }
+  // Rust out of every seam and down
+  for (let k = 0; k < 40 + 220 * rust; k++) {
+    const px = Math.random() * 1024;
+    const py = Math.random() < 0.6 ? Math.round(Math.random()) * 200 : Math.random() * 400;
+    const l = 20 + Math.random() * 150;
+    const gr = x.createLinearGradient(0, py, 0, py + l);
+    gr.addColorStop(0, `rgba(${110 + Math.random() * 50},${50 + Math.random() * 20},24,${0.2 + Math.random() * 0.4})`);
+    gr.addColorStop(1, 'rgba(90,44,24,0)');
+    x.fillStyle = gr;
+    x.fillRect(px, py, 2 + Math.random() * 9, l);
+  }
+  const damp = x.createLinearGradient(0, 250, 0, 400);
+  damp.addColorStop(0, 'rgba(10,18,14,0)');
+  damp.addColorStop(1, `rgba(10,18,14,${(0.35 + 0.4 * rust).toFixed(2)})`);
+  x.fillStyle = damp;
+  x.fillRect(0, 0, 1024, 400);
+  x.font = 'bold 32px Arial';
+  x.fillStyle = 'rgba(216,210,190,0.72)';
+  const at = sub.length > 12 ? 141 : 160;
+  x.fillText(name, at, 112);
+  x.font = `bold ${sub.length > 12 ? 13 : 14}px Arial`;
+  x.fillText(sub, at + 2, 136);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+/**
+ * The outside of the station he arrives in: plated, ribbed, stood on a
+ * footing, pipes and a cable run along it, lamps over the door, and on its
+ * roof the plant that keeps it going: a dish, panels, a fan unit, a mast.
+ * Drawn only (what's solid's the walls themselves). `r` is the room inside.
+ */
+export function stationHull(r: { x0: number; x1: number; z0: number; z1: number; h: number }, wear: (m: THREE.MeshStandardMaterial) => THREE.MeshStandardMaterial): { group: THREE.Group; dish: THREE.Group; fan: THREE.Group; lamps: THREE.Vector3[] } {
+  const g = new THREE.Group();
+  const std = (color: number, roughness: number, metalness: number): THREE.MeshStandardMaterial => wear(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
+  const plate = wear(new THREE.MeshStandardMaterial({ map: hullPlates('A-1', 'SURVEY STATION', 0.35), roughness: 0.6, metalness: 0.08 }));
+  plate.color.setRGB(1.9, 1.95, 2);
+  const iron = std(0x40464c, 0.55, 0.2);
+  const steel = std(0x9aa2a8, 0.4, 0.35);
+  const rust = std(0x7a4a2c, 0.75, 0.1);
+  const foot = std(0x4a4846, 0.95, 0);
+  const yellow = std(0xc9a21c, 0.6, 0.1);
+  const H = r.h + 0.15;
+  const X0 = r.x0 - 0.212;
+  const X1 = r.x1 + 0.212;
+  const Z0 = r.z0 - 0.212;
+  const Z1 = r.z1 + 0.212;
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, to: THREE.Object3D = g): THREE.Mesh => {
+    const o = new THREE.Mesh(geo, m);
+    o.position.set(x, y, z);
+    to.add(o);
+    return o;
+  };
+  const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number, to: THREE.Object3D = g): THREE.Mesh => add(new THREE.BoxGeometry(w, h, d), m, x, y, z, to);
+  // A sheet of plating on a wall: from `a` to `b` along it (as seen from outside, left to right), y0 to y1
+  const sheet = (side: 0 | 1 | 2 | 3, a: number, b: number, y0: number, y1: number, len: number, u0 = 0): void => {
+    const p = new THREE.PlaneGeometry(b - a, y1 - y0);
+    const uv = p.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < 4; i++) uv.setXY(i, u0 + ((uv.getX(i) ? b : a) / len) * (len / 8.4), (uv.getY(i) ? y1 : y0) / H);
+    const o = add(p, plate, 0, (y0 + y1) / 2, 0);
+    const m = (a + b) / 2;
+    if (side === 0) (o.position.set(X1 - m, o.position.y, Z0), (o.rotation.y = Math.PI));
+    else if (side === 1) (o.position.set(X0, o.position.y, Z0 + m), (o.rotation.y = -Math.PI / 2));
+    else if (side === 2) o.position.set(X0 + m, o.position.y, Z1);
+    else (o.position.set(X1, o.position.y, Z1 - m), (o.rotation.y = Math.PI / 2));
+  };
+  const W = X1 - X0;
+  const D = Z1 - Z0;
+  sheet(0, 0, W / 2 - 1, 0, H, W);
+  sheet(0, W / 2 + 1, W, 0, H, W);
+  sheet(0, W / 2 - 1, W / 2 + 1, 2.5, H, W);
+  sheet(1, 0, D, 0, H, D, 0.4);
+  sheet(2, 0, W, 0, H, W, 0.3);
+  sheet(3, 0, D, 0, H, D, 0.45);
+  // Ribs, corner posts, a band round the top and the bottom; the footing, stepped at the door
+  for (const x of [-3.15, -2.0, 2.0, 3.15]) for (const z of [Z0 - 0.04, Z1 + 0.04]) box(0.1, H, 0.1, iron, x, H / 2, z);
+  for (const z of [0.2, 0.4, 0.6, 0.8]) for (const x of [X0 - 0.04, X1 + 0.04]) box(0.1, H, 0.1, iron, x, H / 2, Z0 + D * z);
+  for (const x of [X0, X1]) for (const z of [Z0, Z1]) box(0.24, H + 0.1, 0.24, iron, x, H / 2, z);
+  for (const y of [0.1, H]) {
+    for (const x of [X0 - 0.03, X1 + 0.03]) box(0.18, 0.2, D, iron, x, y, (Z0 + Z1) / 2);
+    box(W, 0.2, 0.18, iron, 0, y, Z1 + 0.03);
+    if (y > 1) box(W, 0.2, 0.18, iron, 0, y, Z0 - 0.03);
+    else for (const s of [-1, 1]) box(W / 2 - 1.1, 0.2, 0.18, iron, s * (1.1 + (W / 2 - 1.1) / 2), y, Z0 - 0.03);
+  }
+  box(W + 0.5, 1.2, D + 0.5, foot, 0, -0.68, (Z0 + Z1) / 2);
+  box(2.5, 0.5, 1.0, foot, 0, -0.36, Z0 - 0.6);
+  for (let k = 0; k < 10; k++) box(2.2, 0.025, 0.04, iron, 0, -0.1, Z0 - 0.18 - k * 0.09);
+  // Over the door: a hood on brackets, a lamp in a cage either side
+  box(2.7, 0.07, 0.8, iron, 0, 2.86, Z0 - 0.4).rotation.x = -0.12;
+  for (const s of [-1, 1]) {
+    const br = box(0.05, 0.05, 0.85, iron, s * 1.2, 2.62, Z0 - 0.33);
+    br.rotation.x = 0.55;
+  }
+  const lamps: THREE.Vector3[] = [];
+  const glow = new THREE.MeshStandardMaterial({ color: 0x3a2a10, emissive: 0xffc27a, emissiveIntensity: 2.6 });
+  for (const s of [-1, 1]) {
+    const x = s * 1.62;
+    box(0.2, 0.26, 0.08, iron, x, 2.3, Z0 - 0.04);
+    add(new THREE.SphereGeometry(0.075, 14, 10).scale(1, 1.35, 1), glow, x, 2.3, Z0 - 0.15);
+    for (let k = 0; k < 4; k++) add(new THREE.TorusGeometry(0.1, 0.007, 5, 18), iron, x, 2.2 + k * 0.067, Z0 - 0.15).rotation.x = Math.PI / 2;
+    lamps.push(new THREE.Vector3(x, 2.3, Z0 - 0.4));
+  }
+  // Along its sides: pipes, with elbows into the ground; a fuse box and its cable; a vent
+  for (const [y, rr, m] of [[2.75, 0.06, rust], [2.93, 0.035, steel], [0.5, 0.08, rust]] as [number, number, THREE.Material][]) {
+    const c = new THREE.CatmullRomCurve3([new THREE.Vector3(X0 - 0.16, -0.4, Z0 + 0.7), new THREE.Vector3(X0 - 0.17, y * 0.5, Z0 + 0.72), new THREE.Vector3(X0 - 0.17, y - 0.08, Z0 + 0.76), new THREE.Vector3(X0 - 0.17, y, Z0 + 0.95), new THREE.Vector3(X0 - 0.17, y, Z1 - 0.6), new THREE.Vector3(X0 - 0.15, y - 0.12, Z1 - 0.25), new THREE.Vector3(X0 - 0.12, -0.4, Z1 - 0.2)], false, 'catmullrom', 0.2);
+    add(new THREE.TubeGeometry(c, 60, rr, 9), m, 0, 0, 0);
+    for (const z of [1.8, 3.6, 5.4]) box(rr * 2.6, rr * 3, 0.05, iron, X0 - 0.13, y, Z0 + z);
+  }
+  box(0.22, 0.6, 0.46, yellow, X1 + 0.12, 1.4, Z0 + 1.1);
+  box(0.03, 0.46, 0.34, iron, X1 + 0.235, 1.4, Z0 + 1.1);
+  add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(X1 + 0.12, 1.1, Z0 + 1.1), new THREE.Vector3(X1 + 0.16, 0.4, Z0 + 1.15), new THREE.Vector3(X1 + 0.5, -0.02, Z0 + 1.4), new THREE.Vector3(X1 + 1.6, -0.06, Z0 + 1.1), new THREE.Vector3(X1 + 2.6, -0.2, Z0 + 1.9)]), 40, 0.025, 7), iron, 0, 0, 0);
+  box(0.1, 0.7, 1.0, iron, X1 + 0.05, 2.2, Z0 + 4.4);
+  for (let k = 0; k < 7; k++) box(0.12, 0.03, 0.9, steel, X1 + 0.09, 1.92 + k * 0.095, Z0 + 4.4).rotation.z = 0.5;
+  // A ladder up the back corner, and what's up there
+  for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.025, 0.025, H + 0.9, 8), steel, X1 + 0.2, H / 2 + 0.4, Z1 - 0.7 + s * 0.2);
+  for (let k = 0; k < 12; k++) add(new THREE.CylinderGeometry(0.018, 0.018, 0.4, 7).rotateX(Math.PI / 2), steel, X1 + 0.2, 0.25 + k * 0.32, Z1 - 0.7);
+  const T = H + 0.08;
+  box(W + 0.24, 0.16, D + 0.24, iron, 0, T - 0.08, (Z0 + Z1) / 2);
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 6; k++) add(new THREE.CylinderGeometry(0.02, 0.02, 0.55, 7), steel, (s * W) / 2, T + 0.27, Z0 + 0.1 + (k * (D - 0.2)) / 5);
+    for (const y of [0.3, 0.54]) add(new THREE.CylinderGeometry(0.016, 0.016, D - 0.2, 7).rotateX(Math.PI / 2), steel, (s * W) / 2, T + y, (Z0 + Z1) / 2);
+  }
+  // Panels to the sky, on a frame
+  const cell = std(0x101a3a, 0.18, 0.4);
+  for (let k = 0; k < 3; k++) {
+    const p = new THREE.Group();
+    p.position.set(-2.9 + k * 1.35, T + 0.52, Z1 - 1.5);
+    p.rotation.x = 0.6;
+    g.add(p);
+    box(1.25, 0.05, 1.7, steel, 0, 0, 0, p);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) box(0.38, 0.02, 0.39, cell, -0.4 + i * 0.4, 0.03, -0.62 + j * 0.415, p);
+    for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 7), iron, p.position.x + s * 0.5, T + 0.36, Z1 - 2.05);
+  }
+  // The fan unit
+  box(1.5, 0.75, 1.2, plate, 2.2, T + 0.375, Z1 - 1.5);
+  for (let k = 0; k < 8; k++) box(1.2, 0.02, 0.05, iron, 2.2, T + 0.12 + k * 0.075, Z1 - 2.11);
+  add(new THREE.CylinderGeometry(0.46, 0.46, 0.12, 28, 1, true), iron, 2.2, T + 0.8, Z1 - 1.5);
+  const fan = new THREE.Group();
+  fan.position.set(2.2, T + 0.79, Z1 - 1.5);
+  g.add(fan);
+  for (let k = 0; k < 5; k++) {
+    const b = new THREE.BoxGeometry(0.4, 0.012, 0.15);
+    b.rotateX(0.35);
+    b.translate(0.22, 0, 0);
+    b.rotateY((k / 5) * Math.PI * 2);
+    add(b, steel, 0, 0, 0, fan);
+  }
+  for (let k = 1; k < 5; k++) add(new THREE.TorusGeometry(k * 0.11, 0.007, 4, 28).rotateX(Math.PI / 2), iron, 2.2, T + 0.87, Z1 - 1.5);
+  // The dish, on a yoke, turning to listen
+  const dish = new THREE.Group();
+  dish.position.set(2.5, T, Z0 + 1.4);
+  g.add(dish);
+  add(new THREE.CylinderGeometry(0.07, 0.12, 0.9, 12), iron, 0, 0.45, 0, dish);
+  const bowl = new THREE.Group();
+  bowl.position.y = 1.15;
+  bowl.rotation.x = -0.9;
+  dish.add(bowl);
+  const prof = Array.from({ length: 12 }, (_, i) => new THREE.Vector2(0.02 + (i / 11) * 0.95, Math.pow(i / 11, 2) * 0.3));
+  add(new THREE.LatheGeometry(prof, 36), wear(new THREE.MeshStandardMaterial({ color: 0xb8bfc2, roughness: 0.5, metalness: 0.3, side: THREE.DoubleSide })), 0, 0, 0, bowl);
+  add(new THREE.TorusGeometry(0.97, 0.02, 7, 36).rotateX(Math.PI / 2), steel, 0, 0.3, 0, bowl);
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * Math.PI * 2;
+    const c = new THREE.LineCurve3(new THREE.Vector3(Math.cos(a) * 0.9, 0.28, Math.sin(a) * 0.9), new THREE.Vector3(0, 0.95, 0));
+    add(new THREE.TubeGeometry(c, 1, 0.014, 6), steel, 0, 0, 0, bowl);
+  }
+  add(new THREE.CylinderGeometry(0.05, 0.08, 0.16, 12), iron, 0, 0.95, 0, bowl);
+  return { group: g, dish, fan, lamps };
+}

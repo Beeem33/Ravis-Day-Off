@@ -83,6 +83,9 @@ export function air<M extends THREE.Material>(mat: M, o: AirOpts = {}): M {
   done.add(mat);
   const lit = (mat as unknown as THREE.MeshStandardMaterial).isMeshStandardMaterial;
   const add = mat.blending === THREE.AdditiveBlending;
+  // (its bumps are its own picture's: read once, for both)
+  const std = mat as unknown as THREE.MeshStandardMaterial;
+  const once = !!std.map && std.map === std.bumpMap;
   const was = mat.onBeforeCompile;
   const wasKey = mat.customProgramCacheKey;
   mat.onBeforeCompile = (sh, r) => {
@@ -163,6 +166,8 @@ export function air<M extends THREE.Material>(mat: M, o: AirOpts = {}): M {
         `vec4 airLeaf = tpSample(map, tpScale);
         float airBark = tpSample(barkMap, tpScale * 1.5).r;
         float airWood = step(0.5, vKind) * step(vKind, 1.5);
+        // (bumps: a leaf's, the bark's own, or none)
+        tpH = mix(mix(airLeaf.r, airBark * 0.8, airWood), 0.5, step(1.5, vKind));
         diffuseColor *= mix(mix(airLeaf, vec4(vec3(airBark * 1.7), 1.0), airWood), vec4(1.0), step(1.5, vKind));`
       );
     if (o.rock)
@@ -170,12 +175,14 @@ export function air<M extends THREE.Material>(mat: M, o: AirOpts = {}): M {
         .replace(
           TP_MAP,
           `vec4 airFine = tpSample(map, tpScale);
+        tpH = airFine.r;
         vec4 airBig = tpSample(map, tpScale * 0.21);
         // Wet where water's found its way down it, and in its hollows; darker for it
         airWet = clamp(smoothstep(0.44, 0.6, airBig.g + (0.5 - airFine.r) * 0.35), 0.0, 1.0);
         diffuseColor.rgb *= (0.3 + 0.95 * airFine.r) * (0.5 + 0.9 * airBig.r) * (1.0 - 0.34 * airWet);`
         )
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.17 + 0.3 * smoothstep(4.0, 16.0, vViewPosition.z), airWet);');
+    if (once && !o.bark && !o.rock && !o.moss) f = f.replace(TP_MAP, '#ifdef USE_MAP\n vec4 airTex = tpSample(map, tpScale);\n diffuseColor *= airTex;\n tpH = airTex.r;\n#endif');
     if (o.moss)
       f = f.replace(
         TP_MAP,
@@ -237,7 +244,7 @@ export function air<M extends THREE.Material>(mat: M, o: AirOpts = {}): M {
     }
     sh.fragmentShader = f;
   };
-  mat.customProgramCacheKey = () => `${wasKey.call(mat)}|air${o.sway ?? 0},${o.fade ?? 0},${o.back ?? 0},${o.lum ? 1 : 0}${o.bark ? 1 : 0}${o.moss ? 1 : 0}${o.own ? 1 : 0}${o.glow ?? 1}${o.rock ? 1 : 0}${add ? 1 : 0}${lit ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `${wasKey.call(mat)}|air${o.sway ?? 0},${o.fade ?? 0},${o.back ?? 0},${o.lum ? 1 : 0}${o.bark ? 1 : 0}${o.moss ? 1 : 0}${o.own ? 1 : 0}${o.glow ?? 1}${o.rock ? 1 : 0}${add ? 1 : 0}${lit ? 1 : 0}${once ? 1 : 0}`;
   mat.needsUpdate = true;
   return mat;
 }

@@ -200,7 +200,10 @@ export class AudioManager {
     this.master = this.ctx.createGain();
     this.master.gain.value = this.masterVolume;
     // Dev convenience (?mute): everything runs, nothing reaches the speakers
-    if (!AudioManager.muted()) this.master.connect(this.ctx.destination);
+    // (through a gain of nothing, not left off: unconnected, a song's element never moves on)
+    const out = this.ctx.createGain();
+    out.gain.value = AudioManager.muted() ? 0 : 1;
+    this.master.connect(out).connect(this.ctx.destination);
 
     this.sfxBus = this.ctx.createGain();
     this.sfxBus.gain.value = this.sfxVolume;
@@ -6675,8 +6678,71 @@ export class AudioManager {
     };
   }
 
+  // ---- The last level's song: the ride home is cut to it, and it's the only thing heard in it
+
+  private filmEl: HTMLAudioElement | null = null;
+  private filmGain: GainNode | null = null;
+  private filmOn = false;
+
+  /**
+   * Start fetching it, ahead of when it's wanted. (The film's cut of it: four bars, 38.4 to 46.4 s,
+   * go round twice, so there's eight seconds more before the breakdown.)
+   */
+  prepareFilmSong(): HTMLAudioElement {
+    if (!this.filmEl) {
+      this.filmEl = new Audio(`${import.meta.env.BASE_URL}audio/treehouse-film.mp3`);
+      this.filmEl.preload = 'auto';
+    }
+    return this.filmEl;
+  }
+
+  startFilmSong(at = 0): void {
+    const el = this.prepareFilmSong();
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (!this.filmGain) {
+        this.filmGain = this.ctx.createGain();
+        this.ctx.createMediaElementSource(el).connect(this.filmGain).connect(this.musicBus);
+      }
+      this.filmGain.gain.cancelScheduledValues(this.ctx.currentTime);
+      // (the master and music sliders' 80% each made up for)
+      this.filmGain.gain.setValueAtTime(1.45, this.ctx.currentTime);
+    } else if (AudioManager.muted()) el.muted = true;
+    this.filmOn = true;
+    el.currentTime = at;
+    void el.play().catch(() => {});
+  }
+
+  /** Seconds into it, or null if it isn't going (blocked, still loading, over). */
+  filmSongTime(): number | null {
+    const el = this.filmEl;
+    return el && this.filmOn && !el.paused && !el.ended && el.readyState >= 3 ? el.currentTime : null;
+  }
+
+  seekFilmSong(at: number): void {
+    if (this.filmEl && this.filmOn) this.filmEl.currentTime = at;
+  }
+
+  fadeFilmSong(seconds: number): void {
+    if (!this.ctx || !this.filmGain) return;
+    const g = this.filmGain.gain;
+    const now = this.ctx.currentTime;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0, now + seconds);
+  }
+
+  stopFilmSong(): void {
+    this.filmOn = false;
+    this.filmEl?.pause();
+  }
+
   /** Whole game paused: everything in the audio graph holds where it is. */
   setPaused(on: boolean): void {
+    if (this.filmOn && this.filmEl) {
+      if (on) this.filmEl.pause();
+      else void this.filmEl.play().catch(() => {});
+    }
     if (!this.ctx) return;
     if (on && this.ctx.state === 'running') void this.ctx.suspend();
     else if (!on && this.ctx.state === 'suspended') void this.ctx.resume();

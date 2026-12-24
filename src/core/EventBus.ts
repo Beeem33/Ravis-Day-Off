@@ -142,8 +142,10 @@ export const Events = {
   Level19Complete: 'level19-complete',
   /** {checkpoint: number} — Level 20 again: 0 the walk-out, 1 the bell. */
   RestartLevel20: 'restart-level20',
-  /** The boss done, the credits rolled: back to the menu. */
+  /** The boss done: the ride home. */
   Level20Complete: 'level20-complete',
+  /** Home: the ride back watched to the end of the credits, or skipped. */
+  Level21Complete: 'level21-complete',
   /** {level: LevelId} — jump straight to a level from the menu's test page. */
   SelectLevel: 'select-level',
   /** The admin panel's testing range: dummies, every weapon, nothing running out. Also its reset. */
@@ -183,7 +185,8 @@ export const LEVELS = [
   { id: 'level18b', n: '18 PT 2', name: 'THE ROOF', blurb: 'Sunrise on the tower runway: his jet rolling, the run, and the grabber on its ladder' },
   { id: 'level19', n: '19', name: 'THE FLYING LOUNGE', blurb: 'Stowed away on the boss\'s plane: the security, the cockpit, the back door' },
   { id: 'level19b', n: '19 PT 2', name: 'FREEFALL', blurb: 'After him, down through the birds, the planes and the FBI' },
-  { id: 'level20', n: '20', name: 'THE BOSS', blurb: 'On the beach, in the ring, with his bare hands' }
+  { id: 'level20', n: '20', name: 'THE BOSS', blurb: 'On the beach, in the ring, with his bare hands' },
+  { id: 'level21', n: '21', name: 'THE RIDE HOME', blurb: 'The van floats, the sun goes down, and nobody has to do anything' }
 ] as const;
 
 export type LevelId = (typeof LEVELS)[number]['id'];

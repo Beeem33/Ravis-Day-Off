@@ -43,13 +43,13 @@ import { smooth, clamp01, wrapAngle, yawPitchTo } from './cutscene';
  *     lens, and he's spun off his knees into the sand, his mouth hanging, and
  *     it soaks red round him, a gold one lying in front of his nose.
  *  4. They come in round Ravi cheering, pick him up and throw him in the air
- *     — RA-VI! RA-VI! — black, and the credits.
+ *     — RA-VI! RA-VI! — black, and the ride home (Level 21).
  *
  * Frame: the beach's (the sea toward +Z); the ring's middle is C, Ravi starts
  * on its +X side looking −X at the boss.
  */
 
-type Phase = 'intro' | 'fight' | 'sand' | 'finish' | 'dead' | 'credits';
+type Phase = 'intro' | 'fight' | 'sand' | 'finish' | 'dead';
 type Attack = 'jab' | 'cross' | 'hook';
 type BState = 'circle' | 'step' | 'windup' | 'strike' | 'recover' | 'block' | 'dodge' | 'stagger' | 'wipe';
 
@@ -97,6 +97,30 @@ const SLOW_TEETH = 0.075;
 /** How long he's been going over when it's cut to him in the sand, and how long that's held. */
 const DOWN_AT = 2.9;
 const DOWN_HOLD = 3.1;
+/** Thrown three times, they set him down: from when (s into the celebration), and how long it takes. */
+const DOWN_FROM = 8.65;
+const DOWN_IN = 0.95;
+/** What's said then: who's in the picture, and what the two of them do with themselves. */
+interface HomeLine {
+  who: 'SANJAY' | 'RAVI';
+  text: string;
+  secs: number;
+  cut: 'two' | 'sanjay' | 'ravi';
+  sanjay?: 'cheer' | 'shoulder' | 'shirt' | 'away' | 'open';
+  ravi?: 'open' | 'down';
+}
+const HOME: HomeLine[] = [
+  { who: 'SANJAY', text: 'We did it! We can finally go home now!', secs: 3.2, cut: 'two', sanjay: 'cheer' },
+  { who: 'RAVI', text: 'Home. I like the sound of that.', secs: 2.6, cut: 'ravi' },
+  { who: 'SANJAY', text: 'Nobody ever stood up to him, Ravi. Not once. Then you did.', secs: 3.8, cut: 'sanjay', sanjay: 'shoulder' },
+  { who: 'RAVI', text: 'We did. I could not have done it without you guys.', secs: 3.3, cut: 'ravi', ravi: 'open' },
+  { who: 'SANJAY', text: 'And all you wanted was one day off.', secs: 2.8, cut: 'sanjay', sanjay: 'open' },
+  { who: 'RAVI', text: '...Is that STILL the ketchup?', secs: 2.6, cut: 'ravi', ravi: 'down' },
+  { who: 'SANJAY', text: 'It does not come out. I have tried everything.', secs: 3.2, cut: 'sanjay', sanjay: 'shirt' },
+  { who: 'RAVI', text: 'Keep it. It suits you.', secs: 2.3, cut: 'two', sanjay: 'shirt' },
+  { who: 'SANJAY', text: 'Come on. The van is running, and Dev found you a cigar.', secs: 3.7, cut: 'sanjay', sanjay: 'away' },
+  { who: 'RAVI', text: 'Then let us go home, my friend.', secs: 2.8, cut: 'two', sanjay: 'shoulder', ravi: 'open' }
+];
 const MOUTH = V(0, 1.541, -0.082);
 /** Who in the crowd has what: the ones along the front, and the row behind them, by their place round it. */
 const SIGNS: [number, string[], string][] = [
@@ -223,8 +247,6 @@ export class Level20Scene implements GameScene {
   private bigEl!: HTMLElement;
   private subEl!: HTMLElement;
   private fadeEl!: HTMLElement;
-  private creditsEl!: HTMLElement;
-  private rollEl!: HTMLElement;
 
   // ---- Ravi
   private rig: RaviRig | null = null;
@@ -369,7 +391,17 @@ export class Level20Scene implements GameScene {
   /** His cap, off his head with the jerk of it. */
   private cap: { o: THREE.Object3D; v: THREE.Vector3; spin: THREE.Vector3; down: boolean } | null = null;
   private tossBase = 0;
-  private creditsT = 0;
+  // ---- set down again: Sanjay comes over
+  /** Sanjay with the vest and the helmet off him, and what never came out of his shirt. */
+  private sanjayHome!: Enemy;
+  /** Seconds since the cut to him coming over (-1: not yet), which line's on, and how long for. */
+  private homeT = -1;
+  private line = -1;
+  private lineT = 0;
+  /** Where it's all set: the way out in front of Ravi (toward the camera), and to Sanjay; how far off he's stood. */
+  private stage: { f: THREE.Vector3; s: THREE.Vector3; gap: number } | null = null;
+  /** The last of it: from when the fade starts. */
+  private outT = -1;
 
   private static _a = new THREE.Vector3();
   private static _b = new THREE.Vector3();
@@ -424,6 +456,7 @@ export class Level20Scene implements GameScene {
     );
     document.addEventListener('keydown', this.keyHandler);
     document.addEventListener('click', this.clickHandler);
+    audio.prepareFilmSong(); // the ride home's, ready for when he's won
     this.roar = audio.crowdRoar();
     this.roar.set(0.45);
     if (this.checkpoint >= 1) this.startFight(true);
@@ -595,6 +628,20 @@ export class Level20Scene implements GameScene {
       }
     });
     this.sanjay.mode = 'pump';
+    // (as he comes over at the end; till then he's not there)
+    const home = (this.sanjayHome = new Enemy(this.sanjay.home.clone(), 0, 6, { name: 'SANJAY', civilian: true }));
+    const ketchup = new THREE.MeshStandardMaterial({ color: 0xa8241a, roughness: 0.5 });
+    for (const [x, y, w, h] of [[-0.02, -0.06, 0.25, 0.2], [-0.085, -0.19, 0.06, 0.13], [0.06, -0.165, 0.05, 0.1]] as const) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.012), ketchup);
+      m.position.set(x, y, -0.141);
+      home.addChestPatch(m);
+    }
+    home.setCalm();
+    home.root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+    });
+    home.root.visible = false;
+    this.scene.add(home.root);
     // Some of them came prepared
     this.ring = new Level20Ring(C, ground, this.fans.length + 1, FLARES.map((f) => f[1]));
     this.scene.add(this.ring.group);
@@ -675,14 +722,6 @@ export class Level20Scene implements GameScene {
         .l20-stam.low i { background:#ff7a2e; }
         .l20-stam.spent i { background:#d8302a; }
         .l20-stam.spent span { color:#ff6a5e; }
-        .l20-credits { position:absolute; inset:0; background:#000; overflow:hidden; display:none; color:#e8e4dc; text-align:center; font-family: 'Courier New', monospace; }
-        .l20-roll { position:absolute; left:0; right:0; top:0; }
-        .l20-roll h1 { font-family: Impact, 'Arial Black', sans-serif; font-size:72px; letter-spacing:8px; margin:0 0 10px; color:#fff; }
-        .l20-roll h2 { font-size:15px; letter-spacing:6px; color:#9a948a; margin:70px 0 14px; font-weight:normal; }
-        .l20-roll p { font-size:24px; letter-spacing:3px; margin:6px 0; font-weight:bold; }
-        .l20-roll p i { font-weight:normal; color:#9a948a; font-style:normal; font-size:16px; }
-        .l20-roll .end { margin-top:160px; font-family: Impact, 'Arial Black', sans-serif; font-size:44px; letter-spacing:6px; color:#fff; }
-        .l20-skip { position:absolute; right:24px; bottom:20px; font-size:12px; letter-spacing:3px; color:#6d685f; }
       </style>
       <div class="l20-lb"></div>
       <div class="l20-dizzy"></div>
@@ -691,24 +730,6 @@ export class Level20Scene implements GameScene {
       <div class="l20-stam"><span>STAMINA</span><div><i></i></div></div>
       <div class="l20-sub"></div>
       <div class="l20-fade"></div>
-      <div class="l20-credits"><div class="l20-roll">
-        <h1>RAVI'S DAY OFF</h1>
-        <h2>A GAME BY</h2><p>INCOMPATIBLE STUDIO</p>
-        <h2>MUSIC</h2><p>FUZZEKE</p><p>ALEXANDER ZHELANOV</p>
-        <h2>STARRING</h2>
-        <p>RAVI <i>as himself, on his day off</i></p>
-        <p>THE BOSS <i>as the boss (formerly)</i></p>
-        <h2>AND THE NIGHT SHIFT</h2>
-        <p>SANJAY</p><p>DEV</p><p>MARCUS</p><p>OWEN</p><p>NIKHIL</p><p>TOMMY</p><p>RAJ</p>
-        <h2>SPECIAL GUEST</h2>
-        <p>LUCILLE <i>as herself</i></p>
-        <h2>THE VAN</h2>
-        <p>IT FLOATS NOW <i>do not ask about the van</i></p>
-        <h2>&nbsp;</h2>
-        <p><i>No coworkers were harmed in the making of this game.</i></p>
-        <p><i>The boss was.</i></p>
-        <div class="end">THANKS FOR PLAYING</div>
-      </div><div class="l20-skip">SPACE — SKIP</div></div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -721,8 +742,6 @@ export class Level20Scene implements GameScene {
     this.promptEl = q('.l20-prompt');
     this.stamEl = q('.l20-stam');
     this.stamFill = q('.l20-stam i');
-    this.creditsEl = q('.l20-credits');
-    this.rollEl = q('.l20-roll');
   }
 
   private bigT = 0;
@@ -741,7 +760,7 @@ export class Level20Scene implements GameScene {
   // ================================================================ Ravi, from outside
 
   /** His whole body, standing, posed for a beat of the walk-out (model space: facing +Z, his left +X). */
-  private poseRavi(kind: 'idle' | 'roll' | 'guard' | 'bat' | 'cheer', k: number, side: 'l' | 'r' = 'l'): void {
+  private poseRavi(kind: 'idle' | 'roll' | 'guard' | 'bat' | 'cheer' | 'talk', k: number, side: 'l' | 'r' = 'l'): void {
     const rig = this.rig;
     if (!rig) return;
     const t = this.time;
@@ -753,6 +772,7 @@ export class Level20Scene implements GameScene {
     const relaxed: HandShape = HAND.relaxed;
     const fist: HandShape = HAND.fist;
     let lean = [0, 2, 2 + breath, 1, 0, -2];
+    let twist: number[] | undefined;
     let hips = V(0, 0.89, 0);
     let arms: SeatPose['arms'] = {
       l: { wrist: V(0.22, 0.87, 0.04), along: V(0.03, -1, 0.12).normalize(), palm: V(-1, 0, 0), elbow: V(0.2, 0, -1).normalize(), shape: relaxed },
@@ -774,13 +794,37 @@ export class Level20Scene implements GameScene {
     } else if (kind === 'cheer') {
       // Both fists up over his head, legs hanging loose over their hands
       const w = Math.sin(t * 5) * 0.04;
-      lean = [-4, -3, -2 + breath, -2, -6, -10];
-      legs.l.ankle.set(0.13, 0.12, 0.12);
-      legs.r.ankle.set(-0.13, 0.1, 0.06);
-      arms = {
+      // (`k`: put down, his arms coming down with it)
+      const mix = (a: number[], b: number[]): number[] => a.map((x, i) => THREE.MathUtils.lerp(x, b[i], k));
+      const down = arms as Required<typeof arms>;
+      if (this.outT < 0) {
+        lean = mix([-4, -3, -2 + breath, -2, -6, -10], lean);
+        legs.l.ankle.lerp(V(0.13, 0.12, 0.12), 1 - k);
+        legs.r.ankle.lerp(V(-0.13, 0.1, 0.06), 1 - k);
+      }
+      const up: Required<typeof arms> = {
         l: { wrist: V(0.4, 1.86 + w, 0.08), along: V(0.18, 1, 0.05).normalize(), palm: V(0, 0, 1), elbow: V(1, 0, -0.3).normalize(), shape: fist },
         r: { wrist: V(-0.4, 1.86 - w, 0.08), along: V(-0.18, 1, 0.05).normalize(), palm: V(0, 0, 1), elbow: V(-1, 0, -0.3).normalize(), shape: fist }
       };
+      const arm = (sd: 'l' | 'r'): (typeof up)['l'] => {
+        const a = up[sd];
+        const b = down[sd];
+        const x = sd === 'l' ? 1 : -1;
+        // (round by the front of him, not through his shoulder)
+        const wrist = a.wrist.clone().lerp(b.wrist, k).add(V(0.12 * x, 0, 0.3).multiplyScalar(Math.sin(Math.PI * k)));
+        return { wrist, along: a.along.clone().lerp(b.along, k).add(V(0, 0, 0.8 * Math.sin(Math.PI * k))).normalize(), palm: a.palm.clone().lerp(b.palm, k).normalize(), elbow: a.elbow.clone().lerp(b.elbow, k).normalize(), shape: mixShape(a.shape, b.shape, k) };
+      };
+      arms = k <= 0 ? up : k >= 1 ? down : { l: arm('l'), r: arm('r') };
+    } else if (kind === 'talk') {
+      // Stood talking: his weight on one leg, his head on whoever it is, a hand out when he's making a point
+      const m = this.manner;
+      hips = V(0.018, 0.885, 0);
+      lean = [0, 1, 2 + breath, 1, m.nod * 8, -3 + m.nod * 16];
+      twist = [0, 0, 2, 3, 0.45 * m.look, 0.55 * m.look];
+      const r = arms.r!;
+      const out = { wrist: V(-0.2, 1.14 + 0.012 * Math.sin(t * 7), 0.34), along: V(0.16, 0.25, 1).normalize(), palm: V(0.45, 0.9, 0).normalize(), elbow: V(-0.35, -0.8, -0.5).normalize(), shape: HAND.open };
+      const q = m.open;
+      arms.r = q <= 0 ? r : { wrist: r.wrist.clone().lerp(out.wrist, q), along: r.along.clone().lerp(out.along, q).normalize(), palm: r.palm.clone().lerp(out.palm, q).normalize(), elbow: r.elbow.clone().lerp(out.elbow, q).normalize(), shape: mixShape(r.shape, out.shape, q) };
     } else if (kind === 'roll') {
       // One forearm held across in front of him; the other hand rolling its sleeve up it, a turn at a time
       const s = side === 'l' ? 1 : -1;
@@ -815,8 +859,10 @@ export class Level20Scene implements GameScene {
         }
       };
     }
-    rig.seat({ hips, lean, legs, arms });
+    rig.seat({ hips, lean, twist, legs, arms });
   }
+  /** Ravi, talking: a nod (0..1, down), his head turned to his left (degrees), his right hand held out (0..1). */
+  private manner = { nod: 0, look: 0, open: 0 };
 
   // ================================================================ the walk-out
 
@@ -2203,10 +2249,6 @@ export class Level20Scene implements GameScene {
       this.startFight(true);
       return;
     }
-    if (this.phase === 'credits' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) {
-      e.preventDefault();
-      this.finishGame();
-    }
   }
 
   // ================================================================ the finish
@@ -3222,10 +3264,16 @@ export class Level20Scene implements GameScene {
         this.ring.fling(this.pos);
       }
       if (c > 7.4 && c - dt <= 7.4) this.big('RA-VI!');
-      // Black, at the top of the third
-      const fade = smooth((c - 7.9) / 1.3);
-      this.fadeEl.style.opacity = String(fade);
-      if (c > 9.4) this.startCredits();
+      // And down again, onto his own feet
+      if (c > DOWN_FROM) {
+        y = gy + EYE + 0.75 * (1 - smooth((c - DOWN_FROM) / DOWN_IN));
+        this.roll = 0;
+        if (c - dt <= DOWN_FROM) this.letterbox.classList.add('open');
+        if (c > DOWN_FROM + DOWN_IN + 0.35) {
+          this.startHome();
+          return;
+        }
+      }
     }
     this.yaw = wantYaw;
     this.pitch += (wantPitch - this.pitch) * Math.min(1, dt * 2.2);
@@ -3236,11 +3284,12 @@ export class Level20Scene implements GameScene {
       this.view = this.cine;
       this.arms.hideArms(true);
       rig.root.visible = true;
-      const up = y - gy - EYE + smooth((c - 4) / 0.7) * 0.4;
+      const set = smooth((c - DOWN_FROM) / DOWN_IN);
+      const up = y - gy - EYE + smooth((c - 4) / 0.7) * 0.4 * (1 - set);
       rig.root.position.set(this.pos.x, gy + up, this.pos.z);
       const toB = V(this.bp.x - this.pos.x, 0, this.bp.z - this.pos.z).normalize();
-      rig.root.rotation.set(Math.sin(c * 2.1) * 0.08, Math.atan2(toB.x, toB.z), this.roll * 0.6);
-      this.poseRavi('cheer', 0);
+      rig.root.rotation.set(Math.sin(c * 2.1) * 0.08 * (1 - set), Math.atan2(toB.x, toB.z), this.roll * 0.6);
+      this.poseRavi('cheer', set);
       const side = V(-toB.z, 0, toB.x);
       const from = this.pos.clone().addScaledVector(toB, 6).addScaledVector(side, 1.6);
       from.y = gy + 1.0 + up * 0.2;
@@ -3256,31 +3305,187 @@ export class Level20Scene implements GameScene {
     this.cam.rotation.set(this.pitch, this.yaw, this.roll * (c > 4 ? 1 : 0));
   }
 
-  private startCredits(): void {
-    if (this.phase === 'credits') return;
-    this.phase = 'credits';
-    this.creditsT = 0;
-    this.creditsEl.style.display = 'block';
-    this.letterbox.classList.remove('open');
-    this.roar?.set(0);
+  /** On his feet again, the lot of them back a step, and Sanjay on his way over. */
+  private startHome(): void {
+    this.homeT = 0;
+    this.line = -1;
+    this.lineT = 0;
     this.chantOn = false;
-    this.ctx.audio.startMenuMusic();
+    this.roll = 0;
+    const f = V(this.bp.x - this.pos.x, 0, this.bp.z - this.pos.z).normalize();
+    // (from whichever side of him there's more of the ring)
+    const s = V(-f.z, 0, f.x);
+    if (s.dot(C.clone().sub(this.pos)) < 0) s.negate();
+    this.stage = { f, s, gap: 0.8 };
+    // Round behind the two of them, a pace or two off
+    let n = 0;
+    for (const fan of this.fans) {
+      if (fan === this.sanjay) continue;
+      fan.run = null;
+      if (fan.mode === 'drum') fan.mode = 'pump';
+      const i = n++;
+      const row = i % 3;
+      const a = ((Math.floor(i / 3) + 0.5 + (row - 1) * 0.3) / Math.ceil((this.fans.length - 1) / 3) - 0.5) * 2.5;
+      const r = 2.15 + row * 0.75 + (fan.mode === 'flare' ? 1.6 : 0);
+      fan.home.copy(this.pos).addScaledVector(s, 0.45 + Math.sin(a) * r * 1.25).addScaledVector(f, -Math.cos(a) * r);
+      fan.pos.copy(fan.home);
+    }
+    const sj = this.sanjay;
+    sj.e.root.visible = false;
+    sj.e = this.sanjayHome;
+    sj.hv = hv(sj.e);
+    sj.run = null;
+    sj.pos.copy(this.pos).addScaledVector(s, 3.7).addScaledVector(f, -0.7);
+    sj.e.root.position.set(sj.pos.x, ground(sj.pos.x, sj.pos.z), sj.pos.z);
+    sj.e.yaw = Math.atan2(s.x, s.z);
+    sj.e.root.rotation.y = sj.e.yaw;
+    sj.e.root.visible = true;
   }
 
-  private updateCredits(dt: number): void {
-    this.creditsT += dt;
-    const H = window.innerHeight;
-    const rollH = this.rollEl.offsetHeight || 1600;
-    // Up from below the screen until the last line is in the middle of it, then hold
-    const y = Math.max(H / 2 - rollH + 30, H - this.creditsT * 62);
-    this.rollEl.style.transform = `translateY(${y.toFixed(1)}px)`;
-    if (y <= H / 2 - rollH + 30 + 0.5) {
-      this.endHold = (this.endHold ?? 0) + dt;
-      if (this.endHold > 4) this.finishGame();
+  /** The two of them talking it over; then home. */
+  private updateHome(dt: number): void {
+    const { audio } = this.ctx;
+    const g = this.stage!;
+    const h = (this.homeT += dt);
+    const gy = ground(this.pos.x, this.pos.z);
+    const sj = this.sanjay.pos;
+    // ---- what's said
+    this.lineT -= dt;
+    if (h > 1.5 && this.lineT <= 0 && this.line < HOME.length) {
+      this.line++;
+      const l = HOME[this.line];
+      if (l) {
+        this.lineT = l.secs;
+        this.sub(l.who, l.text, l.secs - 0.15);
+      } else {
+        this.outT = 0;
+        this.chantOn = true;
+        this.chantLevel = 0.75;
+        this.beatT = 0;
+        this.roar?.set(1);
+      }
+    }
+    const l = this.line >= 0 ? HOME[this.line] : undefined;
+    const on = l ? l.secs - this.lineT : 0;
+    const talking = !!l && on < Math.min(l.secs - 0.5, 0.25 + l.text.length * 0.047);
+    if (l && talking && Math.floor(on / 0.085) !== Math.floor((on - dt) / 0.085)) audio.dialogueBlip(l.who === 'RAVI' ? 1 : 0.88);
+    this.sanjay.e.speaking = talking && l!.who === 'SANJAY';
+    if (this.outT < 0) this.roar?.set(0.75 - 0.55 * smooth((h - 0.5) / 2));
+
+    // ---- Ravi, turned to him
+    const ease = Math.min(1, dt * 5);
+    const m = this.manner;
+    const mine = talking && l!.who === 'RAVI';
+    const nod = l?.ravi === 'down' ? 1 : mine ? 0.22 * Math.max(0, Math.sin(on * 5.5)) : l ? 0.3 * Math.max(0, Math.sin(on * 3.2)) * smooth(on - 0.6) : 0;
+    m.nod += (nod - m.nod) * ease;
+    m.open += ((l?.ravi === 'open' && mine ? 1 : 0) - m.open) * ease;
+    m.look = 2 * Math.sin(h * 0.8);
+    const rig = this.rig;
+    if (rig) {
+      rig.root.visible = true;
+      rig.root.position.set(this.pos.x, gy, this.pos.z);
+      const to = this.outT >= 0 ? g.f.clone().addScaledVector(g.s, 0.15) : g.s.clone().addScaledVector(g.f, 0.28);
+      rig.root.rotation.set(0, Math.atan2(to.x, to.z), 0);
+      if (this.outT >= 0) this.poseRavi('cheer', 0);
+      else this.poseRavi('talk', 0);
+    }
+
+    // ---- the picture
+    const at = (p: THREE.Vector3, s: number, f: number, y: number): THREE.Vector3 => p.clone().setY(gy + y).addScaledVector(g.s, s).addScaledVector(g.f, f);
+    const from = V(0, 0, 0);
+    const look = V(0, 0, 0);
+    let fov = 40;
+    const drift = on * 0.025;
+    const cut = this.outT >= 0 ? 'all' : l?.cut ?? 'two';
+    if (cut === 'two') {
+      from.copy(at(this.pos, 0.35 + drift, 2.9 - Math.min(h, 4) * 0.08, 1.5));
+      look.copy(at(this.pos, 0.55, 0, 1.28));
+    } else if (cut === 'sanjay') {
+      // Past Ravi's shoulder
+      from.copy(at(this.pos, -0.42 + drift, 0.62, 1.62));
+      look.copy(at(sj, 0, 0.02, 1.44));
+      fov = 43;
+    } else if (cut === 'ravi') {
+      from.copy(at(sj, 0.42 - drift, 0.62, 1.6));
+      look.copy(at(this.pos, 0, 0.02, 1.47));
+      fov = 40;
+    } else {
+      // The whole lot of them
+      this.outT += dt;
+      from.copy(at(this.pos, 0.5, 4.1 + this.outT * 0.14, 1.45 + this.outT * 0.1));
+      look.copy(at(this.pos, 0.45, 0, 1.35));
+      fov = 46;
+      if (this.outT - dt <= 0.1 && this.outT > 0.1) this.big('RA-VI!');
+      this.fadeEl.style.opacity = String(smooth((this.outT - 1.7) / 1.5));
+      if (this.outT > 3.4) this.finishGame();
+    }
+    this.view = this.cine;
+    this.cine.position.copy(from);
+    this.cine.lookAt(look);
+    if (this.cine.fov !== fov) {
+      this.cine.fov = fov;
+      this.cine.updateProjectionMatrix();
     }
   }
-  private endHold: number | null = null;
 
+  /** Sanjay, in it: over to Ravi, and what he does with his hands. */
+  private poseSanjay(f: Fan, dt: number): void {
+    const g = this.stage!;
+    const e = f.e;
+    const t = this.time;
+    const l = this.line >= 0 ? HOME[this.line] : undefined;
+    const on = l ? l.secs - this.lineT : 0;
+    const goal = this.pos.clone().addScaledVector(g.s, l?.sanjay === 'shoulder' ? 0.56 : g.gap);
+    // (once he's there, where he stands goes with the cut)
+    if (this.line > 0) f.pos.copy(goal);
+    const d = goal.sub(f.pos).setY(0);
+    const L = d.length();
+    const walking = L > 0.04;
+    if (walking) {
+      f.pos.addScaledVector(d.normalize(), Math.min(L, 2.0 * dt));
+      e.faceToward(f.pos.clone().add(d), dt, 8);
+    } else if (this.outT >= 0) {
+      // (the two of them, to all of us)
+      e.yaw = Math.atan2(-g.f.x + g.s.x * 0.15, -g.f.z + g.s.z * 0.15);
+      e.root.rotation.y = e.yaw;
+    } else {
+      // (square on to him with a hand on his shoulder, else a bit round to us)
+      const at = this.pos.clone().addScaledVector(g.f, l?.sanjay === 'shoulder' ? 0 : 0.2);
+      e.faceToward(at, dt, l && on < 0.1 ? 1000 : 7);
+    }
+    e.setWalk(walking ? 0.85 : 0);
+    e.setRun(false);
+    const act = this.outT >= 0 ? 'cheer' : l?.sanjay;
+    const side = V(0, 1, 0);
+    let pose: NonNullable<Enemy['pose']> = { handL: V(-0.24, 0.88, -0.06), handR: V(0.24, 0.88, -0.06), curl: 0.25 };
+    if (act === 'cheer' || (!l && this.outT < 0)) {
+      const up = 1.88 + 0.06 * Math.sin(t * 9);
+      pose = { handL: V(-0.4, up, 0.06), handR: V(0.4, up, 0.06), curl: 1, lean: 0.05 };
+    } else if (act === 'shoulder') {
+      // A hand on Ravi's shoulder
+      const pat = 0.02 * Math.max(0, Math.sin(on * 8)) * (on < 1.6 ? 1 : 0);
+      const there = this.rig ? e.root.worldToLocal(this.rig.root.localToWorld(this.rig.at('upperarm_l')).add(V(0, 0.09 + pat, 0))) : V(0.13, 1.5, -0.6);
+      pose = { handR: there, palmR: V(0, -1, 0), thumbR: V(-1, 0, -0.2), handL: V(-0.24, 0.9, -0.08), curl: 0.3, lean: -0.05 };
+    } else if (act === 'shirt') {
+      // Plucking at it
+      const p = 0.015 * Math.sin(on * 9);
+      pose = { handR: V(0.05, 1.12 + p, -0.2), palmR: V(-0.2, 0, 1), thumbR: side, handL: V(-0.32, 1.12, -0.24), palmL: V(0, 1, 0), thumbL: V(-1, 0, 0), curl: 0.35, head: new THREE.Euler(-0.32 * (1 - smooth((on - 1.2) / 0.5)), 0, 0) };
+    } else if (act === 'away') {
+      // Back over his shoulder with his thumb: the van
+      pose = { handR: V(0.34, 1.42 + 0.02 * Math.sin(on * 8), -0.12), palmR: V(-1, 0, 0), thumbR: V(0.15, 0.35, 1), handL: V(-0.24, 0.88, -0.06), curl: 1 };
+    } else if (act === 'open') {
+      const b = 0.03 * Math.sin(on * 5);
+      pose = { handR: V(0.27, 1.14 + b, -0.34), palmR: V(-0.3, 1, 0), thumbR: V(1, 0.2, 0), handL: V(-0.27, 1.14 + b, -0.34), palmL: V(0.3, 1, 0), thumbL: V(-1, 0.2, 0), curl: 0.2 };
+    }
+    e.pose = pose;
+    e.fingerOut('R', act === 'away' ? 'Thumb' : null);
+    e.setMood(act === 'cheer' ? 0.5 : 0, 1.05, 1, 0);
+    e.setHeadLook(pose.head ? null : this.pos.clone().setY(ground(this.pos.x, this.pos.z) + EYE));
+    e.root.position.set(f.pos.x, ground(f.pos.x, f.pos.z), f.pos.z);
+    e.update(dt);
+  }
+
+  /** Home: the last level, and the credits over the end of it. */
   private finishGame(): void {
     if (this.handedOff) return;
     this.handedOff = true;
@@ -3318,7 +3523,7 @@ export class Level20Scene implements GameScene {
   private updateCrowd(dt: number): void {
     const t = (this.crowdT += dt * this.slow);
     // The chant: RA-VI, on the beat
-    if (this.chantOn && this.phase !== 'credits') {
+    if (this.chantOn) {
       this.beatT -= dt;
       if (this.beatT <= 0) {
         this.beatT += BEAT;
@@ -3333,6 +3538,8 @@ export class Level20Scene implements GameScene {
     const mid = this.pos.clone().lerp(this.bp, 0.5);
     const celebrating = this.celebT >= 0;
     const lifting = celebrating && this.celebT > 4;
+    // The two of them talking: the rest quieten down
+    const calm = this.homeT >= 0 && this.outT < 0 ? smooth((this.homeT - 0.6) / 1.2) : 0;
     // What she did to him: the lot of them stopped dead, till he goes over
     const shock = this.phase === 'finish' && !celebrating && this.impactT >= 0 ? smooth(this.impactT / 0.5) * (1 - smooth((this.impactT - SHOT_TEETH - 0.5) / 0.7)) : 0;
     this.fans.forEach((f, i) => this.ring.man(i, f.e.root.position.x, f.e.root.position.y, f.e.root.position.z, f.e.root.rotation.y));
@@ -3343,13 +3550,22 @@ export class Level20Scene implements GameScene {
         f.e.update(dt * this.slow);
         continue;
       }
+      if (f === this.sanjay && this.homeT >= 0) {
+        this.poseSanjay(f, dt);
+        continue;
+      }
       const ph = f.ph;
       const pump = Math.pow(Math.max(0, Math.sin((this.beatT / BEAT) * Math.PI * 2 + ph * 0.3)), 2);
       const k = this.pulse;
       let pose: NonNullable<Enemy['pose']>;
       const sway = Math.sin(t * 3.1 + ph) * 0.04;
-      if (lifting && f.pos.distanceTo(this.pos) < 2.2) {
-        // Hands up under him
+      if (calm > 0.5 && f.mode !== 'sign' && f.mode !== 'flare') {
+        // Clapping the two of them
+        const w = 0.05 + 0.09 * Math.abs(Math.sin(t * (6.2 + (ph % 1)) + ph));
+        pose = { handL: V(-w, 1.27, -0.3), handR: V(w, 1.27, -0.3), palmL: V(1, 0, 0), thumbL: V(0, 1, -0.4), palmR: V(-1, 0, 0), thumbR: V(0, 1, -0.4), curl: 0.1, lean: 0.02 };
+      } else if (lifting && this.homeT < 0 && f.pos.distanceTo(this.pos) < 2.2) {
+        // Hands up under him (and down with him)
+        const sway = Math.sin(t * 3.1 + ph) * 0.04 - 0.75 * smooth((this.celebT - DOWN_FROM) / DOWN_IN);
         pose = { handL: V(-0.18, 2.0 + sway, -0.25), handR: V(0.18, 2.0 - sway, -0.25), palmL: V(0, 1, 0), thumbL: V(0, 0, -1), palmR: V(0, 1, 0), thumbR: V(0, 0, -1), curl: 0.2, lean: 0.05 };
       } else if (shock > 0.5 && f.mode !== 'sign' && f.mode !== 'flare') {
         // Hands to their heads, or their mouths; back a bit from it
@@ -3389,7 +3605,7 @@ export class Level20Scene implements GameScene {
         const jx = Math.sin(t * 2.3 + ph) * 0.15 + (f.mode === 'shove' ? Math.sin(t * 5.7 + ph * 2) * 0.17 : 0);
         const jz = Math.cos(t * 1.9 + ph * 1.3) * 0.15 + (f.mode === 'shove' ? Math.cos(t * 4.9 + ph) * 0.12 : 0);
         f.pos.set(f.home.x + jx, 0, f.home.z + jz);
-        const hop = f.mode === 'drum' ? 0 : shock > 0.5 ? 0 : f.mode === 'jump' || celebrating ? Math.max(0, Math.sin((this.beatT / BEAT) * Math.PI * 2 + ph)) * 0.3 : Math.abs(Math.sin(t * 6.4 + ph)) * 0.06;
+        const hop = f.mode === 'drum' ? 0 : shock > 0.5 ? 0 : f.mode === 'jump' || celebrating ? Math.max(0, Math.sin((this.beatT / BEAT) * Math.PI * 2 + ph)) * 0.3 * (1 - calm) : Math.abs(Math.sin(t * 6.4 + ph)) * 0.06;
         f.e.root.position.set(f.pos.x, ground(f.pos.x, f.pos.z) + hop, f.pos.z);
         const look = celebrating ? this.pos : mid;
         f.e.yaw = Math.atan2(-(look.x - f.pos.x), -(look.z - f.pos.z)) + Math.sin(t * 0.7 + ph) * 0.15;
@@ -3397,7 +3613,8 @@ export class Level20Scene implements GameScene {
         f.e.setWalk(0);
       }
       // Yelling, mouths open on the beat
-      f.hv?.setScream(Math.max(shock * 0.8, 0.25 + k * 0.6 * (this.chantOn ? 1 : 0.3)));
+      f.hv?.setScream(Math.max(shock * 0.8, (0.25 + k * 0.6 * (this.chantOn ? 1 : 0.3)) * (1 - 0.85 * calm)));
+      if (this.homeT >= 0) f.e.setMood(0, 1, 0.9, 0);
       f.e.setHeadLook(celebrating ? this.cam.position : mid.clone().setY(1.5));
       f.e.update(dt * this.slow);
     }
@@ -3436,50 +3653,41 @@ export class Level20Scene implements GameScene {
         this.updateSand(dt);
         break;
       case 'finish':
-        if (this.celebT >= 0) this.updateCelebration(dt);
+        if (this.homeT >= 0) this.updateHome(dt);
+        else if (this.celebT >= 0) this.updateCelebration(dt);
         else this.updateFinish(dt);
         break;
       case 'dead':
         this.updateDead(dt);
         break;
-      case 'credits':
-        this.updateCredits(dt);
-        break;
     }
     if (this.phase !== 'fight') this.stamEl.style.opacity = '0';
-    if (this.phase !== 'credits') {
-      this.updateCrowd(dt);
-      const bdt = dt * this.slow;
-      this.boss.update(bdt);
-      // (his face as the scene wants it this frame, over what his own mood says)
-      if (this.eyesOv !== null) this.bossHV?.setEyes(this.eyesOv);
-      if (this.screamOv !== null) this.bossHV?.setScream(this.screamOv);
-      this.eyesOv = this.screamOv = null;
-      this.updateBossRag(bdt);
-      // His face, the more he's taken the worse it gets
-      const beat = this.phase === 'intro' ? 0 : Math.max(this.beatFloor, 1 - this.bHp / BOSS_HP);
-      this.beatK += (beat - this.beatK) * Math.min(1, dt * 3);
-      this.updateDrops(dt);
-      this.updateMess(dt);
-      this.beaten?.update(this.beatK, this.stainK, this.jawBlood);
-      this.arms.setKnuckles(this.knuckK);
-      this.updateGrains(dt);
-      this.updateHurtView(dt);
-      this.arms.update(dt);
-      this.particles.update(dt * this.slow);
-      this.flareTips.forEach((f) => f.tip.getWorldPosition(f.at));
-      this.ring.update(dt * this.slow, this.flareTips.map((f) => f.at), this.celebT >= 0 ? 1.5 : 1);
-      this.beach.update(dt, this.time, this.view);
-    }
+    this.updateCrowd(dt);
+    const bdt = dt * this.slow;
+    this.boss.update(bdt);
+    // (his face as the scene wants it this frame, over what his own mood says)
+    if (this.eyesOv !== null) this.bossHV?.setEyes(this.eyesOv);
+    if (this.screamOv !== null) this.bossHV?.setScream(this.screamOv);
+    this.eyesOv = this.screamOv = null;
+    this.updateBossRag(bdt);
+    // His face, the more he's taken the worse it gets
+    const beat = this.phase === 'intro' ? 0 : Math.max(this.beatFloor, 1 - this.bHp / BOSS_HP);
+    this.beatK += (beat - this.beatK) * Math.min(1, dt * 3);
+    this.updateDrops(dt);
+    this.updateMess(dt);
+    this.beaten?.update(this.beatK, this.stainK, this.jawBlood);
+    this.arms.setKnuckles(this.knuckK);
+    this.updateGrains(dt);
+    this.updateHurtView(dt);
+    this.arms.update(dt);
+    this.particles.update(dt * this.slow);
+    this.flareTips.forEach((f) => f.tip.getWorldPosition(f.at));
+    this.ring.update(dt * this.slow, this.flareTips.map((f) => f.at), this.celebT >= 0 ? 1.5 : 1);
+    this.beach.update(dt, this.time, this.view);
     input.endFrame();
   }
 
   render(renderer: THREE.WebGLRenderer): void {
-    if (this.phase === 'credits') {
-      renderer.setClearColor(0x000000, 1);
-      renderer.clear();
-      return;
-    }
     if (!this.warmed) {
       // Everything the end will need, compiled now and not mid-swing
       this.warmed = true;

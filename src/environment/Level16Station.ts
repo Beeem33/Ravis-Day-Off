@@ -21,6 +21,8 @@ export interface StationAnim {
 
 export interface StationOut {
   anim: StationAnim;
+  /** What moves on its own (each stays its own mesh). */
+  moving: THREE.Object3D[];
   /** Things in the jars, turned slowly by the scene. */
   specimens: THREE.Object3D[];
   /** Where he arrives: the middle of the pad. */
@@ -332,6 +334,8 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
   };
   const mesh = (geo: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], x = 0, y = 0, z = 0, parent: THREE.Object3D = g): THREE.Mesh => add(new THREE.Mesh(geo, m), x, y, z, parent);
 
+  /** What's moved by itself, bubble by bubble. */
+  const tick: THREE.Object3D[] = [];
   // ---- Materials
   const std = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial(o);
   const M = {
@@ -677,6 +681,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       }
       for (let b = 0; b < 6; b++) {
         const m = mesh(new THREE.SphereGeometry(0.008 + hash(k, b) * 0.008, 10, 8), bubbleMat, (hash(b, k) - 0.5) * 0.25, 0.1, (hash(k + 3, b) - 0.5) * 0.25, jar);
+        tick.push(m);
         bubbles.push({ m, base: 0.1, sp: 0.05 + hash(b, k + 9) * 0.07, ph: hash(k, b + 4) });
       }
       // Its label
@@ -1246,6 +1251,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 32), M.steel, 0, 0, 0, gg).rotation.x = Math.PI / 2;
       mesh(new THREE.CircleGeometry(0.052, 32), std({ map: tex, roughness: 0.4 }), 0, 0, 0.016, gg);
       const needle = add(new THREE.Group(), 0, 0, 0.018, gg);
+      tick.push(needle);
       mesh(new THREE.BoxGeometry(0.004, 0.045, 0.002), std({ color: 0x111111 }), 0, 0.02, 0, needle);
       const base = -0.6 + Math.random() * 0.8;
       updates.push((t) => (needle.rotation.z = base + Math.sin(t * 2.1 + x * 10) * 0.05 + Math.sin(t * 13) * 0.01));
@@ -1416,7 +1422,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
 
     }
   };
-  return { anim, specimens, pad: new THREE.Vector3(R.x, 0.122, R.z) };
+  return { anim, moving: [...tick, column, flash, ...specimens], specimens, pad: new THREE.Vector3(R.x, 0.122, R.z) };
 }
 
 // ================================================================ the airlock
@@ -1429,7 +1435,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
  * flashes while it moves; a small window in each leaf. `open(k)`: 0 shut,
  * 1 fully open.
  */
-export function airlock(g: THREE.Group, solid: Solid, room: { z0: number; h: number }): { open: (k: number) => void } {
+export function airlock(g: THREE.Group, solid: Solid, room: { z0: number; h: number }): { open: (k: number) => void; leaves: THREE.Group[] } {
   const z0 = room.z0;
   const D = 0.32;
   const steel = new THREE.MeshStandardMaterial({ color: 0x3a4148, roughness: 0.42, metalness: 0.75 });
@@ -1592,6 +1598,7 @@ export function airlock(g: THREE.Group, solid: Solid, room: { z0: number; h: num
   }
   let t = 0;
   return {
+    leaves,
     open(k: number) {
       t += 0.05;
       leaves.forEach((l, i) => (l.position.x = (i === 0 ? -1 : 1) * (0.5 + k * 1.06)));

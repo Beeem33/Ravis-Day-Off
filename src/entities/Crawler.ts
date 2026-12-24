@@ -1,45 +1,6 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { foldNodes } from '../environment/AlienAir';
 import { Hound, wetFlesh, paint, profiledTube, toothMat } from './AlienCreatures';
-
-/**
- * Everything under each node that shares a material, as one mesh: a crawler
- * built of a hundred and more little parts drawn as a third as many.
- */
-function bake(root: THREE.Object3D, keep: Set<THREE.Object3D>): void {
-  const nodes: THREE.Object3D[] = [];
-  root.traverse((o) => nodes.push(o));
-  for (const node of nodes) {
-    const byMat = new Map<THREE.Material, THREE.Mesh[]>();
-    for (const c of node.children) {
-      const m = c as THREE.Mesh;
-      if (!m.isMesh || m.children.length || keep.has(m) || Array.isArray(m.material)) continue;
-      const list = byMat.get(m.material as THREE.Material) ?? [];
-      list.push(m);
-      byMat.set(m.material as THREE.Material, list);
-    }
-    for (const [mat, list] of byMat) {
-      if (list.length < 2) continue;
-      const geos = list.map((m) => {
-        m.updateMatrix();
-        let g = m.geometry.clone().applyMatrix4(m.matrix);
-        if (g.index) g = g.toNonIndexed();
-        const n = g.getAttribute('position').count;
-        if (!g.getAttribute('color')) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
-        if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-        if (!g.getAttribute('normal')) g.computeVertexNormals();
-        for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
-        return g;
-      });
-      const merged = mergeGeometries(geos, false);
-      if (!merged) continue;
-      for (const m of list) node.remove(m);
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.castShadow = false;
-      node.add(mesh);
-    }
-  }
-}
 
 /**
  * A cave crawler: what lives in the cave instead of the hounds. A spider's
@@ -351,7 +312,7 @@ export class Crawler extends Hound {
     g.add(hb, hh);
     this.hitboxes.push(hb, hh);
     // (its parts drawn together, joint by joint: a fraction of the draw calls)
-    bake(this.group, new Set(this.hitboxes));
+    foldNodes(this.group, new Set(this.hitboxes));
     // ...and painted white where they had no paint (the teeth's own colour comes from their material)
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;

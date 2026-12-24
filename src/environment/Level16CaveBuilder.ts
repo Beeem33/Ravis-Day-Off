@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collider } from './OfficeLevelBuilder';
 import { makeCanvas } from './Level8Builder';
-import { triplanar, fbm, type Level16Data } from './Level16Builder';
+import { triplanar, fbm, ridged, periodicFbm, type Level16Data } from './Level16Builder';
+import { air, airOn, fold, foldNodes, oneOfEach, paintGlow, part, whole, type Glow } from './AlienAir';
+import { shelves, capCluster, crystalCluster, giantMushroom, hangingRoots, dripstone, pillar, lureThread, glowworms, pools, spores, beams } from './AlienFlora';
 import { wetFlesh } from '../entities/AlienCreatures';
 import { furnishStation, airlock, RECEIVER, type StationAnim } from './Level16Station';
 
@@ -282,28 +284,70 @@ export interface CaveExtras {
   eggs: { mesh: THREE.Group; at: THREE.Vector3; eaten: boolean }[];
   drips: { top: THREE.Vector3; floor: number; t: number; every: number }[];
   packs: { trigger: number; at: { x: number; z: number }[] }[];
+  /** Eyes in the dark of each pack's hole, till it's come out. */
+  eyes: { obj: THREE.Object3D; pack: number; at: THREE.Vector3 }[];
+  /** What light there is at a point, from all that glows near it (for whatever moves: him, his arms, them). */
+  lightAt: (p: THREE.Vector3, out: THREE.Color) => THREE.Color;
 }
+
+/** Something that glows: its light's laid on the rock round it, once. */
+interface Light {
+  p: THREE.Vector3;
+  c: THREE.Color;
+  r: number;
+  k: number;
+}
+interface Inst {
+  m: THREE.Matrix4;
+  c?: THREE.Color;
+  /** Where its light's worked out for (rock things). */
+  at?: THREE.Vector3;
+}
+/** Nothing's drawn from further off than this: the haze has it. */
+const SIGHT = 42;
 
 export class Level16CaveBuilder {
   private group = new THREE.Group();
   private colliders: Collider[] = [];
+  /** What stands up from the floor too big to walk through. */
+  private trunks: { x: number; z: number; r: number; h: number }[] = [];
   private shootables: THREE.Object3D[] = [];
   private glowMats: THREE.MeshStandardMaterial[] = [];
   private rock!: THREE.MeshStandardMaterial;
+  private loosen!: THREE.MeshStandardMaterial;
+  /** What glows in its own colours: the fungus, the threads. */
+  private bio!: THREE.MeshStandardMaterial;
+  private lights: Light[] = [];
+  private lit = new Map<number, Light[]>();
+  private glows: Glow[] = [];
+  private chunks: Level16Data['chunks'] = [];
+  private far: Level16Data['far'] = [];
+  private eyes: CaveExtras['eyes'] = [];
+  /** The rock's lengths, waiting for every light to be in before theirs is laid on them. */
+  private bare: { g: THREE.BufferGeometry; z0: number; z1: number; out?: THREE.Vector3 }[] = [];
   private retRoom!: THREE.Group;
   private caveTri: CaveExtras['caveTri'] = { pos: new Float32Array(0), idx: new Uint32Array(0) };
 
   build(): Level16Data & CaveExtras {
-    this.rock = triplanar(new THREE.MeshStandardMaterial({ map: wetRock(), bumpMap: wetRock(true), bumpScale: 2.2, color: 0x8a8478, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide }), 0.3, 1);
+    const rockT = caveRock();
+    this.rock = air(triplanar(new THREE.MeshStandardMaterial({ map: rockT, bumpMap: rockT, bumpScale: 1.9, vertexColors: true, roughness: 0.82, metalness: 0.02, side: THREE.DoubleSide }), 0.4, 1), { rock: true });
+    // (the same, its grain finer: for what's small)
+    this.loosen = air(triplanar(new THREE.MeshStandardMaterial({ map: rockT, bumpMap: rockT, bumpScale: 1.2, vertexColors: true, roughness: 0.7, side: THREE.DoubleSide }), 1.15, 1), { rock: true });
+    this.bio = air(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, side: THREE.DoubleSide }), { lum: true, glow: 0.3 });
     const mesh = this.buildPassage();
+    for (const m of this.shootables) m.updateMatrixWorld(true);
     const eggs = this.buildEggs();
-    const drips = this.buildDrips();
-    this.buildGlow();
     const holes = this.buildHoles();
+    this.buildGrowth(holes);
+    const drips = this.buildDrips();
     const { portal, ret } = this.buildReturnStation();
     const dummyMat = (u: Record<string, { value: unknown }>): THREE.ShaderMaterial => new THREE.ShaderMaterial({ uniforms: u });
     const far = new THREE.Vector3(0, -999, 999);
     this.buildCocoons();
+    this.group.add(spores(150, 24, 7, [0x5ad8ff, 0x8affc8, 0xc08aff], 0.8), spores(420, 17, 6, [0xffffff], 1, true));
+    // Every light's in: on to the rock with it
+    this.layLight();
+    const unmap = paintGlow({ x0: -32, x1: 32, z0: -162, z1: 14 }, this.glows, caveFloor, 6);
     const traps: THREE.Vector3[] = [-12, -47, -56, -100, -125].map((z) => {
       const { s } = nearest(0, z);
       const off = (Math.sin(z) * 0.5) * s.w * 0.5;
@@ -320,17 +364,22 @@ export class Level16CaveBuilder {
       door: { slab: new THREE.Object3D(), collider: { box: new THREE.Box3(far, far), disabled: true }, button: far.clone(), buttonMat: new THREE.MeshStandardMaterial(), light: new THREE.PointLight(), open: () => {} },
       tablet: { obj: new THREE.Object3D(), at: far.clone(), beacon: new THREE.MeshStandardMaterial() },
       portal,
-      trunks: [],
+      trunks: this.trunks,
       water: dummyMat({ uT: { value: 0 }, fogColor: { value: new THREE.Color() }, fogDensity: { value: 0 } }),
       bubbleSpots: drips.map((d) => ({ x: d.top.x, z: d.top.z, y: d.floor + 0.02, r: 0.4 })),
       sky: dummyMat({ uT: { value: 0 }, uFlash: { value: 0 }, uFlashDir: { value: new THREE.Vector2() } }),
       planets: [],
+      far: this.far,
+      dispose: () => {
+        unmap();
+        rockT.dispose();
+      },
       terrain: mesh,
       mapCanvas: this.buildMap(),
       mapBounds: { x0: -30, x1: 30, z0: -160, z1: 12 },
       specimens: [],
       station: { update: () => {} },
-      chunks: [],
+      chunks: this.chunks,
       trapSpots: traps,
       note: { at: far.clone(), obj: new THREE.Object3D(), cologne: far.clone() },
       glowMats: this.glowMats,
@@ -340,10 +389,12 @@ export class Level16CaveBuilder {
       caveTri: this.caveTri,
       ret,
       // Seven hundred meshes of furnished room at the far end of 150 m of cave: drawn only from its last stretch
-      roomFar: { obj: this.retRoom, at: new THREE.Vector3(0, RETURN_ROOM.y + 1.5, RZ), r: 42 },
+      roomFar: { obj: this.retRoom, at: new THREE.Vector3(0, RETURN_ROOM.y + 1.5, RZ), r: 23 },
       eggs,
       drips,
-      packs: holes
+      packs: holes,
+      eyes: this.eyes,
+      lightAt: (p, out) => this.lightAt(p, null, out)
     };
   }
 
@@ -404,6 +455,7 @@ export class Level16CaveBuilder {
     const per = R * 6;
     const SEG = 6;
     const chunks: THREE.Mesh[] = [];
+    const unseen = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
     for (let r0 = 0; r0 < rings.length - 1; r0 += SEG) {
       const r1 = Math.min(rings.length - 1, r0 + SEG);
       const map = new Map<number, number>();
@@ -427,41 +479,535 @@ export class Level16CaveBuilder {
       g.setIndex(ci);
       g.computeBoundingSphere();
       g.computeBoundingBox();
-      const m = new THREE.Mesh(g, this.rock);
+      // (what's hit, and marked: never itself drawn. What's drawn is the same surface cut finer, for the light)
+      const m = new THREE.Mesh(g, unseen);
       m.userData.projectDecals = true;
       this.group.add(m);
       this.shootables.push(m);
       chunks.push(m);
+      this.bare.push({ g, z0: g.boundingBox!.min.z, z1: g.boundingBox!.max.z });
     }
     geo.dispose();
     const mesh = chunks[0];
     // The far end shut with rock; the near end the light of outside
     const last = rings[rings.length - 1];
     {
-      // (a hole in it the size of the station room's front, which closes it)
+      // (a hole in it the size of the station room's front, which closes it: broken rock all round, standing out from it)
       const R0 = Math.max(last.w, last.h) * 1.3;
-      const cy = last.p.y + last.h * 0.45;
-      const sh = new THREE.Shape();
-      sh.absarc(0, 0, R0, 0, Math.PI * 2, false);
-      const hole = new THREE.Path();
+      // (spread out from the middle of the opening)
+      const cy = RETURN_ROOM.y + 1.5;
       const y0 = RETURN_ROOM.y - 0.15 - cy;
       const y1 = RETURN_ROOM.y + RETURN_ROOM.h + 0.25 - cy;
-      hole.moveTo(-4.35, y0);
-      hole.lineTo(-4.35, y1);
-      hole.lineTo(4.35, y1);
-      hole.lineTo(4.35, y0);
-      hole.closePath();
-      sh.holes.push(hole);
-      const cap = new THREE.Mesh(new THREE.ShapeGeometry(sh, 40), this.rock);
-      cap.position.set(0, cy, RETURN_ROOM.z1 + 0.06);
-      this.group.add(cap);
+      const cp: number[] = [];
+      const ci: number[] = [];
+      const N = 72;
+      const M = 12;
+      for (let j = 0; j <= M; j++)
+        for (let i = 0; i < N; i++) {
+          const a = (i / N) * Math.PI * 2;
+          const c = Math.cos(a);
+          const sn = Math.sin(a);
+          // From the opening's own edge out to past the rock
+          const t = Math.min(c > 0 ? 4.35 / c : c < 0 ? -4.35 / c : 99, sn > 0 ? y1 / sn : sn < 0 ? y0 / sn : 99);
+          const u = (j / M) ** 1.3;
+          const r = t + (R0 - t) * u;
+          const x = c * r;
+          const y = sn * r;
+          const up = y > y0 + 0.4 ? 1 : 0;
+          const out = j === 0 ? 0 : up * Math.min(1, u * 5) * (0.2 + Math.max(0, fbm(x * 0.5, y * 0.5 + 4) + 0.35) * 0.8 + ridged(x * 0.7, y * 0.7) * 0.4);
+          cp.push(x, y, out);
+        }
+      for (let j = 0; j < M; j++)
+        for (let i = 0; i < N; i++) {
+          const a = j * N + i;
+          const b = j * N + ((i + 1) % N);
+          ci.push(a, b, a + N, b, b + N, a + N);
+        }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3));
+      g.setIndex(ci);
+      g.translate(0, cy, RETURN_ROOM.z1 + 0.06);
+      g.computeVertexNormals();
+      this.bare.push({ g, z0: RETURN_ROOM.z1, z1: RETURN_ROOM.z1 + 1, out: new THREE.Vector3(0, 0, 1) });
     }
     const first = rings[0];
-    const sky = new THREE.Mesh(new THREE.CircleGeometry(Math.max(first.w, first.h) * 1.3, 32), new THREE.MeshBasicMaterial({ color: 0x2a1a40, toneMapped: false }));
+    const sky = new THREE.Mesh(new THREE.CircleGeometry(Math.max(first.w, first.h) * 1.3, 32), new THREE.MeshBasicMaterial({ map: mouthLight(), toneMapped: false, fog: false }));
     sky.position.copy(first.p).add(new THREE.Vector3(0, first.h * 0.45, 0)).addScaledVector(first.t, -0.4);
     sky.lookAt(sky.position.clone().add(first.t));
     this.group.add(sky);
+    this.chunks.push({ mesh: sky, lo: 0, hi: SIGHT, z0: 6, z1: 8 });
+    this.shine(new THREE.Vector3(0, 2.2, 5.5), 0x6a58d8, 13, 2.6);
     return mesh;
+  }
+
+  // ------------------------------------------------------------- light
+
+  /** Something glowing at `p`: on the rock round it, and on whatever comes by. */
+  private shine(p: THREE.Vector3, color: number, r: number, k: number, floor = 1): void {
+    this.lights.push({ p: p.clone(), c: new THREE.Color(color).lerp(Level16CaveBuilder.PALE, 0.07), r, k });
+    const h = Math.max(0, p.y - caveFloor(p.x, p.z));
+    const g = Math.min(1, k * 0.42 * Math.max(0, 1 - h / 6)) * floor;
+    if (g > 0.02) this.glows.push({ x: p.x, z: p.z, r: r * 0.85, color, k: g });
+  }
+
+  private static readonly PALE = new THREE.Color(1, 1, 1);
+  private static readonly L = new THREE.Vector3();
+  /** The light at `p` (on a face looking along `n`, if it's a face), and which way most of it's coming from. */
+  private lightAt(p: THREE.Vector3, n: THREE.Vector3 | null, out: THREE.Color, dir?: THREE.Vector3): THREE.Color {
+    if (!this.lit.size)
+      for (const l of this.lights)
+        for (let b = Math.floor((l.p.z - l.r) / 4); b <= Math.floor((l.p.z + l.r) / 4); b++) {
+          const a = this.lit.get(b);
+          if (a) a.push(l);
+          else this.lit.set(b, [l]);
+        }
+    out.setRGB(0, 0, 0);
+    dir?.set(0, 0, 0);
+    const L = Level16CaveBuilder.L;
+    for (const l of this.lit.get(Math.floor(p.z / 4)) ?? []) {
+      L.subVectors(l.p, p);
+      const d2 = L.lengthSq();
+      if (d2 > l.r * l.r) continue;
+      const u = 1 - d2 / (l.r * l.r);
+      const d = Math.sqrt(d2);
+      L.multiplyScalar(1 / Math.max(d, 1e-3));
+      const f = ((u * u) / (1 + d2 * 0.42)) * l.k * (n ? Math.max(0, (n.dot(L) + 0.35) / 1.35) : 0.7);
+      if (f <= 0) continue;
+      out.r += l.c.r * f;
+      out.g += l.c.g * f;
+      out.b += l.c.b * f;
+      dir?.addScaledVector(L, f);
+    }
+    return out;
+  }
+
+  /** The rock drawn at last: each length cut finer, its colours and its light on every corner; and the loose rock's. */
+  private layLight(): void {
+    const c = new THREE.Color();
+    const d = new THREE.Vector3();
+    const p = new THREE.Vector3();
+    const n = new THREE.Vector3();
+    for (const b of this.bare) {
+      const P = b.g.getAttribute('position') as THREE.BufferAttribute;
+      const Nm = b.g.getAttribute('normal') as THREE.BufferAttribute;
+      const I = b.g.getIndex()!.array;
+      const pos = Array.from(P.array as Float32Array);
+      const nrm = Array.from(Nm.array as Float32Array);
+      const mids = new Map<number, number>();
+      const mid = (i: number, j: number): number => {
+        const k = i < j ? i * 65536 + j : j * 65536 + i;
+        let m = mids.get(k);
+        if (m === undefined) {
+          m = pos.length / 3;
+          for (let a = 0; a < 3; a++) pos.push((pos[i * 3 + a] + pos[j * 3 + a]) / 2);
+          n.set(nrm[i * 3] + nrm[j * 3], nrm[i * 3 + 1] + nrm[j * 3 + 1], nrm[i * 3 + 2] + nrm[j * 3 + 2]).normalize();
+          nrm.push(n.x, n.y, n.z);
+          mids.set(k, m);
+        }
+        return m;
+      };
+      const idx: number[] = [];
+      for (let t = 0; t < I.length; t += 3) {
+        const [i, j, k] = [I[t], I[t + 1], I[t + 2]];
+        const [a, e, f] = [mid(i, j), mid(j, k), mid(k, i)];
+        idx.push(i, a, f, a, j, e, f, e, k, a, e, f);
+      }
+      const N = pos.length / 3;
+      const col = new Float32Array(N * 3);
+      const bake = new Float32Array(N * 3);
+      const from = new Float32Array(N * 3);
+      // (one with its own way out is all wound the one way: turned, or not, as a whole)
+      let way = 0;
+      if (b.out) for (let i = 0; i < N; i++) way += nrm[i * 3] * b.out.x + nrm[i * 3 + 1] * b.out.y + nrm[i * 3 + 2] * b.out.z;
+      for (let i = 0; i < N; i++) {
+        p.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+        n.set(nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]);
+        // (the side that faces in)
+        const s = b.out ? null : nearest(p.x, p.z).s;
+        if ((s ? n.x * (s.p.x - p.x) + n.y * (s.p.y + s.h * 0.45 - p.y) + n.z * (s.p.z - p.z) : way) < 0) n.negate();
+        this.lightAt(p, n, c, d).toArray(bake, i * 3);
+        d.toArray(from, i * 3);
+        this.stone(p, n, c).toArray(col, i * 3);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setAttribute('bake', new THREE.BufferAttribute(bake, 3));
+      g.setAttribute('bakeDir', new THREE.BufferAttribute(from, 3));
+      g.setIndex(idx);
+      const m = new THREE.Mesh(g, this.rock);
+      this.group.add(m);
+      this.chunks.push({ mesh: m, lo: 0, hi: SIGHT, z0: b.z0, z1: b.z1 });
+    }
+    for (const r of this.loose) {
+      const bake = new Float32Array(r.list.length * 3);
+      const from = new Float32Array(r.list.length * 3);
+      r.list.forEach((it, i) => {
+        this.lightAt(it.at!, null, c, d).multiplyScalar(1.2).toArray(bake, i * 3);
+        d.toArray(from, i * 3);
+      });
+      r.geo.setAttribute('bake', new THREE.InstancedBufferAttribute(bake, 3));
+      r.geo.setAttribute('bakeDir', new THREE.InstancedBufferAttribute(from, 3));
+    }
+  }
+
+  /** The rock's own colour at a point on it: grey-brown, violet and rust in bands, mud on the floor. */
+  private stone(p: THREE.Vector3, n: THREE.Vector3, out: THREE.Color): THREE.Color {
+    const a = fbm(p.x * 0.12 + p.y * 0.2, p.z * 0.12) * 0.5 + 0.5;
+    const band = ridged(p.y * 0.55 + fbm(p.x * 0.2, p.z * 0.2) * 1.4, p.z * 0.03);
+    out.setHex(0x8d8894).lerp(Level16CaveBuilder.TINT[0], THREE.MathUtils.clamp(a * 1.6 - 0.3, 0, 1));
+    out.lerp(Level16CaveBuilder.TINT[1], THREE.MathUtils.clamp((band - 0.62) * 2.4, 0, 0.75));
+    if (n.y > 0.6) out.lerp(Level16CaveBuilder.TINT[2], Math.min(1, (n.y - 0.6) * 2.2));
+    return out;
+  }
+  private static readonly TINT = [new THREE.Color(0x6c628c), new THREE.Color(0xa07868), new THREE.Color(0x6f675f)];
+
+  /** Loose rock, instanced: lit once every light's in. */
+  private loose: { geo: THREE.BufferGeometry; list: Inst[] }[] = [];
+
+  /** Many of one thing, in lengths of the cave, each drawn only when it's in sight. */
+  private instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: Inst[], hi = SIGHT): void {
+    const cells = new Map<number, Inst[]>();
+    for (const it of items) {
+      const k = Math.floor(it.m.elements[14] / 18);
+      const l = cells.get(k);
+      if (l) l.push(it);
+      else cells.set(k, [it]);
+    }
+    for (const [k, list] of cells) {
+      let g = geo;
+      if (mat === this.rock || mat === this.loosen) {
+        g = new THREE.BufferGeometry();
+        for (const a of ['position', 'normal', 'color']) g.setAttribute(a, geo.getAttribute(a));
+        g.setIndex(geo.getIndex());
+        this.loose.push({ geo: g, list });
+      }
+      const im = new THREE.InstancedMesh(g, mat, list.length);
+      list.forEach((it, i) => {
+        im.setMatrixAt(i, it.m);
+        if (it.c) im.setColorAt(i, it.c);
+      });
+      im.computeBoundingSphere();
+      this.group.add(im);
+      this.chunks.push({ mesh: im, lo: 0, hi, z0: k * 18, z1: k * 18 + 18 });
+    }
+  }
+
+  /** What grows where: the colours of its light, by how far in. */
+  private hue(z: number): number {
+    const l = z > -27 ? [0x2ad0ff, 0x30ffc8, 0x3a9aff] : z > -58 ? [0x3a8cff, 0x34ffd0, 0x62ff9a] : z > -98 ? [0xa04cff, 0xff46c0, 0x6a62ff] : z > -124 ? [0xff8a34, 0xa8ff4a, 0xffb84a] : [0x3aa4ff, 0x4ad8ff, 0x46ffc0];
+    return l[Math.floor(Math.random() * l.length)];
+  }
+
+  /** The rock over (x, z): where, and which way it faces. */
+  private roofOver(x: number, z: number): { p: THREE.Vector3; n: THREE.Vector3 } | null {
+    this.rc.set(new THREE.Vector3(x, caveFloor(x, z) + 1.4, z), new THREE.Vector3(0, 1, 0));
+    this.rc.far = 18;
+    const hit = this.rc.intersectObjects(this.shootables, false)[0];
+    if (!hit?.face) return null;
+    const n = hit.face.normal.clone();
+    if (n.y > 0) n.negate();
+    return { p: hit.point, n };
+  }
+
+  /** A point on the floor at sample i, `off` half-widths to one side. */
+  private floorAt(i: number, off: number): THREE.Vector3 {
+    const s = samples[THREE.MathUtils.clamp(i, 0, samples.length - 1)];
+    const x = s.p.x - s.t.z * off * s.w;
+    const z = s.p.z + s.t.x * off * s.w;
+    return new THREE.Vector3(x, caveFloor(x, z), z);
+  }
+
+  /**
+   * Everything that lives here, and the light of it: shelves of fungus up the
+   * walls and caps along their feet; great mushrooms standing in the first
+   * cavern and the last; the second a geode, crystals out of every side; lights
+   * strung on threads from the roofs, and a sky of them over the last. A cleft
+   * in the first cavern's roof lets the outside in, in shafts. And the rock's
+   * own growths: stalactites, stalagmites, pillars where they've met, rubble,
+   * the bones of what came in before him.
+   */
+  private buildGrowth(holes: CaveExtras['packs']): void {
+    const V3 = THREE.Vector3;
+    const up = new V3(0, 1, 0);
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    const bas = new THREE.Matrix4();
+    const put = (p: THREE.Vector3, r: THREE.Quaternion, x: number, y = x, z = x): THREE.Matrix4 => new THREE.Matrix4().compose(p, r.clone(), new V3(x, y, z));
+    const tight = (z: number): boolean => SQUEEZES.some((c) => Math.abs(c.z - z) < c.len);
+    const nearHole = (p: THREE.Vector3, d: number): boolean => holes.some((h) => h.at.some((a) => Math.hypot(a.x - p.x, a.z - p.z) < d));
+    const chamber = (z: number): number => CHAMBERS.findIndex((c) => Math.abs(c.z - z) < 9);
+    const shelf: Inst[] = [];
+    const caps: Inst[][] = [[], []];
+    const cryst: Inst[][] = [[], []];
+    const roots: Inst[] = [];
+    const drip: Inst[][] = [[], [], []];
+    const pillars: Inst[][] = [[], []];
+    const stones: Inst[] = [];
+    const bones: Inst[] = [];
+    const lures: Inst[] = [];
+    const worms: { p: THREE.Vector3; s: number; c: THREE.Color }[] = [];
+    // ---- Up the walls: a clump of shelves every few metres, and caps growing at their foot
+    for (let i = 16; i < samples.length - 12; i += 5 + Math.floor(Math.random() * 6)) {
+      const z = samples[i].p.z;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      if (chamber(z) !== 1 && Math.random() < (tight(z) ? 0.55 : 0.88)) {
+        const w = this.wallPoint(i, side, 0.5 + Math.random() * (tight(z) ? 0.9 : 2.2));
+        const r = this.findRock(w.p, w.n, -0.04);
+        if (r && !nearHole(r.p, 2.6)) {
+          const c = this.hue(z);
+          const s = tight(z) ? 0.2 + Math.random() * 0.14 : 0.26 + Math.random() * 0.36;
+          const f = new V3(r.n.x, r.n.y * 0.3, r.n.z).normalize();
+          const x = new V3().crossVectors(up, f).normalize();
+          q.setFromRotationMatrix(bas.makeBasis(x, new V3().crossVectors(f, x), f));
+          shelf.push({ m: put(r.p, q, s), c: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.08) });
+          this.shine(r.p.clone().addScaledVector(f, 0.75 * s + 0.35).add(new V3(0, -0.15, 0)), c, 3.6 + s * 4.5, 0.75 + s * 1.3);
+        }
+      }
+      for (let k = 0; k < 1 + Math.floor(Math.random() * 2.4); k++) {
+        const p = this.floorAt(i + Math.floor(Math.random() * 6), side * (0.58 + Math.random() * 0.12));
+        if (nearHole(p, 2)) continue;
+        const c = this.hue(p.z);
+        const s = 0.7 + Math.random() * 1.1;
+        q.setFromEuler(e.set((Math.random() - 0.5) * 0.3, Math.random() * 6.28, (Math.random() - 0.5) * 0.3));
+        caps[k % 2].push({ m: put(p, q, s), c: new THREE.Color(c) });
+        this.shine(p.clone().add(new V3(0, 0.22 * s, 0)), c, 2.4 * s, 0.5 * s);
+      }
+    }
+    // ---- The great mushrooms: the first cavern's, and the last's
+    const giants = [0, 1, 2].map((v) => giantMushroom(v));
+    const big: Inst[][] = [[], [], []];
+    const stand = (ci: number, dz: number, off: number, v: number, sc: number): void => {
+      const { i } = nearest(0, CHAMBERS[ci].z + dz);
+      const p = this.floorAt(i, off);
+      if (nearHole(p, 2.4)) return;
+      const c = this.hue(p.z);
+      const g = giants[v];
+      q.setFromAxisAngle(up, off > 0 ? Math.PI : 0);
+      big[v].push({ m: put(p.clone().add(new V3(0, -0.1, 0)), q, sc), c: new THREE.Color(c) });
+      const in1 = new V3(samples[i].p.x - p.x, 0, samples[i].p.z - p.z).normalize();
+      this.shine(p.clone().addScaledVector(in1, 0.5).add(new V3(0, g.h * sc * 0.78, 0)), c, 6.5 + g.r * sc * 1.6, 2.4);
+      this.glows.push({ x: p.x, z: p.z, r: g.r * sc * 2.4, color: c, k: 0.55 });
+      this.trunks.push({ x: p.x, z: p.z, r: g.stem * sc, h: g.h * sc });
+      for (const kid of g.kids) this.trunks.push({ x: p.x + (off > 0 ? -kid.x : kid.x) * sc, z: p.z + (off > 0 ? -kid.z : kid.z) * sc, r: kid.r * sc, h: kid.h * sc });
+    };
+    stand(0, 5.5, -0.7, 0, 1);
+    stand(0, 1, 0.74, 1, 0.95);
+    stand(0, -4.5, -0.72, 1, 1.05);
+    stand(0, -6, 0.7, 2, 1);
+    stand(0, -1.5, -0.76, 2, 0.9);
+    stand(2, 8, 0.72, 1, 1.1);
+    stand(2, 5, -0.74, 1, 1.35);
+    stand(2, 0.5, 0.74, 0, 1.5);
+    stand(2, 2, -0.7, 2, 1.2);
+    stand(2, 10, -0.7, 0, 0.9);
+    giants.forEach((g, v) => this.instanced(g.geo, this.bio, big[v]));
+    // ---- The geode: crystals from the second cavern's floor, walls and roof; odd ones elsewhere
+    const crystal = air(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0.15 }), { lum: true, own: true });
+    const grow = (p: THREE.Vector3, n: THREE.Vector3, s: number, c: number, k = 1): void => {
+      q.setFromUnitVectors(up, n.clone().add(new V3((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.4)).normalize());
+      cryst[Math.random() < 0.5 ? 0 : 1].push({ m: put(p, q, s), c: new THREE.Color(c) });
+      this.shine(p.clone().addScaledVector(n, 1.1 * s), c, 2.6 + s * 2.5, (0.55 + s * 0.55) * k);
+    };
+    for (let k = 0; k < 30; k++) {
+      const { i } = nearest(0, CHAMBERS[1].z + (Math.random() - 0.5) * 17);
+      const c = this.hue(samples[i].p.z);
+      const s = 0.4 + Math.random() ** 2 * 1.5;
+      if (k % 3 === 2) {
+        const f = this.floorAt(i, (Math.random() - 0.5) * 1.1);
+        const r = this.roofOver(f.x, f.z);
+        if (r) grow(r.p, r.n, s * 0.9, c);
+      } else {
+        const w = this.wallPoint(i, k % 2 ? 1 : -1, 0.1 + Math.random() * 4.5);
+        const r = this.findRock(w.p, w.n, -0.05);
+        if (r && !nearHole(r.p, 2.8)) grow(r.p, r.n, s, c);
+      }
+    }
+    for (let i = 24; i < samples.length - 8; i += 14 + Math.floor(Math.random() * 14)) {
+      if (chamber(samples[i].p.z) === 1) continue;
+      const w = this.wallPoint(i, Math.random() < 0.5 ? 1 : -1, 0.4 + Math.random() * 2.6);
+      const r = this.findRock(w.p, w.n, -0.04);
+      if (r && !nearHole(r.p, 2.8)) grow(r.p, r.n, 0.22 + Math.random() * 0.4, this.hue(r.p.z), 0.8);
+    }
+    cryst.forEach((l, v) => this.instanced(crystalCluster(v), crystal, l));
+    // ---- Roofs: threads hung with lights; and over the last cavern, and patches of the others, a sky of them
+    const blue = new THREE.Color();
+    const sky = (z0: number, z1: number, n: number, hang: number): void => {
+      for (let k = 0; k < n; k++) {
+        const { i } = nearest(0, z0 + Math.random() * (z1 - z0));
+        const f = this.floorAt(i, (Math.random() + Math.random() - 1) * 0.95);
+        const r = this.roofOver(f.x, f.z);
+        if (!r || r.p.y < f.y + 3.2) continue;
+        blue.setHSL(0.5 + Math.random() * 0.11, 0.9, 0.6);
+        worms.push({ p: r.p.clone().addScaledVector(r.n, 0.03), s: 0.06 + Math.random() ** 3 * 0.17, c: blue.clone() });
+        if (Math.random() < hang) {
+          const l = Math.min(0.3 + Math.random() ** 2 * 2.6, r.p.y - f.y - 2.6);
+          q.setFromAxisAngle(up, Math.random() * 6.28);
+          if (l > 0.2) lures.push({ m: put(r.p, q, 1, l, 1), c: blue.clone() });
+        }
+      }
+    };
+    sky(-129, -147, 620, 0.2);
+    sky(-29, -47, 230, 0.22);
+    sky(-74, -91, 90, 0.05);
+    sky(-9, -18, 90, 0.2);
+    sky(-94, -104, 90, 0.25);
+    this.group.add(glowworms(worms));
+    this.instanced(lureThread(), this.bio, lures);
+    for (const [z, k, r] of [[-133, 1.3, 9], [-138, 1.8, 10], [-143, 1.6, 10], [-34, 0.9, 7], [-41, 0.9, 7], [-13, 0.6, 5], [-99, 0.6, 5]]) {
+      const { s } = nearest(0, z);
+      this.shine(new V3(s.p.x, s.p.y + s.h * 0.86, s.p.z), 0x2a8cff, r, k, 0);
+      this.glows.push({ x: s.p.x, z: s.p.z, r: r * 0.9, color: 0x1a5ab0, k: 0.28 });
+    }
+    // ---- The cleft: the star's light down through the first cavern's roof, and a thinner one before the last door
+    for (const [z, off, n] of [[-36, 0.12, 5], [-134, -0.2, 3]]) {
+      const { i } = nearest(0, z);
+      const f = this.floorAt(i, off);
+      const lean = new V3(0.16, 1, 0.12).normalize();
+      const roof = this.roofOver(f.x, f.z);
+      if (!roof) continue;
+      const H = roof.p.y - f.y;
+      const at: { x: number; y: number; z: number; w: number; l: number }[] = [];
+      const slit: number[] = [];
+      for (let k = 0; k <= n * 3; k++) {
+        const u = k / (n * 3) - 0.5;
+        const x = f.x + lean.x * H + u * 2.3;
+        const zz = f.z + lean.z * H + u * 1.1 + Math.sin(k * 2.3) * 0.16;
+        const r = this.roofOver(x, zz);
+        const y = (r ? r.p.y : roof.p.y) - 0.05;
+        const w = 0.13 * (1 - (2 * u) ** 2) * (0.6 + 0.4 * Math.sin(k * 1.7) ** 2);
+        slit.push(x + w * 0.4, y, zz - w, x - w * 0.4, y, zz + w);
+        if (k % 3 === 1) at.push({ x: x - lean.x * H, y: f.y, z: zz - lean.z * H, w: 0.35 + Math.random() * 0.6, l: H * 1.02 });
+      }
+      const ix: number[] = [];
+      for (let k = 0; k < slit.length / 6 - 1; k++) ix.push(k * 2, k * 2 + 1, k * 2 + 2, k * 2 + 1, k * 2 + 3, k * 2 + 2);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(slit, 3));
+      g.setIndex(ix);
+      const crack = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xc4d8ff, toneMapped: false, side: THREE.DoubleSide, fog: false }));
+      const shaft = beams(at, 1, { dir: lean, color: new V3(0.3, 0.38, 0.52) });
+      const both = new THREE.Group();
+      both.add(crack, shaft);
+      this.group.add(both);
+      this.far.push({ obj: both, at: f.clone(), r: 40 });
+      this.shine(f.clone().add(new V3(0, 1.1, 0)), 0x9cbcff, 6, 1.7);
+      this.shine(f.clone().addScaledVector(lean, H * 0.93), 0x9cbcff, 4, 1.1, 0);
+    }
+    // ---- The rock's own: hanging from the roof (none low enough to meet his head)
+    const hang = (x: number, z: number, l: number, w: number): void => {
+      const r = this.roofOver(x, z);
+      if (!r) return;
+      const room = r.p.y - caveFloor(x, z) - 2.35;
+      const L = Math.min(l, room);
+      if (L < 0.12) return;
+      q.setFromEuler(e.set((Math.random() - 0.5) * 0.08, Math.random() * 6.28, (Math.random() - 0.5) * 0.08));
+      drip[Math.floor(Math.random() * 3)].push({ m: put(r.p, q, w, L, w), at: r.p.clone().add(new V3(0, -L * 0.5, 0)) });
+    };
+    for (let k = 0; k < 210; k++) {
+      const i = 6 + Math.floor(Math.random() * (samples.length - 12));
+      const f = this.floorAt(i, (Math.random() + Math.random() - 1) * 0.9);
+      const s = samples[i];
+      const l = 0.3 + Math.random() ** 2 * s.h * 0.34;
+      // (in bunches: a long one, its short ones round it)
+      hang(f.x, f.z, l, 0.55 + l * 0.42);
+      for (let j = 0; j < 2; j++) hang(f.x + (Math.random() - 0.5) * 0.9, f.z + (Math.random() - 0.5) * 0.9, l * (0.2 + Math.random() * 0.5), 0.4 + l * 0.2);
+    }
+    // Standing up from the floor's edges, out of his way
+    for (let k = 0; k < 120; k++) {
+      const i = 6 + Math.floor(Math.random() * (samples.length - 14));
+      const p = this.floorAt(i, (Math.random() < 0.5 ? -1 : 1) * (0.63 + Math.random() * 0.1));
+      if (nearHole(p, 2.2)) continue;
+      const l = 0.25 + Math.random() ** 2 * (chamber(samples[i].p.z) >= 0 ? 2.2 : 0.9);
+      q.setFromEuler(e.set(Math.PI + (Math.random() - 0.5) * 0.12, Math.random() * 6.28, (Math.random() - 0.5) * 0.12));
+      const w = 0.7 + l * 0.6;
+      drip[Math.floor(Math.random() * 3)].push({ m: put(p, q, w, l, w), at: p.clone().add(new V3(0, l * 0.5, 0)) });
+    }
+    // And met in the middle: pillars, at the caverns' sides
+    for (const [z, off, w] of [[-33.5, 0.78, 4], [-44, -0.78, 4.6], [-77, 0.78, 3.6], [-88, -0.76, 4.2], [-136, 0.8, 5], [-145, -0.78, 5.4], [-131, -0.8, 4.2]]) {
+      const { i } = nearest(0, z);
+      const p = this.floorAt(i, off);
+      const r = this.roofOver(p.x, p.z) ?? { p: p.clone().add(new V3(0, samples[i].h * 0.7, 0)) };
+      const H = r.p.y - p.y;
+      if (H < 1.5 || nearHole(p, 3)) continue;
+      const at = p.clone().add(new V3(0, H * 0.45, 0)).lerp(new V3(samples[i].p.x, p.y + H * 0.45, samples[i].p.z), 0.12);
+      q.setFromAxisAngle(up, Math.random() * 6);
+      pillars[pillars[0].length > pillars[1].length ? 1 : 0].push({ m: put(p.clone().add(new V3(0, -0.15, 0)), q, w * 0.2, H + 0.45, w * 0.2), at });
+      this.trunks.push({ x: p.x, z: p.z, r: w * 0.14, h: H });
+    }
+    drip.forEach((l, v) => {
+      const g = dripstone(v);
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 3).fill(0.36), 3));
+      this.instanced(g, this.loosen, l);
+    });
+    pillars.forEach((l, v) => {
+      const g = pillar(v);
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 3).fill(0.4), 3));
+      this.instanced(g, this.rock, l);
+    });
+    // ---- Rubble along the walls' feet; small stuff anywhere
+    {
+      let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 2);
+      g.deleteAttribute('uv');
+      g.deleteAttribute('normal');
+      g = mergeVertices(g);
+      const p = g.getAttribute('position') as THREE.BufferAttribute;
+      const v = new V3();
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        v.multiplyScalar(0.72 + ridged(v.x * 1.1 + 3, v.y * 1.1 + v.z) * 0.5);
+        p.setXYZ(i, v.x, v.y * 0.72, v.z);
+      }
+      g = g.toNonIndexed();
+      g.computeVertexNormals();
+      g = mergeVertices(g);
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 3).fill(0.4), 3));
+      for (let k = 0; k < 260; k++) {
+        const i = 4 + Math.floor(Math.random() * (samples.length - 10));
+        const edge = k % 3 !== 0;
+        const p2 = this.floorAt(i, edge ? (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.12) : (Math.random() - 0.5) * 1.1);
+        const s2 = edge ? 0.1 + Math.random() ** 2 * 0.42 : 0.03 + Math.random() * 0.06;
+        q.setFromEuler(e.set(Math.random() * 6, Math.random() * 6, Math.random() * 6));
+        stones.push({ m: put(p2, q, s2, s2, s2 * (0.8 + Math.random() * 0.5)), at: p2.clone().add(new V3(0, s2, 0)) });
+      }
+      this.instanced(g, this.loosen, stones);
+    }
+    // ---- Bones, by the holes they were dragged to
+    {
+      const sh = new THREE.CylinderGeometry(0.018, 0.018, 0.34, 7, 3);
+      const kn = [-1, 1].flatMap((a) => [-1, 1].map((b) => new THREE.SphereGeometry(0.03, 7, 6).translate(b * 0.018, a * 0.17, 0)));
+      const g = whole([sh, ...kn].map((x) => part(x, 0xb4a88c)));
+      for (const h of holes)
+        for (let k = 0; k < 16; k++) {
+          const a = h.at[k % h.at.length];
+          const p = new V3(a.x + (Math.random() - 0.5) * 3, 0, a.z + (Math.random() - 0.5) * 3);
+          const o = caveOffAxis(p.x, p.z);
+          if (o.d > o.w * 0.68) continue;
+          p.y = caveFloor(p.x, p.z) + 0.025;
+          q.setFromEuler(e.set(Math.PI / 2 + (Math.random() - 0.5) * 0.3, 0, Math.random() * 6.28));
+          const s = 0.6 + Math.random() * 1.1;
+          bones.push({ m: put(p, q, s) });
+        }
+      this.instanced(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }), bones, 26);
+    }
+    // ---- Roots come through from above
+    for (let k = 0; k < 16; k++) {
+      const i = 10 + Math.floor(Math.random() * (samples.length - 30));
+      if (tight(samples[i].p.z)) continue;
+      const side = k % 2 ? 1 : -1;
+      const h = Math.min(samples[i].h * 0.72, 5.5);
+      const w = this.wallPoint(i, side, h);
+      const r = this.findRock(w.p, w.n, 0.05);
+      if (!r || nearHole(r.p, 2.5)) continue;
+      const f = new V3(r.n.x, 0, r.n.z).normalize();
+      const x = new V3().crossVectors(up, f).normalize();
+      q.setFromRotationMatrix(bas.makeBasis(x, up, f));
+      const c = this.hue(r.p.z);
+      roots.push({ m: put(r.p, q, 0.55, Math.min(0.6, h / 7), 0.55), c: new THREE.Color(c) });
+    }
+    this.instanced(hangingRoots(), this.bio, roots, 32);
+    this.instanced(shelves(), this.bio, shelf);
+    caps.forEach((l, v) => this.instanced(capCluster(v), this.bio, l, 36));
   }
 
   /** A point on the wall at sample i, `side` ±1, `up` metres off the floor, pushed `into` the rock. */
@@ -521,9 +1067,6 @@ export class Level16CaveBuilder {
       opacity: 0.8
     });
     const vein = new THREE.MeshStandardMaterial({ color: 0x4a0618, emissive: 0x7a0a1c, emissiveIntensity: 0.45, roughness: 0.25, metalness: 0.1 });
-    const glow = new THREE.MeshStandardMaterial({ color: 0x401010, emissive: 0xd8481a, emissiveIntensity: 0.7, roughness: 0.4 });
-    this.glowMats.push(glow);
-    const embryo = new THREE.MeshStandardMaterial({ color: 0x14040a, roughness: 0.6 });
     const slime = new THREE.MeshPhysicalMaterial({ color: 0x6a7a30, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, opacity: 0.55, emissive: 0x0c1206, depthWrite: false });
     const flesh = wetFlesh(2, { clearcoat: 1, rough: 0.25 });
     // A point on the egg's surface: height y (−1 root … 1 tip) round angle a, pushed out by `out`
@@ -594,23 +1137,26 @@ export class Level16CaveBuilder {
       const drool = mergeGeometries(strands.map((g) => (g.index ? g.toNonIndexed() : g)), false)!;
       return { geo, veins, drool };
     });
-    // What's in it: curled up, its head tucked, a dark shape against the glow
+    // What's in it: curled up, its head tucked, a dark shape against the glow; the veins and the slime with it, all one mesh
     const curl = new THREE.TorusGeometry(0.085, 0.042, 10, 20, Math.PI * 1.6);
     curl.rotateY(Math.PI / 2);
     const head = new THREE.SphereGeometry(0.04, 12, 10);
     head.translate(0, 0.07, 0.03);
-    const curled = mergeGeometries([curl.toNonIndexed(), head.toNonIndexed()], false)!;
     const coreGeo = new THREE.SphereGeometry(0.09, 14, 12);
     coreGeo.scale(0.9, 1.4, 0.9);
+    const inner = variants.map((v) => whole([part(coreGeo.clone(), 0xe04a18, 0.85), part(curl.clone(), 0x14040a), part(head.clone(), 0x14040a), part(v.veins, 0x7a0a1c, 0.35), part(v.drool, 0x6a7a30, 0.04)]));
 
     // ---- The clusters
     const spots = [40, 70, 110, 150, 190, 220, 250, 270, 300, 320, 350];
     spots.forEach((si, c) => {
       if (si >= samples.length) return;
       const side = c % 2 ? 1 : -1;
-      for (const m of this.shootables) m.updateMatrixWorld(true);
       const w0 = this.wallPoint(si, side, 0.4 + (c % 3) * 0.5, 0);
       const base = this.onRock(w0.p, w0.n, -0.12);
+      const cl = new THREE.Group();
+      this.group.add(cl);
+      this.far.push({ obj: cl, at: base.p.clone(), r: 40 });
+      this.shine(base.p.clone().addScaledVector(base.n, 0.6), 0xff5426, 4.8, 1.05);
       const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), base.n);
       // The nest: a lumpy fleshy mound on the rock
       const nestGeo = new THREE.SphereGeometry(0.75, 28, 18);
@@ -626,7 +1172,7 @@ export class Level16CaveBuilder {
       const nest = new THREE.Mesh(nestGeo, flesh);
       nest.position.copy(base.p);
       nest.quaternion.copy(q);
-      this.group.add(nest);
+      cl.add(nest);
       // The nest's veins: out from under it across the wall, branching (a couple of metres of them)
       const vt: THREE.BufferGeometry[] = [];
       const u = new THREE.Vector3().crossVectors(base.n, new THREE.Vector3(0, 1, 0)).normalize();
@@ -646,7 +1192,7 @@ export class Level16CaveBuilder {
         }
         if (pts.length >= 3) vt.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 30, 0.014 - k * 0.0008, 6, false));
       }
-      if (vt.length) this.group.add(new THREE.Mesh(mergeGeometries(vt, false)!, vein));
+      if (vt.length) cl.add(new THREE.Mesh(mergeGeometries(vt, false)!, vein));
       // Slime run down the wall from it, and a pool on the floor under it
       for (let k = 0; k < 3; k++) {
         const x0 = (Math.random() - 0.5) * 0.8;
@@ -654,7 +1200,7 @@ export class Level16CaveBuilder {
         const floor = caveFloor(top.x + base.n.x * 0.3, top.z + base.n.z * 0.3);
         const mid = this.onRock(top.clone().add(new THREE.Vector3(0, -(top.y - floor) * 0.5, 0)), base.n, 0.02).p;
         const crv = new THREE.CatmullRomCurve3([top, mid, new THREE.Vector3(mid.x, floor + 0.02, mid.z).addScaledVector(base.n, 0.1)]);
-        this.group.add(new THREE.Mesh(new THREE.TubeGeometry(crv, 16, 0.012 + Math.random() * 0.012, 6, false), slime));
+        cl.add(new THREE.Mesh(new THREE.TubeGeometry(crv, 16, 0.012 + Math.random() * 0.012, 6, false), slime));
       }
       {
         const fp = base.p.clone().addScaledVector(base.n, 0.6);
@@ -663,8 +1209,9 @@ export class Level16CaveBuilder {
         pool.position.set(fp.x, caveFloor(fp.x, fp.z) + 0.025, fp.z);
         pool.scale.set(1.3, 0.8, 1);
         pool.renderOrder = 2;
-        this.group.add(pool);
+        cl.add(pool);
       }
+      fold(cl);
       // The eggs on it
       const n = 3 + (c % 4);
       for (let k = 0; k < n; k++) {
@@ -676,12 +1223,9 @@ export class Level16CaveBuilder {
         const vr = variants[(c + k) % 3];
         const egg = new THREE.Mesh(vr.geo, shell);
         egg.renderOrder = 1;
-        const core = new THREE.Mesh(coreGeo, glow);
-        const inside = new THREE.Mesh(curled, embryo);
-        inside.rotation.set(Math.random(), Math.random() * 6, 0);
-        g.add(core, inside, egg, new THREE.Mesh(vr.veins, vein), new THREE.Mesh(vr.drool, slime));
+        g.add(new THREE.Mesh(inner[(c + k) % 3], this.bio), egg);
         g.scale.setScalar(0.8 + Math.random() * 0.5);
-        this.group.add(g);
+        cl.add(g);
         eggs.push({ mesh: g, at: g.position.clone(), eaten: false });
       }
     });
@@ -694,7 +1238,7 @@ export class Level16CaveBuilder {
    * or two split and empty. Not to be eaten.
    */
   private buildCocoons(): void {
-    const silk = new THREE.MeshPhysicalMaterial({ color: 0xcfc8b4, roughness: 0.55, sheen: 1, sheenColor: new THREE.Color(0xf0f0e0), sheenRoughness: 0.4, clearcoat: 0.4, clearcoatRoughness: 0.3 });
+    const silk = new THREE.MeshPhysicalMaterial({ color: 0x9a9484, roughness: 0.55, sheen: 0.6, sheenColor: new THREE.Color(0xf0f0e0), sheenRoughness: 0.4, clearcoat: 0.4, clearcoatRoughness: 0.3 });
     const strand = new THREE.MeshStandardMaterial({ color: 0xd8d2c0, roughness: 0.4, transparent: true, opacity: 0.8 });
     const wet = new THREE.MeshPhysicalMaterial({ color: 0x3a1420, roughness: 0.2, clearcoat: 1 });
     const make = (len: number, split: boolean): THREE.Group => {
@@ -750,6 +1294,10 @@ export class Level16CaveBuilder {
       if (SQUEEZES.some((q) => Math.abs(s.p.z - q.z) < q.len)) continue;
       const len = 1.4 + Math.random() * 0.5;
       const c = make(len, k % 4 === 3);
+      const all = new THREE.Group();
+      all.add(c);
+      this.group.add(all);
+      this.far.push({ obj: all, at: s.p.clone(), r: 38 });
       if (k % 2 === 0) {
         // Hung: find the rock over it
         const side = new THREE.Vector3(-s.t.z, 0, s.t.x);
@@ -760,7 +1308,6 @@ export class Level16CaveBuilder {
         const hangY = Math.max(s.p.y + 2.3 + len / 2, roof - 0.5 - len / 2);
         c.position.set(at.x, hangY, at.z);
         c.rotation.set((Math.random() - 0.5) * 0.25, Math.random() * 6, (Math.random() - 0.5) * 0.25);
-        this.group.add(c);
         // Its strands up to the rock
         const top = new THREE.Vector3(at.x, hangY + len / 2 - 0.05, at.z);
         const st: THREE.BufferGeometry[] = [];
@@ -769,89 +1316,39 @@ export class Level16CaveBuilder {
           const end = new THREE.Vector3(at.x + Math.cos(a) * 0.4, roof + 0.2, at.z + Math.sin(a) * 0.4);
           st.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([top, top.clone().lerp(end, 0.5).add(new THREE.Vector3(0, -0.05, 0)), end]), 8, 0.007, 4, false));
         }
-        this.group.add(new THREE.Mesh(mergeGeometries(st, false)!, strand));
+        all.add(new THREE.Mesh(mergeGeometries(st, false)!, strand));
       } else {
         // Stuck to the wall, leaning, its foot near the floor
         const w0 = this.wallPoint(i, k % 4 === 1 ? 1 : -1, 0.9 + len * 0.4, 0);
         const w = this.onRock(w0.p, w0.n, 0.24);
         c.position.copy(w.p);
         c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0).addScaledVector(w.n, -0.25).normalize());
-        this.group.add(c);
       }
+      fold(all);
     }
   }
 
-  /** Water dripping from the roof: where it falls from, and a puddle where it lands. */
+  /** Water dripping from the roof: where it falls from, and still black pools where it lands. */
   private buildDrips(): CaveExtras['drips'] {
     const drips: CaveExtras['drips'] = [];
-    const puddleMat = new THREE.MeshStandardMaterial({ color: 0x0a1418, roughness: 0.02, metalness: 0.6, transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+    const at: { x: number; z: number; r: number }[] = [];
     for (let i = 10; i < samples.length - 10; i += 9) {
       const s = samples[i];
       const side = new THREE.Vector3(-s.t.z, 0, s.t.x);
       const off = (Math.random() - 0.5) * s.w * 1.1;
       const x = s.p.x + side.x * off;
       const z = s.p.z + side.z * off;
-      const floor = caveGround(x, z);
-      const top = new THREE.Vector3(x, s.p.y + s.h * 0.9, z);
-      drips.push({ top, floor, t: Math.random() * 3, every: 0.8 + Math.random() * 2.5 });
-      const pd = new THREE.Mesh(new THREE.CircleGeometry(0.3 + Math.random() * 0.4, 18), puddleMat);
-      pd.rotation.x = -Math.PI / 2;
-      pd.position.set(x, floor + 0.02, z);
-      pd.renderOrder = 2;
-      this.group.add(pd);
-      // A stalactite over it, the drip coming off its tip
-      const st = new THREE.Mesh(new THREE.ConeGeometry(0.12 + Math.random() * 0.15, 0.8 + Math.random() * 1.2, 8, 3), this.rock);
-      st.rotation.x = Math.PI;
-      st.position.set(x, top.y + 0.6, z);
-      this.group.add(st);
+      const roof = this.roofOver(x, z);
+      drips.push({ top: new THREE.Vector3(x, (roof ? roof.p.y : s.p.y + s.h * 0.9) - 0.1, z), floor: caveFloor(x, z), t: Math.random() * 3, every: 0.8 + Math.random() * 2.5 });
+      at.push({ x, z, r: 0.35 + Math.random() * 0.55 });
     }
+    // The caverns' own: wide ones, their mushrooms and crystals standing in them upside down
+    for (const [z, off, r] of [[-40, -0.22, 2.3], [-31, 0.2, 1.5], [-80, 0.22, 2], [-86, -0.2, 1.4], [-133, 0.24, 2.2], [-140, -0.24, 2.9]]) {
+      const p = this.floorAt(nearest(0, z).i, off);
+      at.push({ x: p.x, z: p.z, r });
+    }
+    this.group.add(pools(at, caveFloor));
     return drips;
-  }
-
-  /** Glowing fungus on the walls and floor-edges, crystals in clusters, more stalactites. */
-  private buildGlow(): void {
-    const fungus = new THREE.MeshStandardMaterial({ color: 0x101820, emissive: 0x3aa8d8, emissiveIntensity: 0.55, roughness: 0.5 });
-    const crystal = new THREE.MeshStandardMaterial({ color: 0x1a0828, emissive: 0x8040d0, emissiveIntensity: 0.8, roughness: 0.15 });
-    this.glowMats.push(fungus, crystal);
-    const cap = new THREE.SphereGeometry(0.08, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
-    cap.scale(1, 0.5, 1);
-    const shard = new THREE.OctahedronGeometry(0.18, 0);
-    shard.scale(0.6, 2.4, 0.6);
-    const capM = new THREE.InstancedMesh(cap, fungus, 900);
-    const shardM = new THREE.InstancedMesh(shard, crystal, 260);
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    let nc = 0;
-    let ns = 0;
-    for (let i = 0; i < samples.length; i += 2) {
-      for (const side of [-1, 1]) {
-        if (Math.random() < 0.16 && nc < 900) {
-          const w = this.wallPoint(i, side, Math.random() * 1.2, -0.05);
-          for (let k = 0; k < 2 && nc < 900; k++) {
-            q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), w.n.clone().add(new THREE.Vector3(0, 1.5, 0)).normalize());
-            const s = 0.6 + Math.random() * 1.2;
-            m4.compose(w.p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.4)), q, new THREE.Vector3(s, s, s));
-            capM.setMatrixAt(nc++, m4);
-          }
-        }
-        if (Math.random() < 0.035 && ns < 255) {
-          const w = this.wallPoint(i, side, 0.5 + Math.random() * 3, 0.1);
-          for (let k = 0; k < 4 && ns < 260; k++) {
-            q.setFromEuler(new THREE.Euler((Math.random() - 0.5) * 1.4, Math.random() * 6, (Math.random() - 0.5) * 1.4));
-            const s = 0.5 + Math.random() * 1.2;
-            m4.compose(w.p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.5)), q, new THREE.Vector3(s, s, s));
-            shardM.setMatrixAt(ns++, m4);
-          }
-        }
-      }
-    }
-    capM.count = nc;
-    shardM.count = ns;
-    for (const im of [capM, shardM]) {
-      im.instanceMatrix.needsUpdate = true;
-      im.frustumCulled = false;
-      this.group.add(im);
-    }
   }
 
   /**
@@ -873,11 +1370,38 @@ export class Level16CaveBuilder {
       hole.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), w.n.clone().negate());
       hole.scale.set(1, 1.3, 1.4);
       this.group.add(hole);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.35, 10, 24), this.rock);
+      const lip: THREE.BufferGeometry = new THREE.TorusGeometry(1.3, 0.38, 12, 34);
+      lip.deleteAttribute('uv');
+      {
+        const lp = lip.getAttribute('position') as THREE.BufferAttribute;
+        for (let k = 0; k < lp.count; k++) {
+          const x = lp.getX(k);
+          const y = lp.getY(k);
+          const f = 0.86 + ridged(x * 0.9 + zc, y * 0.9) * 0.34;
+          lp.setXYZ(k, x * f, y * f, lp.getZ(k) * (0.8 + f * 0.6));
+        }
+      }
+      const rim = new THREE.Object3D();
       rim.position.copy(w.p).addScaledVector(w.n, 0.1);
       rim.lookAt(rim.position.clone().add(w.n));
       rim.scale.set(1, 1.3, 1);
-      this.group.add(rim);
+      rim.updateMatrix();
+      lip.applyMatrix4(rim.matrix);
+      lip.computeVertexNormals();
+      this.bare.push({ g: lip, z0: w.p.z - 2, z1: w.p.z + 2 });
+      this.chunks.push({ mesh: hole, lo: 0, hi: SIGHT, z0: w.p.z - 2, z1: w.p.z + 2 });
+      // In it, watching: eyes, a pair to each of them
+      const pairs: THREE.BufferGeometry[] = [];
+      for (let k = 0; k < n; k++) {
+        const x = (k - (n - 1) / 2) * 0.46;
+        const y = -0.35 + ((k * 7) % 3) * 0.33;
+        for (const s of [-1, 1]) pairs.push(part(new THREE.SphereGeometry(0.034, 8, 6).scale(1.25, 0.8, 0.6).translate(x + s * 0.075, y, (k % 2) * 0.16), 0xff5a2a, 1));
+      }
+      const eyes = new THREE.Mesh(whole(pairs), this.bio);
+      eyes.position.copy(w.p).addScaledVector(w.n, 0.12);
+      eyes.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), w.n);
+      this.group.add(eyes);
+      this.eyes.push({ obj: eyes, pack: out.length, at: eyes.position.clone() });
       const at: { x: number; z: number }[] = [];
       for (let k = 0; k < n; k++) {
         const p = w.p.clone().addScaledVector(w.n, 0.9 + (k % 2) * 0.6);
@@ -898,13 +1422,18 @@ export class Level16CaveBuilder {
    */
   private buildReturnStation(): { portal: Level16Data['portal']; ret: CaveExtras['ret'] } {
     const outer = new THREE.Group();
-    this.retRoom = outer;
     outer.position.set(0, RETURN_ROOM.y, RZ);
     outer.rotation.y = Math.PI;
     const g = new THREE.Group();
     g.position.z = -134.5;
     outer.add(g);
     this.group.add(outer);
+    // What's in it: drawn only once he's near enough to see in at the door
+    const inside = new THREE.Group();
+    inside.position.copy(g.position);
+    outer.add(inside);
+    this.retRoom = inside;
+    this.far.push({ obj: outer, at: new THREE.Vector3(0, RETURN_ROOM.y + 1.5, RZ), r: 46 });
     const x0 = -4;
     const x1 = 4;
     const z0 = 131;
@@ -942,7 +1471,17 @@ export class Level16CaveBuilder {
     // Its door, standing open on to the cave
     const door = airlock(g, solid, { z0, h });
     door.open(1);
-    const furn = furnishStation(g, solid, { x0, x1, z0, z1, h });
+    const furn = furnishStation(inside, solid, { x0, x1, z0, z1, h });
+    this.buildFront(g, { x0, x1, z0, h });
+    // The seven hundred pieces of it that never move, as a few dozen
+    oneOfEach(outer);
+    fold(inside, furn.moving);
+    foldNodes(outer, new Set(furn.moving));
+    // (its lights stay on when it's not drawn: one fewer, and every material there is would have to be made over)
+    this.group.updateMatrixWorld(true);
+    const lamps: THREE.Object3D[] = [];
+    outer.traverse((o) => void ((o as THREE.Light).isLight && lamps.push(o)));
+    for (const l of lamps) this.group.attach(l);
     solid(RECEIVER.x - 1.05, -0.1, RECEIVER.z - 1.05, RECEIVER.x + 1.05, 0.122, RECEIVER.z + 1.05);
     // A cold light in it, after the dark of the cave
     const light = new THREE.PointLight(0xdfeeff, 5, 10, 1.4);
@@ -1020,6 +1559,100 @@ export class Level16CaveBuilder {
     };
   }
 
+  /**
+   * The front of it, as he comes on it from the cave: plate gone to rust and
+   * weeping it, ribs, pipes run off into the rock, the frame's hazard paint;
+   * two lamps on it still burning, and what's inside spilling out of the door.
+   */
+  private buildFront(g: THREE.Group, r: { x0: number; x1: number; z0: number; h: number }): void {
+    const c = makeCanvas(1024, 400);
+    const x = c.getContext('2d')!;
+    x.fillStyle = '#4c5458';
+    x.fillRect(0, 0, 1024, 400);
+    for (let k = 0; k < 8; k++)
+      for (let j = 0; j < 2; j++) {
+        const v = 66 + Math.random() * 22;
+        x.fillStyle = `rgb(${v},${v + 7},${v + 9})`;
+        x.fillRect(k * 128 + 3, j * 200 + 3, 122, 194);
+        x.fillStyle = 'rgba(0,0,0,0.5)';
+        for (const [a, b] of [[12, 12], [112, 12], [12, 184], [112, 184], [62, 12], [62, 184]]) x.fillRect(k * 128 + a, j * 200 + b, 5, 5);
+      }
+    // Rust out of every seam and down
+    for (let k = 0; k < 260; k++) {
+      const px = Math.random() * 1024;
+      const py = Math.random() < 0.6 ? Math.round(Math.random()) * 200 : Math.random() * 400;
+      const l = 20 + Math.random() * 150;
+      const gr = x.createLinearGradient(0, py, 0, py + l);
+      gr.addColorStop(0, `rgba(${110 + Math.random() * 50},${50 + Math.random() * 20},24,${0.2 + Math.random() * 0.4})`);
+      gr.addColorStop(1, 'rgba(90,44,24,0)');
+      x.fillStyle = gr;
+      x.fillRect(px, py, 2 + Math.random() * 9, l);
+    }
+    const damp = x.createLinearGradient(0, 250, 0, 400);
+    damp.addColorStop(0, 'rgba(10,18,14,0)');
+    damp.addColorStop(1, 'rgba(10,18,14,0.75)');
+    x.fillStyle = damp;
+    x.fillRect(0, 0, 1024, 400);
+    x.font = 'bold 32px Arial';
+    x.fillStyle = 'rgba(216,210,190,0.72)';
+    x.fillText('K09-A', 160, 112);
+    x.font = 'bold 14px Arial';
+    x.fillText('RETURN GATE', 162, 136);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    const plate = new THREE.MeshStandardMaterial({ map: t, roughness: 0.62, metalness: 0.35 });
+    const w = r.x1 - r.x0 + 0.4;
+    const z = r.z0 - 0.212;
+    const sheet = (x0: number, y0: number, x1: number, y1: number): THREE.Mesh => {
+      const p = new THREE.PlaneGeometry(x1 - x0, y1 - y0);
+      const uv = p.getAttribute('uv') as THREE.BufferAttribute;
+      // (seen from outside: its right's the room's left)
+      for (let i = 0; i < 4; i++) uv.setXY(i, 1 - ((uv.getX(i) ? x0 : x1) + w / 2) / w, (uv.getY(i) ? y1 : y0) / r.h);
+      p.rotateY(Math.PI);
+      p.translate((x0 + x1) / 2, (y0 + y1) / 2, z);
+      return new THREE.Mesh(p, plate);
+    };
+    g.add(sheet(-w / 2, 0, -1, r.h), sheet(1, 0, w / 2, r.h), sheet(-1, 2.5, 1, r.h));
+    const iron = new THREE.MeshStandardMaterial({ color: 0x33383c, roughness: 0.5, metalness: 0.6 });
+    const rust = new THREE.MeshStandardMaterial({ color: 0x6a4028, roughness: 0.75, metalness: 0.3 });
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, px: number, py: number, pz: number): void => {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(px, py, pz);
+      g.add(o);
+    };
+    // What it stands on: a footing let into the cave's floor, stained, with a grating at the door
+    const foot = new THREE.MeshStandardMaterial({ color: 0x3d3c3a, roughness: 0.95 });
+    for (const s of [-1, 1]) {
+      const b = new THREE.BoxGeometry(w / 2 - 0.85, 0.9, 0.62);
+      add(b, foot, s * (0.95 + (w / 2 - 0.85) / 2), -0.4, z - 0.1);
+    }
+    add(new THREE.BoxGeometry(2.1, 0.9, 0.9), foot, 0, -0.47, z - 0.22);
+    for (let k = 0; k < 9; k++) add(new THREE.BoxGeometry(1.9, 0.02, 0.035), iron, 0, -0.012, z - 0.62 + k * 0.075);
+    for (const px of [-4.1, -3.05, -1.95, 1.95, 3.05, 4.1]) add(new THREE.BoxGeometry(0.12, r.h, 0.12), iron, px, r.h / 2, z - 0.05);
+    for (const py of [0.08, r.h - 0.08]) add(new THREE.BoxGeometry(w, 0.16, 0.16), iron, 0, py, z - 0.06);
+    for (const [y0, rr, m] of [[2.72, 0.055, rust], [2.9, 0.035, iron], [0.42, 0.07, rust]] as [number, number, THREE.Material][])
+      for (const s of [-1, 1]) {
+        const cv = new THREE.CatmullRomCurve3([new THREE.Vector3(s * 1.35, y0, z - 0.02), new THREE.Vector3(s * 1.4, y0, z - 0.16), new THREE.Vector3(s * 2.6, y0 + 0.02, z - 0.18), new THREE.Vector3(s * 4.0, y0 + 0.1, z - 0.2), new THREE.Vector3(s * 5.4, y0 + 0.5, z - 0.1)]);
+        g.add(new THREE.Mesh(new THREE.TubeGeometry(cv, 26, rr, 9), m));
+        for (const u of [0.35, 0.6]) {
+          const p = cv.getPointAt(u);
+          add(new THREE.BoxGeometry(0.05, rr * 3, rr * 3), iron, p.x, p.y, p.z);
+        }
+      }
+    const lamp = new THREE.MeshStandardMaterial({ color: 0x3a2a10, emissive: 0xffb45a, emissiveIntensity: 2.4 });
+    for (const s of [-1, 1]) {
+      add(new THREE.BoxGeometry(0.34, 0.2, 0.2), iron, s * 1.5, 2.78, z - 0.14);
+      const o = new THREE.Mesh(new THREE.CircleGeometry(0.075, 18), lamp);
+      o.position.set(s * 1.5, 2.77, z - 0.245);
+      o.rotation.y = Math.PI;
+      g.add(o);
+      this.shine(roomToWorld(s * 1.6, 2.5, r.z0 - 0.9), 0xffa850, 6.5, 1.5);
+    }
+    this.shine(roomToWorld(0, 1.5, r.z0 - 1), 0xcfe6ff, 8.5, 1.9);
+    this.glows.push({ x: 0, z: RETURN_ROOM.z1 + 0.6, r: 5.5, color: 0xcfe0ff, k: 0.8 });
+  }
+
   /** The tracker's map: the passage drawn from above. */
   private buildMap(): HTMLCanvasElement {
     const W = 240;
@@ -1043,53 +1676,99 @@ export class Level16CaveBuilder {
   }
 }
 
-/** Wet rock: seamless noise, darker and smoother than the canyon's, glistening (its own bump). */
-function wetRock(bump = false): THREE.CanvasTexture {
-  const S = 256;
+/**
+ * The cave's rock, not a picture but what it's made from: red its height
+ * (lumps, cracks, grain), green where the wet's got to, blue the threads
+ * that grow through it (where it crosses the middle). Seamless.
+ */
+function caveRock(): THREE.CanvasTexture {
+  const S = 512;
   const c = makeCanvas(S, S);
   const g = c.getContext('2d')!;
   const img = g.createImageData(S, S);
-  const P = 8;
-  const hash = (x: number, y: number): number => {
-    const s = Math.sin(((x % P) + P) % P * 127.1 + (((y % P) + P) % P) * 311.7) * 43758.5453;
-    return s - Math.floor(s);
-  };
-  const noise = (x: number, y: number, p: number): number => {
-    const xi = Math.floor(x);
-    const yi = Math.floor(y);
-    const xf = x - xi;
-    const yf = y - yi;
-    const u = xf * xf * (3 - 2 * xf);
-    const v = yf * yf * (3 - 2 * yf);
-    const m = (a: number): number => ((a % p) + p) % p;
-    const a = hash(m(xi), m(yi));
-    const b = hash(m(xi + 1), m(yi));
-    const cc = hash(m(xi), m(yi + 1));
-    const d = hash(m(xi + 1), m(yi + 1));
-    return a + (b - a) * u + (cc - a) * v + (a - b - cc + d) * u * v;
-  };
+  const P = 6;
   for (let j = 0; j < S; j++)
     for (let i = 0; i < S; i++) {
       const u = (i / S) * P;
       const v = (j / S) * P;
-      let h = 0;
-      let amp = 0.5;
-      let f = 1;
-      for (let o = 0; o < 5; o++) {
-        h += noise(u * f, v * f, P * f) * amp;
-        f *= 2;
-        amp *= 0.5;
-      }
-      const k = (j * S + i) * 4;
-      const val = bump ? h * 255 : 50 + h * 110;
-      img.data[k] = val;
-      img.data[k + 1] = bump ? val : val * 0.96;
-      img.data[k + 2] = bump ? val : val * 0.9;
-      img.data[k + 3] = 255;
+      const a = periodicFbm(u, v, P, 3);
+      const b = periodicFbm(u * 2 + 5, v * 2 + 1, P * 2, 3);
+      // Cracks: where two folds of noise meet, warped by a third
+      const k = Math.abs(periodicFbm(u + a * 0.9, v + b * 0.9, P, 3) - 0.44);
+      const crack = Math.min(1, k * 26);
+      const grain = periodicFbm(u * 9, v * 9, P * 9, 2) - 0.37;
+      const pit = Math.max(0, periodicFbm(u * 4 + 3, v * 4, P * 4, 2) - 0.47) * 0.9;
+      const h = 0.22 + a * 0.52 + b * 0.34 + grain * 0.34 - (1 - crack) * 0.22 - pit;
+      const o = (j * S + i) * 4;
+      img.data[o] = Math.max(0, Math.min(255, h * 255));
+      img.data[o + 1] = Math.max(0, Math.min(255, (periodicFbm(u + 2, v + 3, P, 4) * 1.15 - 0.04) * 255));
+      img.data[o + 2] = Math.max(0, Math.min(255, (periodicFbm(u + b * 0.5 + 1, v + a * 0.7, P, 3) * 1.12) * 255));
+      img.data[o + 3] = 255;
     }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  if (!bump) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** What's left of the outside, seen from in the cave: the canyon in a violet dusk, its cliffs one behind another in the haze, the ringed world over them. */
+function mouthLight(): THREE.CanvasTexture {
+  const S = 512;
+  const c = makeCanvas(S, S);
+  const g = c.getContext('2d')!;
+  const r = g.createLinearGradient(0, 40, 0, 330);
+  r.addColorStop(0, '#1d1840');
+  r.addColorStop(0.55, '#4b4290');
+  r.addColorStop(1, '#8d83cf');
+  g.fillStyle = r;
+  g.fillRect(0, 0, S, S);
+  g.fillStyle = 'rgba(214,220,255,0.8)';
+  for (let k = 0; k < 90; k++) g.fillRect(Math.random() * S, Math.random() * 230, 1.3, 1.3);
+  // The world overhead, lit from one side
+  const w = g.createRadialGradient(196, 172, 4, 212, 186, 44);
+  w.addColorStop(0, '#cfc0f2');
+  w.addColorStop(0.7, '#7a68b8');
+  w.addColorStop(1, 'rgba(70,60,130,0.2)');
+  g.fillStyle = w;
+  g.beginPath();
+  g.arc(212, 186, 40, 0, 7);
+  g.fill();
+  g.strokeStyle = 'rgba(206,196,255,0.5)';
+  g.lineWidth = 3;
+  g.beginPath();
+  g.ellipse(212, 186, 70, 14, -0.35, 0, 7);
+  g.stroke();
+  // Cliffs: each nearer lot darker, rising at the sides
+  const tint = ['#6f66b4', '#50488e', '#352f68', '#1e1a42'];
+  tint.forEach((col, k) => {
+    g.fillStyle = col;
+    g.beginPath();
+    g.moveTo(0, S);
+    for (let x = 0; x <= S; x += 4) {
+      const side = Math.abs(x / S - 0.5) * 2;
+      const y = 292 + k * 26 - side * side * (110 + k * 34) - periodicFbm((x / S) * 7 + k * 3.7, k + 0.5, 64, 4) * 90 + 40;
+      g.lineTo(x, y);
+    }
+    g.lineTo(S, S);
+    g.fill();
+    const mist = g.createLinearGradient(0, 270 + k * 28, 0, 390 + k * 28);
+    mist.addColorStop(0, 'rgba(150,140,222,0)');
+    mist.addColorStop(1, `rgba(140,132,214,${0.34 - k * 0.06})`);
+    g.fillStyle = mist;
+    g.fillRect(0, 270 + k * 28, S, S);
+  });
+  // Trees like great mushrooms, black against it, a light or two in them
+  for (const [x, h, k] of [[120, 92, 1], [168, 58, 0.7], [352, 74, 0.85], [404, 118, 1.2], [300, 40, 0.5]] as [number, number, number][]) {
+    g.fillStyle = '#141030';
+    g.fillRect(x - 3 * k, 398 - h, 6 * k, h + 20);
+    g.beginPath();
+    g.ellipse(x, 398 - h, 30 * k, 13 * k, 0, Math.PI, 0);
+    g.fill();
+    g.fillStyle = 'rgba(120,240,220,0.9)';
+    for (let j = 0; j < 5; j++) g.fillRect(x + (Math.random() - 0.5) * 48 * k, 398 - h + Math.random() * 14, 2, 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fold, foldNodes } from '../environment/AlienAir';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
@@ -966,6 +967,9 @@ export class MawTrap {
     this.hitbox.position.y = 0.4;
     this.hitbox.userData.trap = this;
     this.group.add(this.hitbox);
+    // (each petal and its teeth, and all that never moves, as a mesh or two)
+    for (const p of this.petals) fold(p);
+    fold(this.group, [...this.petals, this.hitbox]);
     this.pose();
   }
 
@@ -1265,6 +1269,7 @@ export class SpiderBoss {
       head.root.scale.setScalar(1 / 1.3);
       for (const t of head.tendrils) t.scale.setScalar(0.4);
       wrist.add(head.root);
+      foldNodes(head.root, new Set<THREE.Object3D>([head.core]));
       head.root.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) this.hitMeshes.push(o);
       });
@@ -1308,6 +1313,7 @@ export class SpiderBoss {
     }
     this.body.scale.setScalar(1.3);
     this.group.add(this.body);
+    foldNodes(this.group, new Set(this.hitMeshes.concat(this.mouthCore, this.legs.flatMap((l) => [l.thigh, l.shin, l.knee]))));
     for (const o of this.hitMeshes) o.userData.boss = this;
     this.group.traverse((o) => (o.castShadow = false));
   }

@@ -44,6 +44,7 @@ import { Hound, SpiderBoss, MawTrap, GlowShots, Droplets, grabberHead, wetFlesh,
 import { AlienBlaster } from '../entities/AlienBlaster';
 import { GrabRig, SLAM_HURT, SLAM_KILL, type GrabContact, type GrabWorld } from '../entities/GrabRig';
 import { GrabTongue } from '../entities/GrabTongue';
+import { AIR, airOn, clearAir } from '../environment/AlienAir';
 import { TrackerTablet } from '../entities/TrackerTablet';
 import { SwimArms } from '../entities/SwimArms';
 import { PanicArms } from '../entities/PanicArms';
@@ -434,11 +435,14 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
   private clickHandler = (): void => this.onClick();
   private underLoop: { set(k: number): void; stop(): void } | null = null;
-  private static readonly FOG_AIR = new THREE.Color(0x0d0716);
+  private static readonly FOG_AIR = new THREE.Color(0x1b1836);
+  private static readonly shown = new THREE.Color();
   private static readonly FOG_CAVE = new THREE.Color(0x020204);
+  /** Down in the long cave: not black, but near it, and blue. */
+  private static readonly FOG_DEEP = new THREE.Color(0x070a14);
   private static readonly FOG_WATER = new THREE.Color(0x082a0e);
-  private static readonly HEMI = 1.35;
-  private static readonly MOON = 2.6;
+  private static readonly HEMI = 1.6;
+  private static readonly MOON = 3.2;
 
   constructor(
     ctx: GameContext,
@@ -585,10 +589,17 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.hands = new HarvestHands(this.player.camera);
 
     // ---- Light
-    this.hemi = new THREE.HemisphereLight(0x5a4c86, 0x1c1a14, Level16Scene.HEMI);
-    this.moon = new THREE.DirectionalLight(0xa8b0e8, Level16Scene.MOON);
-    this.moon.position.set(280, 210, 40);
+    this.hemi = new THREE.HemisphereLight(0x7e86c4, 0x3a3048, Level16Scene.HEMI);
+    // The star, low up the canyon ahead of him: what's coming at him is edged with it
+    this.moon = new THREE.DirectionalLight(0xbcd8ff, Level16Scene.MOON);
+    this.moon.position.copy(AIR.uAirSun.value).multiplyScalar(300);
     this.scene.add(this.hemi, this.moon, this.moon.target);
+    if (this.part === 1) {
+      // The great planet's light off the canyon walls behind him, so nothing's only an outline
+      this.fill = new THREE.DirectionalLight(0xaeb0dc, 0);
+      this.fill.position.set(-90, 130, 200);
+      this.scene.add(this.fill, this.fill.target);
+    }
     this.lamp = new THREE.SpotLight(0xe8f4ff, 0, 40, 0.55, 0.5, 1.2);
     // Out past his hands, so it lights what's ahead and not his own arms a foot from it
     this.lamp.position.set(0.05, 0.02, -0.95);
@@ -701,6 +712,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
         this.packPool.push(h);
       }
     }
+    // The creatures, and all the scene's own things, in the same air as the ground they're on
+    airOn(this.scene, this.player.camera);
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -748,6 +761,20 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.flashPool.dispose();
     this.reticle?.dispose();
     this.ui.remove();
+    this.level.dispose?.();
+    // Everything this level made for itself, off the card: it's all made again if he comes back
+    const mats = new Set<THREE.Material>();
+    this.level.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose();
+      for (const x of Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) mats.add(x);
+    });
+    for (const m of mats) {
+      for (const v of Object.values(m)) if (v && (v as THREE.Texture).isTexture) (v as THREE.Texture).dispose();
+      m.dispose();
+    }
+    clearAir();
   }
 
   private checkpointPose(c: number): { pos: THREE.Vector3; yaw: number } {
@@ -4343,7 +4370,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     // The eggs' glow on the rock round them: a few warm lights among the clusters
     // (two, and dim: the dark is the point)
     for (let k = 0; k < 2; k++) {
-      const l = new THREE.PointLight(0xff5a2a, 1.5, 6, 1.8);
+      const l = new THREE.PointLight(0xff5a2a, 0.9, 5, 1.8);
       l.position.set(0, -500, 0);
       this.scene.add(l);
       this.eggLights.push(l);
@@ -4374,7 +4401,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
         if (s > 0.01) e.mesh.scale.setScalar(Math.max(0, s - dt * 3));
         continue;
       }
-      e.mesh.children[1]?.scale.setScalar(0.9 + 0.12 * Math.sin(this.t * 2.5 + e.at.x));
+      // (what's in it, stirring; the shell swelling with it)
+      e.mesh.children[0]?.scale.setScalar(0.96 + 0.045 * Math.sin(this.t * 2.5 + e.at.x));
       const d = e.at.distanceTo(eye);
       if (d < nd) {
         nd = d;
@@ -4471,6 +4499,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ the atmosphere
 
+  private static readonly look = new THREE.Vector3();
+  private near = new THREE.Color();
+  private fill: THREE.DirectionalLight | null = null;
   private lightning(strength = 0.7): void {
     this.flash = strength;
     const a = Math.random() * Math.PI * 2;
@@ -4493,34 +4524,70 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
     this.flash = Math.max(0, this.flash - dt * 4.5);
     const fl = cave || uw ? 0 : this.flash;
-    const want = uw ? Level16Scene.FOG_WATER : cave ? Level16Scene.FOG_CAVE : Level16Scene.FOG_AIR;
+    const want = uw ? Level16Scene.FOG_WATER : this.part === 2 ? Level16Scene.FOG_DEEP : cave ? Level16Scene.FOG_CAVE : Level16Scene.FOG_AIR;
     fog.color.lerp(want, uw ? 1 : Math.min(1, dt * 3));
-    const dens = uw ? 0.13 : this.part === 2 ? 0.085 : cave ? 0.05 : 0.03;
+    const dens = uw ? 0.13 : this.part === 2 ? 0.058 : cave ? 0.05 : 0.0195;
+    // The air: the haze's glow and the mist, gone under water and in rock
+    AIR.uAirT.value = this.t;
+    const open = this.part === 1 && !uw && !cave ? 1 : 0;
+    AIR.uAirOn.value += (open - AIR.uAirOn.value) * (uw ? 1 : Math.min(1, dt * 3));
+    AIR.uGlowK.value = this.part === 1 ? 3.4 : 1.7;
+    AIR.uCave.value = this.part === 2 ? 1 : 0;
+    AIR.uBakeK.value = 1 + 0.08 * Math.sin(this.t * 0.7) + 0.05 * Math.sin(this.t * 1.9);
+    AIR.uMistK.value = 0.55;
+    const under = W.groundY(p.camera.position.x, p.camera.position.z);
+    if (Math.abs(under - AIR.uMistY.value) < 12) AIR.uMistY.value += (under + 0.2 - AIR.uMistY.value) * Math.min(1, dt * 1.2);
+    else AIR.uMistY.value = Math.max(under, LAKE_BED);
+    const shown = fog.color.getRGB(Level16Scene.shown, THREE.SRGBColorSpace);
+    AIR.uHaze.value.set(shown.r, shown.g, shown.b);
+    if (this.fill) this.fill.intensity = 1.7 * AIR.uAirOn.value;
     L.groundFog.uniforms.uT.value = this.t;
     L.groundFog.uniforms.uScale.value = Math.max(window.innerHeight, 400) * 0.75;
-    L.groundFog.uniforms.uAlpha.value = cave || uw ? 0 : 0.16;
+    L.groundFog.uniforms.uAlpha.value = cave || uw ? 0 : 0.2;
     fog.density = uw ? dens : fog.density + (dens - fog.density) * Math.min(1, dt * 3);
     this.murk.style.opacity = uw ? '1' : '0';
-    const dark = uw ? 0.5 : this.part === 2 ? 0.17 : cave ? 0.18 : 1;
+    const dark = uw ? 0.5 : this.part === 2 ? 0.2 : cave ? 0.18 : 1;
     this.hemi.intensity += (Level16Scene.HEMI * dark + fl * 2.5 - this.hemi.intensity) * Math.min(1, dt * 8 + fl);
     this.moon.intensity += (Level16Scene.MOON * (cave ? 0 : uw ? 0.3 : 1) + fl * 4 - this.moon.intensity) * Math.min(1, dt * 8 + fl);
     L.sky.uniforms.uFlash.value = fl;
     const lampWant = (uw || cave) && p.alive ? 1 : 0;
     this.lampOn += (lampWant - this.lampOn) * Math.min(1, dt * 4);
-    // In the cave its beam is narrower and dies sooner; now and then it stutters
+    // In the long cave it's soft at its edges, and shows in the damp air; now and then it stutters
     if (this.part === 2) {
-      this.lamp.distance = 30;
-      this.lamp.angle = 0.5;
-      this.lamp.penumbra = 0.75;
+      this.lamp.distance = 34;
+      this.lamp.angle = 0.78;
+      this.lamp.penumbra = 1;
+      this.lamp.decay = 0.85;
       this.lampFlicker -= dt;
       if (this.lampFlicker < -0.35) this.lampFlicker = 6 + Math.random() * 10;
     }
     const stutter = this.part === 2 && this.lampFlicker < 0 ? (Math.random() < 0.5 ? 0.15 : 0.7) : 1;
-    this.lamp.intensity = 70 * this.lampOn * stutter;
+    this.lamp.intensity = (this.part === 2 ? 21 : 70) * this.lampOn * stutter;
     this.lampSpill.intensity = 1.4 * this.lampOn;
+    if (this.part === 2) {
+      this.lamp.getWorldPosition(AIR.uBeamDir.value);
+      AIR.uBeamDir.value.subVectors(this.lamp.target.getWorldPosition(Level16Scene.look), AIR.uBeamDir.value).normalize();
+      const k = 0.2 * this.lampOn * stutter;
+      AIR.uBeamC.value.set(0.78 * k, 0.9 * k, k);
+      // The light where he is, on him and on whatever's near him
+      const C = L as Level16Data & Partial<CaveExtras>;
+      if (C.lightAt) {
+        const c = C.lightAt(p.camera.position, this.near);
+        this.hemi.color.lerp(this.near.setRGB(0.21 + c.r * 1.6, 0.24 + c.g * 1.6, 0.36 + c.b * 1.6), Math.min(1, dt * 3));
+        this.hemi.groundColor.copy(this.hemi.color).multiplyScalar(0.6);
+      }
+      C.eyes?.forEach((e, i) => {
+        const pk = this.packs[e.pack];
+        const d = e.at.distanceTo(p.camera.position);
+        // Watching from the dark; a slow blink; back in it if he comes right up
+        const blink = Math.sin(this.t * 0.9 + i * 2) > 0.985 || Math.sin(this.t * 0.53 + i) > 0.992;
+        e.obj.visible = !!pk && !pk.spawned && d < 34 && d > 2.2 && !blink;
+      });
+      for (const m of this.traps) m.group.visible = m.group.position.distanceTo(p.camera.position) < 40;
+    }
     this.underLoop?.set(uw ? 1 : 0);
     L.water.uniforms.uT.value = this.t;
-    L.water.uniforms.fogColor.value.copy(fog.color);
+    L.water.uniforms.fogColor.value.setRGB(shown.r, shown.g, shown.b);
     L.water.uniforms.fogDensity.value = fog.density;
     L.sky.uniforms.uT.value = this.t;
     for (const [i, s] of L.specimens.entries()) s.rotation.y = Math.sin(this.t * 0.4 + i) * 0.4;
@@ -4529,10 +4596,18 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const px = p.camera.position.x;
     const pz = p.camera.position.z;
     for (const c of L.chunks) {
-      const s = c.mesh.boundingSphere;
-      if (!s) continue;
-      const d = Math.hypot(s.center.x - px, s.center.z - pz) - s.radius;
-      c.mesh.visible = d < 150 && (c.lod === 'any' || (c.lod === 'near' ? d < 26 : d >= 26));
+      const s = (c.mesh as THREE.InstancedMesh).boundingSphere;
+      const d = c.z0 !== undefined ? Math.max(c.z0 - pz, pz - c.z1!) : s ? Math.hypot(s.center.x - px, s.center.z - pz) - s.radius : 0;
+      // (inside its bounds it's nothing off, however far in)
+      c.mesh.visible = Math.max(0, d) >= c.lo && d < c.hi;
+    }
+    const look = p.camera.getWorldDirection(Level16Scene.look);
+    L.lod?.(px, pz, Math.atan2(-look.x, -look.z));
+    for (const f of L.far) f.obj.visible = Math.hypot(f.at.x - px, f.at.z - pz) < f.r;
+    if (this.part === 1) {
+      // The maws, and the big one in its clearing, only once the haze would let them be seen
+      for (const m of this.traps) m.group.visible = Math.hypot(m.group.position.x - px, m.group.position.z - pz) < 62;
+      this.boss.group.visible = Math.hypot(this.boss.body.position.x - px, this.boss.body.position.z - pz) < 112;
     }
     this.sealStation();
     this.bubbleT -= dt;

@@ -58,6 +58,8 @@ const ACID = KIND_GLOW.acid;
 const ACID_GREEN = new THREE.Color(0x8cff2a);
 const ACID_GLOW = new THREE.Color(0x2f8a08);
 const LIFT_SPEED = 2.2;
+/** The tower's machinery, humming under the whole level. */
+const HUM_LEVEL = 0.5;
 /** A drop of more than this and he doesn't get up from it. */
 const FALL_KILL = 6.5;
 /** The top of the north-west lift's run, the north lift waiting beside it, locked. */
@@ -225,6 +227,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private pooled = new Set<Enemy>();
   private crew: Crew[] = [];
   private disco!: DiscoRig;
+  private hum: { stop(): void } | null = null;
   private discoSound: { setDistance(m: number): void; stop(): void } | null = null;
   private laserSound: { set(k: number): void; fire(on: boolean): void; setDistance(m: number): void; stop(): void } | null = null;
   private motor: { set(k: number): void; setDistance(m: number): void; stop(): void } | null = null;
@@ -437,6 +440,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.discoSound = audio.discoLoop();
     this.laserSound = audio.laserLoop();
     this.motor = audio.winchLoop();
+    this.hum = audio.toneLoop('audio/fx/industrial-hum.mp3', 83, HUM_LEVEL);
     this.skipTo(this.checkpoint);
   }
 
@@ -3427,6 +3431,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.laserSound?.stop();
     this.motor?.stop();
     this.wind?.stop();
+    this.hum?.stop();
     this.hud.destroy();
     this.dialogue.destroy();
     this.ui.remove();

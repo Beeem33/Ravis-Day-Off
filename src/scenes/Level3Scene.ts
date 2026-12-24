@@ -694,7 +694,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.gunnerBurst -= dt;
     if (this.gunnerBurst <= 0) {
       this.gunnerBurst = 0.1;
-      this.ctx.audio.enemyGunshot(g.position.distanceTo(this.player.position) * 0.6);
+      this.ctx.audio.enemyGunshot(g.position.distanceTo(this.player.position) * 0.6, 'mounted');
       g.flashMuzzle();
       // Rounds leave the vehicle gun, not anything in his hands
       L.truckGunMount.updateWorldMatrix(true, false);

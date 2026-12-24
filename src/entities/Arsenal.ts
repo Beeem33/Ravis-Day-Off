@@ -168,9 +168,9 @@ export class Arsenal {
     };
     this.shotgun = new ShotgunViewmodel(cam);
     this.shotgun.onPumpEvent = (e) => {
-      if (e === 'back') audio.pumpBack();
+      if (e === 'back') audio.pumpBack(true);
       else if (e === 'eject') this.dropShell(this.shotgun);
-      else if (e === 'forward') audio.pumpForward();
+      else if (e === 'forward') audio.pumpForward(true);
     };
     this.shotgun.onReloadEvent = (e) => {
       if (e === 'shellIn') {
@@ -656,8 +656,7 @@ export class Arsenal {
   private shootV2(): void {
     const { audio, bus, player, particles } = this.host;
     this.proto.fire();
-    audio.shotgunBlast();
-    audio.shotgunBlast();
+    audio.shotgunBlast(2);
     bus.emit(Events.ShotFired, { gun: 'shotgun' });
     bus.emit(Events.Sound, { position: player.position.clone(), radius: 36, kind: 'gunshot' });
     const cam = player.camera;

@@ -620,7 +620,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
 
   private executeCivilian(enemy: Enemy, victim: Enemy): void {
     const { audio, bus } = this.ctx;
-    audio.enemyGunshot(enemy.position.distanceTo(this.player.position));
+    audio.enemyGunshot(enemy.position.distanceTo(this.player.position), enemy.gunKind);
     enemy.flashMuzzle();
     bus.emit(Events.Sound, { position: enemy.position.clone(), radius: 25, kind: 'gunshot' });
     const muzzle = enemy.muzzleWorld();

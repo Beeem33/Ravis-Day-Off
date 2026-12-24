@@ -965,8 +965,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.v2.fire();
     this.v2Shells--;
     this.v2Cd = V2_COOLDOWN;
-    audio.shotgunBlast();
-    audio.shotgunBlast();
+    audio.shotgunBlast(2);
     bus.emit(Events.ShotFired, { gun: 'shotgun' });
     const cam = p.camera;
     cam.updateMatrixWorld(true);

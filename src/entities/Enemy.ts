@@ -1418,6 +1418,11 @@ export class Enemy {
     gun.position.set(loc.x, loc.y - 0.02, loc.z - 0.02);
   }
 
+  /** What he's shooting with, for the sound of it. */
+  get gunKind(): 'rifle' | 'pistol' {
+    return this.pistolOn ? 'pistol' : 'rifle';
+  }
+
   /** The end of the pistol's barrel, once equipPistol() has given him one; the rifle's otherwise. */
   pistolMuzzleWorld(out = new THREE.Vector3()): THREE.Vector3 {
     if (!this.pistolMuzzle) return this.muzzleWorld(out);

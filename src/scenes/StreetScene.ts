@@ -904,7 +904,7 @@ export class StreetScene implements GameScene {
       if (this.radioTwistT > 0.3) this.radioTwistT = -1;
     }
     if (looking && input.wasPressed('KeyE')) {
-      audio.mouseClick();
+      audio.knobClick();
       this.radioTwistT = 0;
       this.radioTo(this.radioIdx + 1 >= RADIO.length ? -1 : this.radioIdx + 1);
     }

@@ -2178,7 +2178,7 @@ export class Level19SkyScene implements GameScene {
     const dir = to.clone().sub(from).normalize();
     this.particles.muzzleFlash(from, dir);
     this.particles.tracer(from, to.clone().addScaledVector(dir, hit ? 0 : 40), 0xffc890);
-    audio.enemyGunshot(dist);
+    audio.enemyGunshot(dist, 'pistol');
     if (hit) {
       this.hurt(1, 'AN FBI AGENT');
       this.holesIn += 1;
@@ -2240,7 +2240,7 @@ export class Level19SkyScene implements GameScene {
           const to = this.pos.clone().add(hit ? V(0, 0, 0) : V(Math.random() - 0.5, 0.4 + Math.random(), Math.random() - 0.5).multiplyScalar(2));
           this.particles.muzzleFlash(from, to.clone().sub(from).normalize());
           this.particles.tracer(from, to, 0xffd9a0);
-          this.ctx.audio.enemyGunshot(d);
+          this.ctx.audio.enemyGunshot(d, 'pistol');
           this.holesIn += hit ? 1 : 0.7;
           if (hit) this.hurt(1, 'THE BOSS');
           else if (d < 50) this.ctx.audio.bulletWhiz();

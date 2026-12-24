@@ -288,11 +288,11 @@ export class TermsComputer {
     if (this.typing && id !== 'omni' && id !== 'gsearch') this.typing = false;
     if (!h) return;
     if (h.win) this.focus(h.win);
+    this.audio.mouseClick();
     if (right) {
       h.right?.();
       return;
     }
-    this.audio.mouseClick();
     const dbl = this.lastDown.id === id && this.time - this.lastDown.t < 0.45;
     this.lastDown = { id, t: dbl ? -9 : this.time };
     if (dbl && h.dbl) h.dbl();
@@ -373,7 +373,6 @@ export class TermsComputer {
       this.wins.push(win);
       // Every pop-up ad screams, on a loop, until it's closed: a screen full of them is a din
       if (isAd(app)) this.adNoise.set(win, this.audio.sampleLoop('audio/bird-scream.mp3', 0.4));
-      this.audio.mouseClick();
       return;
     }
     const at: Record<'terms' | 'chrome' | 'bin', Rect> = {
@@ -464,7 +463,6 @@ export class TermsComputer {
       this.blockedUrl = q.replace(/^https?:\/\//i, '');
       this.go('blocked');
     } else this.go('results');
-    this.audio.mouseClick();
   }
 
   private block(url: string): void {

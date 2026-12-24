@@ -781,7 +781,7 @@ export class StairwellScene extends CombatScene<StairwellData> {
     const { audio, bus } = this.ctx;
     const player = this.player;
     const dist = player.position.distanceTo(enemy.position);
-    audio.enemyGunshot(dist);
+    audio.enemyGunshot(dist, enemy.gunKind);
     enemy.flashMuzzle();
     bus.emit(Events.Sound, { position: enemy.position.clone(), radius: 25, kind: 'gunshot' });
     const muzzle = enemy.muzzleWorld();

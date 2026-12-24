@@ -1061,7 +1061,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
     const { audio, bus } = this.ctx;
     const player = this.player;
     const dist = player.position.distanceTo(enemy.position);
-    audio.enemyGunshot(dist);
+    audio.enemyGunshot(dist, enemy.gunKind);
     enemy.flashMuzzle();
     bus.emit(Events.Sound, { position: enemy.position.clone(), radius: 25, kind: 'gunshot' });
 

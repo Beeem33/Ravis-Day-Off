@@ -1,7 +1,8 @@
 /**
- * AudioManager — fully procedural Web Audio SFX + music. No audio assets;
- * everything (gunshots, glass, footsteps, the guard's muffled lo-fi mix,
- * the General and his flying cars, the boss music) is synthesized at runtime.
+ * AudioManager — Web Audio SFX + music, most of it synthesized at runtime
+ * (glass, footsteps, the guard's muffled lo-fi mix, the General and his flying
+ * cars, the boss music). Ravi's guns, the pump, the can, the computers' mouse,
+ * Level 18's hum and the songs are recordings (public/audio).
  */
 
 // ------------------------------------------------- Level 8: shared curves
@@ -157,6 +158,20 @@ export interface VoicePlayer {
   stop(): void;
 }
 
+/**
+ * How loud each recording is played (they're all cut to the same peak): a
+ * little over the synthesised sound it took over from, in the same order.
+ */
+const AK_LEVEL = 1;
+const AK_FAR_LEVEL = 0.52;
+const PISTOL_LEVEL = 0.5;
+const PISTOL_FAR_LEVEL = 0.3;
+const SHOTGUN_LEVEL = 0.65;
+const SHOTGUN_V2_LEVEL = 0.95;
+const PUMP_LEVEL = 0.4;
+const CAN_LEVEL = 0.3;
+const CLICK_LEVEL = 0.18;
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -194,6 +209,7 @@ export class AudioManager {
   unlock(): void {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') void this.ctx.resume();
+      this.loadRecordings();
       return;
     }
     this.ctx = new AudioContext();
@@ -218,6 +234,7 @@ export class AudioManager {
     this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = this.noiseBuffer.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this.loadRecordings();
   }
 
   get ready(): boolean {
@@ -267,6 +284,150 @@ export class AudioManager {
       this.samples.set(url, p);
     }
     return p;
+  }
+
+  // ------------------------------------------------------------- recordings
+
+  /**
+   * The recorded one-shots (public/audio/fx): the guns, the pump, the can,
+   * the mouse. Each file starts on the sound itself, so it lands on the frame
+   * it's asked for, and they're all fetched the moment sound is unlocked, so
+   * the first shot of a level isn't late. Until one has arrived `rec` says no
+   * and the synthesised sound it replaces is played instead.
+   */
+  private static readonly RECORDINGS = [
+    'ak-1', 'ak-2', 'ak-3', 'ak-4', 'ak-5', 'ak-6', 'pistol-1', 'pistol-2', 'shotgun',
+    'pump-back', 'pump-forward', 'pump-back-slow', 'pump-forward-slow', 'can-open', 'mouse-click'
+  ];
+  private recordings = new Map<string, AudioBuffer>();
+
+  private loadRecordings(): void {
+    for (const name of AudioManager.RECORDINGS) {
+      if (this.recordings.has(name)) continue;
+      const url = `audio/fx/${name}.wav`;
+      void this.sample(url).then((buf) => {
+        if (buf) this.recordings.set(name, buf);
+        else this.samples.delete(url); // (it didn't come: ask again next time)
+      });
+    }
+  }
+
+  /** What's sounding now, by group: a gun talks over its own last shot. */
+  private recVoices = new Map<string, { src: AudioBufferSourceNode; g: GainNode; level: number }[]>();
+
+  /**
+   * Play a recording now; false if it isn't loaded yet. `group` is whose
+   * voice it is: past `voices` of them at once the oldest is faded out
+   * quickly under the new one, so a gun firing faster than its recording
+   * rings out sounds like one gun firing, not a pile of echoes.
+   */
+  private rec(name: string, gain: number, o: { rate?: number; lowpass?: number; group?: string; voices?: number; cut?: number; length?: number } = {}): boolean {
+    const ctx = this.ctx;
+    const buf = this.recordings.get(name);
+    if (!ctx || !buf) return false;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = o.rate ?? 1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, t);
+    let tail: AudioNode = src;
+    if (o.lowpass && o.lowpass < 18000) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = o.lowpass;
+      f.Q.value = 0.5;
+      src.connect(f);
+      tail = f;
+    }
+    tail.connect(g).connect(this.sfxBus);
+    src.start(t);
+    if (o.length) {
+      g.gain.setTargetAtTime(0, t + o.length * 0.5, o.length * 0.12);
+      src.stop(t + o.length * 1.2);
+    }
+    if (o.group) {
+      const live = this.recVoices.get(o.group) ?? [];
+      this.recVoices.set(o.group, live);
+      const cut = o.cut ?? 0.03;
+      while (live.length >= (o.voices ?? 1)) {
+        const old = live.shift()!;
+        old.g.gain.cancelScheduledValues(t);
+        old.g.gain.setTargetAtTime(0, t, cut);
+        old.src.stop(t + cut * 7);
+      }
+      const v = { src, g, level: gain };
+      live.push(v);
+      src.onended = () => {
+        const i = live.indexOf(v);
+        if (i >= 0) live.splice(i, 1);
+        g.disconnect();
+      };
+    } else src.onended = () => g.disconnect();
+    return true;
+  }
+
+  /** Bring a group's own ring-out down to `k` of itself, so what comes next is heard over it. */
+  private duck(group: string, k: number): void {
+    const t = this.ctx?.currentTime ?? 0;
+    for (const v of this.recVoices.get(group) ?? []) v.g.gain.setTargetAtTime(v.level * k, t, 0.02);
+  }
+
+  private lastCut = '';
+  /** One of `n` cuts of the same gun, never the same one twice running. */
+  private cutOf(name: string, n: number): string {
+    let pick = '';
+    do pick = `${name}-${1 + Math.floor(Math.random() * n)}`;
+    while (pick === this.lastCut);
+    this.lastCut = pick;
+    return pick;
+  }
+
+  /**
+   * A recorded room tone going round under everything, on the effects bus
+   * (so it goes quiet with the rest when he dies), until stop(). The file has
+   * a little of its own other end on each side of the `length` seconds that
+   * loop, so wherever a decoder starts it, it goes round without a seam.
+   */
+  toneLoop(url: string, length: number, level: number, fadeIn = 2): { set(k: number): void; stop(fade?: number): void } {
+    const ctx = this.ctx;
+    if (!ctx) return { set: () => {}, stop: () => {} };
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0, ctx.currentTime);
+    out.connect(this.sfxBus);
+    let src: AudioBufferSourceNode | null = null;
+    let stopped = false;
+    let k = 1;
+    void this.sample(url).then((buf) => {
+      if (!buf) {
+        this.samples.delete(url);
+        return;
+      }
+      if (stopped) return;
+      src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.loopStart = 0.25;
+      src.loopEnd = 0.25 + length;
+      src.connect(out);
+      src.start(0, 0.25);
+      out.gain.setTargetAtTime(level * k, ctx.currentTime, fadeIn / 3);
+    });
+    return {
+      set: (v: number) => {
+        k = Math.max(0, fin(v, 1));
+        if (src && !stopped) out.gain.setTargetAtTime(level * k, ctx.currentTime, 0.4);
+      },
+      stop: (fade = 0.6) => {
+        if (stopped) return;
+        stopped = true;
+        const now = ctx.currentTime;
+        out.gain.cancelScheduledValues(now);
+        out.gain.setTargetAtTime(0, now, fade / 4);
+        src?.stop(now + fade * 2);
+        window.setTimeout(() => out.disconnect(), fade * 2000 + 200);
+      }
+    };
   }
 
   /**
@@ -756,6 +917,7 @@ export class AudioManager {
 
   playerGunshot(): void {
     if (!this.ctx) return;
+    if (this.rec(this.cutOf('pistol', 2), PISTOL_LEVEL, { rate: 0.985 + Math.random() * 0.03, group: 'pistol', cut: 0.05 })) return;
     // Crack + body + room tail
     this.noise(0.06, 'highpass', 2200, 0.55);
     this.noise(0.16, 'lowpass', 900, 0.75);
@@ -766,6 +928,7 @@ export class AudioManager {
   /** 7.62 rifle: harder crack than the pistol, more body, longer tail. */
   rifleShot(): void {
     if (!this.ctx) return;
+    if (this.rec(this.cutOf('ak', 6), AK_LEVEL, { rate: 0.99 + Math.random() * 0.02, group: 'ak', cut: 0.025 })) return;
     this.noise(0.05, 'highpass', 2600, 0.6);
     this.noise(0.2, 'lowpass', 700, 0.85);
     this.tone('square', 130, 34, 0.15, 0.45);
@@ -881,8 +1044,15 @@ export class AudioManager {
     this.noise(0.03, 'highpass', 2800, 0.14);
   }
 
-  shotgunBlast(): void {
+  /** `power` 2: V2, which hits like two of them. */
+  shotgunBlast(power = 1): void {
     if (!this.ctx) return;
+    if (this.rec('shotgun', power > 1 ? SHOTGUN_V2_LEVEL : SHOTGUN_LEVEL, { rate: 0.985 + Math.random() * 0.03, group: 'shotgun', cut: 0.09 })) return;
+    if (power > 1) this.shotgunSynth();
+    this.shotgunSynth();
+  }
+
+  private shotgunSynth(): void {
     // Wider, deeper than the pistol: big low-end body, broadband crack,
     // and a longer room tail
     this.noise(0.08, 'highpass', 1600, 0.6);
@@ -892,15 +1062,18 @@ export class AudioManager {
     this.noise(0.8, 'bandpass', 350, 0.18, true, 0.6);
   }
 
-  /** Pump hauled back: metal-on-metal clack plus the hull flicked clear. */
-  pumpBack(): void {
+  /** Pump hauled back: metal-on-metal clack plus the hull flicked clear. `slow`: the quad's longer stroke. */
+  pumpBack(slow = false): void {
+    this.duck('shotgun', 0.55); // (V2's is worked while the blast's still going: under it, not lost in it)
+    if (this.rec(slow ? 'pump-back-slow' : 'pump-back', PUMP_LEVEL, { group: 'pump', cut: 0.015 })) return;
     this.noise(0.04, 'highpass', 2200, 0.22);
     this.tone('square', 900, 350, 0.05, 0.16);
     this.noise(0.07, 'lowpass', 800, 0.28);
   }
 
   /** Pump slammed forward: the heavier of the two clacks. */
-  pumpForward(): void {
+  pumpForward(slow = false): void {
+    if (this.rec(slow ? 'pump-forward-slow' : 'pump-forward', PUMP_LEVEL, { group: 'pump', cut: 0.015 })) return;
     this.noise(0.05, 'lowpass', 1000, 0.4);
     this.tone('square', 600, 200, 0.06, 0.2);
     this.noise(0.04, 'highpass', 2600, 0.16);
@@ -912,8 +1085,18 @@ export class AudioManager {
     this.noise(0.05, 'lowpass', 1100, 0.22);
   }
 
-  enemyGunshot(distance: number): void {
+  /**
+   * Somebody else's gun, `distance` metres off: the same AK or pistol Ravi
+   * hears in his own hands, quieter and duller the further away it is.
+   * 'mounted' is the truck's machine gun, which is neither.
+   */
+  enemyGunshot(distance: number, gun: 'rifle' | 'pistol' | 'mounted' = 'rifle'): void {
+    if (gun === 'pistol') {
+      this.npcPistol(distance);
+      return;
+    }
     const a = this.atten(distance, 45) * 0.9 + 0.08;
+    if (gun === 'rifle' && this.rec(this.cutOf('ak', 6), AK_FAR_LEVEL * a, { rate: 0.96 + Math.random() * 0.05, lowpass: 1500 + 11000 * a * a, group: 'others', voices: 8, length: 0.55 })) return;
     this.noise(0.09, 'highpass', 1500, 0.35 * a);
     this.noise(0.22, 'lowpass', 650, 0.6 * a);
     this.tone('square', 120, 35, 0.16, 0.3 * a);
@@ -930,6 +1113,7 @@ export class AudioManager {
   /** Someone else's pistol, across the room: lighter and sharper than a rifle. */
   npcPistol(distance: number): void {
     const a = this.atten(distance, 40) * 0.85 + 0.06;
+    if (this.rec(this.cutOf('pistol', 2), PISTOL_FAR_LEVEL * a, { rate: 0.97 + Math.random() * 0.06, lowpass: 1800 + 11000 * a * a, group: 'others', voices: 8, length: 0.55 })) return;
     this.noise(0.06, 'highpass', 2200, 0.32 * a);
     this.noise(0.14, 'lowpass', 900, 0.42 * a);
     this.tone('square', 160, 50, 0.1, 0.2 * a);
@@ -1431,6 +1615,8 @@ export class AudioManager {
    */
   canCrack(): void {
     if (!this.ctx) return;
+    // (the recording: cut to run out as the can reaches his mouth, a breath before the first gulp)
+    if (this.rec('can-open', CAN_LEVEL)) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     // The tab: a sharp tick with a thin metallic ring behind it
@@ -2039,8 +2225,14 @@ export class AudioManager {
     this.tone('square', high ? 1150 : 740, high ? 1150 : 740, 0.06, 0.06);
   }
 
-  /** A mouse button: a tiny plastic tick. */
+  /** A mouse button on one of the computers: down and up. */
   mouseClick(): void {
+    if (this.rec('mouse-click', CLICK_LEVEL)) return;
+    this.knobClick();
+  }
+
+  /** A small plastic tick: the car radio's knob. */
+  knobClick(): void {
     this.noise(0.025, 'highpass', 3800, 0.1, true, 0.7);
     this.tone('square', 2400, 1800, 0.012, 0.012);
   }

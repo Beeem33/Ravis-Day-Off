@@ -79,7 +79,10 @@ export class CameraFX {
       }
       CameraFX.step(p);
       const fov0 = cam.fov;
-      cam.fov = THREE.MathUtils.clamp(fov0 + (CameraFX.fov - BASE_FOV) + RUN_FOV * CameraFX.run + CameraFX.widen, 20, 140);
+      // (a long lens in a cutscene stays as long as it was written: tighter than 20°, the rest fades out)
+      const tight = Math.min(1, fov0 / 20) ** 2;
+      const extra = (CameraFX.fov - BASE_FOV) + RUN_FOV * CameraFX.run + CameraFX.widen;
+      cam.fov = THREE.MathUtils.clamp(fov0 + extra * tight, Math.min(20, fov0), 140);
       cam.updateProjectionMatrix();
       CameraFX.saved.copy(cam.quaternion);
       const s = CameraFX.trauma * CameraFX.trauma;

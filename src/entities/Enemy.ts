@@ -1650,7 +1650,7 @@ export class Enemy {
   private moodEyes = 1;
   private moodSmile = 0;
   private moodFrown = 0;
-  private setMood(open: number, eyes: number, smile = 0, frown = 0): void {
+  setMood(open: number, eyes: number, smile = 0, frown = 0): void {
     this.mood = open;
     this.moodEyes = eyes;
     this.moodSmile = smile;
@@ -2698,6 +2698,22 @@ export class Enemy {
       if (this.pose.handR && this.poleR.lengthSq() > 1e-6) R.pole = Enemy._poleR.copy(this.poleR).applyQuaternion(q);
       if (this.pose.handL && this.poleL.lengthSq() > 1e-6) L.pole = Enemy._poleL.copy(this.poleL).applyQuaternion(q);
     }
+    if (this.living)
+      for (const sd of ['R', 'L'] as const) {
+        const a = this.armGoal[sd];
+        if (!a) continue;
+        const g = sd === 'R' ? R : L;
+        g.w = 1;
+        g.at.copy(a.at);
+        g.thumb = a.thumb;
+        g.palm = a.palm;
+        g.pole = a.pole;
+        g.wrist = undefined;
+        g.onHead = null;
+        g.curl = a.curl;
+        if (sd === 'R') this.curlR = a.curl;
+        else this.curlL = a.curl;
+      }
     d.kneel = this.kneelBlend;
     d.plant = this.plantNow;
     this.hitman!.sync(d);
@@ -2762,6 +2778,13 @@ export class Enemy {
    * 0.2 open (over the ears). Null is working at something — a knot.
    */
   poseCurl: number | null = null;
+  /**
+   * Each hand put exactly somewhere by a scene that works out the arm
+   * itself: the point the fist closes round, which way its thumb and its palm
+   * face, which way the elbow goes and how shut it is, all in the world. Wins
+   * over the pose's own placed hands, and is as quick as the scene is.
+   */
+  readonly armGoal: Partial<Record<'L' | 'R', { at: THREE.Vector3; thumb: THREE.Vector3; palm: THREE.Vector3; pole: THREE.Vector3; curl: number }>> = {};
   /**
    * Die in the shape he is in, rather than from the standing layout: for a
    * man already lying on the floor, who would otherwise be stood back up

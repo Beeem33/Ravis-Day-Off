@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SkinWounds } from './SkinWounds';
 import { labCoatGeometry } from './labCoat';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../core/loadGlb';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -288,11 +288,10 @@ export class HitmanVisual {
     return HitmanVisual.template !== null;
   }
 
-  /** Fetch and prepare the model. Resolves either way — a failed load just means primitive enemies. */
+  /** Fetch and prepare the model (tried for until it arrives: see loadGlb). Till it has, enemies are the primitive build. */
   static load(url: string): Promise<void> {
     if (!HitmanVisual.loading) {
-      HitmanVisual.loading = new GLTFLoader()
-        .loadAsync(url)
+      HitmanVisual.loading = loadGlb(url)
         .then((gltf) => {
           HitmanVisual.prepare(gltf.scene, gltf.animations);
         })
@@ -4559,6 +4558,7 @@ export class HitmanVisual {
       else if (one && f.bone.name.startsWith(one)) {
         f.bone.quaternion.copy(f.relax);
         if (f.bone.name.startsWith('Thumb1')) f.bone.quaternion.copy(HitmanVisual.thumbStuckUp(left ? 'L' : 'R', f.relax));
+        else if (one === 'Thumb') f.bone.quaternion.slerp(HitmanVisual.rest.get(f.bone.name)?.localQ ?? f.relax, 0.8);
       }
       else if (k > 1) f.bone.quaternion.slerpQuaternions(f.grip, f.fist, k - 1);
       else f.bone.quaternion.slerpQuaternions(f.relax, f.grip, k);
@@ -4577,7 +4577,8 @@ export class HitmanVisual {
     const hq = H.rest.get(`Hand_${sd}`)!.modelQ;
     const mq = hq.clone().multiply(relax);
     const now = H.rest.get(`Thumb2_${sd}`)!.localP.clone().normalize().applyQuaternion(mq);
-    const want = H.handRest![sd].thumb.clone();
+    // (a little on toward the fingers: pulled right back it draws the web of the hand out to a point)
+    const want = H.handRest![sd].thumb.clone().addScaledVector(H.handRest![sd].down, 0.42).addScaledVector(H.handRest![sd].palm, 0.12).normalize();
     const turn = new THREE.Quaternion().setFromUnitVectors(now, want);
     return (H.thumbUpQ[sd] = hq.clone().invert().multiply(turn).multiply(mq));
   }

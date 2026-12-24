@@ -205,6 +205,7 @@ export class Level21Scene implements GameScene {
   private t = 0;
   private shot = -1;
   private started = false;
+  private waited = 0;
   private over = false;
   private baked = 0;
   /** The song's time when last asked. */
@@ -409,7 +410,8 @@ export class Level21Scene implements GameScene {
       return;
     }
     if (!this.started) {
-      if (!this.ravi) return;
+      // (his model's still on its way: a few seconds' grace, then it goes on and he turns up when he turns up)
+      if (!this.ravi && (this.waited += dt) < 4) return;
       this.started = true;
       this.t = 0;
       this.shot = -1;

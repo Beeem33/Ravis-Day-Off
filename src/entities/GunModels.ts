@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../core/loadGlb';
 
 /**
  * Ravi's Glock and his shotgun, loaded and parsed once for the whole game —
@@ -22,7 +22,7 @@ const loading = new Map<string, Promise<THREE.Group>>();
 function load(name: string): Promise<THREE.Group> {
   let p = loading.get(name);
   if (!p) {
-    p = new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/${name}.glb`).then((gltf) => {
+    p = loadGlb(`${import.meta.env.BASE_URL}models/${name}.glb`).then((gltf) => {
       templates.set(name, gltf.scene);
       return gltf.scene;
     });

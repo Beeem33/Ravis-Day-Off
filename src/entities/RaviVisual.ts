@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../core/loadGlb';
 
 /**
  * RaviVisual — the player's own body, from models/ravi.glb (built by
@@ -157,11 +157,10 @@ export class RaviVisual {
     return RaviVisual.ok;
   }
 
-  /** Fetch and prepare the model. Resolves either way; a failed load leaves the old box arms in place. */
+  /** Fetch and prepare the model (tried for until it arrives: see loadGlb). Till it has, he has the old box arms. */
   static load(url: string): Promise<void> {
     if (!RaviVisual.loading) {
-      RaviVisual.loading = new GLTFLoader()
-        .loadAsync(url)
+      RaviVisual.loading = loadGlb(url)
         .then((gltf) => {
           RaviVisual.prepare(gltf.scene);
           RaviVisual.ok = true;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SkinWounds } from './SkinWounds';
 import { labCoatGeometry } from './labCoat';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../core/loadGlb';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -288,11 +288,10 @@ export class HitmanVisual {
     return HitmanVisual.template !== null;
   }
 
-  /** Fetch and prepare the model. Resolves either way — a failed load just means primitive enemies. */
+  /** Fetch and prepare the model (tried for until it arrives: see loadGlb). Till it has, enemies are the primitive build. */
   static load(url: string): Promise<void> {
     if (!HitmanVisual.loading) {
-      HitmanVisual.loading = new GLTFLoader()
-        .loadAsync(url)
+      HitmanVisual.loading = loadGlb(url)
         .then((gltf) => {
           HitmanVisual.prepare(gltf.scene, gltf.animations);
         })

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../core/loadGlb';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Enemy } from './Enemy';
 import { foldProp } from '../environment/foldProp';
@@ -20,9 +20,7 @@ let template: THREE.Group | null = null;
 
 export function loadAK(): Promise<THREE.Group> {
   if (!loading) {
-    loading = new GLTFLoader()
-      .loadAsync(`${import.meta.env.BASE_URL}models/ak47.glb`)
-      .then((gltf) => (template = gltf.scene));
+    loading = loadGlb(`${import.meta.env.BASE_URL}models/ak47.glb`).then((gltf) => (template = gltf.scene));
   }
   return loading;
 }

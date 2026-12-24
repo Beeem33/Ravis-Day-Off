@@ -43,13 +43,13 @@ import { smooth, clamp01, wrapAngle, yawPitchTo } from './cutscene';
  *     lens, and he's spun off his knees into the sand, his mouth hanging, and
  *     it soaks red round him, a gold one lying in front of his nose.
  *  4. They come in round Ravi cheering, pick him up and throw him in the air
- *     — RA-VI! RA-VI! — black, and the credits.
+ *     — RA-VI! RA-VI! — black, and the ride home (Level 21).
  *
  * Frame: the beach's (the sea toward +Z); the ring's middle is C, Ravi starts
  * on its +X side looking −X at the boss.
  */
 
-type Phase = 'intro' | 'fight' | 'sand' | 'finish' | 'dead' | 'credits';
+type Phase = 'intro' | 'fight' | 'sand' | 'finish' | 'dead';
 type Attack = 'jab' | 'cross' | 'hook';
 type BState = 'circle' | 'step' | 'windup' | 'strike' | 'recover' | 'block' | 'dodge' | 'stagger' | 'wipe';
 
@@ -223,8 +223,6 @@ export class Level20Scene implements GameScene {
   private bigEl!: HTMLElement;
   private subEl!: HTMLElement;
   private fadeEl!: HTMLElement;
-  private creditsEl!: HTMLElement;
-  private rollEl!: HTMLElement;
 
   // ---- Ravi
   private rig: RaviRig | null = null;
@@ -369,7 +367,6 @@ export class Level20Scene implements GameScene {
   /** His cap, off his head with the jerk of it. */
   private cap: { o: THREE.Object3D; v: THREE.Vector3; spin: THREE.Vector3; down: boolean } | null = null;
   private tossBase = 0;
-  private creditsT = 0;
 
   private static _a = new THREE.Vector3();
   private static _b = new THREE.Vector3();
@@ -424,6 +421,7 @@ export class Level20Scene implements GameScene {
     );
     document.addEventListener('keydown', this.keyHandler);
     document.addEventListener('click', this.clickHandler);
+    audio.prepareFilmSong(); // the ride home's, ready for when he's won
     this.roar = audio.crowdRoar();
     this.roar.set(0.45);
     if (this.checkpoint >= 1) this.startFight(true);
@@ -675,14 +673,6 @@ export class Level20Scene implements GameScene {
         .l20-stam.low i { background:#ff7a2e; }
         .l20-stam.spent i { background:#d8302a; }
         .l20-stam.spent span { color:#ff6a5e; }
-        .l20-credits { position:absolute; inset:0; background:#000; overflow:hidden; display:none; color:#e8e4dc; text-align:center; font-family: 'Courier New', monospace; }
-        .l20-roll { position:absolute; left:0; right:0; top:0; }
-        .l20-roll h1 { font-family: Impact, 'Arial Black', sans-serif; font-size:72px; letter-spacing:8px; margin:0 0 10px; color:#fff; }
-        .l20-roll h2 { font-size:15px; letter-spacing:6px; color:#9a948a; margin:70px 0 14px; font-weight:normal; }
-        .l20-roll p { font-size:24px; letter-spacing:3px; margin:6px 0; font-weight:bold; }
-        .l20-roll p i { font-weight:normal; color:#9a948a; font-style:normal; font-size:16px; }
-        .l20-roll .end { margin-top:160px; font-family: Impact, 'Arial Black', sans-serif; font-size:44px; letter-spacing:6px; color:#fff; }
-        .l20-skip { position:absolute; right:24px; bottom:20px; font-size:12px; letter-spacing:3px; color:#6d685f; }
       </style>
       <div class="l20-lb"></div>
       <div class="l20-dizzy"></div>
@@ -691,24 +681,6 @@ export class Level20Scene implements GameScene {
       <div class="l20-stam"><span>STAMINA</span><div><i></i></div></div>
       <div class="l20-sub"></div>
       <div class="l20-fade"></div>
-      <div class="l20-credits"><div class="l20-roll">
-        <h1>RAVI'S DAY OFF</h1>
-        <h2>A GAME BY</h2><p>INCOMPATIBLE STUDIO</p>
-        <h2>MUSIC</h2><p>FUZZEKE</p><p>ALEXANDER ZHELANOV</p>
-        <h2>STARRING</h2>
-        <p>RAVI <i>as himself, on his day off</i></p>
-        <p>THE BOSS <i>as the boss (formerly)</i></p>
-        <h2>AND THE NIGHT SHIFT</h2>
-        <p>SANJAY</p><p>DEV</p><p>MARCUS</p><p>OWEN</p><p>NIKHIL</p><p>TOMMY</p><p>RAJ</p>
-        <h2>SPECIAL GUEST</h2>
-        <p>LUCILLE <i>as herself</i></p>
-        <h2>THE VAN</h2>
-        <p>IT FLOATS NOW <i>do not ask about the van</i></p>
-        <h2>&nbsp;</h2>
-        <p><i>No coworkers were harmed in the making of this game.</i></p>
-        <p><i>The boss was.</i></p>
-        <div class="end">THANKS FOR PLAYING</div>
-      </div><div class="l20-skip">SPACE — SKIP</div></div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -721,8 +693,6 @@ export class Level20Scene implements GameScene {
     this.promptEl = q('.l20-prompt');
     this.stamEl = q('.l20-stam');
     this.stamFill = q('.l20-stam i');
-    this.creditsEl = q('.l20-credits');
-    this.rollEl = q('.l20-roll');
   }
 
   private bigT = 0;
@@ -2203,10 +2173,6 @@ export class Level20Scene implements GameScene {
       this.startFight(true);
       return;
     }
-    if (this.phase === 'credits' && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) {
-      e.preventDefault();
-      this.finishGame();
-    }
   }
 
   // ================================================================ the finish
@@ -3225,7 +3191,7 @@ export class Level20Scene implements GameScene {
       // Black, at the top of the third
       const fade = smooth((c - 7.9) / 1.3);
       this.fadeEl.style.opacity = String(fade);
-      if (c > 9.4) this.startCredits();
+      if (c > 9.4) this.finishGame();
     }
     this.yaw = wantYaw;
     this.pitch += (wantPitch - this.pitch) * Math.min(1, dt * 2.2);
@@ -3256,31 +3222,7 @@ export class Level20Scene implements GameScene {
     this.cam.rotation.set(this.pitch, this.yaw, this.roll * (c > 4 ? 1 : 0));
   }
 
-  private startCredits(): void {
-    if (this.phase === 'credits') return;
-    this.phase = 'credits';
-    this.creditsT = 0;
-    this.creditsEl.style.display = 'block';
-    this.letterbox.classList.remove('open');
-    this.roar?.set(0);
-    this.chantOn = false;
-    this.ctx.audio.startMenuMusic();
-  }
-
-  private updateCredits(dt: number): void {
-    this.creditsT += dt;
-    const H = window.innerHeight;
-    const rollH = this.rollEl.offsetHeight || 1600;
-    // Up from below the screen until the last line is in the middle of it, then hold
-    const y = Math.max(H / 2 - rollH + 30, H - this.creditsT * 62);
-    this.rollEl.style.transform = `translateY(${y.toFixed(1)}px)`;
-    if (y <= H / 2 - rollH + 30 + 0.5) {
-      this.endHold = (this.endHold ?? 0) + dt;
-      if (this.endHold > 4) this.finishGame();
-    }
-  }
-  private endHold: number | null = null;
-
+  /** Home: the last level, and the credits over the end of it. */
   private finishGame(): void {
     if (this.handedOff) return;
     this.handedOff = true;
@@ -3318,7 +3260,7 @@ export class Level20Scene implements GameScene {
   private updateCrowd(dt: number): void {
     const t = (this.crowdT += dt * this.slow);
     // The chant: RA-VI, on the beat
-    if (this.chantOn && this.phase !== 'credits') {
+    if (this.chantOn) {
       this.beatT -= dt;
       if (this.beatT <= 0) {
         this.beatT += BEAT;
@@ -3442,44 +3384,34 @@ export class Level20Scene implements GameScene {
       case 'dead':
         this.updateDead(dt);
         break;
-      case 'credits':
-        this.updateCredits(dt);
-        break;
     }
     if (this.phase !== 'fight') this.stamEl.style.opacity = '0';
-    if (this.phase !== 'credits') {
-      this.updateCrowd(dt);
-      const bdt = dt * this.slow;
-      this.boss.update(bdt);
-      // (his face as the scene wants it this frame, over what his own mood says)
-      if (this.eyesOv !== null) this.bossHV?.setEyes(this.eyesOv);
-      if (this.screamOv !== null) this.bossHV?.setScream(this.screamOv);
-      this.eyesOv = this.screamOv = null;
-      this.updateBossRag(bdt);
-      // His face, the more he's taken the worse it gets
-      const beat = this.phase === 'intro' ? 0 : Math.max(this.beatFloor, 1 - this.bHp / BOSS_HP);
-      this.beatK += (beat - this.beatK) * Math.min(1, dt * 3);
-      this.updateDrops(dt);
-      this.updateMess(dt);
-      this.beaten?.update(this.beatK, this.stainK, this.jawBlood);
-      this.arms.setKnuckles(this.knuckK);
-      this.updateGrains(dt);
-      this.updateHurtView(dt);
-      this.arms.update(dt);
-      this.particles.update(dt * this.slow);
-      this.flareTips.forEach((f) => f.tip.getWorldPosition(f.at));
-      this.ring.update(dt * this.slow, this.flareTips.map((f) => f.at), this.celebT >= 0 ? 1.5 : 1);
-      this.beach.update(dt, this.time, this.view);
-    }
+    this.updateCrowd(dt);
+    const bdt = dt * this.slow;
+    this.boss.update(bdt);
+    // (his face as the scene wants it this frame, over what his own mood says)
+    if (this.eyesOv !== null) this.bossHV?.setEyes(this.eyesOv);
+    if (this.screamOv !== null) this.bossHV?.setScream(this.screamOv);
+    this.eyesOv = this.screamOv = null;
+    this.updateBossRag(bdt);
+    // His face, the more he's taken the worse it gets
+    const beat = this.phase === 'intro' ? 0 : Math.max(this.beatFloor, 1 - this.bHp / BOSS_HP);
+    this.beatK += (beat - this.beatK) * Math.min(1, dt * 3);
+    this.updateDrops(dt);
+    this.updateMess(dt);
+    this.beaten?.update(this.beatK, this.stainK, this.jawBlood);
+    this.arms.setKnuckles(this.knuckK);
+    this.updateGrains(dt);
+    this.updateHurtView(dt);
+    this.arms.update(dt);
+    this.particles.update(dt * this.slow);
+    this.flareTips.forEach((f) => f.tip.getWorldPosition(f.at));
+    this.ring.update(dt * this.slow, this.flareTips.map((f) => f.at), this.celebT >= 0 ? 1.5 : 1);
+    this.beach.update(dt, this.time, this.view);
     input.endFrame();
   }
 
   render(renderer: THREE.WebGLRenderer): void {
-    if (this.phase === 'credits') {
-      renderer.setClearColor(0x000000, 1);
-      renderer.clear();
-      return;
-    }
     if (!this.warmed) {
       // Everything the end will need, compiled now and not mid-swing
       this.warmed = true;

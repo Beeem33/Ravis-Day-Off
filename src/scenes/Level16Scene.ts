@@ -42,6 +42,8 @@ import { FirstPersonArms, RaviVisual, grip, mixGrip } from '../entities/RaviVisu
 import { dressSuit } from '../entities/SuitDress';
 import { Hound, SpiderBoss, MawTrap, GlowShots, Droplets, grabberHead, wetFlesh, KIND_GLOW, type GlowShot } from '../entities/AlienCreatures';
 import { AlienBlaster } from '../entities/AlienBlaster';
+import { GrabRig, SLAM_HURT, SLAM_KILL, type GrabContact, type GrabWorld } from '../entities/GrabRig';
+import { GrabTongue } from '../entities/GrabTongue';
 import { TrackerTablet } from '../entities/TrackerTablet';
 import { SwimArms } from '../entities/SwimArms';
 import { PanicArms } from '../entities/PanicArms';
@@ -119,9 +121,9 @@ const HOUND_SPEED = 4.8;
 const PUDDLE_R = 1.9;
 /** A hound on the grabber: how far its body stands off what it's swung into. */
 const HELD_R = 0.45;
-/** Swung into the rock this hard (m/s) it's hurt; this hard, it's dead. Nothing else kills one he's holding. */
-const SLAM_HURT = 4.5;
-const SLAM_KILL = 14;
+/** How far out in front of him a hound's held (they're longer than a man), and how high its middle is off its feet. */
+const HOUND_OUT = 4.2;
+const HOUND_MID = 0.72;
 /** What acid turns a body as it dies in it. */
 const ACID_GREEN = new THREE.Color(0x8cff2a);
 const ACID_GLOW = new THREE.Color(0x2f8a08);
@@ -133,6 +135,8 @@ const ACID = KIND_GLOW.acid;
 const ACID_G = 11;
 /** F presses to tear free of its grabber. */
 const BREAK_FREE = 10;
+/** A hound on the tongue hangs by its front end. */
+const NOSE_UP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.42);
 
 interface Hit {
   dist: number;
@@ -177,17 +181,6 @@ interface Marker {
 }
 
 /** A tongue: the grabber's, his or the big one's — a stretch of flesh with a mouth on the end. */
-interface Tongue {
-  state: 'idle' | 'out' | 'hold' | 'back';
-  from: THREE.Vector3;
-  tip: THREE.Vector3;
-  dir: THREE.Vector3;
-  len: number;
-  mesh: THREE.Mesh;
-  head: THREE.Group;
-  radius: number;
-}
-
 // ================================================================ the harvest
 
 /** Left hand closed round something thick (the cannon's barrel). */
@@ -316,7 +309,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private moveI = 0;
   private moveShots = 0;
   private lastStomp = 0;
-  private bossTongue!: Tongue;
+  private bossTongue!: GrabTongue;
   private tongueHit!: THREE.Mesh;
   private tongueHp = 0;
   /** Its grabber has him: presses of F so far. */
@@ -367,10 +360,14 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private treeCols: Collider[] = [];
   private treeUsed: boolean[] = [];
   // ---- his arms
-  private tongue!: Tongue;
+  private tongue!: GrabTongue;
   private holding: Hound | null = null;
-  private holdPrev = new THREE.Vector3();
-  private holdVel = new THREE.Vector3();
+  /** What the tongue's got hold of has weight: see GrabRig. */
+  private rig: GrabRig | null = null;
+  private rigWorld: GrabWorld | null = null;
+  private barrel = new THREE.Vector3(0, 0, -1);
+  private prey: Hound | null = null;
+  private whooshAt = -9;
   private lmbWas = false;
   private acidShots!: GlowShots;
   private bossAcid!: GlowShots;
@@ -619,8 +616,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.drops = new Droplets(900);
     this.scene.add(this.acidShots.group, this.bossAcid.group, this.drops.points);
     this.buildPools();
-    this.tongue = this.makeTongue(0.028, 1);
-    this.bossTongue = this.makeTongue(0.085, 2.4);
+    this.tongue = new GrabTongue(this.scene, 0.034, 1);
+    this.tongue.barrel = this.barrel;
+    this.bossTongue = new GrabTongue(this.scene, 0.09, 2.4);
     this.tongueHit = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
     this.tongueHit.userData.tongue = true;
     this.scene.add(this.tongueHit);
@@ -894,6 +892,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.lmbWas = input.mouseHeld;
     this.knife.update(dt, p);
     if (this.phase !== 'harvest') {
+      const out = this.tongue.state === 'out' || this.tongue.state === 'hold';
+      this.grabArm.aim = out && !this.eggGrab ? this.tongue.tip : null;
+      if (this.tongue.state !== 'hold') this.grabArm.drag = out ? 0.5 : 0;
       this.acidArm.update(dt, p);
       this.grabArm.update(dt, p);
     }
@@ -2268,7 +2269,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     // ---- The grabber
     const T = this.tongue;
     const lmb = input.mouseHeld && canFire;
-    T.from.copy(this.grabArm.muzzleWorld());
+    this.grabArm.muzzleWorld(T.from);
     if (lmb && !this.lmbWas && T.state === 'idle' && this.grabArm.stow < 0.1) {
       // Out along where he's aiming
       const dir = p.camera.getWorldDirection(new THREE.Vector3());
@@ -2276,27 +2277,36 @@ export class Level16Scene extends CombatScene<Level16Data> {
       let at = aim ? aim.point : p.camera.position.clone().addScaledVector(dir, 30);
       // In the cave: an egg he's got the crosshair right on, in plain sight (not behind rock), the tongue goes for it
       this.tongueEgg = this.part === 2 ? this.eggUnderAim(p.camera.position, dir, aim ? aim.dist : 30) : null;
+      // A hound he's on, or as good as: it goes after that one
+      this.prey = this.tongueEgg ? null : (aim?.hound ?? this.houndUnderAim(p.camera.position, dir, aim ? aim.dist : 30));
       if (this.tongueEgg) at = this.tongueEgg.at.clone();
-      T.dir.copy(at).sub(T.from).normalize();
-      T.state = 'out';
-      T.len = 0;
+      else if (this.prey) at = this.midOf(this.prey, new THREE.Vector3());
+      T.shoot(at);
+      this.grabArm.recoil = 1;
       this.ctx.audio.kickWhoosh();
       this.ctx.audio.squelchPop();
     }
     if (T.state === 'out') {
+      const prey = this.prey;
+      if (prey?.alive && !prey.held) {
+        const to = this.midOf(prey, new THREE.Vector3()).sub(T.from);
+        if (to.length() > T.len) T.dir.lerp(to.normalize(), 1 - Math.exp(-dt * 30)).normalize();
+      }
       const before = T.len;
-      T.len += 46 * dt;
-      T.tip.copy(T.from).addScaledVector(T.dir, T.len);
+      const a = new THREE.Vector3();
+      const step = T.advance(dt, a);
       this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.6);
-      const a = T.from.clone().addScaledVector(T.dir, before);
-      const h = this.trace(a, T.dir, T.len - before, true);
+      const h = this.trace(a, T.dir, step, true);
       // An egg it gets to before anything else in the way: the one he aimed at, or one square on its line.
       // (Eggs sit on the rock, so the rock just behind the one he aimed at doesn't count as in the way.)
       const reach = h ? before + h.dist : T.len;
       const aimed = this.tongueEgg;
       let egg = aimed && !aimed.eaten && aimed.at.distanceTo(T.from) <= reach + 0.45 ? aimed : null;
       if (!egg && this.part === 2) egg = this.eggOnSegment(a, h ? h.point : T.tip, 0.38);
+      // ...or a hound it brushes past before it gets there
+      const near = egg || (h?.kind === 'hound' && h.hound?.alive) ? null : this.houndBrushed(a, h ? h.point : T.tip);
       if (egg) this.grabEgg(egg);
+      else if (near) this.takeHold(near);
       else if (h && h.kind === 'spider' && h.spider) {
         this.hurtSpider(h.spider, h.point, T.dir, 1);
         T.tip.copy(h.point);
@@ -2311,84 +2321,185 @@ export class Level16Scene extends CombatScene<Level16Data> {
         T.state = 'back';
       } else if (h) {
         T.tip.copy(h.point);
+        T.len = T.tip.distanceTo(T.from);
         T.state = 'back';
+        this.ctx.audio.squelchPop();
         this.drops.burst(h.point, h.normal, 6, 1.5, 0xc04a8a);
       } else if (T.len > 26 || !lmb) T.state = 'back';
-      if (T.state !== 'out') this.tongueEgg = null;
+      if (T.state !== 'out') {
+        this.tongueEgg = null;
+        this.prey = null;
+      }
     }
     if (this.eggGrab) this.updateEggGrab(dt);
-    else if (T.state === 'hold' && this.holding) {
-      const hd = this.holding;
-      if (!hd.alive || !lmb) {
-        this.dropHeld(lmb);
-      } else {
-        // Out in front of him, where he looks: swung round as he turns
-        const dir = p.camera.getWorldDirection(new THREE.Vector3());
-        const want = p.camera.position.clone().addScaledVector(dir, 4.2);
-        // (Not up a wall's height: the cave's floor "rises" 12 m inside its rock)
-        want.y = Math.max(want.y - 0.6, Math.min(W.groundY(want.x, want.z), p.position.y + 1.2) - 0.4);
-        const g = hd.group.position;
-        this.holdPrev.copy(g);
-        const vIn = this.holdVel.clone();
-        const next = g.clone().lerp(want, Math.min(1, dt * 12));
-        // Whatever rock is in the way (a wall, a boulder, a trunk, the ground): it stops against it
-        const mv = next.clone().sub(g);
-        const L = mv.length();
-        let hit: Hit | null = null;
-        if (L > 1e-4) {
-          const d = mv.clone().divideScalar(L);
-          // (a crawler's legs reach well out round it: it stops further off the rock)
-          const R = hd instanceof Crawler ? 0.85 : HELD_R;
-          hit = this.trace(g.clone().add(V(0, 0.6, 0)), d, L + R, false);
-          if (hit) {
-            next.copy(hit.point).addScaledVector(d, -R).sub(V(0, 0.6, 0));
-            if (next.clone().sub(g).dot(d) < 0) next.copy(g);
+    else if (T.state === 'hold' && this.holding && this.rig) this.swingHeld(dt, this.holding, this.rig, lmb);
+    else this.grabArm.tremor = 0;
+  }
+
+  /** The middle of a hound, as it stands. */
+  private midOf(h: Hound, out: THREE.Vector3): THREE.Vector3 {
+    return h.ragdoll ? (this.houndRag.get(h)?.torsoAt(out) ?? out.copy(h.group.position)) : out.set(0, HOUND_MID, 0).applyQuaternion(h.group.quaternion).add(h.group.position);
+  }
+
+  /** The hound a shot at the crosshair's meant for: the one it only just misses, in plain sight. */
+  private houndUnderAim(o: THREE.Vector3, dir: THREE.Vector3, clear: number): Hound | null {
+    let best: Hound | null = null;
+    let score = 1;
+    const c = new THREE.Vector3();
+    for (const h of this.hounds) {
+      if (!h.alive || h.held || !h.group.visible) continue;
+      this.midOf(h, c).sub(o);
+      const along = c.dot(dir);
+      if (along < 0.5 || along > Math.min(26, clear + 1)) continue;
+      const off = c.addScaledVector(dir, -along).length() / (0.8 + along * 0.025);
+      if (off >= score) continue;
+      const to = this.midOf(h, new THREE.Vector3()).sub(o);
+      const far = to.length();
+      if (this.trace(o, to.divideScalar(far), far - 0.5, false)) continue;
+      score = off;
+      best = h;
+    }
+    return best;
+  }
+
+  /** A hound the tongue goes by near enough to catch, on its way from `a` to `b`. */
+  private houndBrushed(a: THREE.Vector3, b: THREE.Vector3): Hound | null {
+    const ab = b.clone().sub(a);
+    const l2 = Math.max(1e-6, ab.lengthSq());
+    const c = new THREE.Vector3();
+    for (const h of this.hounds) {
+      if (!h.alive || h.held || !h.group.visible) continue;
+      this.midOf(h, c).sub(a);
+      const u = THREE.MathUtils.clamp(c.dot(ab) / l2, 0, 1);
+      if (c.addScaledVector(ab, -u).length() < 0.62 * Math.max(1, h.group.scale.x)) return h;
+    }
+    return null;
+  }
+
+  /** What a held hound comes up against: the lie of the land, the trees and rocks, the cave round it. */
+  private grabWorld(): GrabWorld {
+    if (this.rigWorld) return this.rigWorld;
+    const up = V(0, 1, 0);
+    const was = new THREE.Vector3();
+    return (this.rigWorld = {
+      ray: (from, d, len) => {
+        const h = this.trace(from, d, len, false);
+        if (!h) return null;
+        const n = h.normal.clone();
+        if (n.dot(d) > 0) n.negate();
+        return { point: h.point, normal: n, object: h.obj };
+      },
+      limit: (q) => {
+        const hd = this.holding;
+        const crawls = hd instanceof Crawler;
+        let out: THREE.Vector3 | null = null;
+        if (this.part === 2) {
+          was.copy(q);
+          W.confine(q, crawls ? 0.95 : 0.6);
+          if (was.distanceToSquared(q) > 1e-6) out = q.clone().sub(was).setY(0).normalize();
+        }
+        const fl = W.floorY(q.x, q.z);
+        const low = crawls ? HOUND_MID + 0.25 : 0.4;
+        if (q.y < fl + low) {
+          const n = W.normal(q.x, fl, q.z);
+          if (this.part === 2 || n.y > 0.5) {
+            q.y = fl + low;
+            out ??= this.part === 2 ? up : n;
+          } else {
+            // (up against the foot of a wall: out from it, not up it)
+            q.addScaledVector(n, Math.min(0.5, (fl + low - q.y) * n.y + 0.05));
+            out = n;
           }
         }
-        if (hd instanceof Crawler) {
-          // A crawler on the end, curled up: kept off the floor, under the roof (its legs fold up over
-          // it to about here), and in off the walls
-          const fl = W.floorY(next.x, next.z);
-          next.y = Math.max(next.y, fl + 0.25);
-          if (hd.roofAt.distanceToSquared(next) > 0.1) {
-            hd.roofY = this.roofOver(next.x, next.z, fl);
-            hd.roofAt.copy(next);
+        if (crawls) {
+          // Curled up, its legs fold up over it to about here: kept under the roof
+          if (hd.roofAt.distanceToSquared(q) > 0.1) {
+            hd.roofY = this.roofOver(q.x, q.z, fl);
+            hd.roofAt.copy(q);
           }
-          next.y = Math.min(next.y, Math.max(fl + 0.25, hd.roofY - 1.5));
-          W.confine(next, 0.95);
+          const top = Math.max(fl + low, hd.roofY - 1.5 + HOUND_MID);
+          if (q.y > top) {
+            q.y = top;
+            out ??= V(0, -1, 0);
+          }
         }
-        g.copy(next);
-        this.holdVel.subVectors(g, this.holdPrev).divideScalar(Math.max(dt, 1e-4));
-        if (hit) this.slamHeld(hd, hit, vIn, mv.normalize());
+        return out;
       }
-      if (this.holding === hd && hd.alive) {
-        const g = hd.group.position;
-        hd.group.rotation.y = p.yaw + Math.PI;
-        T.tip.copy(g).add(V(0, 0.75, 0));
-        T.len = T.tip.distanceTo(T.from);
-        this.grabArm.tremor = 0.6;
-        this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.4);
-        // Swung into the others
-        const sp = this.holdVel.length();
-        if (sp > 3.5)
-          for (const o of this.hounds) {
-            if (o === hd || !o.alive || o.held) continue;
-            if (o.group.position.distanceTo(g) < 1.5) {
-              // Knocked flying with the swing
-              const d = this.holdVel.clone().setY(0).normalize();
-              o.knock.copy(d).multiplyScalar(Math.min(14, sp * 1.2));
-              this.hurtHound(o, 99, o.group.position.clone().add(V(0, 0.7, 0)), d);
-              this.hurtHound(hd, 1, g.clone().add(V(0, 0.7, 0)), d.clone().negate());
-              this.ctx.audio.bodyThud(0);
-              this.shake = Math.max(this.shake, 0.35);
-            }
-          }
+    });
+  }
+
+  /** On the end of the tongue: hauled about after where he looks, hung by the scruff, kicking. */
+  private swingHeld(dt: number, hd: Hound, rig: GrabRig, lmb: boolean): void {
+    const p = this.player;
+    const T = this.tongue;
+    if (!hd.alive || !lmb || rig.slipped) {
+      this.dropHeld(lmb);
+      return;
+    }
+    const dir = p.camera.getWorldDirection(new THREE.Vector3());
+    const carry = V(p.velocity.x, 0, p.velocity.z);
+    const there = rig.arrived;
+    const hit = rig.hold(dt, p.camera.position, dir, HOUND_OUT, carry, this.grabWorld());
+    this.seatHound(hd, rig);
+    if (hit && there) this.slamHeld(hd, hit);
+    if (this.holding !== hd || !hd.alive) return;
+    // By the scruff, at the front of it
+    T.tip.copy(rig.at).addScaledVector(rig.facing(new THREE.Vector3()), 0.42).addScaledVector(rig.up, 0.24);
+    T.len = T.tip.distanceTo(T.from);
+    const rel = rig.v.clone().sub(carry);
+    const sp = rel.length();
+    this.grabArm.tremor = 0.4 + Math.min(0.6, sp * 0.03);
+    this.grabArm.drag = 0.5 + Math.min(0.5, sp * 0.04);
+    this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.25);
+    if (sp > 10.5 && this.t - this.whooshAt > 0.42) {
+      this.whooshAt = this.t;
+      this.ctx.audio.kickWhoosh();
+    }
+    // Swung into the others
+    if (sp > 4.5 && there)
+      for (const o of this.hounds) {
+        if (o === hd || !o.alive || o.held) continue;
+        const oc = this.midOf(o, new THREE.Vector3());
+        if (oc.distanceTo(rig.at) < 1.45) {
+          // Knocked flying with the swing
+          const d = rel.clone().setY(0).normalize();
+          o.knock.copy(d).multiplyScalar(Math.min(14, sp * 1.1));
+          this.hurtHound(o, 99, oc, d);
+          this.hurtHound(hd, 1, rig.at.clone(), d.clone().negate());
+          rig.v.multiplyScalar(0.8);
+          this.ctx.audio.bodyThud(0);
+          this.shake = Math.max(this.shake, 0.35);
+        }
       }
-    } else this.grabArm.tremor = 0;
+  }
+
+  /** The hound where the rig has it, its nose up (hung by its front end). */
+  private seatHound(hd: Hound, rig: GrabRig): void {
+    const g = hd.group;
+    g.quaternion.copy(rig.q);
+    if (!(hd instanceof Crawler)) g.quaternion.multiply(NOSE_UP);
+    g.position.set(0, -HOUND_MID, 0).applyQuaternion(g.quaternion).add(rig.at);
   }
 
   private takeHold(h: Hound): void {
     const T = this.tongue;
+    const at = this.midOf(h, new THREE.Vector3());
+    // (caught on its way through the air, or lying where it was thrown: it's the tongue's now, not the fall's)
+    const rd = this.houndRag.get(h);
+    if (rd) {
+      const f = rd.facing(new THREE.Vector3()).setY(0);
+      rd.release();
+      const i = this.ragdolls.indexOf(rd);
+      if (i >= 0) this.ragdolls.splice(i, 1);
+      this.houndRag.delete(h);
+      this.ragPrev.delete(h);
+      h.ragdoll = false;
+      h.body.position.set(0, HOUND_MID, 0);
+      h.body.rotation.set(0, 0, 0);
+      h.body.scale.set(1, 1, 1);
+      if (f.lengthSq() > 1e-4) h.yaw = Math.atan2(f.x, f.z);
+    }
+    this.gettingUp.delete(h);
     this.holding = h;
     h.held = true;
     h.air = 0;
@@ -2401,16 +2512,16 @@ export class Level16Scene extends CombatScene<Level16Data> {
       // Torn off the roof, or off him
       if (this.seizedBy === h) this.endSeize(false);
       // Off the roof: down clear of it first (the right way up its legs would be in the rock)
-      if (h.mode === 'ceiling' || h.mode === 'drop') h.group.position.y = Math.min(h.group.position.y, h.roofY - 1.6);
+      if (h.mode === 'ceiling' || h.mode === 'drop') at.y = Math.min(at.y, h.roofY - 1.6 + HOUND_MID);
       h.mode = 'floor';
       h.roll = 0;
       h.armTarget = 0;
       h.chewing = false;
-      h.group.rotation.set(0, h.group.rotation.y, 0);
     }
     T.state = 'hold';
-    this.holdPrev.copy(h.group.position);
-    this.holdVel.set(0, 0, 0);
+    const k = Math.max(1, h.group.scale.x);
+    this.rig = new GrabRig({ drop: 0.72 * k, r: (h instanceof Crawler ? 0.85 : 0.5) * k, flat: 0.36 * k, head: 0, front: 1 }).begin(at, h.yaw, V(0, 2.6, 0));
+    this.drops.burst(T.tip, T.dir.clone().negate(), 8, 2, 0xc04a8a);
     if (!this.slamHinted) {
       this.slamHinted = true;
       this.hint('SWING IT INTO THE ROCK — HARD — TO KILL IT', 5);
@@ -2423,16 +2534,18 @@ export class Level16Scene extends CombatScene<Level16Data> {
   /** Let go of what's on the end: thrown (`throwIt`) or just dropped as the tongue comes back. */
   private dropHeld(stillHeld: boolean): void {
     const h = this.holding;
+    const rig = this.rig;
     this.holding = null;
-    if (h) {
+    this.rig = null;
+    if (h && rig) {
       h.held = false;
-      const v = this.holdVel.clone().multiplyScalar(1.15).add(V(0, 2.5, 0));
-      if (v.length() > 26) v.setLength(26);
+      const p = this.player;
+      if (p.alive) rig.launch(p.camera.getWorldDirection(new THREE.Vector3()), V(p.velocity.x, 0, p.velocity.z), 24);
+      const v = rig.v.clone();
       if (h.alive) {
-        h.group.rotation.x = 0;
-        h.group.rotation.z = 0;
         if (this.part === 2) this.intoCave(h);
-        const rd = new HoundRagdoll(this.world, h, v, 9);
+        // (tumbling as hard as it's thrown)
+        const rd = new HoundRagdoll(this.world, h, v, 5 + v.length() * 0.45);
         this.ragdolls.push(rd);
         this.houndRag.set(h, rd);
         this.ragPrev.set(h, v.clone());
@@ -2447,36 +2560,35 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /**
-   * The hound on the grabber's just been swung into `hit` at `vIn`. Hard
+   * The hound on the grabber's just been swung into something. Hard
    * enough and it bursts against it, dead, blood across the rock; less hard
    * and it's hurt, a smear where it hit; gently, nothing.
    */
-  private slamHeld(hd: Hound, hit: Hit, vIn: THREE.Vector3, d: THREE.Vector3): void {
-    const n = hit.normal;
-    const speed = Math.max(-vIn.dot(n), vIn.dot(d) * 0.8);
-    if (speed < SLAM_HURT || this.t - this.slamAt < 0.3) return;
+  private slamHeld(hd: Hound, c: GrabContact): void {
+    if (c.speed < SLAM_HURT || this.t - this.slamAt < 0.25) return;
     this.slamAt = this.t;
-    const kill = speed >= SLAM_KILL;
-    const at = hit.point;
-    this.wallSplat(at, n, vIn.lengthSq() > 1e-4 ? vIn.clone().normalize() : d, kill, hit.obj);
+    const n = c.normal;
+    const kill = c.speed >= SLAM_KILL;
+    const at = c.point;
+    this.wallSplat(at, n, c.dir, kill, c.object);
     this.ctx.audio.bodyThud(0);
     this.ctx.audio.punchImpact(kill);
     this.drops.burst(at.clone().addScaledVector(n, 0.2), n, kill ? 40 : 14, kill ? 5 : 3, ALIEN_BLOOD);
     if (kill) {
       // Let go of it: it drops off the rock, broken
       this.holding = null;
+      this.rig = null;
       hd.held = false;
       this.tongue.state = 'back';
-      this.holdVel.set(0, 0, 0);
       this.shake = Math.max(this.shake, 0.6);
       this.ctx.audio.kickImpact();
       const away = n.clone().setY(Math.max(0, n.y));
-      if (away.lengthSq() < 1e-4) away.copy(d).negate();
-      this.hurtHound(hd, 99, at.clone().addScaledVector(n, 0.3), away.normalize(), false, { knock: 1.5 + speed * 0.1 });
+      if (away.lengthSq() < 1e-4) away.copy(c.dir).negate();
+      this.hurtHound(hd, 99, at.clone().addScaledVector(n, 0.3), away.normalize(), false, { knock: 1.5 + c.speed * 0.12 });
     } else {
-      this.shake = Math.max(this.shake, 0.25);
+      this.shake = Math.max(this.shake, 0.15 + c.speed * 0.015);
       this.ctx.audio.houndScreech(0);
-      this.hurtHound(hd, 1, at.clone().addScaledVector(n, 0.3), d);
+      this.hurtHound(hd, 1, at.clone().addScaledVector(n, 0.3), c.dir);
     }
   }
 
@@ -2624,65 +2736,19 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private retract(T: Tongue): void {
+  private retract(T: GrabTongue): void {
     if (T === this.tongue && this.holding) this.dropHeld(false);
     if (T.state !== 'idle') T.state = 'back';
   }
 
-  private makeTongue(radius: number, headScale: number): Tongue {
-    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), wetFlesh(4));
-    mesh.frustumCulled = false;
-    mesh.visible = false;
-    const head = grabberHead().group;
-    head.scale.setScalar(headScale);
-    head.visible = false;
-    this.scene.add(mesh, head);
-    return { state: 'idle', from: new THREE.Vector3(), tip: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, -1), len: 0, mesh, head, radius };
-  }
-
-  /** Both tongues: drawn from where they leave the arm to their tips, a sag in them, ribbed. */
+  /** Both tongues: his from where his cannon's mouth is now, the arm having moved. */
   private updateTongues(dt: number): void {
-    for (const T of [this.tongue, this.bossTongue]) {
-      if (T.state === 'back') {
-        T.len = Math.max(0, T.len - 55 * dt);
-        T.dir.copy(T.tip).sub(T.from).normalize();
-        T.tip.copy(T.from).addScaledVector(T.dir, T.len);
-        if (T.len < 0.3) T.state = 'idle';
-      }
-      const on = T.state !== 'idle' && T.len > 0.05;
-      T.mesh.visible = on;
-      T.head.visible = on;
-      if (!on) continue;
-      const a = T.from;
-      const b = T.tip;
-      const len = a.distanceTo(b);
-      const mid = a.clone().lerp(b, 0.5).add(V(0, -Math.min(1.5, len * 0.06), 0));
-      const w = a.clone().lerp(b, 0.25).add(V(Math.sin(this.t * 13) * 0.05 * len * 0.05, 0, Math.cos(this.t * 11) * 0.05 * len * 0.05));
-      const curve = new THREE.CatmullRomCurve3([a.clone(), w, mid, b.clone()]);
-      const segs = 28;
-      const radial = 8;
-      const g = new THREE.TubeGeometry(curve, segs, T.radius, radial, false);
-      const pp = g.getAttribute('position') as THREE.BufferAttribute;
-      const c = new THREE.Vector3();
-      const v = new THREE.Vector3();
-      const col = new Float32Array(pp.count * 3);
-      for (let i = 0; i < pp.count; i++) {
-        const u = Math.floor(i / (radial + 1)) / segs;
-        curve.getPointAt(Math.min(1, u), c);
-        const rib = 1 + 0.25 * Math.max(0, Math.sin(u * len * 9));
-        v.fromBufferAttribute(pp, i).sub(c).multiplyScalar(rib);
-        pp.setXYZ(i, c.x + v.x, c.y + v.y, c.z + v.z);
-        col[i * 3] = 0.75;
-        col[i * 3 + 1] = 0.25;
-        col[i * 3 + 2] = 0.45;
-      }
-      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      g.computeVertexNormals();
-      T.mesh.geometry.dispose();
-      T.mesh.geometry = g;
-      T.head.position.copy(b);
-      T.head.lookAt(b.clone().add(curve.getTangentAt(1)));
+    if (this.tongue.state !== 'idle') {
+      this.grabArm.muzzleWorld(this.tongue.from);
+      this.grabArm.barrelWorld(this.barrel);
     }
+    this.tongue.update(dt);
+    this.bossTongue.update(dt);
     // The big one's tongue-tip is a thing to shoot
     const BT = this.bossTongue;
     this.tongueHit.position.copy(BT.tip);

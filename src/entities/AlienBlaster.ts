@@ -66,6 +66,14 @@ export class AlienBlaster {
   chomp = 0;
   /** Where the hand is while the scene has it (the graft); null for the usual place. */
   pose: { p: THREE.Vector3; r: THREE.Euler } | null = null;
+  /** What's on the end of its tongue (world), if anything: the barrel comes round to it. */
+  aim: THREE.Vector3 | null = null;
+  /** 0..1: how hard that's pulling at his arm. */
+  drag = 0;
+  private aimYaw = 0;
+  private aimPitch = 0;
+  private haul = 0;
+  private toward = new THREE.Vector3();
   static readonly SCALE = 0.74;
 
   constructor(
@@ -103,10 +111,29 @@ export class AlienBlaster {
     return this.gun.muzzle.getWorldPosition(out);
   }
 
+  /** The way the barrel points (world). */
+  barrelWorld(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.set(0, 0, -1).transformDirection(this.hand.matrixWorld);
+  }
+
   update(dt: number, player: FPSPlayer): void {
     this.t += dt;
     this.cool -= dt;
     this.recoil = Math.max(0, this.recoil - dt * 9);
+    // Round to what it's got hold of, and dragged out toward it by its weight; eased, so a jerk on the line is a jerk on his arm
+    let yaw = 0;
+    let pitch = 0;
+    if (this.aim) {
+      const v = this.root.worldToLocal(this.toward.copy(this.aim)).sub(this.hand.position);
+      if (v.z < -0.2) {
+        yaw = THREE.MathUtils.clamp(Math.atan2(-v.x, -v.z), -0.75, 0.75);
+        pitch = THREE.MathUtils.clamp(Math.atan2(v.y, Math.hypot(v.x, v.z)), -0.55, 0.55);
+      } else yaw = v.x > 0 ? -0.75 : 0.75;
+    }
+    const ease = 1 - Math.exp(-dt * (this.aim ? 20 : 9));
+    this.aimYaw += (yaw - this.aimYaw) * ease;
+    this.aimPitch += (pitch - this.aimPitch) * ease;
+    this.haul += ((this.aim ? this.drag : 0) - this.haul) * (1 - Math.exp(-dt * 14));
     this.swayX += (-player.lastMouseDX * 0.00007 - this.swayX) * Math.min(1, dt * 9);
     this.swayY += (player.lastMouseDY * 0.00007 - this.swayY) * Math.min(1, dt * 9);
     const { phase, amount } = player.bob;
@@ -124,6 +151,14 @@ export class AlienBlaster {
     } else {
       this.hand.position.set(s * 0.25 + this.swayX + bx + jx, -0.31 + this.swayY + by - 0.55 * st + r * 0.012 + jy, -0.34 + r * 0.05 + 0.1 * st);
       this.hand.rotation.set(0.05 + r * 0.09 - 0.8 * st + this.swayY * 2, s * 0.06 + this.swayX * 2, s * (-0.06 + Math.sin(this.t * 1.3) * 0.01));
+      if (this.aimYaw || this.aimPitch || this.haul > 1e-3) {
+        const k = this.haul;
+        this.hand.rotation.x += this.aimPitch * 0.85;
+        this.hand.rotation.y += this.aimYaw * 0.85;
+        this.hand.position.x += -Math.sin(this.aimYaw) * 0.09 * (0.4 + k);
+        this.hand.position.y += Math.sin(this.aimPitch) * 0.08 * (0.4 + k);
+        this.hand.position.z -= 0.075 * k;
+      }
     }
     this.root.visible = this.stow < 0.99;
     this.living();

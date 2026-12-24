@@ -767,11 +767,15 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     // the pull of the tongue bringing him back in under her line, over and over
     const bank = this.path.rollAt(rs);
     const gust = Math.sin(r * 0.71) * 3.2 + Math.sin(r * 1.93 + 2) * 2.1 + Math.sin(r * 3.7 + 1) * 0.9;
-    this.swayVX += ((-bank * 6 - this.swayX) * 2.4 - this.swayVX * 0.45 + gust * 2.6) * dt;
-    this.swayX += this.swayVX * dt;
     const bob = Math.sin(r * 0.83 + 1) * 1.6 + Math.sin(r * 2.3) * 0.7;
-    this.swayVY += (-this.swayY * 3.0 - this.swayVY * 0.6 + bob * 2.0) * dt;
-    this.swayY += this.swayVY * dt;
+    // (in small even steps: the same swing whatever his frame rate)
+    const n = Math.max(1, Math.min(10, Math.ceil(dt * 120 - 1e-6)));
+    for (let i = 0, h = Math.min(dt, 0.1) / n; i < n; i++) {
+      this.swayVX += ((-bank * 6 - this.swayX) * 2.4 - this.swayVX * 0.45 + gust * 2.6) * h;
+      this.swayX += this.swayVX * h;
+      this.swayVY += (-this.swayY * 3.0 - this.swayVY * 0.6 + bob * 2.0) * h;
+      this.swayY += this.swayVY * h;
+    }
     const swing = slack * smooth(r / 2.5);
     at.y += under * slack + this.swayY * swing;
     at.addScaledVector(this.path.levelRight(rs), this.swayX * swing);

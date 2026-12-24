@@ -27,6 +27,7 @@ import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { AlienBlaster } from '../entities/AlienBlaster';
 import { GlowShots, KIND_GLOW, Droplets } from '../entities/AlienCreatures';
 import { GrabTongue } from '../entities/GrabTongue';
+import { ManGrabber } from './ManGrabber';
 import { puddleMaterial } from '../fx/AcidPuddle';
 import { grenade as grenadeModel } from '../environment/VanProps';
 import { FPSHUD } from '../ui/FPSHUD';
@@ -66,32 +67,11 @@ const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 
 
 type Stage = 'arrive' | 'guns' | 'kick' | 'brief' | 'hall' | 'b7' | 'end';
 
-/** The grabber: how far out a man's held, and how hard he has to hit a wall to be hurt by it, or killed. */
-const HOLD_OUT = 3.4;
-const HELD_R = 0.42;
-const SLAM_HURT = 4.5;
-const SLAM_KILL = 14;
-/** Where a held man's chest is over his feet. */
-const CHEST = 1.15;
 const ACID = KIND_GLOW.acid;
 const ACID_GREEN = new THREE.Color(0x8cff2a);
 const ACID_GLOW = new THREE.Color(0x2f8a08);
 
 /** A man off the grabber: flying, down on his back, or getting up. */
-interface Flyer {
-  g: Guard;
-  phase: 'fly' | 'down' | 'up';
-  t: number;
-  /** His middle, and how it's moving. */
-  at: THREE.Vector3;
-  v: THREE.Vector3;
-  /** Tipped back this far (rad, about his own side to side); how fast it's turning. */
-  tilt: number;
-  spin: number;
-  floor: number;
-  yaw: number;
-}
-
 /** A pool of acid on the floor, eating whoever's stood in it. */
 interface Puddle {
   mesh: THREE.Mesh;
@@ -213,15 +193,10 @@ export class Level17Scene extends CombatScene<Level17Data> {
   private drink!: DrinkViewmodel;
   private acidArm!: AlienBlaster;
   private acidShots!: GlowShots;
-  /** The grabber on his left arm (6 too): the tongue, who's on it, what's been thrown off it. */
+  /** The grabber on his left arm (6 too): the tongue, and who's on it or been thrown off it. */
   private grabArm!: AlienBlaster;
   private tongue!: GrabTongue;
-  private holding: Guard | null = null;
-  private holdVel = new THREE.Vector3();
-  private holdPrev = new THREE.Vector3();
-  private slamAt = -9;
-  private lmbWas = false;
-  private flyers: Flyer[] = [];
+  private grabber!: ManGrabber;
   /** The acid: its heat, spent (nothing comes) till it's cooled; the pools; who it's eating. */
   private acidHeat = 0;
   private acidSpent = 0;
@@ -460,6 +435,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.tongue = new GrabTongue(this.scene);
     this.drops = new Droplets(500);
     this.scene.add(this.drops.points);
+    this.buildGrabber();
     for (let i = 0; i < 14; i++) {
       const mat = puddleMaterial(Math.random() * 40);
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
@@ -1745,8 +1721,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (!e.alive || this.melting.has(e)) return;
     const g = this.guardOf.get(e);
     if (g) {
-      if (this.holding === g) this.dropHeld(false);
-      this.flyers = this.flyers.filter((f) => f.g !== g);
+      this.grabber.release(e);
       this.calm(g);
       g.ai?.dispose();
       g.ai = null;
@@ -1842,7 +1817,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       const r = pd.r * 0.85;
       for (const g of this.guards) {
         const e = g.e;
-        if (!e.alive || this.melting.has(e) || this.holding === g || this.flyers.some((f) => f.g === g && f.phase === 'fly')) continue;
+        if (!e.alive || this.melting.has(e) || this.grabber.aloft(e)) continue;
         const q = e.position;
         if (Math.hypot(q.x - pd.at.x, q.z - pd.at.z) < r + 0.25 && Math.abs(q.y - pd.at.y) < 0.6) this.startMelt(e);
       }
@@ -1867,107 +1842,44 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.wakeRoom(g.room);
   }
 
-  /**
-   * The grabber, left mouse: the tongue shoots out along his aim; if it
-   * takes a man, he has him on the end of it while he holds the button,
-   * held out in front of him, swung about with the mouse. Swing him into a
-   * wall hard and he bursts against it; into his mates and they go flying;
-   * let go and he's thrown. A throw, a drop, a soft knock: he lives, and
-   * gets back up. (Only a hard slam while he's held kills him.)
-   */
-  private updateGrab(dt: number, canFire: boolean): void {
-    const T = this.tongue;
-    const p = this.player;
-    const lmb = this.ctx.input.mouseHeld && canFire;
-    T.from.copy(this.grabArm.muzzleWorld());
-    if (lmb && !this.lmbWas && T.state === 'idle' && this.grabArm.stow < 0.1) {
-      const dir = p.camera.getWorldDirection(new THREE.Vector3());
-      this.raycaster.set(p.camera.position, dir);
-      this.raycaster.far = 26;
-      const aim = this.raycaster.intersectObjects(this.level.shootables, false)[0];
-      const at = aim ? aim.point : p.camera.position.clone().addScaledVector(dir, 26);
-      T.dir.copy(at).sub(T.from).normalize();
-      T.state = 'out';
-      T.len = 0;
-      this.grabArm.recoil = 1;
-      this.ctx.audio.kickWhoosh();
-      this.ctx.audio.squelchPop();
-    }
-    this.lmbWas = lmb;
-    if (T.state === 'out') {
-      const before = T.len;
-      T.len += 46 * dt;
-      T.tip.copy(T.from).addScaledVector(T.dir, T.len);
-      this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.6);
-      this.raycaster.set(T.from.clone().addScaledVector(T.dir, before), T.dir);
-      this.raycaster.far = T.len - before;
-      const h = this.raycaster.intersectObjects(this.level.shootables, false)[0];
-      const e = h?.object.userData.enemy as Enemy | undefined;
-      const g = e ? this.guardOf.get(e) : undefined;
-      if (h && g && e!.alive && !this.melting.has(e!)) this.takeHold(g);
-      else if (h && h.object.userData.glass) this.shatterPane(h.object.userData.glass, h.point, T.dir);
-      else if (h) {
-        if (e && !e.alive) e.hitCorpse(h.point, T.dir.clone().negate());
-        T.tip.copy(h.point);
-        T.state = 'back';
-        this.drops.burst(h.point, T.dir.clone().negate(), 6, 1.5, 0xc04a8a);
-      } else if (T.len > 26 || !lmb) T.state = 'back';
-    }
-    if (T.state === 'hold' && this.holding) {
-      const g = this.holding;
-      const e = g.e;
-      if (!e.alive || !lmb) this.dropHeld(lmb);
-      else {
-        // Out in front of him where he looks, swung round as he turns; never through a wall
-        const dir = p.camera.getWorldDirection(new THREE.Vector3());
-        const want = p.camera.position.clone().addScaledVector(dir, HOLD_OUT);
-        want.y = THREE.MathUtils.clamp(want.y, 0.75, 1.95);
-        const c = e.position.clone().add(V(0, CHEST, 0));
-        this.holdPrev.copy(c);
-        const vIn = this.holdVel.clone();
-        const next = c.clone().lerp(want, Math.min(1, dt * 12));
-        const mv = next.clone().sub(c);
-        const L = mv.length();
-        let hit: THREE.Intersection | null = null;
-        if (L > 1e-4) {
-          const d = mv.clone().divideScalar(L);
-          hit = this.wallAlong(c, d, L + HELD_R);
-          if (hit) {
-            next.copy(hit.point).addScaledVector(d, -HELD_R);
-            if (next.clone().sub(c).dot(d) < 0) next.copy(c);
-          }
-        }
-        e.position.copy(next).y -= CHEST;
-        this.holdVel.subVectors(next, this.holdPrev).divideScalar(Math.max(dt, 1e-4));
-        e.root.rotation.set(Math.sin(this.t * 7) * 0.12 - THREE.MathUtils.clamp(this.holdVel.y * 0.03, -0.4, 0.4), p.yaw + Math.PI, Math.sin(this.t * 5.3) * 0.1, 'YXZ');
-        if (hit) this.slamHeld(g, hit, vIn, mv.normalize());
-        if (this.holding === g) {
-          T.tip.copy(next);
-          T.len = T.tip.distanceTo(T.from);
-          this.grabArm.tremor = 0.6;
-          this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.4);
-          // Swung into the others: they're knocked flat, dead
-          const sp = this.holdVel.length();
-          if (sp > 3.5)
-            for (const o of this.guards) {
-              if (o === g || !o.e.alive || this.melting.has(o.e)) continue;
-              const oc = o.e.position.clone().add(V(0, 1.1, 0));
-              if (oc.distanceTo(next) > 1.15) continue;
-              const d = this.holdVel.clone().setY(0.25).normalize();
-              this.killEnemy(o.e, oc, d, true, false, 'torso', 1.6 + sp * 0.08);
-              this.spatter(oc, d, true);
-              this.ctx.audio.bodyThud(0);
-              this.ctx.audio.punchImpact(true);
-              e.flinch(1);
-              this.shake = Math.max(this.shake, 0.35);
-            }
-          this.anim(e, dt);
-        }
+  /** The grabber (left mouse): see ManGrabber. What it needs of the level, and what the level makes of it. */
+  private buildGrabber(): void {
+    const guardOf = (e: Enemy): Guard => this.guardOf.get(e)!;
+    this.grabber = new ManGrabber({
+      player: this.player,
+      audio: this.ctx.audio,
+      arm: this.grabArm,
+      tongue: this.tongue,
+      drops: this.drops,
+      particles: this.particles,
+      shootables: () => this.level.shootables,
+      people: () => this.guards.filter((g) => g.e.alive && !this.melting.has(g.e)).map((g) => g.e),
+      wallAlong: (from, d, len) => this.wallAlong(from, d, len),
+      boxes: () => this.level.colliders,
+      through: (h, d) => {
+        if (!h.object.userData.glass) return false;
+        this.shatterPane(h.object.userData.glass, h.point, d);
+        return true;
+      },
+      taken: (e) => this.takeHold(guardOf(e)),
+      hurt: (e) => {
+        const g = guardOf(e);
+        g.hp = Math.max(1, g.hp - 1);
+      },
+      kill: (e, at, dir, impulse) => this.killEnemy(e, at, dir, true, false, 'torso', impulse),
+      splat: (at, n, d, big, obj) => this.wallSplat(at, n, d, big, obj),
+      spatter: (at, d, big) => this.spatter(at, d, big),
+      shake: (k) => (this.shake = Math.max(this.shake, k)),
+      anim: (e, dt) => this.anim(e, dt),
+      landed: (_e, at, _fell, speed) => {
+        if (speed > 8) this.decals.place('blood', at.clone().add(V(0, 0.01, 0)), V(0, 1, 0), 0.7, undefined, 1.6);
+        return false;
+      },
+      up: (e) => {
+        e.setScared();
+        this.hunt(guardOf(e));
       }
-    } else this.grabArm.tremor = 0;
-    if (T.state !== 'hold' && this.holding) this.dropHeld(false);
-    this.grabArm.update(dt, p);
-    T.update(dt);
+    });
   }
 
   /** The first wall, floor or fitting along a line (no people, nothing that's glass: that shatters). */
@@ -1991,79 +1903,16 @@ export class Level17Scene extends CombatScene<Level17Data> {
     return null;
   }
 
+  /** The tongue has him: he's off his task, and off the fight. */
   private takeHold(g: Guard): void {
-    const e = g.e;
-    const T = this.tongue;
     this.calm(g);
     g.ai?.dispose();
     g.ai = null;
-    this.flyers = this.flyers.filter((f) => f.g !== g);
-    this.holding = g;
-    T.state = 'hold';
-    e.setScared();
-    e.setWalk(1);
-    e.setRun(true);
-    e.flinch(1);
-    this.holdPrev.copy(e.position).y += CHEST;
-    this.holdVel.set(0, 0, 0);
-    if (!this.beats.has('slamHint')) {
-      this.beats.add('slamHint');
-      this.setPrompt('SWING HIM INTO A WALL — HARD — TO FINISH HIM');
-      this.later(4.5, () => this.setPrompt(null));
-    }
-    this.ctx.audio.squelchPop();
-    this.ctx.audio.enemyScream(T.len);
-    this.shake = Math.max(this.shake, 0.3);
-  }
-
-  /** Let go of the man on the end: thrown with the swing (or just dropped), alive. */
-  private dropHeld(_stillHeld: boolean): void {
-    const g = this.holding;
-    this.holding = null;
-    this.tongue.state = 'back';
-    this.grabArm.tremor = 0;
-    if (!g || !g.e.alive) return;
-    const e = g.e;
-    const v = this.holdVel.clone().multiplyScalar(1.15).add(V(0, 2.5, 0));
-    if (v.length() > 20) v.setLength(20);
-    const at = e.position.clone().add(V(0, CHEST - 0.25, 0));
-    this.flyers.push({ g, phase: 'fly', t: 0, at, v, tilt: e.root.rotation.x, spin: -2 - Math.random() * 3 - v.length() * 0.25, floor: 0, yaw: e.root.rotation.y });
-    if (v.length() > 6) this.ctx.audio.kickWhoosh();
-  }
-
-  /**
-   * The man on the grabber's just been swung into a wall at `vIn`. Hard
-   * enough and he bursts against it, dead, blood up the wall; less hard and
-   * he's hurt, a smear where he hit; gently, nothing.
-   */
-  private slamHeld(g: Guard, hit: THREE.Intersection, vIn: THREE.Vector3, d: THREE.Vector3): void {
-    const n = (hit.face?.normal ?? V(0, 0, 1)).clone().transformDirection(hit.object.matrixWorld);
-    if (n.dot(d) > 0) n.negate();
-    const speed = Math.max(-vIn.dot(n), vIn.dot(d) * 0.8);
-    if (speed < SLAM_HURT || this.t - this.slamAt < 0.3) return;
-    this.slamAt = this.t;
-    const kill = speed >= SLAM_KILL;
-    const at = hit.point.clone();
-    const e = g.e;
-    this.wallSplat(at, n, vIn.lengthSq() > 1e-4 ? vIn.clone().normalize() : d, kill, hit.object);
-    this.ctx.audio.bodyThud(0);
-    this.ctx.audio.punchImpact(kill);
-    if (kill) {
-      this.holding = null;
-      this.tongue.state = 'back';
-      this.holdVel.set(0, 0, 0);
-      this.shake = Math.max(this.shake, 0.6);
-      this.ctx.audio.kickImpact();
-      const away = n.clone().setY(Math.max(0.1, n.y)).normalize();
-      this.killEnemy(e, at.clone().addScaledVector(n, 0.3), away, true, false, 'torso', 1.2 + speed * 0.06);
-      this.particles.bloodSpray(at.clone().addScaledVector(n, 0.2), n, true, 0.02, 0.995);
-    } else {
-      this.shake = Math.max(this.shake, 0.25);
-      e.flinch(1);
-      g.hp = Math.max(1, g.hp - 1);
-      this.particles.bloodSpray(at.clone().addScaledVector(n, 0.2), n, false, 0.02, 0.995);
-      if (Math.random() < 0.6) this.ctx.audio.enemyScream(0);
-    }
+    g.e.setScared();
+    if (this.beats.has('slamHint')) return;
+    this.beats.add('slamHint');
+    this.setPrompt('SWING HIM INTO A WALL — HARD — TO FINISH HIM');
+    this.later(4.5, () => this.setPrompt(null));
   }
 
   /** Blood across the wall where he hit it: a burst, stretched the way he was going, flecks round it; a pool under if it was hard. */
@@ -2083,116 +1932,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (big) {
       const under = this.surfaceBelow(at.clone().addScaledVector(n, 0.4), 3);
       if (under && !under.object.userData.noDecal) this.decals.place('pool', under.point, under.normal, 0.9 + Math.random() * 0.5);
-    }
-  }
-
-  /**
-   * Men off the grabber: flying (whatever they hit on the way they hit
-   * hard, but it doesn't kill them; they bowl over whoever they fly into),
-   * flat on their backs a moment, then up and back at him.
-   */
-  private updateFlyers(dt: number): void {
-    const pp = this.player.position;
-    for (let i = this.flyers.length - 1; i >= 0; i--) {
-      const f = this.flyers[i];
-      const g = f.g;
-      const e = g.e;
-      if (!e.alive) {
-        this.flyers.splice(i, 1);
-        continue;
-      }
-      f.t += dt;
-      if (f.phase === 'fly') {
-        f.v.y -= 19 * dt;
-        const step = f.v.clone().multiplyScalar(dt);
-        const L = step.length();
-        if (L > 1e-5) {
-          const d = step.clone().divideScalar(L);
-          const h = this.wallAlong(f.at, d, L + 0.35);
-          const n = h ? (h.face?.normal ?? V(0, 1, 0)).clone().transformDirection(h.object.matrixWorld) : null;
-          if (h && n && Math.abs(n.y) < 0.6) {
-            // Into a wall: he hits it hard, blood where he did, and drops
-            if (n.dot(d) > 0) n.negate();
-            const sp = f.v.length();
-            if (sp > 5) {
-              this.wallSplat(h.point, n, d, false, h.object);
-              this.ctx.audio.bodyThud(h.point.distanceTo(pp));
-              g.hp = Math.max(1, g.hp - 1);
-              e.flinch(1);
-            }
-            f.at.copy(h.point).addScaledVector(n, 0.36);
-            const into = f.v.dot(n);
-            f.v.addScaledVector(n, -into * 1.25).multiplyScalar(0.3);
-            f.spin *= 0.5;
-          } else if (h && n) {
-            // The ceiling (back down off it), or the floor, or a table top (down on it)
-            if (n.dot(d) > 0) n.negate();
-            f.at.copy(h.point).addScaledVector(n, 0.32);
-            if (n.y < 0) {
-              f.v.y = -Math.abs(f.v.y) * 0.3;
-              this.ctx.audio.bodyThud(h.point.distanceTo(pp));
-            } else f.v.y = Math.min(f.v.y, 0);
-            f.v.x *= 0.6;
-            f.v.z *= 0.6;
-          } else f.at.add(step);
-        }
-        // Into the others on the way: they go down with him
-        if (f.v.length() > 5)
-          for (const o of this.guards) {
-            if (o === g || !o.e.alive || this.melting.has(o.e)) continue;
-            const oc = o.e.position.clone().add(V(0, 1.0, 0));
-            if (oc.distanceTo(f.at) > 1.0) continue;
-            const d = f.v.clone().setY(0.2).normalize();
-            this.killEnemy(o.e, oc, d, true, false, 'torso', 1.5);
-            this.spatter(oc, d, false);
-            this.ctx.audio.bodyThud(oc.distanceTo(pp));
-            f.v.multiplyScalar(0.6);
-          }
-        f.tilt += f.spin * dt;
-        const floor = this.surfaceBelow(f.at, 4);
-        f.floor = floor ? Math.min(floor.point.y, f.at.y) : 0;
-        if (f.v.y < 0 && f.at.y - f.floor < 0.3) {
-          f.phase = 'down';
-          f.t = 0;
-          f.at.y = f.floor + 0.18;
-          e.setWalk(0);
-          e.setRun(false);
-          this.ctx.audio.bodyThud(f.at.distanceTo(pp));
-          this.particles.dust(f.at.clone(), 0.6, 0.6);
-          if (f.v.length() > 9) this.decals.place('blood', V(f.at.x, f.floor + 0.01, f.at.z), V(0, 1, 0), 0.7, f.v.clone(), 1.6);
-        }
-        if (f.t > 4) f.phase = 'down';
-      } else if (f.phase === 'down') {
-        // On his back: settled flat, a groan, then up
-        f.tilt += (-Math.PI / 2 - f.tilt) * Math.min(1, dt * 10);
-        if (f.t > 1.5) {
-          f.phase = 'up';
-          f.t = 0;
-          e.setScared();
-        }
-      } else {
-        const k = Math.min(1, f.t / 0.7);
-        f.tilt = -Math.PI / 2 * (1 - k * k * (3 - 2 * k));
-        if (k >= 1) {
-          e.root.rotation.set(0, f.yaw, 0, 'XYZ');
-          e.position.set(f.at.x, f.floor, f.at.z);
-          e.pose = null;
-          this.hunt(g);
-          this.flyers.splice(i, 1);
-          continue;
-        }
-      }
-      // His middle at f.at, tipped back about his feet by f.tilt
-      e.root.rotation.set(f.tilt, f.yaw, 0, 'YXZ');
-      const mid = V(0, f.phase === 'fly' ? 0.9 : 0.15 + 0.75 * Math.cos(f.tilt), 0).applyEuler(e.root.rotation);
-      if (f.phase === 'fly') e.position.copy(f.at).sub(mid);
-      else {
-        // Lying, or getting up: his feet on the floor where he came down
-        const flat = V(0, 0.9, 0).applyEuler(e.root.rotation);
-        e.position.set(f.at.x - flat.x, f.floor + Math.max(0, 0.12 * Math.sin(-f.tilt)), f.at.z - flat.z);
-      }
-      void mid;
-      this.anim(e, dt);
     }
   }
 
@@ -2627,7 +2366,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
   /** Is the driver still at the wheel (alive, and not off on the grabber, melting, or thrown)? */
   private driverIn(): boolean {
     const g = this.fork.driver;
-    return !!g && g.e.alive && this.holding !== g && !this.flyers.some((f) => f.g === g);
+    return !!g && g.e.alive && !this.grabber.owns(g.e);
   }
 
   private updateForklift(dt: number): void {
@@ -2730,7 +2469,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       // Whoever's in its way when there's nobody at the wheel (or a guard not quick enough): run down
       if (K.phase === 'loose' && K.speed > 1)
         for (const g of this.guards) {
-          if (!g.e.alive || g === K.driver || this.holding === g) continue;
+          if (!g.e.alive || g === K.driver || this.grabber.held === g.e) continue;
           if (this.inFork(g.e.position, 0.25)) {
             const d = fwd.clone().multiplyScalar(K.gear).setY(0.3).normalize();
             this.killEnemy(g.e, g.e.position.clone().add(V(0, 1, 0)), d, true, false, 'torso', 2.5);
@@ -3296,18 +3035,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.alienRetT -= dt;
     if (this.alienRetT <= 0) {
       this.alienRetT = 0.1;
-      const cam = this.player.camera;
-      this.raycaster.set(cam.position, cam.getWorldDirection(new THREE.Vector3()));
-      this.raycaster.far = 30;
-      const h = this.raycaster.intersectObjects(this.level.shootables, false)[0];
-      const e = h?.object.userData.enemy as Enemy | undefined;
-      this.alienTarget = !!e && e.alive && this.guardOf.has(e);
+      this.alienTarget = !!this.grabber.aimedAt();
     }
     this.alienRet.update(dt, {
       acid: this.acidArm.recoil,
       heat: this.acidHeat,
       spent: this.acidSpent > 0,
-      grab: this.holding ? 'hold' : this.tongue.state === 'out' ? 'out' : 'idle',
+      grab: this.grabber.held ? 'hold' : this.tongue.state === 'out' ? 'out' : 'idle',
       target: this.alienTarget
     });
   }
@@ -4329,9 +4063,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.acidArm.stow = blasterOut && !busy && p.alive ? a.knifeStow : 1;
     this.grabArm.stow = this.acidArm.stow;
     this.updateAcid(dt, canFire && blasterOut && a.knifeStow < 0.15);
-    this.updateGrab(dt, canFire && blasterOut && a.knifeStow < 0.15);
+    this.grabber.update(dt, this.ctx.input.mouseHeld && canFire && blasterOut && a.knifeStow < 0.15);
     this.updateAlienReticle(dt, blasterOut && a.knifeStow < 0.5 && p.alive && !busy);
-    this.updateFlyers(dt);
+    this.grabber.updateThrown(dt);
     this.updateMelting(dt);
     this.drink.update(dt, p);
     const speed = p.currentSpeed;

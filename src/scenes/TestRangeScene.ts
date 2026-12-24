@@ -463,6 +463,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       decals: this.decals,
       uiRoot: this.ctx.uiRoot,
       shootables: () => this.level.shootables,
+      boxes: () => this.level.colliders,
       dummies: () => this.enemies,
       kill: (e, point, dir, impulse, opts) => this.killEnemy(e, point, dir, true, false, 'torso', impulse, opts),
       spatter: (point, dir, big) => this.spatter(point, dir, big),

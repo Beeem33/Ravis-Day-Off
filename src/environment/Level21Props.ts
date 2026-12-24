@@ -498,6 +498,18 @@ function dolphinGeometry(): THREE.BufferGeometry {
   return all;
 }
 
+/** One dolphin; `bend` arches its back (the nose and the tail both let fall). */
+export function dolphin(geo = dolphinGeometry()): { m: THREE.Mesh; bend: { value: number } } {
+  const bend = { value: 0 };
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.0, side: THREE.DoubleSide });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBend = bend;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uBend;').replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y -= uBend * position.z * position.z;');
+  };
+  mat.customProgramCacheKey = () => 'l21-dolphin';
+  return { m: new THREE.Mesh(geo, mat), bend };
+}
+
 export interface Leap {
   /** Seconds into the shot it comes out of the water; how far off to the side; how far ahead. */
   at: number;
@@ -513,15 +525,7 @@ export class Dolphins {
   constructor(leaps: Leap[]) {
     const geo = dolphinGeometry();
     this.all = leaps.map((leap) => {
-      const bend = { value: 0 };
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.0, side: THREE.DoubleSide });
-      mat.onBeforeCompile = (sh) => {
-        sh.uniforms.uBend = bend;
-        // Its back arched: the nose and the tail both let fall
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uBend;').replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y -= uBend * position.z * position.z;');
-      };
-      mat.customProgramCacheKey = () => 'l21-dolphin';
-      const m = new THREE.Mesh(geo, mat);
+      const { m, bend } = dolphin(geo);
       m.castShadow = true;
       m.frustumCulled = false;
       m.rotation.order = 'YXZ';

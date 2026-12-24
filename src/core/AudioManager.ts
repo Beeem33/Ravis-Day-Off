@@ -6684,10 +6684,13 @@ export class AudioManager {
   private filmGain: GainNode | null = null;
   private filmOn = false;
 
-  /** Start fetching it, ahead of when it's wanted. */
+  /**
+   * Start fetching it, ahead of when it's wanted. (The film's cut of it: four bars, 38.4 to 46.4 s,
+   * go round twice, so there's eight seconds more before the breakdown.)
+   */
   prepareFilmSong(): HTMLAudioElement {
     if (!this.filmEl) {
-      this.filmEl = new Audio(`${import.meta.env.BASE_URL}audio/treehouse.mp3`);
+      this.filmEl = new Audio(`${import.meta.env.BASE_URL}audio/treehouse-film.mp3`);
       this.filmEl.preload = 'auto';
     }
     return this.filmEl;

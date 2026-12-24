@@ -6,6 +6,7 @@ import { TOUCH } from '../core/Touch';
 import { crewVan, type VanRig } from '../environment/VanProps';
 import { SunsetSea, mainland, seaHeight } from '../environment/Level21Sea';
 import { boatKit, Dolphins, Gulls, Motes, ROOF_Y, type BoatKit } from '../environment/Level21Props';
+import { DolphinRider, type Ride } from '../entities/DolphinRider';
 import { islandMesh } from '../environment/Level19Sky';
 import { RaviVisual } from '../entities/RaviVisual';
 import { RaviSmoker, puffCurve } from '../entities/RaviSmoker';
@@ -20,7 +21,7 @@ import { clamp01, smooth, track } from './cutscene';
  *
  * It's all cut to the song, the only thing heard: scene time IS the song's
  * time. 120 to the minute, so a bar is 2 s; it drops at 16, breaks down at
- * 48 and comes back in at 64, where the credits start.
+ * 56 and comes back in at 72, where the credits start.
  *
  * The sun's always toward −Z. Each shot turns the van's heading to put the
  * sun where the shot wants it, and has its own time of evening.
@@ -30,9 +31,11 @@ const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(
 const BEAT = 0.5;
 const SPEED = 11;
 /** Where the credits start, where the picture's gone, and where it's all over. */
-const CREDITS = 64;
-const DARK = 101;
-const END = 106;
+const RIDE = 8; // (Nikhil and his dolphin, from RIDE_AT: the song goes round four bars again for them)
+const RIDE_AT = 44;
+const CREDITS = 64 + RIDE;
+const DARK = 101 + RIDE;
+const END = 106 + RIDE;
 
 /** Where Ravi's sat on the roof (van frame, model turned to face the nose). */
 const SEAT = V(0.2, ROOF_Y, -1.0);
@@ -73,6 +76,8 @@ interface Shot {
   gulls?: boolean;
   dolphins?: boolean;
   crew?: boolean;
+  /** Nikhil, on a dolphin. */
+  rider?: Ride;
   view(s: number, k: number): View;
 }
 
@@ -145,19 +150,31 @@ const SHOTS: Shot[] = [
     from: 40, yaw: sunBehind(V(11, 1.4, -1), V(0, 1.8, -1.5), -14), sun: 4.6, dusk: 0.2, dolphins: true, crew: true, gaze: [-38, -8],
     view: (_s, k) => ({ eye: V(12.4, 1.25, 2.2 - k * 3.2), look: V(0, 1.9, -1.4 - k * 0.6), fov: 27, focus: 8.6, blur: 0.03, shake: 0.6 })
   },
+  // Hang on
+  {
+    from: RIDE_AT, yaw: sunBehind(V(6.4, 0, -15), V(3.4, 0, 0), 128), sun: 7, dusk: 0.08, gulls: true, crew: true, gaze: [-34, -4],
+    rider: { side: 5.0, ahead: -2.6, gain: 1.0, leaps: [[0.75, 1.65]], skims: true },
+    view: (_s, k) => ({ eye: V(7.4 - k * 0.5, 0.95, -9.6 + k * 1.2), look: V(4.45, 2.3 - k * 0.55, -1.5), fov: 26, focus: 7.8, blur: 0.06, shake: 0.7 })
+  },
+  // Is that Nikhil?
+  {
+    from: RIDE_AT + 4, yaw: sunBehind(V(9.6, 0, -2.2), V(4.6, 0, -0.6), 14), sun: 5.4, dusk: 0.12, crew: true, gaze: [-62, -10],
+    rider: { side: 4.8, ahead: -0.6, gain: 0, leaps: [[1.9, 1.22]], skims: true },
+    view: (_s, k) => ({ eye: V(9.9, 1.15, -3.4 + k * 0.8), look: V(4.4, 1.75, -0.8), fov: 33, focus: 5.4, blur: 0.12, shake: 0.6 })
+  },
   // His face against the sun
   {
-    from: 44, yaw: sunBehind(V(-4.6, 0, -1.25), V(0.2, 0, -1.1), 3.2), sun: 4.2, dusk: 0.3, exposure: 0.6, gaze: [0, 6],
+    from: 44 + RIDE, yaw: sunBehind(V(-4.6, 0, -1.25), V(0.2, 0, -1.1), 3.2), sun: 4.2, dusk: 0.3, exposure: 0.6, gaze: [0, 6],
     view: (_s, k) => ({ eye: R(4.6 - k * 0.5, 0.47, 0.42), look: R(0, 0.72, 0.2), fov: 16.5, ride: 0.8, focus: 4.6 - k * 0.5, blur: 0.5, shake: 0.3 })
   },
   // It all drops away: over his shoulder, going home
   {
-    from: 48, yaw: 0, sun: 3.9, dusk: 0.36, exposure: 0.66, gulls: true, gaze: [0, 3],
+    from: 48 + RIDE, yaw: 0, sun: 3.9, dusk: 0.36, exposure: 0.66, gulls: true, gaze: [0, 3],
     view: (_s, k) => ({ eye: R(-0.85 + k * 0.5, 1.12 - k * 0.06, -3.1 + k * 0.55), look: R(0.1, 0.86, 3), fov: 28, ride: 0.55, focus: 2.9 - k * 0.5, blur: 0.22, shake: 0.3 })
   },
   // And there it is
   {
-    from: 56, yaw: 0, sun: 3.1, dusk: 0.45, exposure: 0.72, city: true, gaze: [0, 3],
+    from: 56 + RIDE, yaw: 0, sun: 3.1, dusk: 0.45, exposure: 0.72, city: true, gaze: [0, 3],
     view: (_s, k) => {
       const e = smooth(k);
       return { eye: V(3.6 - e * 2.2, 2.4 + e * 5.6, 8.5 + e * 7), look: V(1.2 - e * 0.6, 3.2 - e * 1.0, -14 - e * 4), fov: 28, focus: 14 + e * 6, blur: 0.05, shake: 0.3 };
@@ -199,6 +216,7 @@ export class Level21Scene implements GameScene {
   private readonly sun = new THREE.DirectionalLight(0xffffff, 1);
   private readonly fill = new THREE.HemisphereLight(0x8a93c8, 0x3a2620, 0.35);
   private ravi: RaviSmoker | null = null;
+  private rider: DolphinRider | null = null;
   private readonly crew: { e: Enemy; pose: () => NonNullable<Enemy['pose']>; ph: number }[] = [];
 
   /** The song's time, and the cut it's in. */
@@ -260,6 +278,8 @@ export class Level21Scene implements GameScene {
     engine.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.buildUI();
     this.buildCrew();
+    this.rider = new DolphinRider();
+    this.scene.add(this.rider.group);
     RaviVisual.whenReady(() => {
       if (this.over) return;
       this.ravi = new RaviSmoker();
@@ -455,20 +475,22 @@ export class Level21Scene implements GameScene {
       this.roll.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0)`;
     }
     this.last.style.opacity = String(smooth((t - DARK - 0.2) / 0.9) * (1 - smooth((t - END + 1) / 0.8)));
-    if (t > 97 && !this.faded) {
+    if (t > DARK - 4 && !this.faded) {
       this.faded = true;
-      this.ctx.audio.fadeFilmSong(END - 97);
+      this.ctx.audio.fadeFilmSong(END - DARK + 4);
     }
   }
 
   /** Everything where it is at this.t. */
   private stage(dt: number): void {
-    const t = this.t;
+    const film = this.t;
     let i = SHOTS.length - 1;
-    while (i > 0 && t < SHOTS[i].from) i--;
+    while (i > 0 && film < SHOTS[i].from) i--;
     const shot = SHOTS[i];
     const next = SHOTS[i + 1]?.from ?? END;
-    const s = t - shot.from;
+    const s = film - shot.from;
+    // (the sea, his smoke and the rest go on after the ride from where they were before it)
+    const t = film < RIDE_AT + RIDE ? film : film - RIDE;
     const k = clamp01(s / (next - shot.from));
     const cut = i !== this.shot;
     this.shot = i;
@@ -561,7 +583,7 @@ export class Level21Scene implements GameScene {
     L.focus = v.focus ?? 10;
     L.blur = v.blur ?? 0;
     L.exposure = (shot.exposure ?? 1) * (last ? 1 - 0.1 * smooth((s - 20) / 15) : 1);
-    L.fade = smooth(t / 3.2) * (1 - smooth((t - 97) / (DARK - 97)));
+    L.fade = smooth(film / 3.2) * (1 - smooth((film - DARK + 4) / 4));
 
     // ---- what else is out there
     this.sea.update(wt, cam);
@@ -586,6 +608,21 @@ export class Level21Scene implements GameScene {
         },
         (p, out) => this.splash(p, dir, out ? 26 : 46)
       );
+    }
+
+    if (this.rider) {
+      this.rider.group.visible = !!shot.rider;
+      if (shot.rider) {
+        this.rider.update(
+          s, dt, cut, shot.yaw, shot.rider,
+          (out, ahead, o) => {
+            o.copy(this.at).addScaledVector(side, out).addScaledVector(dir, ahead);
+            o.y = seaHeight(o.x, o.z, wt);
+            return o;
+          },
+          (p, n) => this.splash(p, dir, n, 1.5)
+        );
+      }
     }
 
     // ---- the light
@@ -646,12 +683,12 @@ export class Level21Scene implements GameScene {
     }
   }
 
-  private splash(p: THREE.Vector3, dir: THREE.Vector3, n: number): void {
+  private splash(p: THREE.Vector3, dir: THREE.Vector3, n: number, big = 1): void {
     const r = Math.random;
     for (let i = 0; i < n; i++) {
       const a = r() * Math.PI * 2;
-      const o = 0.4 + r() * 1.5;
-      this.spray.add(p.x + Math.cos(a) * 0.25, p.y + 0.05, p.z + Math.sin(a) * 0.25, dir.x * 5 + Math.cos(a) * o, 1 + r() * 3.4, dir.z * 5 + Math.sin(a) * o, r() < 0.3 ? 0.3 : 0.03 + r() * 0.06, r() < 0.3 ? 0.1 : 0.7, 0.6 + r() * 0.5);
+      const o = (0.4 + r() * 1.5) * big;
+      this.spray.add(p.x + Math.cos(a) * 0.25 * big, p.y + 0.05, p.z + Math.sin(a) * 0.25 * big, dir.x * 5 + Math.cos(a) * o, (1 + r() * 3.4) * big, dir.z * 5 + Math.sin(a) * o, r() < 0.3 ? 0.3 : 0.03 + r() * 0.06, r() < 0.3 ? 0.1 : 0.7, 0.6 + r() * 0.5);
     }
   }
 

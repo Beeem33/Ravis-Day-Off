@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import type { GameScene } from '../core/GameEngine';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { civic, bossCar, bakedCar, carMaterials, WHEEL_RIM } from '../environment/VehicleProps';
+import { civic, bossCar, WHEEL_RIM } from '../environment/VehicleProps';
+import { fleetMats, wellBike, wellCar, type FleetMats } from '../environment/WellFleet';
 import type { CarRig } from './Level8Contracts';
 import { CivicInterior } from '../environment/CivicInterior';
 import { RaviVisual, type RaviRig, type SeatPose } from '../entities/RaviVisual';
 import { WheelGrip, WHEEL_TURN, wheelInModel } from '../entities/WheelGrip';
 import { ParticleManager } from '../fx/ParticleManager';
-import { buildWell, frame, makeFrame, prof, R, RF, V_MIN, V_TOP, VF, type Well } from '../environment/WellBuilder';
+import { buildWell, frame, makeFrame, prof, H, R, RF, V_MIN, V_TOP, VF, type Well } from '../environment/WellBuilder';
 import { smooth, clamp01, wrapAngle } from './cutscene';
 
 /**
@@ -71,7 +72,15 @@ interface Runner {
   rad: number;
   bike: boolean;
   wheels: THREE.Object3D[];
+  wheelR: number;
+  steer: THREE.Object3D[];
+  /** Where he's drawn, off from where he is: a shove goes in here and dies away, so nobody jumps. */
+  oth: number;
+  ov: number;
 }
+
+/** How long and how wide a shadow lies under each (m, half). */
+const SHADOW = { car: [2.15, 1.0], bike: [1.15, 0.36], sedan: [2.6, 1.15] } as const;
 
 export class WellScene implements GameScene {
   private scene = new THREE.Scene();
@@ -116,10 +125,25 @@ export class WellScene implements GameScene {
   private bossGone = false;
   private goneT = 0;
   private racers: Runner[] = [];
+  private everyone: Runner[] = [];
+  private fleet: FleetMats = fleetMats();
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private shadows!: THREE.Mesh;
+  private roar: { set(k: number): void; stop(): void } | null = null;
+  private hype = 0;
+  /** His own shoves, dying away (see Runner.oth); and what was left over when the car was handed to him. */
+  oth = 0;
+  ov = 0;
+  private handP = new THREE.Vector3();
+  private handQ = new THREE.Quaternion();
+  private handK = 0;
+  private size = { w: 1, h: 1 };
+  private bossText = '';
   /** Where the boss has been (the last few seconds): the line Ravi follows him out on. */
   private trail: { t: number; p: THREE.Vector3; q: THREE.Quaternion }[] = [];
   private caughtT = 0;
   private caughtFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  private caughtTh = 0;
   private autoSpeed = 0;
   private camAcross = 0;
 
@@ -144,6 +168,7 @@ export class WellScene implements GameScene {
 
   private static readonly F = makeFrame();
   private static readonly F2 = makeFrame();
+  private static readonly UP = new THREE.Vector3(0, 1, 0);
   private static readonly m4 = new THREE.Matrix4();
   private static readonly tA = new THREE.Vector3();
   private static readonly tB = new THREE.Vector3();
@@ -164,6 +189,9 @@ export class WellScene implements GameScene {
     return out;
   })();
 
+  /** How long that is: what's left of a step past the end of it is driven on the floor. */
+  private static readonly IN_LEN = WellScene.IN_PATH.reduce((l, p, i, a) => (i ? l + p.distanceTo(a[i - 1]) : 0), 0);
+
   /** Ravi's way in: the same, through the gate across the drum from the boss's. */
   private static readonly RAVI_PATH: THREE.Vector3[] = WellScene.IN_PATH.map((p) => V(-p.x, p.y, -p.z));
 
@@ -171,7 +199,7 @@ export class WellScene implements GameScene {
 
   enter(): void {
     const { audio, bus } = this.ctx;
-    this.well = buildWell(this.scene);
+    this.well = buildWell(this.scene, this.fleet);
     this.particles = new ParticleManager(this.scene, {});
     this.scene.add(this.camera);
 
@@ -185,18 +213,21 @@ export class WellScene implements GameScene {
     this.bossRig = bossCar();
     this.bossRig.headlights.emissiveIntensity = 2;
     this.scene.add(this.bossRig.group);
-    this.boss = { g: this.bossRig.group, th: IN_TH, v: IN_V, vv: 0, speed: 16, base: 8, amp: 2.4, w: 0.33, ph: 0, cruise: 26, rad: 2.6, bike: false, wheels: [] };
+    this.boss = { g: this.bossRig.group, th: IN_TH, v: IN_V, vv: 0, speed: 16, base: 8, amp: 2.4, w: 0.33, ph: 0, cruise: 26, rad: 2.6, bike: false, wheels: [], wheelR: 0.33, steer: [], oth: 0, ov: 0 };
     this.bossRig.group.visible = false;
     this.buildRace();
+    this.buildShadows();
 
     this.buildUI();
     this.engine = audio.engineLoop();
     this.tyres = audio.tyreSlideLoop();
+    this.roar = audio.crowdRoar();
     audio.startTrackMusic(SONG, 0, 0, 0.62, 0.4);
     this.unsubs.push(
       bus.on(Events.Resize, () => {
         this.camera.aspect = window.innerWidth / window.innerHeight;
         this.camera.updateProjectionMatrix();
+        this.measure();
       })
     );
     document.addEventListener('keydown', this.keyHandler);
@@ -211,6 +242,8 @@ export class WellScene implements GameScene {
     document.removeEventListener('click', this.clickHandler);
     this.engine?.stop();
     this.tyres?.stop();
+    this.roar?.stop();
+    this.envRT?.dispose();
     this.interior?.dispose();
     this.ui.remove();
     this.ctx.audio.stopTrackMusic(0.8);
@@ -249,115 +282,110 @@ export class WellScene implements GameScene {
     });
   }
 
-  /** The race: four cars and four bikes, round and round at every height. */
+  /** The race: four cars and four bikes, round and round at every height, and what they're doing up there. */
   private buildRace(): void {
-    const mats = carMaterials();
-    const baked = bakedCar('hatch');
-    const carCols = [0xd8261c, 0xf2c419, 0x1d5fb0, 0x2b9a48];
-    carCols.forEach((c, i) => {
-      const g = new THREE.Group();
-      const paint = mats.paint.clone();
-      paint.color.setHex(c);
-      for (const [geo, m] of [
-        [baked.paint, paint],
-        [baked.trim, mats.trim],
-        [baked.glass, mats.glass],
-        [baked.lamps, mats.lamps]
-      ] as [THREE.BufferGeometry, THREE.Material][]) {
-        const mesh = new THREE.Mesh(geo, m);
-        g.add(mesh);
-      }
-      // A racing number on the roof
-      g.add(this.roundel(String(i + 3), 0, 1.47, 0.2));
-      this.scene.add(g);
-      this.racers.push({ g, th: i * 1.6 + 2.2, v: 7 + (i % 2) * 3, vv: 0, speed: 0, base: 6.5 + i * 1.5, amp: 1.2 + (i % 2), w: 0.25 + i * 0.06, ph: i * 1.7, cruise: 21 + i * 1.6, rad: 2.5, bike: false, wheels: [] });
+    const m = this.fleet;
+    const cars = [
+      wellCar({ color: 0xe9e4d6, second: 0xb8281e, num: '7', name: 'RAJA', out: ['r'], shirt: 0xc23b2a }, m),
+      wellCar({ color: 0xa8261c, second: 0xe8d9b0, num: '3', name: 'TOOFAN', out: ['l'], shirt: 0xe0b040 }, m),
+      wellCar({ color: 0x2d6290, second: 0xe9e4d6, num: '11', name: 'BIJLI', out: ['r', 'l'], shirt: 0xd8d2c4 }, m),
+      wellCar({ color: 0xd39a26, second: 0x23262e, num: '9', name: 'SHER', out: ['r'], shirt: 0x2e5e8c }, m)
+    ];
+    cars.forEach((p, i) => {
+      this.scene.add(p.g);
+      this.racers.push({ g: p.g, th: i * 1.6 + 2.2, v: 7 + (i % 2) * 3, vv: 0, speed: 0, base: 6.8 + i * 1.8, amp: 1.2 + (i % 2), w: 0.25 + i * 0.06, ph: i * 1.7, cruise: 21 + i * 1.6, rad: 2.3, bike: false, wheels: p.wheels, wheelR: p.wheelR, steer: p.steer, oth: 0, ov: 0 });
     });
-    const bikeCols = [0xff6a00, 0xffffff, 0xe0115f, 0x00b3a4];
-    bikeCols.forEach((c, i) => {
-      const { g, wheels } = this.bike(c);
-      this.scene.add(g);
-      this.racers.push({ g, th: i * 1.55 + 0.9, v: 9 + i, vv: 0, speed: 0, base: 8.5 + (i % 2) * 2.5, amp: 2.2, w: 0.4 + i * 0.05, ph: i * 2.3, cruise: 23 + i * 1.3, rad: 1.7, bike: true, wheels });
+    const bikes = [
+      wellBike({ color: 0x20242c, shirt: 0xd8d2c4, hair: 'SidePart', act: 'spread' }, m),
+      wellBike({ color: 0x8c1f1a, shirt: 0x2e5e8c, hair: 'SidePart', act: 'ride' }, m),
+      wellBike({ color: 0x2f5a3c, shirt: 0xc9693a, hair: null, act: 'fist' }, m),
+      wellBike({ color: 0x23354f, shirt: 0xa8322a, hair: 'SidePart', act: 'low' }, m)
+    ];
+    bikes.forEach((p, i) => {
+      this.scene.add(p.g);
+      this.racers.push({ g: p.g, th: i * 1.55 + 0.9, v: 9 + i, vv: 0, speed: 0, base: 9 + (i % 2) * 3, amp: 2.4, w: 0.4 + i * 0.05, ph: i * 2.3, cruise: 23 + i * 1.3, rad: 1.7, bike: true, wheels: p.wheels, wheelR: p.wheelR, steer: p.steer, oth: 0, ov: 0 });
     });
     for (const r of this.racers) r.speed = r.cruise;
+    this.everyone = [...this.racers, this.boss];
   }
 
-  private roundel(text: string, x: number, y: number, z: number): THREE.Mesh {
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#fff';
-    g.beginPath();
-    g.arc(64, 64, 60, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#111';
-    g.font = 'bold 84px Impact, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(text, 64, 68);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 }));
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(x, y, z);
-    return m;
+  // ---- a soft shadow under each of them, bent to whatever they're on
+
+  private static readonly SX = 6;
+  private static readonly SY = 4;
+
+  private buildShadows(): void {
+    const n = this.racers.length + 2;
+    const { SX, SY } = WellScene;
+    const per = (SX + 1) * (SY + 1);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * per * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    const uv = new Float32Array(n * per * 2);
+    const idx: number[] = [];
+    for (let k = 0; k < n; k++) {
+      for (let j = 0; j <= SY; j++) for (let i = 0; i <= SX; i++) uv.set([(i / SX) * 2 - 1, (j / SY) * 2 - 1], (k * per + j * (SX + 1) + i) * 2);
+      for (let j = 0; j < SY; j++) {
+        for (let i = 0; i < SX; i++) {
+          const a = k * per + j * (SX + 1) + i;
+          idx.push(a, a + 1, a + SX + 1, a + 1, a + SX + 2, a + SX + 1);
+        }
+      }
+    }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    this.shadows = new THREE.Mesh(
+      g,
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+        vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        // (a box with its corners round, soft at the edge)
+        fragmentShader: 'varying vec2 vU; void main(){ vec2 q = max(abs(vU) - vec2(0.5, 0.35), 0.0) / vec2(0.5, 0.65); float a = 1.0 - smoothstep(0.0, 1.0, length(q)); gl_FragColor = vec4(0.035, 0.018, 0.01, 0.72 * a * a); }'
+      })
+    );
+    this.shadows.frustumCulled = false;
+    this.shadows.renderOrder = 1;
+    this.scene.add(this.shadows);
   }
 
-  /** A stunt bike and its rider, crouched over the tank. Forward −Z, up +Y, on the ground at the origin. */
-  private bike(color: number): { g: THREE.Group; wheels: THREE.Object3D[] } {
-    const g = new THREE.Group();
-    const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.4 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.6 });
-    const chrome = new THREE.MeshStandardMaterial({ color: 0xc9ced3, roughness: 0.25, metalness: 0.9 });
-    const wheels: THREE.Object3D[] = [];
-    for (const z of [-0.72, 0.68]) {
-      const w = new THREE.Group();
-      w.position.set(0, 0.33, z);
-      const tyre = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.07, 8, 18), dark);
-      tyre.rotation.y = Math.PI / 2;
-      w.add(tyre);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.12, 10), chrome);
-      hub.rotation.z = Math.PI / 2;
-      w.add(hub);
-      g.add(w);
-      wheels.push(w);
-    }
-    const tank = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.26, 0.6), paint);
-    tank.position.set(0, 0.78, -0.12);
-    g.add(tank);
-    const engine = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.45), chrome);
-    engine.position.set(0, 0.48, 0.0);
-    g.add(engine);
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.55), dark);
-    seat.position.set(0, 0.86, 0.35);
-    g.add(seat);
-    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.75, 6), chrome);
-    fork.position.set(0, 0.62, -0.62);
-    fork.rotation.x = -0.35;
-    g.add(fork);
-    const bars = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7, 6), chrome);
-    bars.rotation.z = Math.PI / 2;
-    bars.position.set(0, 1.0, -0.48);
-    g.add(bars);
-    // The rider: crouched, helmet down
-    const suit = new THREE.MeshStandardMaterial({ color: 0x23262e, roughness: 0.8 });
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.55, 0.26), suit);
-    torso.position.set(0, 1.22, 0.12);
-    torso.rotation.x = -0.75;
-    g.add(torso);
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), paint);
-    helmet.position.set(0, 1.42, -0.2);
-    g.add(helmet);
-    for (const s of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.5), suit);
-      arm.position.set(s * 0.22, 1.12, -0.25);
-      arm.rotation.x = 0.35;
-      g.add(arm);
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.55), suit);
-      leg.position.set(s * 0.2, 0.82, 0.25);
-      leg.rotation.x = 0.6;
-      g.add(leg);
-    }
-    return { g, wheels };
+  private setShadows(): void {
+    const P = this.shadows.geometry.attributes.position as THREE.BufferAttribute;
+    let k = 0;
+    const one = (g: THREE.Object3D, half: readonly [number, number]): void => {
+      const { SX, SY } = WellScene;
+      let o = k++ * (SX + 1) * (SY + 1);
+      const p = g.position;
+      const rho = Math.hypot(p.x, p.z);
+      // (off the drum's own surface — out in the tunnel — there's none)
+      const on = g.visible && (p.y > 0.2 || rho < R - RF + 0.1);
+      const th = Math.atan2(p.x, p.z);
+      const v = p.y > RF ? VF + p.y - RF : rho < R - RF ? rho - (R - RF) : RF * Math.atan2(rho - (R - RF), RF - p.y);
+      const f = frame(th, v, WellScene.F2);
+      const r = Math.max(4, f.r);
+      const d = WellScene.tA.set(0, 0, -1).applyQuaternion(g.quaternion);
+      const ct = d.dot(f.t);
+      const cw = d.dot(f.w);
+      for (let j = 0; j <= SY; j++) {
+        for (let i = 0; i <= SX; i++) {
+          if (!on) {
+            P.setXYZ(o++, 0, -5, 0);
+            continue;
+          }
+          const a = ((i / SX) * 2 - 1) * half[0];
+          const b = ((j / SY) * 2 - 1) * half[1];
+          const q = frame(th + (a * ct - b * cw) / r, v + a * cw + b * ct, WellScene.F2);
+          P.setXYZ(o++, q.p.x + q.n.x * 0.012, q.p.y + q.n.y * 0.012, q.p.z + q.n.z * 0.012);
+        }
+      }
+    };
+    for (const r of this.racers) one(r.g, r.bike ? SHADOW.bike : SHADOW.car);
+    one(this.boss.g, SHADOW.sedan);
+    one(this.rig.group, SHADOW.sedan);
+    P.needsUpdate = true;
   }
 
   // ------------------------------------------------------------- UI
@@ -375,7 +403,8 @@ export class WellScene implements GameScene {
         .wl-dmg i b { display:block; height:100%; width:100%; background:#52e07a; transition:width 0.25s, background 0.25s; }
         .wl-obj { position:absolute; left:50%; top:62px; transform:translateX(-50%); font-size:15px; letter-spacing:5px; white-space:nowrap; transition:opacity .4s; }
         .wl-warn { position:absolute; left:50%; top:40%; transform:translate(-50%,-50%); font-size:20px; letter-spacing:5px; color:#ff6a50; opacity:0; font-weight:bold; }
-        .wl-boss { position:absolute; left:0; top:0; font-size:12px; letter-spacing:3px; color:#ff6a50; white-space:nowrap; transform:translate(-50%,-50%); display:none; }
+        .wl-vig { position:absolute; inset:0; background:radial-gradient(ellipse at 50% 46%, rgba(40,16,4,0) 55%, rgba(40,16,4,0.42) 100%); }
+        .wl-boss { position:absolute; left:0; top:0; will-change:transform; font-size:12px; letter-spacing:3px; color:#ff6a50; white-space:nowrap; transform:translate(-50%,-50%); display:none; }
         .wl-boss:before { content:''; display:block; width:16px; height:16px; margin:0 auto 4px; border:2px solid #ff6a50; transform:rotate(45deg); }
         .wl-fail { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); text-align:center; opacity:0; transition:opacity .5s; }
         .wl-fail b { display:block; font-size:44px; letter-spacing:8px; color:#ff5a3c; }
@@ -389,6 +418,7 @@ export class WellScene implements GameScene {
         .wl-hud.off { opacity:0; }
       </style>
       <div class="wl">
+        <div class="wl-vig"></div>
         <div class="wl-bars"></div>
         <div class="wl-hud off">
           <div class="wl-speed"><b>0</b><span>MPH</span></div>
@@ -411,6 +441,12 @@ export class WellScene implements GameScene {
     this.failEl = q('.wl-fail');
     this.fadeEl = q('.wl-fade');
     this.barsEl = q('.wl-bars');
+    this.measure();
+  }
+
+  private measure(): void {
+    this.size.w = this.ctx.uiRoot.clientWidth || window.innerWidth;
+    this.size.h = this.ctx.uiRoot.clientHeight || window.innerHeight;
   }
 
   private setObjective(s: string): void {
@@ -440,7 +476,9 @@ export class WellScene implements GameScene {
     const back = WellScene.tC.copy(fwd).negate();
     WellScene.m4.makeBasis(right, f.n, back);
     g.quaternion.setFromRotationMatrix(WellScene.m4);
-    g.position.copy(f.p);
+    // (four wheels on the inside of a curve: it sits a touch proud of it, more so through the bend at the foot)
+    const bend = v > -0.8 && v < VF + 0.8 ? Math.sin(((v + 0.8) / (VF + 1.6)) * Math.PI) : 0;
+    g.position.copy(f.p).addScaledVector(f.n, 0.04 * f.dy + 0.07 * bend);
   }
 
   /** On the path in, `s` metres along it: level, on the ground, facing along it. */
@@ -472,7 +510,6 @@ export class WellScene implements GameScene {
   update(dt: number): void {
     dt = Math.min(dt, 1 / 20);
     this.t += dt;
-    this.well.update(dt);
     this.particles.update(dt);
     this.hitCd = Math.max(0, this.hitCd - dt);
     this.shake = Math.max(0, this.shake - dt * 2);
@@ -494,12 +531,22 @@ export class WellScene implements GameScene {
       case 'done':
         break;
     }
+    // They're all watching whoever's nearest the trouble, and louder the higher he is under them
+    const eye = this.phase === 'intro' ? (this.boss.g.visible ? this.boss.g : this.racers[0].g) : this.rig.group;
+    const want = this.phase === 'failed' ? 0.2 : 0.35 + 0.65 * clamp01(eye.position.y / H);
+    this.hype += (want - this.hype) * Math.min(1, dt * 1.5);
+    this.well.update(dt, Math.atan2(eye.position.x, eye.position.z), this.hype);
+    this.roar?.set(0.16 + 0.34 * this.hype);
     // Where the boss has been, for following him out
     if (this.boss.g.visible && !this.bossGone) {
-      this.trail.push({ t: this.t, p: this.boss.g.position.clone(), q: this.boss.g.quaternion.clone() });
-      while (this.trail.length > 2 && this.trail[0].t < this.t - 4) this.trail.shift();
+      const old = this.trail.length > 2 && this.trail[0].t < this.t - 4 ? this.trail.shift()! : { t: 0, p: new THREE.Vector3(), q: new THREE.Quaternion() };
+      old.t = this.t;
+      old.p.copy(this.boss.g.position);
+      old.q.copy(this.boss.g.quaternion);
+      this.trail.push(old);
     }
     this.updateCar(dt);
+    this.setShadows();
     this.updateCamera(dt);
     this.updateHud();
     this.ctx.input.endFrame();
@@ -523,10 +570,13 @@ export class WellScene implements GameScene {
       this.bossIn.s += 19 * dt;
       if (this.placeOnPath(this.boss.g, this.bossIn.s)) {
         this.bossIn.on = false;
-        this.boss.th = IN_TH;
+        this.boss.th = IN_TH + (this.bossIn.s - WellScene.IN_LEN) / (R - RF + IN_V);
         this.boss.v = IN_V;
-        this.boss.speed = 19;
+        // (as he was going: round, and out toward the wall)
+        this.boss.speed = 17.5;
+        this.boss.vv = 7.4;
         this.bossIn.s = -1;
+        this.place(this.boss.g, this.boss.th, this.boss.v, 0.4);
       }
       this.spinWheels(this.bossRig, 19, dt);
     } else if (this.bossIn.s < 0) this.runBoss(dt);
@@ -537,13 +587,21 @@ export class WellScene implements GameScene {
       if (this.placeOnPath(this.rig.group, s, WellScene.RAVI_PATH)) {
         // On the floor, across the drum from him: his
         this.scripted = false;
-        this.th = wrapAngle(Math.PI + IN_TH);
+        this.th = wrapAngle(Math.PI + IN_TH + (s - WellScene.IN_LEN) / (R - RF + IN_V));
         this.v = IN_V;
-        const dir = WellScene.tA.set(0, 0, -1).applyQuaternion(this.rig.group.quaternion);
+        const dir = V(0, 0, -1).applyQuaternion(this.rig.group.quaternion);
         // (round the floor, a touch toward the wall: his to take up it)
-        this.psi = Math.min(0.12, this.headingOf(this.th, IN_V, dir));
+        this.psi = Math.min(0.3, this.headingOf(this.th, IN_V, dir));
         this.vt = Math.cos(this.psi) * 15;
         this.vw = Math.sin(this.psi) * 15;
+        // (whatever's between the way in and where the car now is, let go of over the next half second)
+        this.handP.copy(this.rig.group.position);
+        this.handQ.copy(this.rig.group.quaternion);
+        this.place(this.rig.group, this.th, this.v, this.psi);
+        // (the bit of floor he's gone on by isn't left over: that's him driving)
+        this.handP.addScaledVector(dir, s - WellScene.IN_LEN).sub(this.rig.group.position);
+        this.handQ.multiply(this.rig.group.quaternion.clone().invert());
+        this.handK = 1;
         this.startChase();
       }
     }
@@ -583,8 +641,19 @@ export class WellScene implements GameScene {
     this.scripted = true;
     this.autoSpeed = Math.max(18, Math.hypot(this.vt, this.vw));
     this.camAcross = wrapAngle(this.boss.th + Math.PI);
-    this.caughtFrom.p.copy(this.rig.group.position);
-    this.caughtFrom.q.copy(this.rig.group.quaternion);
+    this.place(this.rig.group, this.th + this.oth, Math.min(V_TOP, this.v + this.ov), this.psi);
+    // (how far off the boss's line he is: that closes up, while he goes on along it)
+    const at = this.trailAt(this.t - TRAIL_LAG, WellScene.tA, WellScene.qB);
+    if (!at) {
+      WellScene.tA.copy(this.rig.group.position);
+      WellScene.qB.copy(this.rig.group.quaternion);
+    }
+    // (round the drum first, and then what's left)
+    const me = this.rig.group;
+    const up = V(0, 1, 0);
+    this.caughtTh = at ? wrapAngle(Math.atan2(me.position.x, me.position.z) - Math.atan2(WellScene.tA.x, WellScene.tA.z)) : 0;
+    this.caughtFrom.p.copy(me.position).applyAxisAngle(up, -this.caughtTh).sub(WellScene.tA);
+    this.caughtFrom.q.setFromAxisAngle(up, -this.caughtTh).multiply(me.quaternion).multiply(WellScene.qB.clone().invert());
     this.boss.speed = Math.max(this.boss.speed, 26);
     this.setObjective('GOT HIM — HE\'S BOLTING FOR THE GATE');
     this.ctx.audio.carCrash(0, false);
@@ -597,13 +666,13 @@ export class WellScene implements GameScene {
   }
 
   /** The boss's line, `ago` seconds back: where he was and how he sat. */
-  private trailAt(time: number, outP: THREE.Vector3, outQ: THREE.Quaternion): void {
+  private trailAt(time: number, outP: THREE.Vector3, outQ: THREE.Quaternion): boolean {
     const tr = this.trail;
-    if (!tr.length) return;
+    if (!tr.length) return false;
     if (time <= tr[0].t) {
       outP.copy(tr[0].p);
       outQ.copy(tr[0].q);
-      return;
+      return true;
     }
     for (let i = tr.length - 1; i > 0; i--) {
       const a = tr[i - 1];
@@ -612,9 +681,10 @@ export class WellScene implements GameScene {
         const u = clamp01((time - a.t) / Math.max(1e-4, b.t - a.t));
         outP.lerpVectors(a.p, b.p, u);
         outQ.slerpQuaternions(a.q, b.q, u);
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   private updateCaught(dt: number): void {
@@ -629,17 +699,21 @@ export class WellScene implements GameScene {
     const p = WellScene.tA;
     const q = WellScene.qB;
     this.trailAt(this.t - TRAIL_LAG, p, q);
-    const k = smooth(clamp01(ct / 0.6));
-    rig.position.copy(this.caughtFrom.p).lerp(p, k);
-    rig.quaternion.copy(this.caughtFrom.q).slerp(q, k);
+    // (and once the boss is out of sight, on down the tunnel after him)
+    const last = this.trail[this.trail.length - 1];
+    if (this.bossGone && last && this.t - TRAIL_LAG > last.t) p.z += (this.t - TRAIL_LAG - last.t) * 20;
+    const k = 1 - smooth(clamp01(ct / 1.8));
+    const turn = WellScene.qA.setFromAxisAngle(WellScene.UP, this.caughtTh * k);
+    rig.position.copy(p).addScaledVector(this.caughtFrom.p, k).applyQuaternion(turn);
+    rig.quaternion.identity().slerp(this.caughtFrom.q, k).multiply(q).premultiply(turn);
     this.autoSpeed = was.distanceTo(rig.position) / Math.max(dt, 1e-3);
     this.throttleNow += (1 - this.throttleNow) * Math.min(1, dt * 6);
     this.steerNow *= Math.max(0, 1 - dt * 4);
     // Out after him: to black, and on to the street
     if (this.bossGone) {
       this.goneT += dt;
-      this.fadeEl.style.opacity = String(clamp01((this.goneT - 0.3) / 1.0));
-      if (this.goneT > 1.6 && !this.handedOff) {
+      this.fadeEl.style.opacity = String(clamp01((this.goneT - 0.1) / 0.6));
+      if (this.goneT > 1.0 && !this.handedOff) {
         this.handedOff = true;
         this.phase = 'done';
         this.ctx.bus.emit(Events.WellComplete);
@@ -709,6 +783,8 @@ export class WellScene implements GameScene {
     const lock = THREE.MathUtils.lerp(0.55, 0.13, clamp01(Math.abs(vf) / 34));
     const held = clamp01(grip / 6);
     this.psi += ((vf * Math.tan(this.steerNow * lock)) / WHEELBASE) * dt * (0.35 + 0.65 * held);
+    // (hands off it, going round, she comes back level on her own)
+    if (Math.abs(input.steer) < 0.1 && vf > 8 && Math.abs(this.psi) < 1.2) this.psi -= Math.sin(this.psi) * Math.min(1, dt * 0.9);
     this.psi = wrapAngle(this.psi);
     const c2 = Math.cos(this.psi);
     const s2 = Math.sin(this.psi);
@@ -757,13 +833,15 @@ export class WellScene implements GameScene {
   private collide(): void {
     if (this.scripted) return;
     const r = prof(this.v).r;
-    const others = this.bossGone || this.bossOut ? this.racers : [...this.racers, this.boss];
+    const others = this.bossGone || this.bossOut ? this.racers : this.everyone;
     for (const o of others) {
       const du = wrapAngle(o.th - this.th) * r;
       const dv = o.v - this.v;
       const d = Math.hypot(du, dv);
       const min = o.rad + 1.3;
-      if (d >= min || d < 1e-4) continue;
+      // (the boss: bumper to bumper, or door to door)
+      if (o === this.boss ? (du / 5) ** 2 + (dv / 2.4) ** 2 >= 1 : d >= min) continue;
+      if (d < 1e-4) continue;
       // The boss: touched — that's him caught
       if (o === this.boss && this.phase === 'chase') {
         this.catchBoss();
@@ -775,8 +853,12 @@ export class WellScene implements GameScene {
       const push = min - d;
       this.th = wrapAngle(this.th - (nx * push * 0.6) / r);
       this.v -= ny * push * 0.6;
+      this.oth += (nx * push * 0.6) / r;
+      this.ov += ny * push * 0.6;
       o.th = wrapAngle(o.th + (nx * push * 0.4) / r);
       o.v += ny * push * 0.4;
+      o.oth -= (nx * push * 0.4) / r;
+      o.ov -= ny * push * 0.4;
       // Closing speed
       const ot = o.speed;
       const ow = o.vv;
@@ -800,6 +882,19 @@ export class WellScene implements GameScene {
     let target = THREE.MathUtils.clamp(r.base + r.amp * Math.sin(T * r.w), VF + 1.2, V_TOP - 0.4);
     // The boss bolting for his gate: everyone up out of the bottom of the wall, out of his way
     if (this.phase === 'caught') target = Math.max(target, V_TOP - 3.2 + (r.ph % 1) * 2.6);
+    // Nobody rides through anybody: whoever's alongside, he keeps his own bit of wall, over or under them
+    for (const o of this.racers) {
+      if (o === r) continue;
+      const along = Math.abs(wrapAngle(o.th - r.th)) * R;
+      const room = r.bike && o.bike ? 2.0 : r.bike || o.bike ? 2.5 : 3.0;
+      const off = r.v - o.v;
+      if (along > 8 || Math.abs(off) >= room) continue;
+      const over = off !== 0 ? off > 0 : r.ph > o.ph;
+      // (nearly out of wall: the other one makes the room)
+      const want = over ? o.v + room : o.v - room;
+      if (want > V_TOP - 0.2 || want < VF + 0.9) continue;
+      target += (want - target) * (1 - THREE.MathUtils.smoothstep(along, 4.5, 8));
+    }
     r.vv += ((target - r.v) * 1.1 - r.vv) * Math.min(1, dt * 1.8);
     // Coming up on the boss in his lane: they sit behind him, not into him
     let cruise = r.cruise;
@@ -812,8 +907,18 @@ export class WellScene implements GameScene {
     r.v += r.vv * dt;
     r.v = THREE.MathUtils.clamp(r.v, VF + 0.4, V_TOP);
     r.th = wrapAngle(r.th + (r.speed / prof(r.v).r) * dt);
-    this.place(r.g, r.th, r.v, Math.atan2(r.vv, r.speed));
-    for (const w of r.wheels) w.rotation.x -= (r.speed / 0.33) * dt;
+    this.settle(r, dt);
+    this.place(r.g, r.th + r.oth, r.v + r.ov, Math.atan2(r.vv, r.speed));
+    for (const w of r.wheels) w.rotation.x -= (r.speed / r.wheelR) * dt;
+    const lean = THREE.MathUtils.clamp((target - r.v) * 0.03, -0.12, 0.12);
+    for (const s of r.steer) s.rotation.y = lean;
+  }
+
+  /** What's left of the last shove, dying away. */
+  private settle(r: { oth: number; ov: number }, dt: number): void {
+    const k = Math.exp(-dt * 7);
+    r.oth = THREE.MathUtils.clamp(r.oth * k, -0.2, 0.2);
+    r.ov = THREE.MathUtils.clamp(r.ov * k, -2.5, 2.5);
   }
 
   /**
@@ -825,7 +930,8 @@ export class WellScene implements GameScene {
   private runBoss(dt: number): void {
     const b = this.boss;
     if (this.bossOut) {
-      this.bossOut.s += 20 * dt;
+      b.speed += (20 - b.speed) * Math.min(1, dt * 1.5);
+      this.bossOut.s += b.speed * dt;
       const pts = this.bossOut.pts;
       const i = Math.min(pts.length - 2, Math.floor(this.bossOut.s));
       const u = clamp01(this.bossOut.s - i);
@@ -903,8 +1009,12 @@ export class WellScene implements GameScene {
     b.v += b.vv * dt;
     b.v = THREE.MathUtils.clamp(b.v, V_MIN, V_TOP);
     b.th = wrapAngle(b.th + (b.speed / prof(b.v).r) * dt);
+    const [th0, v0] = [b.th, b.v];
     this.keepClear(b);
-    this.place(b.g, b.th, b.v, Math.atan2(b.vv, b.speed));
+    b.oth += wrapAngle(th0 - b.th);
+    b.ov += v0 - b.v;
+    this.settle(b, dt);
+    this.place(b.g, b.th + b.oth, b.v + b.ov, Math.atan2(b.vv, b.speed));
     this.spinWheels(this.bossRig, b.speed, dt);
     // Down on the floor and the gate coming up: out through it
     // (anywhere from just short of it to well back: the line out swings wide of the middle)
@@ -983,7 +1093,16 @@ export class WellScene implements GameScene {
 
   private updateCar(dt: number): void {
     const rig = this.rig;
-    if (!this.scripted) this.place(rig.group, this.th, this.v, this.psi);
+    if (!this.scripted) {
+      this.settle(this, dt);
+      this.place(rig.group, this.th + this.oth, Math.min(V_TOP, this.v + this.ov), this.psi);
+      if (this.handK > 0) {
+        this.handK = Math.max(0, this.handK - dt / 0.6);
+        const k = smooth(this.handK);
+        rig.group.position.addScaledVector(this.handP, k);
+        rig.group.quaternion.premultiply(WellScene.qA.identity().slerp(this.handQ, k));
+      }
+    }
     rig.group.updateMatrixWorld(true);
     const speed = Math.hypot(this.vt, this.vw);
     const vf = this.phase === 'caught' ? this.autoSpeed : this.scripted ? 13 : this.vt * Math.cos(this.psi) + this.vw * Math.sin(this.psi);
@@ -1014,7 +1133,7 @@ export class WellScene implements GameScene {
     const t = this.t;
     if (this.phase === 'intro' && t < 3.0) {
       // Over the rail, looking down across the drum at the gate: the race going round under it
-      cam.position.set(Math.sin(Math.PI + 0.25) * (R - 1.2), 15.4, Math.cos(Math.PI + 0.25) * (R - 1.2));
+      cam.position.set(Math.sin(Math.PI + 0.25) * (R - 1.2), H + 1.5, Math.cos(Math.PI + 0.25) * (R - 1.2));
       const look = WellScene.tA.set(0, 1.5, R * 0.75);
       if (this.bossRig.group.visible) look.lerp(this.bossRig.group.position, 0.5);
       cam.up.set(0, 1, 0);
@@ -1029,7 +1148,7 @@ export class WellScene implements GameScene {
     if (this.phase === 'caught' && this.caughtT > 0.55 && !(this.bossOut && this.bossOut.s > 7) && !this.bossGone) {
       // (over the rail across the drum from where he caught him: the whole of it in front of the camera)
       const a = this.camAcross;
-      cam.position.set(Math.sin(a) * (R - 0.8), 15.8, Math.cos(a) * (R - 0.8));
+      cam.position.set(Math.sin(a) * (R - 2.6), H + 2.4, Math.cos(a) * (R - 2.6));
       const look = WellScene.tA.copy(this.bossRig.group.position).lerp(this.rig.group.position, 0.5);
       look.y += 0.4;
       cam.up.set(0, 1, 0);
@@ -1108,7 +1227,7 @@ export class WellScene implements GameScene {
     }
     const at = WellScene.tA.copy(b.position).add(WellScene.tB.set(0, 1.6, 0).applyQuaternion(b.quaternion));
     const v = WellScene.tB.copy(at).applyMatrix4(this.camera.matrixWorldInverse);
-    const p = at.clone().project(this.camera);
+    const p = at.project(this.camera);
     let x = p.x;
     let y = p.y;
     if (v.z > 0) {
@@ -1120,13 +1239,10 @@ export class WellScene implements GameScene {
       x = (x / m) * 0.9;
       y = (y / m) * 0.9;
     }
-    const w = this.ctx.uiRoot.clientWidth || window.innerWidth;
-    const h = this.ctx.uiRoot.clientHeight || window.innerHeight;
     this.bossEl.style.display = 'block';
-    this.bossEl.style.left = `${((x + 1) / 2) * w}px`;
-    this.bossEl.style.top = `${((1 - y) / 2) * h}px`;
-    const d = Math.round(b.position.distanceTo(this.rig.group.position));
-    this.bossEl.textContent = `BOSS  ${d} M`;
+    this.bossEl.style.transform = `translate(${(((x + 1) / 2) * this.size.w).toFixed(1)}px,${(((1 - y) / 2) * this.size.h).toFixed(1)}px) translate(-50%,-50%)`;
+    const text = `BOSS  ${Math.round(b.position.distanceTo(this.rig.group.position))} M`;
+    if (text !== this.bossText) this.bossEl.textContent = this.bossText = text;
   }
 
   render(renderer: THREE.WebGLRenderer): void {
@@ -1136,6 +1252,43 @@ export class WellScene implements GameScene {
 
   private warmedUp = false;
 
+  /** The drum, as paint and chrome and glass see it: taken once, from the middle of it, with nobody racing. */
+  private reflect(renderer: THREE.WebGLRenderer): void {
+    const cars = [...this.racers.map((r) => r.g), this.bossRig.group, this.rig.group, this.shadows];
+    const vis = cars.map((c) => c.visible);
+    for (const c of cars) c.visible = false;
+    this.well.group.position.y = -5;
+    const gen = new THREE.PMREMGenerator(renderer);
+    this.envRT = gen.fromScene(this.scene, 0.02, 0.1, 600);
+    gen.dispose();
+    this.well.group.position.y = 0;
+    cars.forEach((c, i) => (c.visible = vis[i]));
+    const env = this.envRT.texture;
+    for (const [m, k] of [[this.fleet.chrome, 1.1], [this.fleet.glass, 1], ...this.fleet.paints.map((p) => [p, 0.6] as const)] as [THREE.MeshStandardMaterial, number][]) {
+      m.envMap = env;
+      m.envMapIntensity = k;
+      m.needsUpdate = true;
+    }
+    // The boss's car and his own: their paint and their brightwork (copies: the originals are every level's)
+    const own = new Map<THREE.Material, THREE.Material>();
+    for (const rig of [this.bossRig, this.rig]) {
+      rig.group.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        const m = mesh.material as THREE.MeshStandardMaterial;
+        if (!mesh.isMesh || Array.isArray(m) || !m.isMeshStandardMaterial || (mesh as THREE.Object3D as THREE.SkinnedMesh).isSkinnedMesh) return;
+        if (m === rig.headlights || m === rig.brakelights || m.envMap || m.map || m.metalness < 0.2) return;
+        let c = own.get(m) as THREE.MeshStandardMaterial | undefined;
+        if (!c) {
+          c = m.clone();
+          c.envMap = env;
+          c.envMapIntensity = 0.7;
+          own.set(m, c);
+        }
+        mesh.material = c;
+      });
+    }
+  }
+
   /**
    * Every shader, and the GPU copy of every mesh, behind the loading card:
    * whatever starts hidden (the boss and his car, till they come into the
@@ -1144,6 +1297,7 @@ export class WellScene implements GameScene {
    */
   private warmUp(renderer: THREE.WebGLRenderer): void {
     this.warmedUp = true;
+    this.reflect(renderer);
     const far = new THREE.Vector3(0, -60, 0);
     const up = new THREE.Vector3(0, 1, 0);
     this.particles.sparks(far, up, 4);

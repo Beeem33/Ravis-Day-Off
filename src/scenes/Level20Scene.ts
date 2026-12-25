@@ -15,6 +15,9 @@ import { Slobber, LensWet, type Rope } from '../fx/Slobber';
 import { Debris } from '../fx/Debris';
 import { BrokenMouth } from '../fx/BrokenMouth';
 import { ShallowFocus } from '../fx/ShallowFocus';
+import { CrowdLod } from '../fx/CrowdLod';
+import { HurtBlur } from '../fx/HurtBlur';
+import { foldRig } from '../environment/mergeStatic';
 import { ParticleManager } from '../fx/ParticleManager';
 import { FPSHUD } from '../ui/FPSHUD';
 import { buildBeach, sandY, type Beach } from '../environment/Level19Beach';
@@ -335,7 +338,7 @@ export class Level20Scene implements GameScene {
   // ---- how Ravi's doing: blur and the world swimming
   private dizzyEl!: HTMLElement;
   private hitBlur = 0;
-  private filterNow = '';
+  private soft = new HurtBlur();
   /** The boss's face, how far gone (0..1). */
   private beatK = 0;
   private tauntDone = false;
@@ -345,6 +348,8 @@ export class Level20Scene implements GameScene {
 
   // ---- the crowd
   private fans: Fan[] = [];
+  /** The ring, each of them drawn as finely as he can be seen. */
+  private lod = new CrowdLod();
   private sanjay!: Fan;
   private ring!: Level20Ring;
   private flareTips: { tip: THREE.Object3D; at: THREE.Vector3 }[] = [];
@@ -420,6 +425,8 @@ export class Level20Scene implements GameScene {
     };
     this.beach = buildBeach();
     this.scene = this.beach.scene;
+    // (it isn't going anywhere this level: four hundred and forty pieces of it, drawn as a couple of dozen)
+    foldRig([this.beach.van]);
     // The sun throws shadows here
     const renderer = this.ctx.engine.renderer;
     renderer.shadowMap.enabled = true;
@@ -482,7 +489,7 @@ export class Level20Scene implements GameScene {
     this.ctx.audio.stopBossMusic();
     this.ctx.audio.hushSfx(false, 0.2);
     this.ctx.engine.timeScale = 1;
-    this.ctx.engine.renderer.domElement.style.filter = '';
+    this.soft.dispose();
   }
 
   // ================================================================ building
@@ -670,6 +677,8 @@ export class Level20Scene implements GameScene {
       f.e.root.add(fl.group);
       this.flareTips.push({ tip: fl.tip, at: V(0, -50, 0) });
     }
+    for (const f of this.fans) this.lod.add(f.e.root, !!f.prop);
+    this.lod.add(home.root, true);
   }
 
   private buildGore(): void {
@@ -1690,11 +1699,8 @@ export class Level20Scene implements GameScene {
     const hurt = fighting ? clamp01((1 - this.hp / MAX_HP - 0.25) / 0.7) : 0;
     const pulse = 0.5 + 0.5 * Math.sin(this.time * 1.7);
     const blur = fighting ? hurt * (1.5 + 1.3 * pulse) + this.hitBlur * 2.2 : 0;
-    const f = blur > 0.05 ? `blur(${blur.toFixed(1)}px) saturate(${(1 - 0.45 * hurt).toFixed(2)})` : '';
-    if (f !== this.filterNow) {
-      this.filterNow = f;
-      this.ctx.engine.renderer.domElement.style.filter = f;
-    }
+    this.soft.blur = blur;
+    this.soft.saturate = 1 - 0.45 * hurt;
     this.dizzyEl.style.opacity = fighting ? Math.min(1, hurt * (0.7 + 0.3 * pulse) + this.hitBlur * 0.25).toFixed(2) : '0';
   }
 
@@ -2019,7 +2025,7 @@ export class Level20Scene implements GameScene {
     this.boss.root.rotation.order = 'YXZ';
     // The death every level has, but the boss has something to say first: the prompt waits for it
     // (and in colour, going a little dull: it's his blood that's to be seen)
-    this.filterNow = '';
+    this.soft.blur = 0;
     this.ctx.death.start(document.getElementById('death-overlay'), { slowFor: 1.8, promptAt: 13500, look: 'saturate(0.86) contrast(1.06) brightness(0.94)' });
     this.ctx.bus.emit(Events.PlayerDied, { killer: 'THE BOSS' });
   }
@@ -3707,7 +3713,9 @@ export class Level20Scene implements GameScene {
       if (bed) bed.mesh.visible = bed.on;
       this.mouth?.show(false);
       this.lens.mesh.visible = false;
+      this.soft.warm(renderer);
     }
+    this.lod.before(this.view);
     if (this.focus.on) {
       // (the shot's drawn twice over: not the half of the ring behind it as well)
       const at = this.view.position;
@@ -3717,6 +3725,8 @@ export class Level20Scene implements GameScene {
       this.focus.render(renderer, this.scene, this.view, 0.02);
       for (const f of out) f.e.root.visible = true;
     } else renderer.render(this.scene, this.view);
+    this.lod.after();
+    this.soft.render(renderer);
   }
 }
 

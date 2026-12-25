@@ -37,6 +37,8 @@ export interface Beach {
   bossFrom: THREE.Vector3;
   /** Draw his drag mark on up to here (where his feet are now). */
   dragTo(p: THREE.Vector3): void;
+  /** The van they came in, parked for good. */
+  van: THREE.Group;
   update(dt: number, time: number, cam: THREE.Camera): void;
 }
 
@@ -428,6 +430,7 @@ export function buildBeach(): Beach {
   }
 
   // ---- driftwood, and the van they came in, nose up the beach, still dripping
+  const van = crewVan();
   {
     const wood = new THREE.MeshStandardMaterial({ color: 0x9c8c78, roughness: 0.95 });
     for (const [x, z, r, l] of [[6, -6, 0.6, 2.8], [-9, -3.6, 2.1, 1.9], [19, -8.5, -0.4, 3.4]] as const) {
@@ -436,7 +439,6 @@ export function buildBeach(): Beach {
       log.position.set(x, sandY(x, z) + 0.08, z);
       scene.add(log);
     }
-    const van = crewVan();
     van.group.position.set(9.5, sandY(9.5, 3.5) - 0.18, 3.5);
     van.group.rotation.set(0.03, -2.5, 0.04);
     scene.add(van.group);
@@ -447,7 +449,7 @@ export function buildBeach(): Beach {
     breeze.value = time;
     sky.position.copy(cam.position);
   };
-  return { scene, sun, water, bossFrom, update, dragTo: (p: THREE.Vector3) => drag.to(p) };
+  return { scene, sun, water, bossFrom, van: van.group, update, dragTo: (p: THREE.Vector3) => drag.to(p) };
 }
 
 /** A furrow in the sand, laid point by point along the ground. */

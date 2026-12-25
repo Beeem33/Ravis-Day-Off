@@ -139,9 +139,17 @@ export class SoakSand {
             float rim = length(vSk - 0.5) * ${SIZE.toFixed(1)};
             diffuseColor.a *= 1.0 - smoothstep(${(R - 0.32).toFixed(2)}, ${(R - 0.04).toFixed(2)}, rim);
             // Close to, it's grains: pale ones, dark ones, the odd fleck of shell
-            float mm = ssH(floor(vSw * 700.0));
-            float cm = ssN(vSw * 160.0);
+            // (each lot of noise only where it'd show: near enough, or by a stain — this was the dearest thing on the screen)
             float far = clamp(1.0 - length(vViewPosition) / 3.2, 0.0, 1.0);
+            float sp = ${(1 / S).toFixed(6)};
+            bool wetBy = texture2D(uStn, vSk).r + texture2D(uStn, vSk + vec2(sp, sp)).r + texture2D(uStn, vSk + vec2(-sp, sp)).r
+              + texture2D(uStn, vSk + vec2(sp, -sp)).r + texture2D(uStn, vSk - vec2(sp, sp)).r > 0.0;
+            float mm = 0.5;
+            float cm = 0.5;
+            if (far > 0.0 || wetBy) {
+              mm = ssH(floor(vSw * 700.0));
+              cm = ssN(vSw * 160.0);
+            }
             diffuseColor.rgb *= 1.0 + far * ((mm - 0.5) * 0.3 + (cm - 0.5) * 0.12);
             // What's been turned up from underneath is damp and darker; what's banked up is dry
             float dh = texture2D(uHgt, vSk).r;
@@ -153,9 +161,12 @@ export class SoakSand {
             diffuseColor.rgb *= 1.0 - 0.26 * smoothstep(0.004, 0.035, -dh + (rough - 0.5) * 0.012);
             diffuseColor.rgb *= 1.0 + 0.05 * smoothstep(0.004, 0.02, dh);
             // Soaked in: crept out from grain to grain, so its edge is ragged however round the drop was
-            vec2 w = vec2(ssN(vSw * 75.0), ssN(vSw * 75.0 + 19.0)) - 0.5;
-            vec2 w2 = vec2(ssN(vSw * 260.0), ssN(vSw * 260.0 + 7.0)) - 0.5;
-            float st = texture2D(uStn, vSk + (w * 0.0065 + w2 * 0.0035) / ${SIZE.toFixed(1)}).r;
+            float st = 0.0;
+            if (wetBy) {
+              vec2 w = vec2(ssN(vSw * 75.0), ssN(vSw * 75.0 + 19.0)) - 0.5;
+              vec2 w2 = vec2(ssN(vSw * 260.0), ssN(vSw * 260.0 + 7.0)) - 0.5;
+              st = texture2D(uStn, vSk + (w * 0.0065 + w2 * 0.0035) / ${SIZE.toFixed(1)}).r;
+            }
             float in1 = st * (0.82 + 0.36 * cm) + (mm - 0.5) * 0.22 * smoothstep(0.02, 0.3, st) * (1.0 - st);
             ssWet = clamp(in1, 0.0, 1.0);
             vec3 dry = diffuseColor.rgb;
@@ -176,8 +187,10 @@ export class SoakSand {
             float gx = (texture2D(uHgt, vSk + vec2(e, 0.0)).r - texture2D(uHgt, vSk - vec2(e, 0.0)).r) * k;
             float gz = (texture2D(uHgt, vSk + vec2(0.0, e)).r - texture2D(uHgt, vSk - vec2(0.0, e)).r) * k;
             float far = clamp(1.0 - length(vViewPosition) / 3.0, 0.0, 1.0);
-            gx += (ssN(vSw * 330.0) - 0.5) * 0.7 * far;
-            gz += (ssN(vSw * 330.0 + 51.0) - 0.5) * 0.7 * far;
+            if (far > 0.0) {
+              gx += (ssN(vSw * 330.0) - 0.5) * 0.7 * far;
+              gz += (ssN(vSw * 330.0 + 51.0) - 0.5) * 0.7 * far;
+            }
             vec3 nW = inverseTransformDirection(normal, viewMatrix);
             nW = normalize(nW - vec3(gx, 0.0, gz));
             normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);

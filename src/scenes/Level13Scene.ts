@@ -1728,7 +1728,7 @@ export class Level13Scene extends CombatScene<Level13Data> {
     a.equip('quad', 0);
     a.quadShells = 6;
     a.pressureOn = true;
-    a.pressure = Arsenal.PRESSURE_MAX;
+    a.pressure = a.pressureMax;
     Level13Scene.quadTaken = true;
   }
 

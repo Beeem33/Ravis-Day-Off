@@ -586,7 +586,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
     a.give('quad');
     a.quadShells = 6;
     a.pressureOn = true;
-    a.pressure = Arsenal.PRESSURE_MAX;
+    // Out here it's how he gets about: three in it, and a second each to come back
+    a.pressureMax = 3;
+    a.pressureRegen = 1;
+    a.pressure = a.pressureMax;
     a.hasKnife = true;
     a.equip('rifle', 0);
     a.onPressureShot = () => (this.shake = Math.max(this.shake, 0.5));
@@ -970,7 +973,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     a.updateViewmodels(dt, aiming);
     a.updateFire(dt, input, canFire, (r, m, re) => this.hud.setAmmo(r, m, re));
     this.hud.setAmmoShown(!a.knifeActive && !a.knifeWanted);
-    this.hud.setPressure(a.pressureArmed ? a.pressure : null);
+    this.hud.setPressure(a.pressureArmed ? a.pressure : null, a.pressureMax);
     this.drink.update(dt, p);
     this.tablet.update(dt, wantTablet, pos, p.yaw, L.portal.at, p.bob);
     this.swimArms.update(dt, p.swimming && p.alive, p.velocity.length());

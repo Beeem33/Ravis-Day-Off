@@ -17,7 +17,7 @@ import { visorOutline } from '../ui/HelmetModel';
  */
 
 /** How bowed it is: how much more of the world there is at the edge of the screen (squared, in half-heights out). */
-const BEND = 0.27;
+const BEND = 0.15;
 /**
  * That's for the levels' own field of view (74, and a sprint's 5). With a wider one set he already sees most of what
  * the bend would bring in, and any more would show the back ends of the guns: the bend gives way to it.

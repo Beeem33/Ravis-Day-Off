@@ -311,8 +311,8 @@ export class FPSHUD {
   private pressureEl: HTMLElement | null = null;
   private shownPressure = '';
 
-  /** The quad-barrel's charge (0..1), over the ammo: one cell, part full while it refills. `null` takes it away. */
-  setPressure(p: number | null): void {
+  /** The quad-barrel's charges, over the ammo: a cell for each it holds, the one refilling part full. `null` takes it away. */
+  setPressure(p: number | null, cells = 1): void {
     if (p === null) {
       if (this.pressureEl) this.pressureEl.style.display = 'none';
       this.shownPressure = '';
@@ -320,8 +320,8 @@ export class FPSHUD {
     }
     if (!this.pressureEl) {
       const el = document.createElement('div');
-      el.style.cssText = 'position:absolute;right:26px;bottom:104px;display:flex;align-items:center;gap:5px;font:11px "Courier New",monospace;letter-spacing:2px;color:#bfe9f5;text-shadow:0 1px 2px #000';
-      el.innerHTML = '<span style="opacity:.75;margin-right:4px">RMB PRESSURE</span>' + '<i style="display:block;width:62px;height:9px;border:1px solid rgba(160,230,250,.7);background:rgba(0,0,0,.45);position:relative;overflow:hidden"><b style="position:absolute;left:0;top:0;bottom:0;width:0;background:#35e0ff"></b></i>';
+      el.style.cssText = 'position:absolute;right:26px;bottom:156px;display:flex;align-items:center;gap:5px;font:11px "Courier New",monospace;letter-spacing:2px;color:#bfe9f5;text-shadow:0 1px 2px #000';
+      el.innerHTML = '<span style="opacity:.75;margin-right:4px">RMB PRESSURE</span>' + `<i style="display:block;width:${cells > 1 ? 24 : 62}px;height:9px;border:1px solid rgba(160,230,250,.7);background:rgba(0,0,0,.45);position:relative;overflow:hidden"><b style="position:absolute;left:0;top:0;bottom:0;width:0;background:#35e0ff"></b></i>`.repeat(cells);
       this.hud.appendChild(el);
       this.pressureEl = el;
     }

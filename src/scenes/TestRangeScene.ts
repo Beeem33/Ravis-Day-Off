@@ -1493,7 +1493,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         a.give('quad');
         a.wanted = 'quad';
         a.pressureOn = true;
-        a.pressure = Arsenal.PRESSURE_MAX;
+        a.pressure = a.pressureMax;
         audio.itemGet();
         a.showInventory();
         this.updateHelp();
@@ -1506,7 +1506,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     }
     if (input.wasPressed('KeyI')) this.help.classList.toggle('min');
     // The quad's charge kept full
-    if (a.pressureOn) a.pressure = Arsenal.PRESSURE_MAX;
+    if (a.pressureOn) a.pressure = a.pressureMax;
 
     // ---- The knife takedown (F)
     const busyHands = this.drink.engaged || this.kicking || this.nadeVm.busy || this.cutT >= 0 || QuickMelee.busy;

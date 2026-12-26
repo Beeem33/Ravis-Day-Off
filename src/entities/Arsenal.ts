@@ -136,14 +136,18 @@ export class Arsenal {
   /**
    * The quad-barrel's pressure shot (right mouse, where a level turns it on):
    * no pellets, all gas — it throws him the opposite way to where he's
-   * aiming. One charge at a time, three seconds to come back.
+   * aiming. One charge at a time, three seconds to come back — unless a
+   * level says otherwise (`pressureMax`, `pressureRegen`).
    */
   pressureOn = false;
   pressure = 1;
   private pressureCd = 0;
   private pressureFlash = 0;
-  static readonly PRESSURE_MAX = 1;
-  static readonly PRESSURE_REGEN = 3;
+  /** How many it holds. */
+  pressureMax = 1;
+  /** Seconds a charge takes to come back: his feet on the ground, and in the air (where it's what keeps him from flying for good). */
+  pressureRegen = 3;
+  static readonly PRESSURE_REGEN_AIR = 3;
   static readonly PRESSURE_SPEED = 11.5;
   /** A pressure shot going off, for the scene (shake, dust). */
   onPressureShot: ((away: THREE.Vector3) => void) | null = null;
@@ -389,11 +393,12 @@ export class Arsenal {
     const held = this.held;
     // The canister refills whatever he's doing
     if (this.pressureOn) {
-      this.pressure = Math.min(Arsenal.PRESSURE_MAX, this.pressure + dt / Arsenal.PRESSURE_REGEN);
+      const regen = this.host.player.grounded ? this.pressureRegen : Math.max(this.pressureRegen, Arsenal.PRESSURE_REGEN_AIR);
+      this.pressure = Math.min(this.pressureMax, this.pressure + dt / regen);
       this.pressureCd -= dt;
       this.pressureFlash = Math.max(0, this.pressureFlash - dt * 3);
-      // (the gun's jar has three cells: the one charge fills all three, a third at a time)
-      this.shotgun.setPressure((this.pressure * 3) / Arsenal.PRESSURE_MAX, this.pressureFlash);
+      // (the gun's jar has three cells: one for each charge, or a single one fills all three, a third at a time)
+      this.shotgun.setPressure((this.pressure * 3) / this.pressureMax, this.pressureFlash);
     }
     const wheel = input.consumeWheel();
     if (o.canSwitch && !o.busy && !held.reloading) {

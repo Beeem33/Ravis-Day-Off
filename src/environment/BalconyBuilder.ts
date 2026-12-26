@@ -12,6 +12,7 @@ import {
 } from './GalleryKit';
 import type { GK, GPrint } from './GalleryKit';
 import * as P from './GalleryProps';
+import { STAIR_B, fireFrame, stairB } from './StairB';
 import type { EscalatorShape } from './GalleryProps';
 
 /**
@@ -19,7 +20,7 @@ import type { EscalatorShape } from './GalleryProps';
  * morning they come in through the front. Between the call floor (Level 1)
  * and the office proper (Level 2).
  *
- *  - The way in (x ±1.25, z 1.8..6.6): the top landing of stairwell B, up
+ *  - The way in (x ±1.5, z 2..10, see StairB): the top landing of stairwell B, up
  *    from the ground-floor corridor, and its fire door out onto the gallery.
  *    One of them is leaning on the rail dead ahead, watching the floor below.
  *  - The gallery (x -7..24, z -1.4..1.8, floor y 0): carpet, office doors
@@ -150,15 +151,14 @@ const ROOF = 9.6;
 const RAIL_H = 1.1;
 const MID = (GX0 + GX1) / 2;
 const HP = Math.PI / 2;
-const ENTRY = { x0: -1.25, x1: 1.25, z1: 6.6 };
 /** The fire door out of the stairwell: its opening in the gallery's back wall. */
-const FD = { x0: -0.58, x1: 0.58, h: 2.2 };
+const FD = { x0: -0.55, x1: 0.55, h: 2.2 };
 /** The door at the end: its opening in the east wall. */
 const XD = { z0: -0.36, z1: 0.76, h: 2.2 };
 /** The offices along the gallery: where each one's door is, the sign by it, its booking screen, what's to be seen through the glass beside it. */
 const OFFICES: { x: number; sign: GPrint; tab?: GPrint; side: GPrint; leaf: boolean }[] = [
-  { x: -4.6, sign: 'sMeet3', tab: 'tabA', side: 'sideSomeone', leaf: true },
-  { x: 4.4, sign: 'sFinance', tab: 'tabB', side: 'sideHands', leaf: true },
+  { x: -4.6, sign: 'sMeet3', tab: 'tabA', side: 'sideLit', leaf: true },
+  { x: 4.4, sign: 'sFinance', tab: 'tabB', side: 'sideDark', leaf: true },
   { x: 8.8, sign: 'sPrint', side: 'sideLit', leaf: true },
   { x: 13.8, sign: 'sHr', tab: 'tabC', side: 'sideDark', leaf: false },
   { x: 19.0, sign: 'sMeet4', tab: 'tabD', side: 'sideLit', leaf: true }
@@ -412,7 +412,7 @@ export class BalconyBuilder {
       shootables: this.shootables,
       glassPanes: this.glassPanes,
       guards: this.guards,
-      playerSpawn: V(0, 0, 4.0),
+      playerSpawn: V(0, 0, 3.4),
       playerSpawnYaw: 0,
       lookout: { pos: V(0.1, 0, -0.8), yaw: 0 },
       kickPane: this.kickPane,
@@ -1067,139 +1067,48 @@ export class BalconyBuilder {
   // ---------------------------------------------------------------- the way in
 
   private buildEntry(): void {
-    const M = this.M;
-    const { x0, x1, z1 } = ENTRY;
-    const W = x1 - x0;
-    const LAND = 4.3; // where the landing ends and the flight goes down
-    const DROP = 1.6;
-    const FOOT = z1 - 1.0;
-    const TOP = 2.6;
-    const n = 6;
-    const run = (FOOT - LAND) / n;
-    const back = BACK_Z + T;
-    // The landing, and the flight he came up, dropping away behind him to a half landing
-    this.block(x0, -0.4, back, x1, 0, LAND);
-    this.face('stairs', M.concrete, W, LAND - back, 0, 0, (back + LAND) / 2, 'y', [2, 2], 0.4);
-    this.face('stairs', M.concrete, W, z1 - FOOT, 0, -DROP, (FOOT + z1) / 2, 'y', [2, 2], 0.5);
-    for (let i = 0; i < n; i++) {
-      // each tread's top is the next one's nosing: the step below starts where this one stops
-      const top = -(i + 1) * (DROP / n);
-      const z = LAND + i * run;
-      this.face('stairs', M.concrete, W, run, 0, top, z + run / 2, 'y', [2, 2], 0.6);
-      this.face('stairs', M.concrete, W, DROP / n, 0, top + DROP / n / 2, z, 'z', [2, 2], 0.6);
-      this.kit('stairs', 0, top + DROP / n, z, 0, (k) => {
-        // The nosing: an aluminium strip, a yellow insert with grit in it
-        k.box('metal', 0x9aa1a7, W - 0.08, 0.008, 0.055, 0, 0.004, -0.026, 0, 0, 0, 0.002);
-        k.box('metal', 0x9aa1a7, W - 0.08, 0.03, 0.006, 0, -0.012, 0.003, 0, 0, 0, 0);
-        k.box('matte', 0xe0b51e, W - 0.12, 0.004, 0.034, 0, 0.0085, -0.028, 0, 0, 0, 0);
-      });
-    }
-    // Nobody's going back down: a chain across the head of the flight (and a wall he meets)
-    this.block(x0, 0, LAND + 0.1, x1, TOP, LAND + 0.2);
-    // Painted block, a band of green along it, the pipes up one corner
-    for (const [x, d] of [[x0, 'x'], [x1, '-x']] as [number, 'x' | '-x'][]) {
-      this.face('stairs', M.block, z1 - back, TOP + DROP, x, (TOP - DROP) / 2, (back + z1) / 2, d, [0.9, 0.4], 0.3);
-      this.block(x < 0 ? x - T : x, -DROP, BACK_Z + 0.001, x < 0 ? x : x + T, TOP, z1);
-    }
-    this.face('stairs', M.block, W, TOP + DROP, 0, (TOP - DROP) / 2, z1, '-z', [0.9, 0.4], 0.3);
-    this.block(x0 - T, -DROP, z1, x1 + T, TOP, z1 + T);
-    // (the back of the gallery's wall, either side of the door and over it)
-    for (const s of [-1, 1]) this.face('stairs', M.block, x1 - FD.x1, TOP, s * ((x1 + FD.x1) / 2), TOP / 2, back, 'z', [0.9, 0.4], 0.3);
-    this.face('stairs', M.block, FD.x1 - FD.x0, TOP - FD.h, 0, (TOP + FD.h) / 2, back, 'z', [0.9, 0.4], 0.3);
-    this.face('stairs', M.concrete, W, z1 - back, 0, TOP, (back + z1) / 2, '-y', [2, 2], 0.5);
-    this.kit('stairs', 0, 0, 0, 0, (k) => {
-      const len = LAND - back;
-      for (const s of [-1, 1]) {
-        k.slab('matte', 0x35694a, 0.006, 0.12, len, s * (x1 - 0.003), 1.0, (back + LAND) / 2, 0.4);
-        k.slab('matte', 0x35694a, 0.006, 0.02, len, s * (x1 - 0.003), 1.09, (back + LAND) / 2, 0.4);
-        k.box('matte', 0x4a4d50, 0.014, 0.1, len, s * (x1 - 0.007), 0.05, (back + LAND) / 2, 0, 0, 0, 0);
-        for (let i = 0; i < 4; i++) k.print('ao', (z1 - back) / 4, 0.4, s * (x1 - 0.002), TOP - 0.2, back + ((i + 0.5) * (z1 - back)) / 4, 0, -s * HP, Math.PI);
-        k.print('ao', len, 0.4, s * (x1 - 0.2), 0.0035, (back + LAND) / 2, -HP, 0, s * HP);
-      }
-      k.print('ao', W, 0.35, 0, 0.0035, back + 0.18, -HP, 0, Math.PI);
-    });
-    // The handrails: down both walls with the flight, on their brackets, turned back into the wall at the ends
-    const slope = DROP / (FOOT - LAND);
-    this.kit('stairs', 0, 0, 0, 0, (k) => {
-      for (const s of [-1, 1]) {
-        const x = s * (x1 - 0.075);
-        const wx = s * x1;
-        const y = (z: number): number => 0.95 - Math.max(0, Math.min(FOOT, z) - LAND) * slope;
-        k.hose('satin', 0x8a2f26, [[wx, 0.95, back + 0.5], [x, 0.95, back + 0.56], [x, 0.95, LAND - 0.35], [x, y(LAND + 0.02), LAND + 0.02], [x, y((LAND + FOOT) / 2), (LAND + FOOT) / 2], [x, y(FOOT), FOOT], [x, y(FOOT), FOOT + 0.35], [wx, y(FOOT), FOOT + 0.4]], 0.022, 60, 10);
-        for (const z of [back + 0.8, LAND - 0.5, LAND + 0.4, FOOT - 0.2]) {
-          k.hose('metal', P.G.steel, [[x, y(z) - 0.02, z], [x, y(z) - 0.06, z], [wx - s * 0.03, y(z) - 0.075, z], [wx, y(z) - 0.075, z]], 0.007, 10, 6);
-          k.cyl('metal', P.G.steel, 0.028, 0.028, 0.006, wx - s * 0.003, y(z) - 0.075, z, 0, 0, HP, 12);
-        }
-      }
-      // The chain, and the plate on it
-      for (const s of [-1, 1]) {
-        k.cyl('metal', P.G.steel, 0.022, 0.022, 0.02, s * (x1 - 0.01), 0.98, LAND + 0.15, 0, 0, HP, 10);
-      }
-      for (let i = 0; i < 46; i++) {
-        const u = i / 45 - 0.5;
-        k.add('satin', i % 6 < 3 ? 0xd02a20 : 0xf0ece4, new THREE.TorusGeometry(0.018, 0.0055, 5, 9), u * (W - 0.06), 0.98 - 0.26 * (1 - 4 * u * u), LAND + 0.15, i % 2 ? 0 : HP, 0, u * 1.0, 1.6, 1, 1);
-      }
-      k.box('satin', P.G.white, 0.3, 0.2, 0.004, 0, 0.6, LAND + 0.15);
-      k.print('sStairsG', 0.27, 0.1, 0, 0.62, LAND + 0.1465, 0, Math.PI);
-    });
-    // The door off the half landing, shut: the floor below
+    // Stairwell B, the way he's just come up: the very same one (see StairB)
+    const well = stairB();
+    const at = V(0, 0, BACK_Z + T);
+    well.group.position.copy(at);
+    this.parts.stairs.add(well.group);
+    for (const l of well.glows) this.glows.push({ ...l, p: l.p.clone().add(at) });
+    for (const b of well.solid) this.colliders.push({ box: b.clone().translate(at) });
+    for (const e of well.extinguishers) this.feel('extinguisher', e.x, e.y, e.z + at.z, 0.13, 0.34, 0.13);
+    this.feel('riser', STAIR_B.x1 - 0.1, 1.3, at.z + 0.32, 0.14, 1.3, 0.28);
+    // The door at the foot of it, hanging where his boot left it; and the corridor beyond, what's left of that
     {
-      const dz = (FOOT + z1) / 2;
-      this.kit('stairs', x1, -DROP, dz, -HP, (k) => {
-        k.box('satin', 0x6d747b, 0.86, 2.04, 0.04, 0, 1.02, 0.02);
-        k.box('satin', P.G.trim, 1.0, 0.07, 0.07, 0, 2.08, 0.035);
-        for (const s of [-1, 1]) k.box('satin', P.G.trim, 0.07, 2.05, 0.07, s * 0.465, 1.025, 0.035);
-        k.box('metal', P.G.steel, 0.8, 0.2, 0.003, 0, 0.13, 0.042);
-        k.box('metal', P.G.steel, 0.05, 0.2, 0.01, 0.34, 1.0, 0.045);
-        k.rod('metal', P.G.steel, [0.34, 1.04, 0.05], [0.22, 1.04, 0.09], 0.01, 8);
-        k.print('sStairsG', 0.36, 0.138, 0, 1.62, 0.0412);
+      const D = STAIR_B.door;
+      const lo = -STAIR_B.drop;
+      const z = at.z + STAIR_B.end;
+      this.kit('stairs', D.x, lo, z + T / 2, 0, (k) => fireFrame(k, D.w, D.h, T, 0.05));
+      this.kit('stairs', D.x - D.w / 2 + 0.004, lo, z + 0.02, 1.85, (k) => P.fireLeaf(k, D.w - 0.008, D.h - 0.006, STAIR_B.colour));
+      this.kit('stairs', D.x, lo, z + T, 0, (k) => {
+        const r = P.dice(77);
+        k.box('matte', 0x16130f, 2.6, 2.8, 0.02, 0, 1.4, 1.3, 0, 0, 0, 0);
+        for (const s of [-1, 1]) k.box('matte', 0x2a2622, 0.02, 2.8, 1.3, s * 0.95, 1.4, 0.65, 0, 0, 0, 0);
+        k.box('matte', 0x1c1916, 2.6, 0.02, 1.3, 0, 2.6, 0.65, 0, 0, 0, 0);
+        k.box('matte', 0x3a3630, 2.6, 0.02, 1.3, 0, -0.01, 0.65, 0, 0, 0, 0);
+        for (let i = 0; i < 46; i++) {
+          const s = 0.1 + r() * 0.34;
+          const u = r();
+          k.add('matte', P.shade(0x6b645a, 0.5 + r() * 0.5), new THREE.DodecahedronGeometry(s, 0), (r() - 0.5) * 1.7, u * 1.9 * r() + s * 0.3, 0.45 + r() * 0.7 + u * 0.2, r() * 6, r() * 6, r() * 6, 1, 0.6 + r() * 0.5, 0.8 + r() * 0.5);
+        }
+        for (let i = 0; i < 5; i++) k.rod('metal', 0x5a3a2a, [(r() - 0.5) * 1.4, 0.3 + r(), 0.9], [(r() - 0.5) * 1.6, 0.8 + r() * 1.4, 0.2], 0.008, 5);
       });
+      this.block(D.x - 1, lo, z + 0.12, D.x + 1, lo + 3, z + 0.5);
+      this.block(STAIR_B.x0, lo, z, D.x - D.w / 2, STAIR_B.top, z + T);
+      this.block(D.x + D.w / 2, lo, z, STAIR_B.x1, STAIR_B.top, z + T);
+      this.block(D.x - 1, lo + D.h, z, D.x + 1, STAIR_B.top, z + T);
+      this.glow(D.x, lo + 0.8, z + 0.2, 0xff7a30, 0.1, 1.6);
     }
-    // The wall's things: the floor painted big, the sign, the riser, the powder, the plan, an extension on its hook
-    this.kit('stairs', x1, 1.62, 3.42, -HP, (k) => k.print('one', 0.82, 0.957, 0, 0, 0.004));
-    this.kit('stairs', x0, 1.66, 3.5, HP, (k) => P.signPlate(k, 'sStairs1', 0.62, 0.217));
-    this.kit('stairs', x0, 0, 4.02, HP, (k) => P.extinguisher(k, 1.24));
-    this.feel('extinguisher', x0 + 0.12, 0.36, 4.02, 0.13, 0.34, 0.13);
-    this.kit('stairs', x0, 1.55, 2.62, HP, (k) => {
-      k.box('satin', P.G.black, 0.34, 0.26, 0.016, 0, 0, 0.008);
-      k.print('plan', 0.31, 0.22, 0, 0, 0.0172);
-    });
-    this.kit('stairs', x1, 0, 2.42, -HP, (k) => P.riser(k, TOP));
-    this.feel('riser', x1 - 0.1, 1.3, 2.42, 0.14, 1.3, 0.28);
-    this.kit('stairs', x1, 1.38, 4.05, -HP, (k) => P.callPoint(k));
-    // The lamps: a caged bulkhead at the foot, a batten in a wire guard over the landing
-    this.kit('stairs', 0, 2.1, z1, Math.PI, (k) => P.bulkhead(k));
-    this.glow(0, 2.1, z1 - 0.25, 0xe6f0ff, 0.3, 2.2);
-    this.kit('stairs', 0, TOP, 3.2, 0, (k) => {
-      k.box('satin', P.G.white, 0.1, 0.05, 1.25, 0, -0.025, 0, 0, 0, 0, 0.008);
-      k.cyl('glow', 0xf4f8ff, 0.019, 0.019, 1.16, 0, -0.075, 0, HP, 0, 0, 10);
-      for (const s of [-1, 1]) k.box('satin', P.G.white, 0.05, 0.05, 0.03, 0, -0.07, s * 0.595);
-      for (let i = 0; i < 9; i++) k.hose('metal', 0x9aa1a7, [[-0.075, -0.02, -0.56 + i * 0.14], [-0.07, -0.11, -0.56 + i * 0.14], [0, -0.135, -0.56 + i * 0.14], [0.07, -0.11, -0.56 + i * 0.14], [0.075, -0.02, -0.56 + i * 0.14]], 0.0025, 12, 4);
-      for (const x of [-0.06, 0, 0.06]) k.rod('metal', 0x9aa1a7, [x, x ? -0.115 : -0.136, -0.58], [x, x ? -0.115 : -0.136, 0.58], 0.0025, 4);
-      k.hose('metal', 0x9aa1a7, [[0, -0.02, -0.62], [0, -0.012, -0.9], [0.4, -0.012, -0.98], [1.1, -0.012, -0.98]], 0.009, 16, 6);
-    });
-    this.glow(0, TOP - 0.2, 3.2, 0xe6f0ff, 0.32, 2.4);
-    this.kit('stairs', 0, 2.44, back, 0, (k) => {
-      k.box('satin', P.G.white, 0.44, 0.19, 0.05, 0, 0, 0.025, 0, 0, 0, 0.008);
-      k.print('exit', 0.42, 0.158, 0, 0, 0.0512, 0, 0, 0, true);
-    });
-    this.glow(0, 2.42, back + 0.16, 0x20ff70, 0.12, 1.3);
 
     // The fire door: a steel leaf hinged at its west edge, swinging out over the carpet; its frame, the stops it shuts on
     const w = FD.x1 - FD.x0 - 0.008;
-    this.kit('stairs', 0, 0, 0, 0, (k) => {
-      const zc = BACK_Z + T / 2;
-      for (const s of [-1, 1]) {
-        k.box('satin', P.G.trim, 0.083, FD.h + 0.08, T + 0.05, s * (FD.x1 + 0.0385), (FD.h + 0.08) / 2, zc, 0, 0, 0, 0.008);
-        k.box('satin', P.G.trim, 0.04, FD.h, 0.03, s * (FD.x1 - 0.02), FD.h / 2, BACK_Z + 0.1, 0, 0, 0, 0);
-      }
-      k.box('satin', P.G.trim, FD.x1 - FD.x0 + 0.16, 0.083, T + 0.05, 0, FD.h + 0.0385, zc, 0, 0, 0, 0.008);
-      k.box('satin', P.G.trim, FD.x1 - FD.x0, 0.05, 0.03, 0, FD.h - 0.025, BACK_Z + 0.1, 0, 0, 0, 0);
-      k.box('metal', P.G.steel, FD.x1 - FD.x0, 0.008, T, 0, 0.004, zc, 0, 0, 0, 0.002);
-    });
+    this.kit('stairs', 0, 0, BACK_Z + T / 2, 0, (k) => fireFrame(k, FD.x1 - FD.x0, FD.h, T, 0.1 - T / 2));
     this.entryPivot.position.set(FD.x0 + 0.004, 0, BACK_Z + 0.05);
     this.group.add(this.entryPivot);
-    this.kit(this.entryPivot, 0, 0, 0, 0, (k) => P.fireLeaf(k, w, FD.h - 0.006, 0x5f6e66));
+    this.kit(this.entryPivot, 0, 0, 0, 0, (k) => P.fireLeaf(k, w, FD.h - 0.006, STAIR_B.colour));
     this.loose(this.entryPivot);
   }
 
@@ -1256,7 +1165,16 @@ export class BalconyBuilder {
   }
   /** A window of a floor above onto the atrium: a deep reveal, mullions, the office in it. */
   private window(k: GK, name: GPrint): void {
-    k.print(name, 3.2, 1.44, 0, 0, 0.01, 0, 0, 0, true);
+    // Its blinds are down: slats, one bent, the light on behind some of them, the cords
+    const lit = name !== 'offB' && name !== 'offD';
+    k.box(lit ? 'glow' : 'matte', lit ? 0xd8b878 : 0x23282d, 3.2, 1.44, 0.004, 0, 0, 0.004, 0, 0, 0, 0);
+    for (let j = 0; j < 3; j++) {
+      const down = [1.4, 1.4, 1.12][(j + (lit ? 1 : 0)) % 3];
+      const rows = Math.round(down / 0.052);
+      for (let i = 0; i < rows; i++) k.box('satin', P.shade(lit ? 0xe8e0cc : 0x8e949a, 0.93 + ((i * 7) % 5) * 0.03), 1.02, 0.046, 0.003, -1.1 + j * 1.1, 0.69 - i * 0.052, 0.024, 0.42, 0, i === 9 && j === 1 ? 0.03 : 0, 0);
+      k.box('satin', P.G.white, 1.03, 0.022, 0.026, -1.1 + j * 1.1, 0.7 - down, 0.024, 0, 0, 0, 0);
+      for (const s of [-1, 1]) k.box('satin', P.G.white, 0.004, down, 0.002, -1.1 + j * 1.1 + s * 0.36, 0.71 - down / 2, 0.041, 0, 0, 0, 0);
+    }
     k.box('glass', 0, 3.2, 1.44, 0.006, 0, 0, 0.05, 0, 0, 0, 0);
     for (const s of [-1, 1]) {
       k.box('satin', P.G.dark, 3.36, 0.07, 0.11, 0, s * 0.745, 0.055, 0, 0, 0, 0.008);
@@ -1329,23 +1247,14 @@ export class BalconyBuilder {
       k.slab('matte', 0xeae7df, W, 0.36, 0.42, 0, GH - 0.02, 0.1, 1.5);
       k.box('satin', P.G.trim, W, 0.02, 0.44, 0, GH - 0.21, 0.1, 0, 0, 0, 0);
     }, 0, 0, 8);
-    // The offices along the back of it: glass fronts, lit most of them
-    const off: GPrint[] = ['offA', 'offC', 'offD', 'offB', 'offE', 'offA'];
-    this.face('far', M.panel, W, GH, MID, GH / 2, FAR_Z, 'z', [2.4, 1.2], 2);
-    off.forEach((name, i) => this.kit('far', GX0 + 3.0 + i * 5, 0, FAR_Z, 0, (k) => {
-      k.print(name, 4.2, 2.45, 0, 1.25, 0.05, 0, 0, 0, true);
-      k.box('glass', 0, 4.2, 2.45, 0.008, 0, 1.25, 0.16, 0, 0, 0, 0);
-      for (let j = 0; j <= 4; j++) k.box('satin', P.G.dark, 0.05, 2.5, 0.12, -2.1 + j * 1.05, 1.25, 0.12, 0, 0, 0, 0);
-      for (const y of [0.05, 2.1, 2.5]) k.box('satin', P.G.dark, 4.3, 0.07, 0.13, 0, y, 0.12, 0, 0, 0, 0);
-      k.box('metal', P.G.steel, 0.03, 0.4, 0.05, 0.4, 1.05, 0.21, 0, 0, 0, 0.008);
-      k.box('satin', P.G.white, 0.3, 0.11, 0.01, -1.6, 1.6, 0.17);
-    }));
+    this.farHallway();
     for (let x = GX0 + 3; x < GX1 - 2; x += 4) {
       this.kit('far', x, GH, -16.6, 0, (k) => P.troffer(k));
       this.kit('far', x + 2, GH, -16.6, 0, (k) => P.diffuser(k));
     }
     // A pot here and there along it, a trolley left where it was
     for (const x of [-4, 7.4, 16.6]) this.place('far', flowerPot('bushy'), x, 0, FAR_GAL - 0.6);
+    for (let x = GX0 + 3; x < GX1 - 2; x += 4) this.glow(x, GH - 0.5, -17.6, 0xfff0d8, 0.3, 3.6);
 
     // The wall over it: windows, slats either side of the screen, banners (they're their own mesh, see below)
     ([[-4.6, 'offC'], [0, 'offA'], [17, 'offB'], [21.6, 'offE']] as [number, GPrint][]).forEach(([x, n]) => {
@@ -1414,6 +1323,116 @@ export class BalconyBuilder {
       });
       this.glow(x, -1.5, -17.6, 0xffe2b0, 0.4, 4.2);
     }
+  }
+
+  /**
+   * The far gallery's corridor: the same as this side's. Office doors let
+   * into a plastered wall with their signs beside them, a pair of fire doors
+   * in the middle of it, and all that hangs on a corridor's walls and stands
+   * against them.
+   */
+  private farHallway(): void {
+    const M = this.M;
+    const Z = FAR_Z;
+    const on = (x: number, y: number, fn: (k: GK) => void): void => {
+      this.kit('far', x, y, Z, 0, fn);
+    };
+    const doors: { x: number; sign: GPrint; side: GPrint }[] = [
+      { x: -4.4, sign: 'sMeet4', side: 'sideLit' },
+      { x: -0.4, sign: 'sPrint', side: 'sideDark' },
+      { x: 3.6, sign: 'sMeet3', side: 'sideLit' },
+      { x: 12.6, sign: 'sHr', side: 'sideLit' },
+      { x: 16.6, sign: 'sFinance', side: 'sideDark' },
+      { x: 20.8, sign: 'sMeet4', side: 'sideLit' }
+    ];
+    // The double doors through to the next wing
+    const F = { x: MID, w: 2.0, h: 2.27 };
+    // The wall, a piece either side of every opening and one over it: a hole for each, so the doors sit back in it
+    const holes = [...doors.map((d) => [d.x - 1.26, d.x + 0.6, 2.27]), [F.x - F.w / 2 - 0.06, F.x + F.w / 2 + 0.06, F.h]].sort((a, b) => a[0] - b[0]);
+    let x = GX0;
+    for (const [a, b, h] of [...holes, [GX1, GX1, 0]]) {
+      this.face('far', M.plaster, a - x, GH, (x + a) / 2, GH / 2, Z, 'z', [2.4, 2.4], 0.6);
+      if (a - x > 0.02) this.kit('far', (x + a) / 2, 0, Z, 0, (k) => {
+        const w = a - x;
+        // The board at its foot, the rail along it at hip height
+        k.box('satin', P.G.trim, w, 0.12, 0.018, 0, 0.06, 0.009, 0, 0, 0, 0);
+        k.box('satin', P.G.oak, w, 0.1, 0.022, 0, 0.94, 0.011, 0, 0, 0, 0.004);
+        k.print('ao', w, 0.4, 0, GH - 0.2, 0.004, 0, 0, Math.PI);
+        k.print('ao', w, 0.5, 0, 0.004, 0.25, -HP, 0, Math.PI);
+      });
+      if (b > a) this.face('far', M.plaster, b - a, GH - h, (a + b) / 2, (GH + h) / 2, Z, 'z', [2.4, 2.4], 0.6);
+      x = b;
+    }
+    for (const d of doors) {
+      on(d.x, 0, (k) => P.officeFront(k, d.side, 0.16, true));
+      on(d.x + 0.98, 1.58, (k) => P.signPlate(k, d.sign, 0.36, 0.138));
+      on(d.x + 0.98, 1.3, (k) => P.cardReader(k));
+      if (d.side === 'sideLit') this.glow(d.x - 0.9, 1.0, Z + 0.35, 0xffe9c4, 0.2, 1.9);
+      on(d.x, 0, (k) => k.print('blob', 1.5, 0.7, 0, 0.0042, 0.4, -HP));
+    }
+    on(F.x, 0, (k) => {
+      const w = F.w / 2;
+      for (const s of [-1, 1]) {
+        k.box('satin', P.G.trim, 0.08, F.h + 0.05, 0.16, s * (w + 0.03), (F.h + 0.05) / 2, -0.06, 0, 0, 0, 0.006);
+        k.in(s * (w - 0.005), 0.01, -0.06, 0, s > 0 ? Math.PI : 0, 0, () => P.fireLeaf(k, w - 0.012, F.h - 0.05, 0x46585a));
+        k.box('metal', P.G.steel, 0.05, 0.9, 0.012, s * 0.09, 1.1, -0.01, 0, 0, 0, 0.004);
+      }
+      k.box('satin', P.G.trim, F.w + 0.14, 0.08, 0.16, 0, F.h + 0.01, -0.06, 0, 0, 0, 0.006);
+      k.box('satin', P.G.white, 0.6, 0.24, 0.05, 0, 2.62, 0.03);
+      k.print('exit', 0.58, 0.217, 0, 2.62, 0.0562, 0, 0, 0, true);
+      // Held by magnets either side, when it isn't a day like today
+      for (const s of [-1, 1]) k.box('satin', P.G.white, 0.08, 0.08, 0.05, s * (w + 0.4), 2.0, 0.025, 0, 0, 0, 0.01);
+    });
+    this.glow(F.x, 2.6, Z + 0.3, 0x20ff70, 0.18, 1.9);
+    // On the wall
+    on(1.65, 1.66, (k) => P.noticeBoard(k));
+    on(14.55, 1.66, (k) => P.noticeBoard(k, 1.1, 0.8));
+    on(6.35, 1.62, (k) => P.directoryPanel(k));
+    this.glow(6.35, 1.62, Z + 0.25, 0xffc890, 0.12, 1.3);
+    on(MID, 2.94, (k) => P.wallClock(k, 0.15));
+    on(10.65, 1.36, (k) => P.callPoint(k));
+    on(10.65, 2.35, (k) => P.sounder(k));
+    on(10.3, 0, (k) => P.extinguisher(k, 1.32));
+    on(18.55, 1.02, (k) => P.hoseReel(k));
+    on(-2.4, 1.6, (k) => P.aedCabinet(k));
+    for (const [kind, px] of [['peaks', -6.2], ['coast', 22.7]] as ['peaks' | 'coast', number][]) {
+      this.place('far', wallArt(kind), px, 1.72, Z + 0.01);
+      on(px, 2.2, (k) => P.pictureLight(k, 0.5));
+      this.glow(px, 2.18, Z + 0.18, 0xffd8a0, 0.2, 1.3);
+    }
+    for (const px of [-2.0, 5.4, 11.1, 14.9, 18.9]) on(px, 0.3, (k) => k.in(0, 0, 0.021, 0, 0, 0, () => P.socket(k)));
+    // Lamps up the wall between the doors
+    for (const px of [-2.4, 1.65, 5.35, 10.65, 14.55, 18.55]) {
+      on(px, 2.62, (k) => {
+        k.box('satin', P.G.black, 0.13, 0.26, 0.02, 0, 0, 0.01, 0, 0, 0, 0.004);
+        k.cyl('glow', 0xffe0b0, 0.045, 0.045, 0.2, 0, 0, 0.07, 0, 0, 0, 12);
+        for (const e of [-1, 1]) k.cyl('metal', P.G.brass, 0.05, 0.05, 0.014, 0, e * 0.105, 0.07, 0, 0, 0, 14);
+      });
+      this.glow(px, 2.6, Z + 0.3, 0xffd8a0, 0.3, 2.0);
+    }
+    // Stood along it: benches, the cooler, bins, a floor sign, a trolley of post, boxes nobody's put away
+    this.kit('far', 1.65, 0, Z + 0.36, 0, (k) => P.bench(k, 1.5));
+    this.kit('far', 14.55, 0, Z + 0.36, 0, (k) => P.bench(k, 1.5));
+    this.kit('far', 5.3, 0, Z + 0.24, 0, (k) => P.cooler(k));
+    this.kit('far', 5.3, 1.02, Z + 0.24, 0, (k) => P.coolerBottle(k));
+    this.kit('far', 11.5, 0, Z + 0.24, 0, (k) => P.recyclers(k));
+    this.kit('far', 8.4, 0, -17.3, 0.5, (k) => P.aBoard(k));
+    this.kit('far', 18.7, 0, Z + 0.5, 0.1, (k) => {
+      for (const s of [-1, 1]) for (const e of [-1, 1]) {
+        k.rod('metal', P.G.steel, [s * 0.4, 0.08, e * 0.22], [s * 0.4, 0.95, e * 0.22], 0.012, 6);
+        k.cyl('matte', P.G.rubber, 0.05, 0.05, 0.03, s * 0.4, 0.05, e * 0.22, 0, 0, HP, 12);
+      }
+      for (const y of [0.2, 0.56, 0.9]) k.box('metal', 0x9aa1a7, 0.84, 0.02, 0.48, 0, y, 0, 0, 0, 0, 0.003);
+      const r = P.dice(9);
+      for (let i = 0; i < 9; i++) k.box('matte', [0xb08a5a, 0xe9e6dc, 0xc9a26a][i % 3], 0.16 + r() * 0.1, 0.05 + r() * 0.14, 0.24, -0.28 + (i % 3) * 0.28, [0.27, 0.63, 0.97][Math.floor(i / 3)], 0, 0, (r() - 0.5) * 0.4, 0, 0.002);
+    });
+    this.kit('far', -2.9, 0, Z + 0.35, 0.2, (k) => {
+      k.box('matte', 0xb08a5a, 0.46, 0.34, 0.36, 0, 0.17, 0);
+      k.box('matte', 0xb8925f, 0.4, 0.28, 0.32, 0.04, 0.48, 0, 0, 0.3);
+      k.box('matte', 0xa9834f, 0.36, 0.26, 0.3, 0.5, 0.13, 0.05, 0, -0.3);
+    });
+    for (const [px, kind] of [[-6.6, 'tall'], [9.7 - 2.8, 'tall'], [19.6, 'bushy'], [23.4, 'tall']] as [number, 'tall' | 'bushy'][]) this.place('far', flowerPot(kind), px, 0, Z + 0.4);
+    this.place('far', trashCan(), 12.0 - 1.1, 0, Z + 0.9);
   }
 
   // --------------------------------------------------------------- the screen

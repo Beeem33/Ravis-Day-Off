@@ -363,6 +363,8 @@ export class HallStaff {
           palmR: k > 0.04 ? V(0, -1, 0) : undefined,
           thumbR: k > 0.04 ? V(0, 0, -1) : undefined,
           curl: 0.3 + 0.4 * k,
+          // (his whole back against the wall, his head resting on it)
+          lean: 0.06 + 0.01 * Math.sin(t * 2.4),
           head: k > 0.5 && h.t > 1.6 && h.t < 3.2 ? new THREE.Euler(0.05, -0.9, 0) : undefined
         };
       }

@@ -1490,30 +1490,150 @@ export class AudioManager {
    * is a fist in the gut — the air driven out of him in one short drop.
    */
   /**
-   * Somebody talking low and worried, too far off to make out: a run of
-   * short voiced syllables, the pitch lifting at the end like a question.
-   * `high` for a lighter voice.
+   * Somebody talking low and worried, too far off to make out: one breath
+   * of it, the voice running on from syllable to syllable (the mouth's shape
+   * sliding between vowels, the level dipping between them but never
+   * stopping: cut into separate blips it came out as popcorn), the pitch
+   * lifting at the end like a question. `high` for a lighter voice.
    */
   murmur(distance: number, high = false): void {
     if (!this.ctx) return;
     const a = this.atten(distance, 22);
     if (a <= 0.02) return;
-    const vowels: (readonly [number, number, number])[][] = [
-      [[700, 6, 1.0], [1200, 7, 0.6], [2500, 8, 0.25]],
-      [[400, 6, 1.0], [2000, 8, 0.45], [2700, 8, 0.2]],
-      [[500, 6, 1.0], [900, 7, 0.7], [2400, 8, 0.25]],
-      [[350, 6, 1.0], [800, 7, 0.5], [2300, 8, 0.2]]
-    ];
-    const base = (high ? 190 : 118) * (0.92 + Math.random() * 0.16);
-    const n = 3 + Math.floor(Math.random() * 5);
-    let at = 0;
-    for (let i = 0; i < n; i++) {
-      const D = 0.09 + Math.random() * 0.12;
-      const lift = i === n - 1 ? 1.22 : 1 + (Math.random() - 0.5) * 0.12;
-      const f = vowels[Math.floor(Math.random() * vowels.length)];
-      setTimeout(() => this.voice({ D, base: base * lift * 0.97, peak: base * lift, end: base * lift * (i === n - 1 ? 1.12 : 0.95), attack: 0.02, level: 0.11 * a, breath: 0.12, formants: f }), at * 1000);
-      at += D + 0.02 + Math.random() * 0.05;
+    const out = this.ctx.createGain();
+    out.gain.value = 0.3 * a;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 900 + 2200 * a;
+    lp.connect(out).connect(this.sfxBus);
+    AudioManager.phrase(this.ctx, lp, this.ctx.currentTime + 0.02, 0.9 + Math.random() * 1.2, (high ? 188 : 112) * (0.9 + Math.random() * 0.2), true);
+  }
+
+  /** One breath of talk into `to`: a voice of pitch `f0` for `len` seconds from `at`, the mouth going. `ask` ends it on the way up. */
+  private static phrase(ctx: BaseAudioContext, to: AudioNode, at: number, len: number, f0: number, ask: boolean): void {
+    // First, second and third formants of the vowels there are
+    const vowels = [[700, 1200, 2500], [420, 1950, 2600], [520, 900, 2400], [360, 820, 2300], [600, 1650, 2500], [480, 1450, 2450]];
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, at);
+    env.connect(to);
+    const bands = [0, 1, 2].map((i) => {
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.Q.value = [4.5, 6, 7][i];
+      const g = ctx.createGain();
+      g.gain.value = [1, 0.5, 0.16][i];
+      f.connect(g).connect(env);
+      return f;
+    });
+    const src = ctx.createOscillator();
+    src.type = 'sawtooth';
+    const soft = ctx.createBiquadFilter();
+    soft.type = 'lowpass';
+    soft.frequency.value = 1400;
+    src.connect(soft);
+    for (const b of bands) soft.connect(b);
+    src.frequency.setValueAtTime(f0 * 1.08, at);
+    let t = at;
+    const end = at + len;
+    while (t < end) {
+      const syl = 0.15 + Math.random() * 0.13;
+      const v = vowels[Math.floor(Math.random() * vowels.length)];
+      const loud = 0.55 + Math.random() * 0.45;
+      const u = (t - at) / len;
+      env.gain.setTargetAtTime(loud, t, 0.035);
+      env.gain.setTargetAtTime(loud * 0.32, t + syl * 0.62, 0.04);
+      bands.forEach((b, i) => b.frequency.setTargetAtTime(v[i] * (f0 > 150 ? 1.13 : 1), t, 0.045));
+      src.frequency.setTargetAtTime(f0 * (1.1 - 0.18 * u + (Math.random() - 0.5) * 0.14 + (ask && u > 0.8 ? 0.22 : 0)), t, 0.06);
+      t += syl;
     }
+    env.gain.setTargetAtTime(0, end, 0.07);
+    src.start(at);
+    src.stop(end + 0.6);
+  }
+
+  private crowdTalk: Promise<AudioBuffer> | null = null;
+  /**
+   * A room full of people all talking at once, low and frightened: fourteen
+   * voices, each talking and stopping for breath in their own time, mixed
+   * down once (off the audio thread's clock) into twelve seconds that run
+   * round and round without a seam. `set(k)` how much of it (0..1).
+   */
+  worriedCrowd(): { set(k: number): void; stop(): void } {
+    const ctx = this.ctx;
+    if (!ctx) return { set: () => {}, stop: () => {} };
+    const LEN = 12;
+    const OVER = 1.5;
+    this.crowdTalk ??= (async () => {
+      const rate = 24000;
+      const off = new OfflineAudioContext(2, Math.ceil((LEN + OVER) * rate), rate);
+      // The room they're in: a few short, dull returns
+      const mix = off.createGain();
+      mix.gain.value = 0.2;
+      mix.connect(off.destination);
+      for (const [d, g] of [[0.031, 0.35], [0.047, 0.28], [0.083, 0.2]]) {
+        const dl = off.createDelay(0.2);
+        dl.delayTime.value = d;
+        const lp = off.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 1300;
+        const gg = off.createGain();
+        gg.gain.value = g;
+        mix.connect(dl).connect(lp).connect(gg).connect(off.destination);
+      }
+      for (let i = 0; i < 14; i++) {
+        const near = i < 3 ? 1 : 0.35 + Math.random() * 0.4;
+        const pan = off.createStereoPanner();
+        pan.pan.value = (Math.random() - 0.5) * 1.6;
+        const lp = off.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 700 + 1500 * near;
+        const g = off.createGain();
+        g.gain.value = near;
+        lp.connect(g).connect(pan).connect(mix);
+        const f0 = i % 2 ? 165 + Math.random() * 55 : 92 + Math.random() * 42;
+        let t = Math.random() * 1.2;
+        while (t < LEN + OVER) {
+          const len = 1.1 + Math.random() * 2.4;
+          AudioManager.phrase(off, lp, t, len, f0, Math.random() < 0.35);
+          t += len + 0.35 + Math.random() * 1.6;
+        }
+      }
+      const raw = await off.startRendering();
+      // The tail laid over the head, so it comes round on itself
+      const n = LEN * rate;
+      const m = OVER * rate;
+      const loop = new AudioBuffer({ length: n, numberOfChannels: 2, sampleRate: rate });
+      for (let c = 0; c < 2; c++) {
+        const x = raw.getChannelData(c);
+        const y = loop.getChannelData(c);
+        for (let i = 0; i < n; i++) y[i] = i < m ? x[i] * Math.sqrt(i / m) + x[n + i] * Math.sqrt(1 - i / m) : x[i];
+      }
+      return loop;
+    })();
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    out.connect(this.sfxBus);
+    let src: AudioBufferSourceNode | null = null;
+    let alive = true;
+    void this.crowdTalk.then((b) => {
+      if (!alive) return;
+      src = ctx.createBufferSource();
+      src.buffer = b;
+      src.loop = true;
+      src.connect(out);
+      src.start(0, Math.random() * LEN);
+    });
+    return {
+      set: (k: number): void => {
+        if (alive) out.gain.setTargetAtTime(0.85 * Math.max(0, Math.min(1, k)), ctx.currentTime, 0.7);
+      },
+      stop: (): void => {
+        if (!alive) return;
+        alive = false;
+        out.gain.setTargetAtTime(0, ctx.currentTime, 0.2);
+        src?.stop(ctx.currentTime + 1.2);
+      }
+    };
   }
 
   enemyGrunt(kind: 'strain' | 'oof'): void {
@@ -2911,24 +3031,29 @@ export class AudioManager {
   }
 
   /** An office chair shoved back hard on its castors. */
-  chairScrape(): void {
+  chairScrape(distance = 0): void {
     if (!this.ctx) return;
+    const a = this.atten(distance, 24);
+    if (a <= 0.02) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    // (no two of them alike: how far it's shoved, and what it weighs)
+    const D = 0.3 + Math.random() * 0.35;
+    const k = 0.8 + Math.random() * 0.45;
     const n = ctx.createBufferSource();
     n.buffer = this.noiseBuffer;
     const f = ctx.createBiquadFilter();
     f.type = 'bandpass';
-    f.frequency.setValueAtTime(700, t);
-    f.frequency.exponentialRampToValueAtTime(320, t + 0.35);
+    f.frequency.setValueAtTime(700 * k, t);
+    f.frequency.exponentialRampToValueAtTime(320 * k, t + D);
     f.Q.value = 3;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.3, t + 0.03);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+    g.gain.exponentialRampToValueAtTime(0.3 * a, t + D * 0.2);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + D * 1.15);
     n.connect(f).connect(g).connect(this.sfxBus);
     n.start(t, Math.random());
-    n.stop(t + 0.45);
+    n.stop(t + D * 1.2);
   }
 
   /**

@@ -1504,7 +1504,7 @@ export class OfficeHallwayBuilder {
     this.put(warnPlate('AUTHORISED STAFF ONLY', 0.6, 0.2), -19.5, 1.75, N + 0.012, 0);
     this.hangSign(['CALL FLOOR 2', 'QUIET PLEASE'], -20.6, 0.1, Math.PI / 2, 1.5);
     // Somebody who got this far
-    this.staff.push({ job: 'wounded', pos: V(-22.4, 0, 0.86), yaw: 0 });
+    this.staff.push({ job: 'wounded', pos: V(-22.4, 0, 1.12), yaw: 0 });
   }
 
   // ------------------------------------------------------------------- fold

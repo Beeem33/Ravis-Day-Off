@@ -90,6 +90,8 @@ export class HallAmbush {
   private fromPitch = 0;
   private hands: WorldHandsViewmodel;
   private blade = knife();
+  /** What the knife is in: his fist (its +X out past the thumb, so the blade comes out of the bottom of it), or the air. */
+  private held = new THREE.Group();
   private prompt: QtePrompt;
   private beat = 0;
   private strain = 0;
@@ -104,8 +106,10 @@ export class HallAmbush {
     this.enemy.root.visible = false;
     this.enemy.freeHands = true;
     h.scene.add(this.enemy.root);
-    h.scene.add(this.blade);
-    this.blade.visible = false;
+    this.held.add(this.blade);
+    this.blade.rotation.y = Math.PI / 2;
+    this.takeBlade();
+    this.held.visible = false;
     this.hands = new WorldHandsViewmodel(h.player.camera, h.scene);
     this.prompt = new QtePrompt(h.ui);
   }
@@ -139,7 +143,7 @@ export class HallAmbush {
       player.cinematic = true;
       player.aiming = false;
       e.root.visible = true;
-      this.blade.visible = true;
+      this.held.visible = true;
       for (const part of e.parts) this.h.shootables().push(part);
       this.h.hall.storeCollider.disabled = true;
       this.h.caught();
@@ -165,7 +169,7 @@ export class HallAmbush {
       player.pitch = this.fromPitch + (0.02 - this.fromPitch) * turn;
       const u = smooth(this.t / 0.3);
       e.pose = {
-        handR: V(0.3 - 0.2 * u, 1.62 + 0.1 * (1 - u), -0.12 - 0.12 * u),
+        handR: V(0.2, 1.7, -0.3),
         handL: V(-0.12, 1.36, -0.3 - 0.24 * u),
         palmL: V(0, 0, -1),
         thumbL: V(1, 0, 0),
@@ -173,6 +177,7 @@ export class HallAmbush {
         lean: -0.3,
         shift: V(0, 0, -0.1)
       };
+      this.stab(e, 0.34, 1 - smooth(this.t / 0.4), 0, 0);
       if (this.t >= 0.42) {
         this.state = 'struggle';
         this.t = 0;
@@ -270,7 +275,7 @@ export class HallAmbush {
         audio.enemyGrunt('strain');
         audio.punchImpact(false);
         this.dropped = false;
-        this.blade.visible = true;
+        this.takeBlade();
         this.prompt.show(Controls.label('F'), 'MASH — GET IT OFF YOU');
       }
       return;
@@ -296,10 +301,9 @@ export class HallAmbush {
     const w = 0.012 + 0.012 * (1 - k);
     const wx = Math.sin(t * 17) * w + Math.sin(t * 29) * w * 0.5;
     const wy = Math.sin(t * 21 + 1) * w;
+    this.stab(this.enemy, k, 0, wx, wy);
     this.enemy.pose = {
-      handR: V(0.17 + 0.07 * k + wx, 1.63 + 0.02 * k + wy, -0.37 + 0.13 * k),
-      palmR: V(-0.9, -0.25, -0.2).normalize(),
-      thumbR: V(0.1, 0.35, 0.9).normalize(),
+      handR: V(0.17 + 0.07 * k, 1.66, -0.34 + 0.1 * k),
       handL: V(-0.13 + wx * 0.4, 1.37, -0.55),
       palmL: V(0.5, 0, -0.85).normalize(),
       thumbL: V(0.5, 0.8, 0).normalize(),
@@ -313,8 +317,38 @@ export class HallAmbush {
     };
   }
 
+  /**
+   * His knife arm, exactly: fist up beside Ravi's face, the blade coming out
+   * of the bottom of it and at him, the elbow out and low so the forearm
+   * stands up between them to be got hold of. `raise` has it back over his
+   * own shoulder, on the way in.
+   */
+  private stab(e: Enemy, k: number, raise: number, wx: number, wy: number): void {
+    const o = e.position;
+    // (his body's frame: out ahead of him, up, and out to his right)
+    const at = V(o.x + 0.36 - 0.12 * k - 0.3 * raise, o.y + 1.67 + 0.05 * k + 0.24 * raise + wy, o.z + 0.13 + 0.1 * k + 0.1 * raise + wx);
+    const eye = this.h.player.eyePosition();
+    // A point a hand's breadth in front of Ravi's eyes and just past the middle, so the blade's seen all along its length
+    const thumb = at.clone().sub(V(eye.x - 0.12, eye.y - 0.03, eye.z - 0.05)).normalize();
+    if (raise > 0) thumb.lerp(V(-0.25, 0.9, 0.2), raise * 0.7).normalize();
+    // The hand carries on up the line of the forearm, square to the grip
+    const along = V(0.33, 0.76, -0.56);
+    along.addScaledVector(thumb, -along.dot(thumb)).normalize();
+    const palm = new THREE.Vector3().crossVectors(thumb, along).normalize();
+    e.armGoal.R = { at, thumb, palm, pole: V(-0.1, -0.75, 0.75).normalize(), curl: 1 };
+  }
+
+  /** The knife in his fist. */
+  private takeBlade(): void {
+    this.held.removeFromParent();
+    this.held.scale.setScalar(1);
+    this.enemy.holdProp(this.held, 0);
+  }
+
   private dropBlade(): void {
     this.dropped = true;
+    delete this.enemy.armGoal.R;
+    this.h.scene.attach(this.held);
     this.bladeV.set(-0.4, 1.2, -1.1);
     this.h.audio.pistolClatter(1.5);
   }
@@ -324,28 +358,19 @@ export class HallAmbush {
     const { player } = this.h;
     const e = this.enemy;
     // The knife: in his fist, its point at Ravi's face; then on its way to the floor
-    if (this.blade.visible) {
+    if (this.held.visible) {
       if (this.dropped) {
-        if (this.blade.position.y > 0.012) {
+        if (this.held.position.y > 0.012) {
           this.bladeV.y -= 9.8 * dt * (this.state === 'open' ? 0.35 : 1);
-          this.blade.position.addScaledVector(this.bladeV, dt * (this.state === 'open' ? 0.35 : 1));
-          this.blade.rotation.x += dt * 5;
-          this.blade.rotation.y += dt * 3;
-          if (this.blade.position.y <= 0.012) {
-            this.blade.position.y = 0.01;
-            this.blade.rotation.set(0, 0.7, 0);
+          this.held.position.addScaledVector(this.bladeV, dt * (this.state === 'open' ? 0.35 : 1));
+          this.held.rotation.x += dt * 5;
+          this.held.rotation.y += dt * 3;
+          if (this.held.position.y <= 0.012) {
+            this.held.position.y = 0.01;
+            this.held.rotation.set(0, 0.7, 0);
             this.h.audio.pistolClatter(1);
           }
         }
-      } else {
-        const hand = e.rightHandWorld();
-        const eye = player.camera.position.clone();
-        // (at a point a hand's breadth in front of his eyes, so the blade comes across the picture and can be seen for what it is)
-        const aim = this.state === 'burst' ? eye.clone().add(V(-0.1, 0.12, 0)) : eye.clone().add(V(-0.17 - 0.1 * this.push, -0.035, 0.03));
-        const dir = aim.sub(hand).normalize();
-        this.blade.position.copy(hand).addScaledVector(dir, 0.035);
-        this.blade.lookAt(this.blade.position.clone().sub(dir));
-        this.blade.rotateZ(1.2);
       }
     }
     if (!this.active) {
@@ -378,22 +403,36 @@ export class HallAmbush {
     const mix = (a: number, b: number, c: number): THREE.Vector3 => new THREE.Vector3().addScaledVector(right, a).addScaledVector(up, b).addScaledVector(fwd, c);
     const lowL = eye.clone().add(mix(-0.26, -0.62, 0.2));
     const lowR = eye.clone().add(mix(0.26, -0.62, 0.2));
-    // The knife hand is in front, a little to his left: the left hand round the wrist from outside and under, the right across on to the back of it
-    const wl = K.clone().add(mix(-0.085, -0.085, -0.03));
-    const wr = K.clone().add(mix(0.105, -0.095, -0.035));
+    // His forearm stands up between them, a little to Ravi's left. A hand round it from either side, the way you'd hold a post
+    // that was falling on you: the right just under the wrist, the left below that; palms on the sides of it, the fingers
+    // round the back, the heels of the hands shoving it off him
+    const A = K.clone().sub(e.boneWorld('LowerArm_R')).normalize();
+    const hold = (s: number, down: number): { wrist: THREE.Vector3; along: THREE.Vector3; palm: THREE.Vector3 } => {
+      const palm = mix(-s * 0.85, 0, 0.5);
+      palm.addScaledVector(A, -palm.dot(A)).normalize();
+      const along = new THREE.Vector3().crossVectors(A, palm).normalize();
+      if (along.dot(fwd) < 0) along.negate();
+      const wrist = K.clone().addScaledVector(A, -down).addScaledVector(palm, -0.062).addScaledVector(along, -0.082);
+      return { wrist, along, palm };
+    };
+    const gl = hold(-1, 0.155);
+    const gr = hold(1, 0.06);
+    const wl = gl.wrist;
+    const wr = gr.wrist;
     if (this.state === 'open') {
       wl.add(mix(-0.2, -0.05, 0.05).multiplyScalar(1 - on));
       wr.add(mix(-0.05, -0.1, 0).multiplyScalar(1 - on));
     }
     const shape = mixShape(HAND_OPEN, HAND_HOOK, smooth(on * 1.3 - 0.3));
-    this.hands.hand('l', { wrist: lowL.lerp(wl, on), along: mix(0.42, 0.62, 0.62).normalize(), palm: mix(0.86, -0.42, -0.18).normalize(), shape, lean: 0.12 });
-    this.hands.hand('r', { wrist: lowR.lerp(wr, on), along: mix(-0.42, 0.66, 0.6).normalize(), palm: mix(-0.86, -0.4, -0.14).normalize(), shape, lean: 0.12 });
+    this.hands.hand('l', { wrist: lowL.lerp(wl, on), along: mix(0.1, 0.6, 0.7).lerp(gl.along, on).normalize(), palm: mix(0.86, -0.42, 0).lerp(gl.palm, on).normalize(), shape, lean: 0.1 });
+    this.hands.hand('r', { wrist: lowR.lerp(wr, on), along: mix(-0.1, 0.6, 0.7).lerp(gr.along, on).normalize(), palm: mix(-0.86, -0.4, 0).lerp(gr.palm, on).normalize(), shape, lean: 0.1 });
     this.hands.update();
   }
 
   private letGo(): void {
     this.prompt.hide();
     this.hands.visible = false;
+    delete this.enemy.armGoal.R;
     this.h.player.cinematic = false;
     this.state = 'done';
   }

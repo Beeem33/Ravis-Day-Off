@@ -10,6 +10,7 @@ import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { LightBudget } from '../fx/LightBudget';
+import { stairBFloor } from '../environment/StairB';
 import { GalleryFx } from '../fx/GalleryFx';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { WeaponViewmodel } from '../entities/WeaponViewmodel';
@@ -195,7 +196,8 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.lamps.adopt(this.level.group, () => 0);
 
     this.player = new FPSPlayer(this.level.playerSpawn, this.level.playerSpawnYaw, input, audio, bus);
-    this.player.ground = () => 0;
+    // (the stairwell behind him goes down: he can go and look, but there's nothing left at the bottom of it)
+    this.player.ground = (x, z) => (z > 2.02 ? stairBFloor(x, z - 2.02) ?? 0 : 0);
     this.scene.add(this.player.camera);
 
     this.weapon = new WeaponViewmodel(this.player.camera);
@@ -320,6 +322,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
 
   private civilian(at: THREE.Vector3, yaw: number, seed: number): Enemy {
     const e = new Enemy(at.clone(), yaw, seed, { name: 'STAFF', civilian: true });
+    e.naturalArms = true;
     const shirts = [0x2f4a6b, 0xe8e6df, 0x6b2f3a, 0x3b5a3a, 0x5b5f66, 0x8a6a4a, 0x1f2a44, 0xb8c4d0, 0x4a3b5e, 0xd9c7a0];
     e.restyleCrew({ cap: false, shirt: shirts[seed % shirts.length], glasses: seed % 4 === 1 });
     e.hideWeapon();
@@ -718,7 +721,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
   /** The stairwell's door: he puts his hand on the bar as he comes up to it, and it swings out onto the carpet. */
   private updateEntryDoor(): void {
     if (this.entryOpen < 0) {
-      if (this.player.position.z < 3.75 || this.stageT > 3.5) {
+      if (this.player.position.z < 3.2 || this.stageT > 3.5) {
         this.entryOpen = 0;
         this.entryCollider.box.makeEmpty();
         this.ctx.audio.stairDoorBang();

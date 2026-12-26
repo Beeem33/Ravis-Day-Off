@@ -38,9 +38,9 @@ import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { hideInventory } from '../ui/InventoryUI';
 import { FPSHUD } from '../ui/FPSHUD';
-import { FirstPersonArms, RaviVisual, grip, mixGrip } from '../entities/RaviVisual';
+import { FirstPersonArms, RaviVisual, grip, mixGrip, type Grip } from '../entities/RaviVisual';
 import { dressSuit } from '../entities/SuitDress';
-import { Hound, SpiderBoss, MawTrap, GlowShots, Droplets, grabberHead, wetFlesh, KIND_GLOW, type GlowShot } from '../entities/AlienCreatures';
+import { Hound, SpiderBoss, MawTrap, GlowShots, Droplets, grabberHead, wetFlesh, rawStump, KIND_GLOW, type GlowShot } from '../entities/AlienCreatures';
 import { AlienBlaster } from '../entities/AlienBlaster';
 import { GrabRig, SLAM_HURT, SLAM_KILL, type GrabContact, type GrabWorld } from '../entities/GrabRig';
 import { GrabTongue } from '../entities/GrabTongue';
@@ -216,14 +216,22 @@ class HarvestHands {
     this.knifeArms = new FirstPersonArms(this.knifeRoot, camera).set('r', this.knifeHand, GRIP_HOLD);
     this.leftRoot.add(this.leftHand);
     this.leftArms = new FirstPersonArms(this.leftRoot, camera).set('l', this.leftHand, L_OPEN);
+    // Leaning into it: his shoulders come forward
+    this.knifeArms.shoulder('r', new THREE.Vector3(0.2, -0.3, -0.08));
+    this.leftArms.shoulder('l', new THREE.Vector3(-0.2, -0.3, -0.08));
     this.knifeRoot.visible = false;
     this.leftRoot.visible = false;
   }
 
+  /** The grip with his forearm leaving it the way it would, down and back to his own shoulder, however the hand's turned. */
+  private hung(arms: FirstPersonArms, side: 'l' | 'r', hand: THREE.Object3D, g: Grip): Grip {
+    return { ...g, toward: arms.forearm(side, hand, g.wrist, new THREE.Vector3(side === 'l' ? -0.5 : 0.5, -1, 0.1)) };
+  }
+
   update(leftClosed: number): void {
-    if (this.knifeRoot.visible) this.knifeArms.update();
+    if (this.knifeRoot.visible) this.knifeArms.set('r', this.knifeHand, this.hung(this.knifeArms, 'r', this.knifeHand, GRIP_HOLD)).update();
     if (this.leftRoot.visible) {
-      this.leftArms.set('l', this.leftHand, mixGrip(L_OPEN, L_HOLD, leftClosed));
+      this.leftArms.set('l', this.leftHand, this.hung(this.leftArms, 'l', this.leftHand, mixGrip(L_OPEN, L_HOLD, leftClosed)));
       this.leftArms.update();
     }
   }
@@ -413,7 +421,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private harvestOrder = [0, 1];
   private harvestFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
   private fallen: (THREE.Group | null)[] = [null, null];
-  private fallV = [0, 0];
+  private fallV: (THREE.Vector3 | null)[] = [null, null];
+  /** Where he stands for the graft, which way the big one's lying (out of its mouth), where the cut-off heads land. */
+  private harvestSet: { out: THREE.Vector3; stand: THREE.Vector3; nest: THREE.Vector3[] } | null = null;
+  private gashes: THREE.Mesh[] = [];
+  private strands: THREE.Mesh[] = [];
+  private heldAt = new THREE.Vector3(-0.3, -0.6, -0.25);
   private leapFrom: { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[] = [];
   private lastInside = new THREE.Vector3();
   private nearCols: Collider[] = [];
@@ -518,7 +531,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
     for (let i = 0; i < 32; i++) this.nearPool.push({ box: new THREE.Box3() });
 
-    this.checkpoint = Math.min(this.from, this.part === 2 ? 1 : 5);
+    this.checkpoint = Math.min(this.from, this.part === 2 ? 1 : 7);
     const start = this.checkpointPose(this.checkpoint);
     this.player = new FPSPlayer(start.pos.clone(), start.yaw, input, audio, bus);
     // Lighter gravity out here: higher, floatier jumps
@@ -700,7 +713,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.takeTablet(true);
     }
     if (this.part === 2) this.setupCave();
-    else if (this.checkpoint >= 5) this.pastTheBoss();
+    else if (this.checkpoint >= 7) this.pastTheBoss();
+    else if (this.checkpoint >= 5) this.besideTheBoss();
     // Every creature the packs still to come will bring, built now under the loading card
     // (a pack of four built on the frame he trips it was a tenth of a second's hitch)
     // and parked hidden in the scene, so the warm-up sends their meshes to the GPU too
@@ -738,7 +752,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.player.camera.updateProjectionMatrix();
     this.fadeEl.style.transition = 'opacity 1.6s';
     this.later(0.05, () => (this.fadeEl.style.opacity = '0'));
-    this.setObjective(this.checkpoint === 0 ? 'RELEASE THE STATION DOOR' : 'FOLLOW THE TRACKER — [M]');
+    // (from the big one's clearing on, setting that up has said what's next)
+    if (this.part === 1 && this.checkpoint < 5) this.setObjective(this.checkpoint === 0 ? 'RELEASE THE STATION DOOR' : 'FOLLOW THE TRACKER — [M]');
     input.requestPointerLock();
   }
 
@@ -800,8 +815,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
       case 3:
         return at(0, -60, 0);
       case 4:
-        return at(valleyX(-80), -80, 0);
       case 5:
+      case 6:
+        return at(valleyX(-80), -80, 0);
+      case 7:
         return at(valleyX(-142), -142, 0);
       default:
         return this.level.start;
@@ -3841,6 +3858,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (b.hp > 0) return;
     b.hp = 0;
     b.alive = false;
+    // Dead is dead: whatever gets him from here on, it stays that way
+    this.checkpoint = Math.max(this.checkpoint, 5);
     this.hud.setBoss(null, 0);
     this.bossAcid.clear();
     for (const m of this.markers) {
@@ -3857,15 +3876,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.later(0.9, () => this.ctx.audio.giantFall());
     this.later(1.1, () => (this.shake = Math.max(this.shake, 0.9)));
     this.ctx.audio.stopBossMusic(3);
-    this.later(1.2, () => {
-      const c = Math.abs(Math.cos(b.yaw));
-      const s = Math.abs(Math.sin(b.yaw));
-      const hx = c * 1.5 + s * 2.4;
-      const hz = s * 1.5 + c * 2.4;
-      const y = b.at.y;
-      this.level.colliders.push({ box: new THREE.Box3(V(b.at.x - hx, y, b.at.z - hz), V(b.at.x + hx, y + 2.4, b.at.z + hz)) });
-      this.allCols = [];
-    });
+    this.later(1.2, () => this.layCorpse());
     this.later(2.5, () => {
       this.setObjective('TAKE ITS CANNONS');
       this.hint('GO TO THE END OF ONE OF ITS ARMS', 5);
@@ -4032,21 +4043,41 @@ export class Level16Scene extends CombatScene<Level16Data> {
       arm.pose = { p: V(0.2, -0.3, -0.5), r: new THREE.Euler(0.25, 0.12, -0.1) };
     }
     this.fallen = [null, null];
-    this.fallV = [0, 0];
-  }
-
-  /**
-   * A hand target (camera space) brought back within his reach: no further
-   * from that shoulder than his arm goes, and kept out in front of the lens.
-   */
-  private static reach(v: THREE.Vector3, side: number): THREE.Vector3 {
-    const sh = V(0.19 * side, -0.27, 0.02);
-    const d = v.clone().sub(sh);
-    if (d.length() > 0.56) d.setLength(0.56);
-    const out = sh.add(d);
-    out.z = Math.min(out.z, -0.28);
-    out.y = Math.min(out.y, -0.08);
-    return out;
+    this.fallV = [null, null];
+    this.leapFrom = [];
+    // Where it all happens: laid out from how it's lying, once (its arms don't move again)
+    const b = this.boss;
+    const out = V(Math.sin(b.yaw), 0, Math.cos(b.yaw));
+    const mid = b.wrist(0).lerp(b.wrist(1), 0.5);
+    const stand = mid.clone().addScaledVector(out, 1.45);
+    stand.y = W.groundY(stand.x, stand.z);
+    // (standing in front of it, looking at it: his right is its left)
+    const right = V(out.z, 0, -out.x);
+    this.harvestSet = {
+      out,
+      stand,
+      nest: [0, 1].map((k) => {
+        const p = mid.clone().addScaledVector(out, 0.22).addScaledVector(right, k === 0 ? 0.36 : -0.36);
+        return p.setY(W.groundY(p.x, p.z) + 0.13);
+      })
+    };
+    if (!this.gashes.length) {
+      const red = new THREE.MeshPhysicalMaterial({ color: 0x7a0a28, emissive: 0x3a0010, roughness: 0.12, clearcoat: 1, side: THREE.DoubleSide });
+      const loop = new THREE.CatmullRomCurve3(Array.from({ length: 16 }, (_, k) => V(Math.sin((k / 16) * Math.PI * 2) * 0.101, Math.cos((k / 16) * Math.PI * 2) * 0.101, Math.sin(k * 2.4) * 0.005)), true);
+      for (const arm of b.arms) {
+        const g = new THREE.Mesh(new THREE.TubeGeometry(loop, 64, 0.009, 8, true), red);
+        g.position.z = 0.03;
+        g.visible = false;
+        arm.wrist.add(g);
+        this.gashes.push(g);
+      }
+      for (let k = 0; k < 6; k++) {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 7), red);
+        m.visible = false;
+        this.scene.add(m);
+        this.strands.push(m);
+      }
+    }
   }
 
   /** The blaster that the cannon off boss arm i goes on: its right arm's (the acid) on his right. */
@@ -4054,153 +4085,354 @@ export class Level16Scene extends CombatScene<Level16Data> {
     return i === 0 ? this.acidArm : this.grabArm;
   }
 
+  /** Off: the cannon comes away in the world, raw at both ends. */
+  private severCannon(i: number): THREE.Group {
+    const b = this.boss;
+    const f = b.sever(i, this.scene);
+    const back = rawStump(0.088);
+    back.rotation.y = Math.PI;
+    f.add(back);
+    const left = rawStump(0.098);
+    left.position.z = 0.03;
+    b.arms[i].wrist.add(left);
+    if (this.gashes[i]) this.gashes[i].visible = false;
+    return f;
+  }
+
   /**
-   * Both cannons. Down on one knee by the end of one arm: his left hand
-   * holds the cannon-head, the karambit saws through the wrist, and it drops.
-   * Then the other arm, the same. Up on his feet, both hands out, open: the
-   * two heads on the ground twitch, then spring up and onto his forearms, his
-   * right and his left, and their feelers close round them.
+   * Both cannons. Down on one knee beside the first arm, it lying across in
+   * front of him: his left hand pins the cannon, the karambit goes in at the
+   * wrist and saws, the cut opening round it; then he levers and wrenches it
+   * off in strings, has a look at it, and tosses it down. The second goes
+   * quicker: hooked underneath, two hard pulls, out. Up in front of the dead
+   * thing, hands out and open. The two heads on the ground shiver, drag
+   * themselves at him on their feelers, and leap: one arm knocked back, then
+   * the other; they wind on, light up, and he turns them over and makes fists.
    */
   private updateHarvest(dt: number): void {
     const t = this.phaseT;
     const b = this.boss;
     const cam = this.player.camera;
     const H = this.hands;
-    const pp = this.player.position;
+    const au = this.ctx.audio;
+    const set = this.harvestSet!;
     const [ia, ib] = this.harvestOrder;
-    // ---- Where the camera is: by the first wrist, then the second, then standing
-    const kneelAt = (i: number): { p: THREE.Vector3; look: THREE.Vector3 } => {
+    const past = (at: number): boolean => t >= at && t - dt < at;
+    /** 0 up to 1 at `a`+`d`, over `d`. */
+    const ramp = (tt: number, a: number, d: number): number => smooth((tt - a) / d);
+    const T2 = 4.75;
+    const UP = 8.0;
+    const LEAP = [10.05, 10.4];
+    const END = 13.9;
+    // ---- Where the camera is: beside the first wrist, then the second (the cannon lying off to his left), then standing
+    const kneelAt = (i: number, lift: number): { p: THREE.Vector3; look: THREE.Vector3 } => {
       const w = b.wrist(i);
-      const away = V(pp.x - w.x, 0, pp.z - w.z).normalize();
-      if (away.lengthSq() < 0.5) away.set(0, 0, 1);
-      const side = V(-away.z, 0, away.x);
-      const p = w.clone().addScaledVector(away, 0.6).addScaledVector(side, 0.15).add(V(0, 0.6, 0));
-      p.y = Math.max(p.y, W.groundY(p.x, p.z) + 0.75);
-      const head = this.fallen[i] ?? b.arms[i].head.root;
-      return { p, look: this.fallen[i] ? w : head.localToWorld(V(0, 0, 0.2)) };
+      const d = set.out;
+      const f = V(-d.z, 0, d.x);
+      const p = w.clone().addScaledVector(f, -0.4).addScaledVector(d, 0.1).add(V(0, 0.46, 0));
+      p.y = Math.max(p.y, W.groundY(p.x, p.z) + 0.6);
+      return { p, look: w.clone().addScaledVector(d, 0.1).addScaledVector(f, 0.05 + lift * 0.5).add(V(0, 0.08 + lift * 0.3, 0)) };
     };
-    const A = kneelAt(ia);
-    const B = kneelAt(ib);
-    const kIn = smooth(t / 1.0);
-    const kMove = smooth((t - 2.8) / 0.9);
-    const kOut = smooth((t - 5.6) / 0.8);
-    const stand = pp.clone().add(V(0, 1.63, 0));
+    const liftUp = ramp(t, 3.45, 0.45) * (1 - ramp(t, 4.4, 0.4));
+    const A = kneelAt(ia, liftUp);
+    const B = kneelAt(ib, 0);
+    const kIn = ramp(t, 0, 0.95);
+    const kMove = ramp(t, T2 - 0.2, 0.9);
+    const kOut = ramp(t, UP - 0.55, 0.95);
+    const stand = set.stand.clone().add(V(0, 1.63, 0));
     cam.position.lerpVectors(this.harvestFrom.p, A.p, kIn).lerp(B.p, kMove).lerp(stand, kOut);
+    // (up off one knee and across to the other arm, not slid along the ground)
+    cam.position.y += Math.sin(kMove * Math.PI) * 0.28;
     const look = (at: THREE.Vector3): THREE.Quaternion => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(cam.position, at, V(0, 1, 0)));
-    // Standing: looking down at the two heads lying in front of him
-    const mid = (this.fallen[0] && this.fallen[1] ? this.fallen[0].position.clone().lerp(this.fallen[1].position, 0.5) : b.wrist(0).lerp(b.wrist(1), 0.5)).setY(pp.y);
-    const yaw = Math.atan2(-(mid.x - pp.x), -(mid.z - pp.z));
-    const qStand = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.42 + 0.2 * smooth((t - 6.6) / 0.6), yaw, 0, 'YXZ'));
+    const yaw = Math.atan2(set.out.x, set.out.z);
+    const pitch = -0.72 + 0.44 * ramp(t, LEAP[0] - 0.15, 0.55);
+    const qStand = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
     cam.quaternion.copy(this.harvestFrom.q).slerp(look(A.look), kIn).slerp(look(B.look), kMove).slerp(qStand, kOut);
+    // What the cutting, and the graft, do to his head: rocked by each stroke, rolled by each hit
+    const roll = (x: number, a: number, w: number): number => (x > 0 ? a * Math.exp(-x * 5) * Math.sin(x * w) : 0);
+    const sawA = t > 1.45 && t < 3.0 ? Math.sin((t - 1.45) * (8 + (t - 1.45) * 3)) : 0;
+    cam.rotateX(sawA * 0.008);
+    cam.rotateZ(sawA * 0.006 + roll(t - 3.3, 0.09, 14) + roll(t - (T2 + 2.25), 0.12, 13) + roll(t - LEAP[0] - 0.4, -0.14, 12) + roll(t - LEAP[1] - 0.4, 0.14, 12));
     cam.updateMatrixWorld(true);
-    // ---- The two cuts: the same each time, at 0 and at 2.8 seconds
-    const cut = (i: number, t0: number): number => {
-      const tt = t - t0;
-      if (tt < 0 || tt > 2.8) return 0;
+
+    const blood = (at: THREE.Vector3, n: number, v: number, up = 0.7): void => this.drops.burst(at, set.out.clone().multiplyScalar(0.4).setY(up), n, v, BOSS_BLOOD);
+    const inCam = (w: THREE.Vector3): THREE.Vector3 => cam.worldToLocal(w);
+    const L0 = V(-0.3, -0.62, -0.25);
+    const R0 = V(0.3, -0.62, -0.25);
+    let closed = 0;
+    H.leftHand.position.copy(L0);
+    H.leftHand.rotation.set(-0.35, -0.35, -1.35);
+    H.knifeHand.position.copy(R0);
+    H.knifeHand.rotation.set(-0.35, 0.55, 0.35);
+
+    // ---- The first: pinned, stabbed, sawn, wrenched off
+    if (t < T2) {
+      const i = ia;
       const head = b.arms[i].head.root;
-      const wrist = b.wrist(i);
-      const away = V(pp.x - wrist.x, 0, pp.z - wrist.z).normalize();
-      // His left hand on the cannon
-      if (!this.fallen[i]) {
-        const grabAt = cam.worldToLocal(head.localToWorld(V(0.0, -0.04, 0.3)));
-        H.leftHand.position.lerpVectors(V(-0.24, -0.5, -0.3), Level16Scene.reach(grabAt, -1), smooth((tt - 0.45) / 0.45));
-        H.leftHand.rotation.set(-0.7, 0.5, -0.9);
-      } else H.leftHand.position.lerp(V(-0.26, -0.6, -0.25), Math.min(1, dt * 6));
-      // The karambit sawing
-      const kUp = smooth((tt - 0.8) / 0.35) * (1 - smooth((tt - 2.55) / 0.3));
-      const wC = cam.worldToLocal(wrist.clone());
-      const k = 0.46 / Math.max(0.3, -wC.z);
-      const saw = tt > 1.1 && tt < 2.5 ? Math.sin((tt - 1.1) * 11) : 0;
-      H.knifeHand.position.copy(Level16Scene.reach(V(wC.x * k + 0.09 + saw * 0.07, wC.y * k + 0.02 + saw * 0.025, -0.46), 1)).lerp(V(0.25, -0.55, -0.3), 1 - kUp);
-      H.knifeHand.rotation.set(-0.5 + saw * 0.12, 0.35, 0.9 + saw * 0.3);
-      if (tt > 1.1 && tt < 2.5 && Math.floor((tt - dt - 1.1) / 0.28) !== Math.floor((tt - 1.1) / 0.28)) {
-        this.drops.burst(wrist, away.clone().setY(0.7), 14, 2.6, BOSS_BLOOD);
-        this.ctx.audio.fleshHit();
-        this.shake = Math.max(this.shake, 0.2);
+      const w = b.wrist(i);
+      if (past(1.25)) {
+        blood(w, 26, 3);
+        au.knifeStab();
+        au.fleshHit();
+        this.shake = Math.max(this.shake, 0.4);
       }
-      // Through: it drops
-      if (tt >= 2.55 && !this.fallen[i]) {
-        this.fallen[i] = b.sever(i, this.scene);
-        this.drops.burst(wrist, away.clone().setY(1), 40, 4, BOSS_BLOOD);
-        this.ctx.audio.squelchPop();
-        this.ctx.audio.knifeStab();
+      if (t > 1.45 && t < 3.0) {
+        const ph = (x: number): number => Math.floor(((x - 1.45) * (8 + (x - 1.45) * 3)) / Math.PI);
+        if (ph(t) !== ph(t - dt)) {
+          blood(w, 12, 2.4);
+          au.fleshHit();
+          this.shake = Math.max(this.shake, 0.14);
+        }
+      }
+      const cutK = ramp(t, 1.25, 1.75);
+      const gash = this.gashes[i];
+      const cutting = !this.fallen[i];
+      if (cutting) {
+        gash.visible = t > 1.25;
+        gash.geometry.setDrawRange(0, Math.floor(64 * (0.08 + 0.92 * cutK)) * 48);
+        // The arm's nerves going; the cannon coming loose in his grip, then the wrench
+        const pull = ramp(t, 3.0, 0.3);
+        head.rotation.set(-0.16 * cutK - pull * 0.3 + Math.sin(t * 31) * 0.012 * cutK, pull * 0.14, Math.sin(t * 23) * 0.02 * cutK);
+        head.position.z = pull * 0.06;
+      }
+      if (t >= 3.3 && cutting) {
+        this.fallen[i] = this.severCannon(i);
+        blood(w, 46, 4, 1);
+        au.squelchPop();
+        au.knifeStab();
         this.shake = Math.max(this.shake, 0.6);
+        cam.attach(this.fallen[i]!);
+        this.leapFrom[i] = { p: this.fallen[i]!.position.clone(), q: this.fallen[i]!.quaternion.clone(), s: this.fallen[i]!.scale.clone() };
       }
-      return kUp;
-    };
-    const k1 = cut(ia, 0);
-    const k2 = cut(ib, 2.8);
-    H.knifeRoot.visible = Math.max(k1, k2) > 0.01;
-    H.leftRoot.visible = (t > 0.45 && t < 2.75) || (t > 3.25 && t < 5.55);
-    const closed = (t > 0.85 && t < 2.6) || (t > 3.65 && t < 5.4) ? 1 : 0;
-    // ---- The heads, once off: down onto the ground, twitching
+      const f = this.fallen[i];
+      if (f && f.parent === cam) {
+        // Held up to look at, dripping; then tossed down
+        const L = this.leapFrom[i];
+        const k = ramp(t, 3.3, 0.55);
+        const turn = ramp(t, 3.75, 0.6);
+        // (lying across in front of his eyes, its mouth coming round to him)
+        const along = V(-0.9, 0.22, -0.4).lerp(V(-0.66, 0.1, 0.62), turn).normalize();
+        f.position.lerpVectors(L.p, V(-0.02, -0.1, -0.74).addScaledVector(along, -0.36), k);
+        f.quaternion.copy(L.q).slerp(new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), along), k);
+        f.updateMatrixWorld(true);
+        if (Math.random() < 0.3) this.drops.burst(f.getWorldPosition(new THREE.Vector3()), V(0, -1, 0), 1, 0.5, BOSS_BLOOD);
+        if (t >= 4.4) {
+          this.toss(i, 0.5);
+          au.kickWhoosh();
+        }
+      }
+      // His left hand: down on top of the cannon, gripping; with it when it comes away; let go
+      const on = this.fallen[i] ?? head;
+      const at = inCam(on.localToWorld(V(0, 0.125, 0.3)));
+      const reach = ramp(t, 0.45, 0.45) * (1 - ramp(t, 4.42, 0.3));
+      if (on.parent !== this.scene) this.heldAt.copy(at);
+      H.leftHand.position.lerpVectors(L0, this.heldAt, reach);
+      closed = ramp(t, 0.75, 0.25) * (1 - ramp(t, 4.32, 0.15));
+      // His right: up, down into it, sawing, levering
+      const wc = inCam(w.clone());
+      const up = ramp(t, 0.55, 0.45);
+      const stab = ramp(t, 1.08, 0.17);
+      const s2 = sawA * ramp(t, 1.45, 0.2);
+      const pry = ramp(t, 2.95, 0.35);
+      const gone = ramp(t, 3.5, 0.4);
+      H.knifeHand.position
+        .lerpVectors(R0, wc.clone().add(V(0.12, 0.22, 0.2)), up)
+        .lerp(wc.clone().add(V(0.07 + pry * 0.05, 0.1 - cutK * 0.04 + pry * 0.05 + s2 * 0.014, 0.19 + s2 * 0.05)), stab)
+        .lerp(R0, gone);
+      H.knifeHand.rotation.set(-0.35 + 0.5 * (up - stab) - 0.85 * stab + s2 * 0.12, 0.35 + pry * 0.35, 0.35 + stab * 0.25 + s2 * 0.08 - pry * 0.5);
+    } else if (t < UP + 0.4) {
+      // ---- The second: hooked from underneath, two pulls, out
+      const i = ib;
+      const u = t - T2;
+      const head = b.arms[i].head.root;
+      const w = b.wrist(i);
+      const jerk = (a: number): number => ramp(u, a, 0.1) * (1 - ramp(u, a + 0.12, 0.28));
+      const pulls = jerk(1.35) * 0.45 + jerk(1.8) * 0.7 + ramp(u, 2.13, 0.14);
+      if (past(T2 + 1.1) || past(T2 + 1.42) || past(T2 + 1.87)) {
+        blood(w, 24, 3.2);
+        au.knifeStab();
+        au.fleshHit();
+        this.shake = Math.max(this.shake, 0.4);
+      }
+      const cutK = Math.min(1, ramp(u, 1.05, 0.15) * 0.25 + ramp(u, 1.38, 0.1) * 0.35 + ramp(u, 1.83, 0.1) * 0.4);
+      if (!this.fallen[i]) {
+        this.gashes[i].visible = u > 1.1;
+        this.gashes[i].geometry.setDrawRange(0, Math.floor(64 * cutK) * 48);
+        head.rotation.set(-pulls * 0.2 + Math.sin(t * 29) * 0.012 * cutK, -pulls * 0.1, 0);
+        if (u >= 2.25) {
+          this.fallen[i] = this.severCannon(i);
+          this.toss(i, 0.62);
+          blood(w, 60, 5, 1.2);
+          au.squelchPop();
+          au.punchSwish();
+          this.shake = Math.max(this.shake, 0.7);
+        }
+      }
+      const at = this.fallen[i] ? null : inCam(head.localToWorld(V(0, 0.125, 0.3)));
+      if (at) this.heldAt.copy(at);
+      const reach = ramp(u, 0.55, 0.4) * (1 - ramp(u, 2.4, 0.35));
+      H.leftHand.position.lerpVectors(L0, this.heldAt, reach);
+      closed = ramp(u, 0.85, 0.2) * (1 - ramp(u, 2.25, 0.12));
+      const wc = inCam(w.clone());
+      const up = ramp(u, 0.6, 0.45);
+      const rip = ramp(u, 2.13, 0.2);
+      const gone = ramp(u, 2.55, 0.4);
+      H.knifeHand.position
+        .lerpVectors(R0, wc.clone().add(V(0.11, 0.0, 0.17)), up)
+        .add(V(pulls * 0.035, pulls * 0.05 + rip * 0.14, pulls * 0.06 + rip * 0.06))
+        .lerp(R0, gone);
+      H.knifeHand.rotation.set(-1.0 * up + pulls * 0.5, 0.35 + pulls * 0.2, 0.75 - pulls * 0.5 - rip * 0.5);
+    }
+    H.knifeRoot.visible = (t > 0.55 && t < 3.9) || (t > T2 + 0.6 && t < T2 + 2.95);
+    H.leftRoot.visible = (t > 0.45 && t < 4.72) || (t > T2 + 0.55 && t < T2 + 2.75);
+
+    // ---- Strings of it between the two raw ends, thinning, snapping
+    for (const [n, i] of [ia, ib].entries()) {
+      const f = this.fallen[i];
+      const since = t - (n ? T2 + 2.25 : 3.3);
+      for (let k = 0; k < 3; k++) {
+        const m = this.strands[n * 3 + k];
+        const life = 0.34 + k * 0.13;
+        m.visible = !!f && since < life;
+        if (!m.visible || !f) continue;
+        const a = k * 2.1 + 0.5;
+        const p0 = b.arms[i].wrist.localToWorld(V(Math.cos(a) * 0.06, Math.sin(a) * 0.06, 0.05));
+        const p1 = f.localToWorld(V(Math.cos(a) * 0.05, Math.sin(a) * 0.05, 0));
+        const v = p1.clone().sub(p0);
+        const len = v.length();
+        m.position.copy(p0).addScaledVector(v, 0.5);
+        m.quaternion.setFromUnitVectors(V(0, 1, 0), v.normalize());
+        const r = (0.013 - k * 0.002) * (1 - (since / life) * 0.8) / (1 + len * 2.5);
+        m.scale.set(r, len, r);
+      }
+    }
+
+    // ---- The heads, once off: thrown down, a bounce, twitching; then coming for him
     for (const i of [0, 1]) {
       const f = this.fallen[i];
       if (!f || f.parent !== this.scene) continue;
-      const gy = W.groundY(f.position.x, f.position.z) + 0.14;
-      if (f.position.y > gy) {
-        this.fallV[i] -= 14 * dt;
-        f.position.y = Math.max(gy, f.position.y + this.fallV[i] * dt);
+      const v = this.fallV[i];
+      const rest = set.nest[i];
+      if (v) {
+        v.y -= 14 * dt;
+        f.position.addScaledVector(v, dt);
+        f.rotateX(dt * 5);
+        if (f.position.y <= rest.y && v.y < 0) {
+          f.position.y = rest.y;
+          au.bodyThud(1.5);
+          blood(f.position, 10, 1.5);
+          if (v.y < -2) v.set(v.x * 0.15, 1.2, v.z * 0.15);
+          else this.fallV[i] = null;
+        }
+        continue;
       }
-      f.rotation.z += Math.sin(t * (17 + i * 5)) * 0.015;
+      // Lying level, its mouth toward him; shivers, in fits; then it hauls itself at him, a heave at a time
+      const wake = ramp(t, UP + 0.2 + i * 0.25, 0.4);
+      const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.05, Math.atan2(set.out.x, set.out.z) + (i ? 0.35 : -0.35) * (1 - wake), 0, 'YXZ'));
+      f.quaternion.slerp(flat, Math.min(1, dt * (1.5 + wake * 5)));
+      f.rotateZ(Math.sin(t * (27 + i * 5)) * (0.02 + 0.05 * wake) * (Math.sin(t * 5 + i * 2) > 0 ? 1 : 0.2));
+      const heave = Math.max(0, Math.sin((t - UP - 0.45 - i * 0.2) * 9));
+      if (t > UP + 0.45 + i * 0.2 && t < LEAP[i]) {
+        f.position.addScaledVector(set.out, dt * heave * 0.42);
+        f.position.y = W.groundY(f.position.x, f.position.z) + 0.13 + heave * 0.035;
+        if (heave > 0 && Math.sin((t - dt - UP - 0.45 - i * 0.2) * 9) <= 0) au.fleshHit();
+      }
+      // Drawn up on its haunches just before it goes
+      const crouch = ramp(t, LEAP[i] - 0.22, 0.2);
+      f.rotateX(-crouch * 0.12);
+      const part = b.arms[i].head;
+      part.core.scale.setScalar(0.3 + wake * 0.8 + Math.random() * 0.2 * wake);
+      (part.glow.material as THREE.SpriteMaterial).opacity = 0.5 * wake;
+      part.flare.scale.setScalar(1 + crouch * 0.35 + 0.08 * wake * Math.sin(t * 15));
     }
-    // ---- His hands out, open (6.0); the heads leap onto his forearms (6.7–7.4)
-    if (t > 5.9) {
-      for (const arm of [this.acidArm, this.grabArm]) arm.stow = Math.max(0, 1 - smooth((t - 5.9) / 0.6));
-    }
+
+    // ---- His hands out, open; the heads leap onto his forearms, wind on, light up; he looks them over; fists
+    if (t > UP + 0.3) for (const arm of [this.acidArm, this.grabArm]) arm.stow = Math.max(0, 1 - ramp(t, UP + 0.3, 0.7));
     for (const i of [0, 1]) {
       const f = this.fallen[i];
       const arm = this.armFor(i);
       if (!f) continue;
-      const t0 = 6.7 + i * 0.15;
+      const t0 = LEAP[i];
+      const FLY = 0.4;
+      const tg = t0 + FLY;
+      // Out and flinching as it comes; knocked back; then turned over, slowly, and squared up
+      const x = t - tg;
+      const hit = x > 0 ? Math.exp(-x * 6) * Math.cos(x * 16) : 0;
+      const see = ramp(t, tg + 0.75, 0.55) * (1 - ramp(t, END - 0.95, 0.45));
+      const sway = Math.sin((t - tg) * 2.4 + i) * see;
+      const inn = i === 0 ? 1 : 0.6;
+      arm.pose!.p.set(0.23 - see * 0.02 * inn, -0.3 + see * 0.055 + 0.02 * Math.sin(t * 2.1 + i) - 0.07 * hit, -0.44 + 0.13 * hit - see * 0.04);
+      arm.pose!.r.set(0.25 - 0.4 * hit + see * 0.16, 0.12 - see * 0.2, -0.1 + sway * 0.6);
       if (t >= t0 && f.parent === this.scene) {
         cam.attach(f);
         this.leapFrom[i] = { p: f.position.clone(), q: f.quaternion.clone(), s: f.scale.clone() };
-        this.ctx.audio.squelchPop();
-        this.ctx.audio.kickWhoosh();
+        au.squelchPop();
+        au.kickWhoosh();
       }
-      if (t >= t0 && f.visible && this.leapFrom[i]) {
-        const kL = smooth((t - t0) / 0.6);
+      if (t >= t0 && f.visible && f.parent === cam) {
+        const kL = Math.min(1, (t - t0) / FLY);
         arm.hand.updateMatrix();
         const seat = new THREE.Object3D();
         arm.seat(seat);
         seat.updateMatrix();
-        const m = arm.hand.matrix.clone().multiply(seat.matrix);
         const tp = new THREE.Vector3();
         const tq = new THREE.Quaternion();
         const ts = new THREE.Vector3();
-        m.decompose(tp, tq, ts);
+        arm.hand.matrix.clone().multiply(seat.matrix).decompose(tp, tq, ts);
         const L = this.leapFrom[i];
-        f.position.lerpVectors(L.p, tp, kL).add(V(0, Math.sin(kL * Math.PI) * 0.35, 0));
-        f.quaternion.copy(L.q).slerp(tq, kL);
+        // Back end first, turning over in the air, up past his hand and down onto it
+        f.position.lerpVectors(L.p, tp, kL).add(V(0, Math.sin(kL * Math.PI) * 0.22, -Math.sin(kL * Math.PI) * 0.12));
+        f.quaternion.copy(L.q).slerp(tq, smooth(kL * 1.15));
         f.scale.lerpVectors(L.s, ts, kL);
         if (kL >= 1) {
           f.visible = false;
           arm.gun.root.visible = true;
-          this.ctx.audio.squelchPop();
-          this.ctx.audio.groan(0.6);
-          this.ctx.audio.electricCrackle(0);
-          this.shake = Math.max(this.shake, 0.6);
+          au.squelchPop();
+          au.fleshHit();
+          au.groan(0.8);
+          this.shake = Math.max(this.shake, 0.8);
+          this.drops.burst(arm.muzzleWorld(), V(0, 1, 0), 26, 2.2, BOSS_BLOOD);
         }
       }
-      // It takes hold
-      const tg = t0 + 0.6;
-      arm.grip = smooth((t - tg) / 1.0);
-      arm.open = t > 5.8 ? 1 - smooth((t - tg - 0.3) / 0.4) : 1;
-      arm.tremor = t > tg ? Math.max(0, 1 - (t - tg) / 1.4) : 0;
-      if (t > tg && t < tg + 1 && Math.random() < 0.25) this.drops.burst(arm.muzzleWorld(), V(0, 0.5, 0), 2, 1, KIND_GLOW[arm.kind]);
+      // Its feelers wind on; the light in it catches, surges, settles
+      arm.grip = ramp(t, tg + 0.05, 0.75);
+      arm.open = 1 - ramp(t, tg + 0.35, 0.35);
+      if (x > 0) {
+        const surge = ramp(t, tg + 0.3, 0.35) * (1 - ramp(t, tg + 0.75, 0.6));
+        arm.tremor = Math.max(0, 1.3 - x * 1.1);
+        arm.recoil = Math.max(arm.recoil, surge * 0.45);
+        if (past(tg + 0.45)) au.electricCrackle(0);
+        if (x < 1.1 && Math.random() < 0.3) this.drops.burst(arm.muzzleWorld(), V(0, 0.6, 0), 2, 1.2, KIND_GLOW[arm.kind]);
+        // It tries its mouth: once, while he's looking at it
+        arm.chomp = Math.max(0, Math.sin(ramp(t, tg + 1.15 + i * 0.3, 0.7) * Math.PI));
+        if (past(tg + 1.4 + i * 0.3)) {
+          au.squelchPop();
+          this.drops.burst(arm.muzzleWorld(), arm.barrelWorld().multiplyScalar(0.7), 12, 1.6, KIND_GLOW[arm.kind]);
+        }
+      }
     }
-    if (t > 8.5 && t - dt <= 8.5) {
+    if (past(END - 0.5)) {
       this.acidArm.recoil = 1;
       this.grabArm.recoil = 1;
-      this.ctx.audio.electricCrackle(0);
+      this.shake = Math.max(this.shake, 0.35);
+      au.electricCrackle(0);
+      au.giantRoar(0.35, 14);
     }
-    if (t > 5.8) {
+    if (t > UP + 0.25) {
       this.acidArm.update(dt, this.player);
       this.grabArm.update(dt, this.player);
     }
     H.update(closed);
-    if (t > 9.0) this.endHarvest();
+    if (t > END) this.endHarvest();
+  }
+
+  /** Cannon i let go of: through the air to where it'll lie, in `T` seconds. */
+  private toss(i: number, T: number): void {
+    const f = this.fallen[i]!;
+    if (f.parent !== this.scene) this.scene.attach(f);
+    const to = this.harvestSet!.nest[i];
+    const d = to.clone().sub(f.position);
+    this.fallV[i] = V(d.x / T, (d.y + 7 * T * T) / T, d.z / T);
   }
 
   private endHarvest(): void {
@@ -4223,6 +4455,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
       arm.gun.root.visible = true;
     }
     for (const f of this.fallen) if (f) f.visible = false;
+    for (const m of this.strands) m.visible = false;
+    if (this.harvestSet) {
+      p.position.copy(this.harvestSet.stand);
+      p.velocity.set(0, 0, 0);
+    }
+    this.checkpoint = Math.max(this.checkpoint, 6);
     const a = this.arsenal;
     a.hasBlaster = true;
     a.knifeWanted = true;
@@ -4376,6 +4614,41 @@ export class Level16Scene extends CombatScene<Level16Data> {
     a.knifeStow = 0;
   }
 
+  /** Its body in the way, where it fell. */
+  private layCorpse(): void {
+    const b = this.boss;
+    const c = Math.abs(Math.cos(b.yaw));
+    const s = Math.abs(Math.sin(b.yaw));
+    const hx = c * 1.5 + s * 2.4;
+    const hz = s * 1.5 + c * 2.4;
+    const y = b.at.y;
+    this.level.colliders.push({ box: new THREE.Box3(V(b.at.x - hx, y, b.at.z - hz), V(b.at.x + hx, y + 2.4, b.at.z + hz)) });
+    this.allCols = [];
+  }
+
+  /**
+   * Starting in the clearing with the big one already dead: it's lying there.
+   * Not cut up yet (5): he does that. Or it is (6): its cannons are his, and
+   * the pack that smelled it is on its way.
+   */
+  private besideTheBoss(): void {
+    const b = this.boss;
+    b.alive = false;
+    b.hp = 0;
+    this.bossAwake = true;
+    const still = V(0, 0, 0);
+    for (let k = 0; k < 160; k++) b.update(1 / 30, still, [null, null]);
+    this.layCorpse();
+    if (this.checkpoint >= 6) {
+      for (const i of [0, 1]) this.severCannon(i).visible = false;
+      this.harvested = true;
+      this.giveArms();
+      this.setObjective('FIND THE EXIT PORTAL — THE CAVE');
+      this.hint('[LMB] GRABBER — HOLD TO KEEP HOLD, SWING, LET GO TO THROW · [RMB] ACID · [5] ALIEN ARMS', 8);
+      this.later(2.5, () => this.spawnPack(this.packs[3]));
+    } else this.setObjective('TAKE ITS CANNONS');
+  }
+
   /** Starting past the clearing (the chasm's checkpoint): the big one's dead and its cannons are his. */
   private pastTheBoss(): void {
     this.scene.remove(this.boss.group);
@@ -4501,7 +4774,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.player.kill('THE CHASM');
       return;
     }
-    if (c < 5 && this.harvested && p.z < -138) c = 5;
+    if (c < 7 && this.harvested && p.z < -138) c = 7;
     if (c < 2 && this.hasTablet && p.z < CLIFF_Z - 2 && p.y > 3.8) c = 2;
     if (c < 3 && p.z < MASSIF.z0 - 14 && !W.inLake(p.x, p.z)) c = 3;
     if (c !== this.checkpoint) this.checkpoint = c;

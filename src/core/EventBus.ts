@@ -115,7 +115,7 @@ export const Events = {
   Level14Complete: 'level14-complete',
   /** Into the Atom Warper. */
   Level15Complete: 'level15-complete',
-  /** {checkpoint: number} — Level 16 again: 0 the station, 1 the tracker, 2 over the cliff, 3 past the water, 4 the big one. */
+  /** {checkpoint: number} — Level 16 again: 0 the station, 1 the tracker, 2 over the cliff, 3 past the water, 4 the big one, 5 it's dead, 6 its cannons are his, 7 the chasm. */
   RestartLevel16: 'restart-level16',
   /** Into the cave at the end of the canyon: part two. */
   Level16Cave: 'level16-cave',

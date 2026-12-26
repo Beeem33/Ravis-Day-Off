@@ -1003,6 +1003,83 @@ export class MawTrap {
 
 // ================================================================ the big one
 
+/** A curved horn from the origin up +Y, `len` long, its tip swept `bend` toward +Z: dark at the root, bone at the point, ringed. */
+function horn(len: number, r: number, bend: number, root = 0x1c161e, tip = 0xd8cba4): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, -r * 0.6, 0), new THREE.Vector3(0, len * 0.4, bend * 0.16), new THREE.Vector3(0, len * 0.78, bend * 0.58), new THREE.Vector3(0, len, bend)]);
+  const g = profiledTube(curve, 26, 10, (u) => Math.max(0.002, r * Math.pow(1 - u, 0.8) * (1 + 0.1 * Math.pow(Math.max(0, Math.sin(u * 60)), 2) * (1 - u))));
+  const a = new THREE.Color(root);
+  const b = new THREE.Color(tip);
+  return paint(g, (q, _n, c) => void c.copy(a).lerp(b, smooth((q.y / len - 0.25) / 0.7)));
+}
+
+/** What's left where one of its cannons was cut off (or the back of the cannon): raw meat, the bone in it, a torn frill. Faces +Z. */
+export function rawStump(r: number): THREE.Group {
+  if (!cannonSkin) cannonSkin = wetFlesh(1.2);
+  const out = new THREE.Group();
+  const disc = new THREE.SphereGeometry(r, 26, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  disc.rotateX(Math.PI / 2);
+  disc.scale(1, 1, 0.3);
+  const p = disc.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + noise3(p.getX(i) * 60, p.getY(i) * 60, 2) * r * 0.1);
+  disc.computeVertexNormals();
+  paint(disc, (q, _n, c) => {
+    const d = Math.hypot(q.x, q.y) / r;
+    c.setHex(0xb0183a).lerp(new THREE.Color(0xff8a9a), Math.max(0, noise3(q.x * 70, q.y * 70, 5)) * 0.6).lerp(new THREE.Color(0x4a0818), smooth((d - 0.7) / 0.3));
+  });
+  out.add(new THREE.Mesh(disc, cannonSkin));
+  const bone = new THREE.CylinderGeometry(r * 0.26, r * 0.3, r * 0.7, 12);
+  bone.rotateX(Math.PI / 2);
+  bone.translate(r * 0.08, -r * 0.05, r * 0.2);
+  out.add(new THREE.Mesh(bone, toothMat));
+  const marrow = new THREE.CircleGeometry(r * 0.15, 12);
+  marrow.translate(r * 0.08, -r * 0.05, r * 0.556);
+  out.add(new THREE.Mesh(marrow, new THREE.MeshStandardMaterial({ color: 0x5a0a18, roughness: 0.4 })));
+  for (let k = 0; k < 11; k++) {
+    const a = (k / 11) * Math.PI * 2;
+    const flap = new THREE.ConeGeometry(r * 0.2, r * (0.35 + hash(k, 9) * 0.5), 6);
+    flap.scale(1, 1, 0.35);
+    flap.rotateX(Math.PI / 2 - 0.25);
+    flap.rotateZ(a + Math.PI / 2);
+    flap.translate(Math.cos(a) * r * 0.94, Math.sin(a) * r * 0.94, r * 0.12);
+    paint(flap, solid(k % 2 ? 0x7a1430 : 0xa02848));
+    out.add(new THREE.Mesh(flap, cannonSkin));
+  }
+  return out;
+}
+
+/** The light down its throat: a soft fire, brightest in the middle, veined. */
+function gulletTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(128, 128, 4, 128, 128, 126);
+  gr.addColorStop(0, 'rgba(255,226,150,1)');
+  gr.addColorStop(0.18, 'rgba(255,140,50,0.95)');
+  gr.addColorStop(0.5, 'rgba(210,40,20,0.6)');
+  gr.addColorStop(1, 'rgba(60,0,8,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 256, 256);
+  g.globalCompositeOperation = 'destination-out';
+  g.lineCap = 'round';
+  for (let k = 0; k < 26; k++) {
+    let a = (k / 26) * Math.PI * 2 + hash(k, 1) * 0.2;
+    let r = 26 + hash(k, 2) * 26;
+    g.strokeStyle = `rgba(0,0,0,${0.35 + hash(k, 4) * 0.4})`;
+    g.lineWidth = 2 + hash(k, 3) * 5;
+    g.beginPath();
+    g.moveTo(128 + Math.cos(a) * r, 128 + Math.sin(a) * r);
+    while (r < 128) {
+      r += 12;
+      a += (hash(k, r) - 0.5) * 0.24;
+      g.lineTo(128 + Math.cos(a) * r, 128 + Math.sin(a) * r);
+    }
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 interface SpiderLeg {
   hip: THREE.Vector3;
   home: THREE.Vector3;
@@ -1029,10 +1106,13 @@ export interface BossArm {
  * The big one: a great grub on spider legs, the size of a car. Its back is
  * armoured in overlapping grey shell plates; down its sides and underneath
  * it's wet pink flesh, shiny, veined, and the colour runs from one to the
- * other with no seam. At the front a fanged mouth with fat lips and ropes of
- * drool; either side of it a muscular arm grows out of a swollen shoulder,
- * ending in a cannon-head. Six legs of glossy black chitin, each rising out
- * of a fleshy collar.
+ * other with no seam. Horned: a row of spines down its back, more along the
+ * edges of its plates, a pair of long ones swept back off the bony hood over
+ * its face. Under the hood a brow of amber eyes, then a fanged mouth with fat
+ * lips and ropes of drool, fire down its throat, and a jaw either side of it
+ * working in and out; behind each jaw a muscular arm grows out of a swollen,
+ * plated shoulder, ending in a cannon-head. Six legs of glossy black chitin,
+ * barbed, each rising out of a fleshy collar.
  */
 export class SpiderBoss {
   readonly group = new THREE.Group();
@@ -1042,6 +1122,11 @@ export class SpiderBoss {
   readonly mouthCore: THREE.Mesh;
   private legs: SpiderLeg[] = [];
   private mouthFlare: THREE.Group;
+  /** The jaws either side of the mouth (−X, +X), and the feelers under it. */
+  private jaws: THREE.Group[] = [];
+  private palps: THREE.Group[] = [];
+  private eyes: THREE.MeshStandardMaterial;
+  private lights: THREE.MeshStandardMaterial;
   private sacs: THREE.MeshStandardMaterial;
   /** The egg sacs down its flanks: `grow` 0 just burst .. 1 ripe. */
   readonly eggSacs: { g: THREE.Group; inner: THREE.Group; grow: number }[] = [];
@@ -1122,7 +1207,10 @@ export class SpiderBoss {
     this.body.add(hull);
     this.hitMeshes.push(hull);
     // ---- Shell plates over the back: overlapping curved scutes, each with a darker rim and a keel
-    const plateMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.3, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.12, side: THREE.DoubleSide });
+    const plateMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.36, metalness: 0.1, clearcoat: 0.8, clearcoatRoughness: 0.2, iridescence: 0.55, iridescenceIOR: 1.5, side: THREE.DoubleSide });
+    const hornMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.34, clearcoat: 0.7, clearcoatRoughness: 0.2 });
+    /** Its own light: spots along its sides, in rows. */
+    this.lights = new THREE.MeshStandardMaterial({ color: 0x0a2a2a, emissive: 0x2ae8d0, emissiveIntensity: 1.5, roughness: 0.3 });
     for (let k = 0; k < 8; k++) {
       const z = -1.55 + k * 0.4;
       const u = (z + L / 2) / L;
@@ -1130,7 +1218,7 @@ export class SpiderBoss {
       // An arch over the top: a band of a cylinder round the body's axis, the upper part only
       const arc = new THREE.CylinderGeometry(r * 1.1, r * 1.08, 0.46, 40, 3, true, -Math.PI * 0.42, Math.PI * 0.84);
       arc.rotateX(Math.PI / 2);
-      arc.rotateZ(Math.PI / 2);
+      arc.rotateZ(Math.PI);
       const p = arc.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i);
@@ -1143,12 +1231,65 @@ export class SpiderBoss {
       arc.computeVertexNormals();
       paint(arc, (q, _n, c) => {
         const edge = smooth((Math.abs(q.z) - 0.14) / 0.08);
-        c.setHex(0x8a8a94).lerp(new THREE.Color(0x24242c), edge * 0.85);
+        // Mottled, a bruise of purple down the sides, a worn pale line just inside the dark rim
+        const side = smooth((Math.abs(Math.atan2(q.x, q.y)) - 0.5) / 0.8);
+        c.setHex(0x6e6a7c).lerp(new THREE.Color(0x4a2448), side * 0.75);
+        c.multiplyScalar(0.8 + 0.4 * noise3(q.x * 5, q.y * 5, q.z * 9 + k));
+        c.lerp(new THREE.Color(0xc8bca0), smooth(1 - Math.abs(Math.abs(q.z) - 0.13) / 0.03) * 0.5);
+        c.lerp(new THREE.Color(0x141018), edge * 0.9);
       });
       const pm = new THREE.Mesh(arc, plateMat);
       pm.position.set(0, 0.02, z);
       pm.rotation.x = -0.1;
       this.body.add(pm);
+      // A spine out of the middle of it, a smaller one at each edge, all raked back; and a row of its lights under the rim
+      const big = 0.34 + 0.34 * Math.sin((k / 7) * Math.PI);
+      const spine = new THREE.Mesh(horn(big, 0.085, -big * 0.55), hornMat);
+      spine.position.set(0, r * 1.0 + 0.04, z);
+      this.body.add(spine);
+      for (const s of [-1, 1]) {
+        const barb = new THREE.Mesh(horn(0.22 + 0.1 * Math.sin((k / 7) * Math.PI), 0.05, -0.16), hornMat);
+        const a = 1.02;
+        barb.position.set(s * Math.sin(a) * r * 1.06, Math.cos(a) * r * 0.99, z);
+        barb.rotation.z = -s * a;
+        this.body.add(barb);
+        for (let j = 0; j < 2; j++) {
+          const la = 1.42 + j * 0.13;
+          const dot = new THREE.Mesh(new THREE.SphereGeometry(0.03 - j * 0.009, 8, 6), this.lights);
+          dot.position.set(s * Math.sin(la) * r * 1.075, Math.cos(la) * r * 0.95, z + (j ? 0.1 : -0.02));
+          this.body.add(dot);
+        }
+      }
+    }
+    // ---- The tail end: three rings of it drawing in to a hooked sting, a pair of prongs either side
+    for (let k = 0; k < 3; k++) {
+      const seg = new THREE.SphereGeometry(0.46 - k * 0.12, 22, 16);
+      seg.scale(1, 0.85, 0.8);
+      paint(seg, (_q, n, c) => void c.copy(red).lerp(shellDark, smooth((n.y + 0.1) / 0.5)));
+      const m = new THREE.Mesh(seg, flesh);
+      m.position.set(0, 0.06 + k * k * 0.09, -1.86 - k * 0.3);
+      this.body.add(m);
+    }
+    const sting = new THREE.Mesh(horn(0.8, 0.13, 0.55), hornMat);
+    sting.position.set(0, 0.42, -2.58);
+    sting.rotation.x = -0.75;
+    this.body.add(sting);
+    for (const s of [-1, 1]) {
+      const prong = new THREE.Mesh(horn(0.62, 0.06, -0.22), hornMat);
+      prong.position.set(s * 0.3, 0.05, -2.0);
+      prong.rotation.set(-1.25, 0, -s * 0.5);
+      this.body.add(prong);
+    }
+    // ---- Blisters round where the sacs grow, and along the belly
+    for (let k = 0; k < 34; k++) {
+      const s = k % 2 ? 1 : -1;
+      const a = 1.75 + hash(k, 1) * 0.75;
+      const z = -1.4 + hash(k, 2) * 2.4;
+      const b = new THREE.SphereGeometry(0.035 + hash(k, 3) * 0.06, 10, 8);
+      paint(b, (_q, n, c) => void c.setHex(0xc86a78).lerp(new THREE.Color(0xffc890), smooth((n.x * s - 0.4) / 0.5)));
+      const m = new THREE.Mesh(b, flesh);
+      m.position.set(s * Math.sin(a) * 1.12, Math.cos(a) * 0.98, z);
+      this.body.add(m);
     }
     // ---- Sacs on the flanks: swollen, glowing through the skin
     this.sacs = new THREE.MeshStandardMaterial({ color: 0xffa060, emissive: 0xff6a20, emissiveIntensity: 0.9, roughness: 0.2, transparent: true, opacity: 0.85 });
@@ -1181,6 +1322,25 @@ export class SpiderBoss {
     this.body.add(mo.group);
     this.mouthFlare = mo.flare;
     this.mouthCore = mo.core!;
+    // The light in it: fire a long way down, not a lamp; rings of muscle on the way
+    this.mouthCore.geometry = new THREE.CircleGeometry(0.42, 40);
+    this.mouthCore.material = new THREE.MeshBasicMaterial({ map: gulletTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    this.mouthCore.position.z = -0.72;
+    for (const [z, r] of [[-0.3, 0.52], [-0.5, 0.41], [-0.66, 0.31]] as const) {
+      const ring = new THREE.TorusGeometry(r, 0.05, 10, 34);
+      const rp = ring.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < rp.count; i++) {
+        const k = 1 + Math.sin(Math.atan2(rp.getY(i), rp.getX(i)) * 9 + z * 20) * 0.05;
+        rp.setXY(i, rp.getX(i) * k, rp.getY(i) * k);
+      }
+      ring.computeVertexNormals();
+      paint(ring, (_q, n, c) => void c.setHex(0x8a1a2c).lerp(new THREE.Color(0xe07080), Math.max(0, n.z) * 0.6));
+      const rm = new THREE.Mesh(ring, flesh);
+      rm.position.z = z;
+      mo.flare.add(rm);
+    }
+    // Two more rows of teeth in the lips, long and short, hooked in
+    mo.flare.add(new THREE.Mesh(teethRing(17, 0.78, 0.46, 0.05, 0.75, 0.02), toothMat));
     const lipG = new THREE.TorusGeometry(0.8, 0.13, 16, 48);
     const lp = lipG.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < lp.count; i++) {
@@ -1204,17 +1364,111 @@ export class SpiderBoss {
       d.add(bead);
       this.body.add(d);
     }
-    for (const s of [-1, 1]) {
-      const f = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.75, 10), toothMat);
-      f.position.set(s * 0.48, -0.5, L / 2 + 0.2);
-      f.rotation.set(Math.PI + 0.45, 0, s * 0.25);
-      this.body.add(f);
+    // Fangs: two long ones down from the top lip, two up from the bottom, curved in over the hole
+    for (const [x, y, len, up] of [[0.45, 0.66, 0.66, -1], [0.38, -0.77, 0.54, 1]] as const)
+      for (const s of [-1, 1]) {
+        const f = new THREE.Mesh(horn(len, 0.075, -len * 0.35, 0x8a6a48, 0xf4ecd2), hornMat);
+        f.position.set(s * x, y, L / 2 - 0.01);
+        f.rotation.set(up < 0 ? Math.PI - 0.3 : 0.3, up < 0 ? Math.PI : 0, s * 0.22 * up);
+        this.body.add(f);
+      }
+    // The hood: a flared collar of bone over the top of its face, its rim in points
+    {
+      const NA = 56;
+      const NV = 7;
+      const pos: number[] = [];
+      const uv: number[] = [];
+      const idx: number[] = [];
+      for (let j = 0; j <= NV; j++)
+        for (let i = 0; i <= NA; i++) {
+          const a = -1.95 + (i / NA) * 3.9;
+          const v = j / NV;
+          const point = Math.pow(Math.abs(Math.cos(a * 4)), 3);
+          const rr = 0.9 + 0.3 * Math.pow(v, 0.8) + 0.13 * point * v * v;
+          pos.push(Math.sin(a) * rr, Math.cos(a) * rr * 0.97 - 0.02, L / 2 - 0.72 + 0.62 * v + 0.2 * point * v * v - Math.abs(a) * 0.12 * v);
+          uv.push(i / NA, v);
+          if (i < NA && j < NV) {
+            const q = j * (NA + 1) + i;
+            idx.push(q, q + NA + 1, q + 1, q + 1, q + NA + 1, q + NA + 2);
+          }
+        }
+      const hood = new THREE.BufferGeometry();
+      hood.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      hood.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      hood.setIndex(idx);
+      hood.computeVertexNormals();
+      paint(hood, (q, _n, c) => {
+        const v = (q.z - (L / 2 - 0.72)) / 0.75;
+        c.setHex(0x3a2a40).lerp(new THREE.Color(0x7a6a78), 0.5 + 0.5 * noise3(q.x * 6, q.y * 6, q.z * 6));
+        c.lerp(new THREE.Color(0xc8b890), smooth((v - 0.72) / 0.35));
+      });
+      this.body.add(new THREE.Mesh(hood, plateMat));
+      for (const s of [-1, 1]) {
+        const long = new THREE.Mesh(horn(1.25, 0.14, -1.05), hornMat);
+        long.position.set(s * 0.72, 0.82, L / 2 - 0.4);
+        long.rotation.z = -s * 0.6;
+        this.body.add(long);
+        const short = new THREE.Mesh(horn(0.6, 0.09, -0.45), hornMat);
+        short.position.set(s * 1.05, 0.28, L / 2 - 0.35);
+        short.rotation.z = -s * 1.25;
+        this.body.add(short);
+      }
     }
-    const eyeM = new THREE.MeshPhysicalMaterial({ color: 0x050505, roughness: 0.05, clearcoat: 1 });
-    for (let k = 0; k < 8; k++) {
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.05 + (k % 3) * 0.02, 12, 10), eyeM);
-      e.position.set((k - 3.5) * 0.12, 0.62 - Math.abs(k - 3.5) * 0.04, L / 2 - 0.42 - Math.abs(k - 3.5) * 0.03);
-      this.body.add(e);
+    // The brow under it: a ridge of flesh, and nine amber eyes in it, a slit in each
+    const brow = new THREE.TorusGeometry(0.95, 0.12, 12, 40, 2.1);
+    brow.rotateZ(Math.PI / 2 - 1.05);
+    paint(brow, (_q, n, c) => void c.setHex(0x7a2a40).lerp(new THREE.Color(0x3a1020), Math.max(0, n.y) * 0.6));
+    const bm = new THREE.Mesh(brow, flesh);
+    bm.position.set(0, -0.04, L / 2 - 0.12);
+    this.body.add(bm);
+    this.eyes = new THREE.MeshStandardMaterial({ color: 0x3a1a00, emissive: 0xff7208, emissiveIntensity: 1.2, roughness: 0.1 });
+    const lid = new THREE.MeshPhysicalMaterial({ color: 0x0a0608, roughness: 0.08, clearcoat: 1 });
+    for (let k = 0; k < 9; k++) {
+      const a = (k - 4) * 0.23;
+      const r = [0.05, 0.075, 0.055, 0.1, 0.075, 0.1, 0.055, 0.075, 0.05][k];
+      const eye = new THREE.Group();
+      eye.position.set(Math.sin(a) * 0.97, Math.cos(a) * 0.97 - 0.04 + (k % 2) * 0.035, L / 2 - 0.03);
+      eye.rotation.set(-0.12 * Math.cos(a), a * 0.35, 0);
+      eye.add(new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), lid));
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(r * 0.78, 16, 12), this.eyes);
+      iris.position.z = r * 0.32;
+      eye.add(iris);
+      const slit = new THREE.Mesh(new THREE.SphereGeometry(r * 0.5, 10, 8), lid);
+      slit.scale.set(0.16, 1.3, 0.4);
+      slit.position.z = r * 0.98;
+      eye.add(slit);
+      this.body.add(eye);
+    }
+    // A jaw either side, hinged at the lip: chitin, hooked in, saw teeth down its inside edge
+    for (const s of [-1, 1]) {
+      const jaw = new THREE.Group();
+      jaw.position.set(s * 0.44, -0.86, L / 2 - 0.1);
+      const c = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, -0.1), new THREE.Vector3(s * 0.08, -0.12, 0.34), new THREE.Vector3(s * 0.05, 0.02, 0.78), new THREE.Vector3(-s * 0.24, 0.34, 1.0)]);
+      const g = profiledTube(c, 36, 12, (u, a) => Math.max(0.004, 0.15 * Math.pow(1 - u, 0.7) * (1 + 0.14 * Math.cos(a * 2)) * (1 + 0.1 * Math.pow(Math.max(0, Math.sin(u * 30)), 3))));
+      paint(g, (q, _n, col) => void col.setHex(0x1a141c).lerp(new THREE.Color(0x8a2a30), smooth((q.z - 0.3) / 0.5) * 0.7).lerp(new THREE.Color(0xe0d0a0), smooth((q.z - 0.86) / 0.12)));
+      jaw.add(new THREE.Mesh(g, hornMat));
+      for (let k = 0; k < 6; k++) {
+        const u = 0.3 + k * 0.1;
+        const p = c.getPointAt(u);
+        const saw = new THREE.Mesh(horn(0.13 - k * 0.012, 0.026, 0.05, 0x8a6a48, 0xf0e6c8), hornMat);
+        saw.position.copy(p);
+        saw.rotation.z = s * 1.45;
+        jaw.add(saw);
+      }
+      this.body.add(jaw);
+      this.jaws.push(jaw);
+    }
+    // Feelers hanging under it
+    for (let k = 0; k < 6; k++) {
+      const a = (k - 2.5) * 0.17;
+      const feel = new THREE.Group();
+      feel.position.set(Math.sin(a) * 0.8, -0.05 - Math.cos(a) * 0.82, L / 2 - 0.1);
+      const len = 0.42 + hash(k, 8) * 0.3;
+      const g = profiledTube(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.05, 0), new THREE.Vector3(0, -len * 0.4, 0.1), new THREE.Vector3(0, -len * 0.8, 0.02), new THREE.Vector3(0, -len, 0.12)]), 22, 8, (u) => 0.045 * (1 - u * 0.75) * (1 + 0.12 * Math.sin(u * 40)));
+      paint(g, (q, _n, c) => void c.setHex(0x8a2a40).lerp(new THREE.Color(0xe890a0), smooth(-q.y / len)));
+      feel.add(new THREE.Mesh(g, flesh));
+      this.body.add(feel);
+      this.palps.push(feel);
     }
     const mhit = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
     mhit.position.copy(mo.group.position);
@@ -1236,6 +1490,20 @@ export class SpiderBoss {
       shM.position.set(s * 0.78, -0.12, L / 2 - 0.85);
       this.body.add(shM);
       this.hitMeshes.push(shM);
+      // Plated over the top, three spikes on it
+      const pad = new THREE.SphereGeometry(0.5, 28, 10, 0, Math.PI * 2, 0, 1.05);
+      pad.scale(1, 0.95, 1.15);
+      paint(pad, (q, _n, c) => void c.setHex(0x5a4a60).lerp(new THREE.Color(0x141018), smooth((0.34 - q.y) / 0.08)).multiplyScalar(0.85 + 0.3 * noise3(q.x * 9, q.y * 9, q.z * 9)));
+      const padM = new THREE.Mesh(pad, plateMat);
+      padM.position.set(s * 0.82, -0.12, L / 2 - 0.85);
+      padM.rotation.z = -s * 0.55;
+      this.body.add(padM);
+      for (let k = 0; k < 3; k++) {
+        const sp = new THREE.Mesh(horn(0.3 - k * 0.05, 0.05, -0.12), hornMat);
+        sp.position.set(s * (0.98 + k * 0.1), 0.3 - k * 0.12, L / 2 - 0.85 + (k - 1) * 0.22);
+        sp.rotation.z = -s * (0.4 + k * 0.32);
+        this.body.add(sp);
+      }
       const pivot = new THREE.Group();
       pivot.position.set(s * 0.98, -0.15, L / 2 - 0.7);
       pivot.rotation.order = 'YXZ';
@@ -1250,16 +1518,34 @@ export class SpiderBoss {
       const armM = new THREE.Mesh(arm, flesh);
       limb.add(armM);
       this.hitMeshes.push(armM);
-      for (let k = 0; k < 3; k++) {
+      // Plates down the outside of it, overlapping, a barb on each
+      for (let k = 0; k < 5; k++) {
+        const u = 0.2 + k * 0.145;
+        const c = curve.getPointAt(u);
+        const r = rArm(u) * 1.12;
+        const band = new THREE.CylinderGeometry(r * 0.96, r * 1.08, 0.3, 18, 2, true, -0.95, 1.9);
+        band.rotateX(Math.PI / 2);
+        paint(band, (q, _n, col) => void col.setHex(0x5a4a60).lerp(new THREE.Color(0x141018), smooth((Math.abs(q.z) - 0.09) / 0.05)));
+        // (the cylinder's middle is along +Z before it's turned: down after; so up and out)
+        band.rotateZ(Math.PI - s * 0.75);
+        const bandM = new THREE.Mesh(band, plateMat);
+        bandM.position.copy(c);
+        limb.add(bandM);
+        const b = new THREE.Mesh(horn(0.2 - k * 0.022, 0.034, -0.09), hornMat);
+        b.position.set(c.x + Math.sin(s * 0.75) * r * 0.9, c.y + Math.cos(0.75) * r * 0.9, c.z);
+        b.rotation.z = -s * 0.75;
+        limb.add(b);
+      }
+      for (let k = 0; k < 4; k++) {
         const vp: THREE.Vector3[] = [];
         for (let i = 0; i <= 14; i++) {
-          const u = 0.05 + (i / 14) * 0.9;
+          const u = 0.05 + (i / 14) * (0.9 - (k % 2) * 0.3);
           const c = curve.getPointAt(u);
-          const a = k * 2.1 + Math.sin(u * 7 + k) * 0.5;
-          const r = rArm(u);
+          const a = Math.PI * 0.95 + k * 0.52 + Math.sin(u * 9 + k * 2) * 0.34;
+          const r = rArm(u) * 1.01;
           vp.push(new THREE.Vector3(c.x + Math.cos(a) * r, c.y + Math.sin(a) * r, c.z));
         }
-        limb.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vp), 50, 0.016, 6), veinGlow));
+        limb.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vp), 50, 0.0075 - (k % 2) * 0.002, 6), veinGlow));
       }
       const wrist = new THREE.Group();
       wrist.position.set(0, 0, AL - 0.05);
@@ -1276,23 +1562,38 @@ export class SpiderBoss {
       this.arms.push({ pivot, limb, head, wrist });
     }
     // ---- Legs: glossy chitin, each out of a fleshy collar
-    const chitin = new THREE.MeshPhysicalMaterial({ color: 0x1e1a20, roughness: 0.22, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.1 });
+    const chitin = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.26, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.12 });
+    /** A leg's tube with barbs up it (each at height u, angle a, so long), painted: near black, a rusty band by each joint. */
+    const barbed = (tube: THREE.BufferGeometry, at: [number, number, number, number][], over: number): THREE.BufferGeometry => {
+      const parts = [tube.toNonIndexed()];
+      for (const [u, a, r, len] of at) {
+        const g = horn(len / over, 0.045 / over, (-len * 0.35) / over).toNonIndexed();
+        g.deleteAttribute('color');
+        g.rotateX(1.15);
+        g.rotateY(a);
+        g.translate((Math.sin(a) * r) / over, u, (Math.cos(a) * r) / over);
+        parts.push(g);
+      }
+      for (const g of parts) for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+      const m = mergeGeometries(parts, false)!;
+      return paint(m, (q, _n, c) => void c.setHex(0x1e181f).lerp(new THREE.Color(0x7a2c26), smooth((0.16 - Math.abs(q.y - 0.02)) / 0.16) * 0.7).lerp(new THREE.Color(0xa88a68), smooth((Math.hypot(q.x, q.z) * over - 0.3) / 0.12) * 0.8));
+    };
     const A = SpiderBoss.A;
     const B = SpiderBoss.B;
     // Unit length along +Y (scaled to the real length when laid), widths in metres over the length they're scaled by
-    const thighG = profiledTube(
+    const thighG = barbed(profiledTube(
       new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.015, 0.5, 0), new THREE.Vector3(0, 1, 0)]),
       30,
       14,
       (u, a) => ((0.24 - 0.08 * u + 0.07 * Math.sin(u * Math.PI)) * (1 + 0.1 * Math.cos(a * 2)) * (1 + 0.06 * Math.pow(Math.max(0, Math.sin(u * 26)), 4))) / A
-    );
-    const shinG = profiledTube(
+    ), [[0.3, 0.3, 0.24, 0.24], [0.48, -0.4, 0.24, 0.3], [0.66, 0.2, 0.22, 0.3], [0.84, -0.2, 0.18, 0.36], [0.4, 2.6, 0.24, 0.16], [0.62, 3.4, 0.22, 0.16]], A);
+    const shinG = barbed(profiledTube(
       new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(-0.016, 0.5, 0), new THREE.Vector3(0.02, 0.92, 0), new THREE.Vector3(0.05, 1, 0)]),
       34,
       12,
       (u) => (0.17 * (1 - u * 0.86) * (1 + 0.18 * Math.sin(u * Math.PI)) + 0.008) / B
-    );
-    const kneeG = new THREE.SphereGeometry(0.26, 18, 14);
+    ), [[0.14, 0.2, 0.17, 0.3], [0.27, -0.3, 0.16, 0.26], [0.4, 0.25, 0.14, 0.22], [0.52, -0.2, 0.12, 0.18], [0.2, 2.9, 0.16, 0.2], [0.34, 3.4, 0.15, 0.18], [0.64, 3.0, 0.1, 0.14]], B);
+    const kneeG = paint(new THREE.SphereGeometry(0.26, 18, 14), (_q, n, c) => void c.setHex(0x2a1c20).lerp(new THREE.Color(0x8a3a2c), Math.max(0, n.y) * 0.6));
     const collarG = new THREE.TorusGeometry(0.24, 0.11, 12, 24);
     paint(collarG, solid(0xb05a6a));
     for (const [i, z] of [0.8, 0.0, -0.85].entries()) {
@@ -1381,6 +1682,10 @@ export class SpiderBoss {
         a.head.core.scale.setScalar(0.3 + 0.7 * fade);
       });
       this.mouthCore.scale.setScalar(0.2 + 0.8 * fade);
+      (this.mouthCore.material as THREE.MeshBasicMaterial).opacity = fade;
+      this.eyes.emissiveIntensity = 1.5 * fade * (Math.random() < 0.15 ? 0.3 : 1);
+      this.lights.emissiveIntensity = 0.1 + fade;
+      for (const [i, j] of this.jaws.entries()) j.rotation.y += ((i ? 1 : -1) * 0.5 - j.rotation.y) * Math.min(1, dt * 1.5);
       this.layLegs();
       // The arms come to rest on the ground, not through it: the cannon-heads lying where he can see them
       const w = new THREE.Vector3();
@@ -1446,6 +1751,16 @@ export class SpiderBoss {
       (h.glow.material as THREE.SpriteMaterial).opacity = 0.4 + 0.25 * f;
       h.flare.scale.setScalar(1 + this.kick[i] * 0.3);
     });
+    // The jaws working, wide when it gapes; the feelers tasting the air; the eyes
+    this.jaws.forEach((j, i) => {
+      const s = i ? 1 : -1;
+      j.rotation.y = s * (0.08 + 0.1 * Math.sin(this.t * 2.6) + 0.05 * Math.sin(this.t * 7.3 + i) + this.gape * 0.4);
+      j.rotation.x = 0.05 * Math.sin(this.t * 3.1 + i * 2);
+    });
+    this.palps.forEach((q, i) => q.rotation.set(0.25 + 0.25 * Math.sin(this.t * 3.4 + i * 1.3), 0, 0.16 * Math.sin(this.t * 2.3 + i * 2.1)));
+    this.eyes.emissiveIntensity = 1.1 + 0.3 * Math.sin(this.t * 2) + this.gape;
+    this.lights.emissiveIntensity = 1.1 + 0.8 * Math.sin(this.t * 2.4);
+    this.mouthCore.scale.setScalar(1 + 0.1 * Math.sin(this.t * 9) + Math.random() * 0.06 + this.gape * 0.3);
     this.mouthFlare.scale.setScalar((1 + Math.sin(this.t * 3) * 0.06) * (1 + this.gape * 0.85));
   }
 

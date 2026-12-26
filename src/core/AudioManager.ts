@@ -296,7 +296,7 @@ export class AudioManager {
    * and the synthesised sound it replaces is played instead.
    */
   private static readonly RECORDINGS = [
-    'ak-1', 'ak-2', 'ak-3', 'ak-4', 'ak-5', 'ak-6', 'pistol-1', 'pistol-2', 'shotgun',
+    'ak-player', 'ak-1', 'ak-2', 'ak-3', 'ak-4', 'ak-5', 'ak-6', 'pistol-1', 'pistol-2', 'shotgun',
     'pump-back', 'pump-forward', 'pump-back-slow', 'pump-forward-slow', 'can-open', 'mouse-click'
   ];
   private recordings = new Map<string, AudioBuffer>();
@@ -923,6 +923,17 @@ export class AudioManager {
     this.noise(0.16, 'lowpass', 900, 0.75);
     this.tone('square', 160, 40, 0.12, 0.4);
     this.noise(0.5, 'bandpass', 500, 0.14, true, 0.7);
+  }
+
+  /**
+   * The AK in Ravi's own hands: the one recording for every shot, off a
+   * hair in pitch each time so a burst isn't the same sound stamped out.
+   * (freesound.org 520934, ninebilly, CC0: the shot alone, without the
+   * reload before it or the case landing after.)
+   */
+  playerRifleShot(): void {
+    if (this.rec('ak-player', AK_LEVEL, { rate: 0.985 + Math.random() * 0.03, group: 'ak', cut: 0.025 })) return;
+    this.rifleShot();
   }
 
   /** 7.62 rifle: harder crack than the pistol, more body, longer tail. */

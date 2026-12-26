@@ -4013,7 +4013,7 @@ export class StreetScene implements GameScene {
     this.rifleCd = 0.1;
     this.ammo--;
     r.fire();
-    audio.rifleShot();
+    audio.playerRifleShot();
     this.shake = Math.min(0.5, this.shake + 0.04);
     // Down the middle of his view, give or take what one hand can hold on a rifle
     const cam = this.camera;

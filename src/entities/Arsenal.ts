@@ -748,7 +748,7 @@ export class Arsenal {
 
   private shootRifle(): void {
     const { audio, bus, player } = this.host;
-    audio.rifleShot();
+    audio.playerRifleShot();
     this.rifle.fire();
     bus.emit(Events.ShotFired, { gun: 'rifle' });
     bus.emit(Events.Sound, { position: player.position.clone(), radius: 36, kind: 'gunshot' });

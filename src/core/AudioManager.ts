@@ -164,8 +164,8 @@ export interface VoicePlayer {
  */
 const AK_LEVEL = 1;
 const AK_FAR_LEVEL = 0.52;
-const PISTOL_LEVEL = 0.5;
-const PISTOL_FAR_LEVEL = 0.3;
+const PISTOL_LEVEL = 0.36;
+const PISTOL_FAR_LEVEL = 0.21;
 const SHOTGUN_LEVEL = 0.58;
 const SHOTGUN_V2_LEVEL = 0.86;
 /** Played this much slower than it was recorded: a bigger bore. */
@@ -298,7 +298,8 @@ export class AudioManager {
    * and the synthesised sound it replaces is played instead.
    */
   private static readonly RECORDINGS = [
-    'ak-player', 'ak-1', 'ak-2', 'ak-3', 'ak-4', 'ak-5', 'ak-6', 'pistol-1', 'pistol-2', 'shotgun',
+    'ak-player', 'ak-1', 'ak-2', 'ak-3', 'ak-4', 'ak-5', 'ak-6', 'shotgun',
+    'pistol-1', 'pistol-2', 'pistol-3', 'pistol-4', 'pistol-5', 'pistol-6', 'pistol-7', 'pistol-8', 'pistol-9', 'pistol-10',
     'pump-back', 'pump-forward', 'pump-back-slow', 'pump-forward-slow', 'can-open', 'mouse-click'
   ];
   private recordings = new Map<string, AudioBuffer>();
@@ -925,9 +926,15 @@ export class AudioManager {
 
   // ------------------------------------------------------------------- SFX
 
+  /**
+   * Ravi's pistol: one of ten different shots each time, never the same one
+   * twice running. (freesound.org 647594, "9mm pistol - rapid fire, 10 shots",
+   * oneshotofficial, CC BY 4.0, credited in the menu: each shot cut out, the
+   * ones another came straight after given a ring-out, evened up.)
+   */
   playerGunshot(): void {
     if (!this.ctx) return;
-    if (this.rec(this.cutOf('pistol', 2), PISTOL_LEVEL, { rate: 0.985 + Math.random() * 0.03, group: 'pistol', cut: 0.05 })) return;
+    if (this.rec(this.cutOf('pistol', 10), PISTOL_LEVEL, { rate: 0.985 + Math.random() * 0.03, group: 'pistol', cut: 0.05 })) return;
     // Crack + body + room tail
     this.noise(0.06, 'highpass', 2200, 0.55);
     this.noise(0.16, 'lowpass', 900, 0.75);
@@ -1134,7 +1141,7 @@ export class AudioManager {
   /** Someone else's pistol, across the room: lighter and sharper than a rifle. */
   npcPistol(distance: number): void {
     const a = this.atten(distance, 40) * 0.85 + 0.06;
-    if (this.rec(this.cutOf('pistol', 2), PISTOL_FAR_LEVEL * a, { rate: 0.97 + Math.random() * 0.06, lowpass: 1800 + 11000 * a * a, group: 'others', voices: 8, length: 0.55 })) return;
+    if (this.rec(this.cutOf('pistol', 10), PISTOL_FAR_LEVEL * a, { rate: 0.97 + Math.random() * 0.06, lowpass: 1800 + 11000 * a * a, group: 'others', voices: 8, length: 0.55 })) return;
     this.noise(0.06, 'highpass', 2200, 0.32 * a);
     this.noise(0.14, 'lowpass', 900, 0.42 * a);
     this.tone('square', 160, 50, 0.1, 0.2 * a);

@@ -147,6 +147,7 @@ export class MenuUI {
             <tr><td>MUSIC</td><td>FUZZEKE</td></tr>
             <tr><td></td><td>ALEXANDER ZHELANOV</td></tr>
             <tr><td></td><td>ALEX G — TREEHOUSE (WHOCREATEDUS REMIX)</td></tr>
+            <tr><td>PISTOL SOUND</td><td>"9MM PISTOL - RAPID FIRE, 10 SHOTS" BY ONESHOTOFFICIAL<br/>FREESOUND.ORG — CC BY 4.0, EDITED</td></tr>
           </table>
         </div>
         <div class="divider"></div>

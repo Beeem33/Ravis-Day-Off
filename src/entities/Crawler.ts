@@ -324,6 +324,16 @@ export class Crawler extends Hound {
     return this.mouthPt.getWorldPosition(out);
   }
 
+  /** A point of its head (its own frame, metres), in the world. */
+  headPoint(p: THREE.Vector3): THREE.Vector3 {
+    return this.head.localToWorld(p);
+  }
+
+  /** How its head's turned, in the world. */
+  headTurn(out: THREE.Quaternion): THREE.Quaternion {
+    return this.head.getWorldQuaternion(out);
+  }
+
   ragdollRest(): void {
     // Its arms dropping (its legs are the physics' now, hip and knee)
     for (const a of this.arms) {

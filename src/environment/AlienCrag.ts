@@ -421,35 +421,3 @@ export function shelfClump(probe: Probe, s: number): { m: THREE.Matrix4; v: numb
   });
   return out;
 }
-
-/**
- * Where a root lies that's come out of the rock and grown down it: rooted
- * inside it, then on its face all the way, swinging clear only under an
- * overhang and coming back in to it. Null if there isn't a decent length.
- */
-export function rootLine(probe: Probe, u: number, len: number, R: () => number): THREE.Vector3[] | null {
-  const step = 0.22;
-  const pts: THREE.Vector3[] = [];
-  let du = u;
-  let off = 0;
-  let base: THREE.Vector3 | null = null;
-  let n0: THREE.Vector3 | null = null;
-  for (let d = 0; d <= len; d += step) {
-    const r = probe(du, -d);
-    if (!r) break;
-    if (!base || !n0) {
-      base = r.p.clone();
-      n0 = r.n.clone().setY(0);
-      if (n0.lengthSq() < 0.2) return null;
-      n0.normalize();
-      pts.push(r.p.clone().addScaledVector(r.n, -0.14).add(new THREE.Vector3(0, 0.12, 0)));
-    }
-    const on = r.p.clone().sub(base).dot(n0) + 0.055;
-    // (never further off the rock than a root would stand)
-    off = pts.length < 2 ? on : Math.min(on + 0.32, Math.max(on, off - 0.4 * step));
-    const p = r.p.clone().addScaledVector(n0, off - on + 0.055);
-    pts.push(p);
-    du += (R() - 0.5) * 0.14;
-  }
-  return pts.length >= 5 ? pts : null;
-}

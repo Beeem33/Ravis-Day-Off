@@ -4,9 +4,9 @@ import type { Collider } from './OfficeLevelBuilder';
 import { makeCanvas } from './Level8Builder';
 import { triplanar, fbm, ridged, periodicFbm, type Level16Data } from './Level16Builder';
 import { air, airOn, fold, foldNodes, oneOfEach, paintGlow, part, whole, type Glow } from './AlienAir';
-import { rootLine, shelfClump, type Probe } from './AlienCrag';
+import { shelfClump, type Probe } from './AlienCrag';
 import { buildGate, type AlienGate } from './AlienGate';
-import { shelf as shelfPlate, capCluster, crystalCluster, giantMushroom, rootStrand, dripstone, pillar, lureThread, glowworms, pools, spores, beams } from './AlienFlora';
+import { shelf as shelfPlate, capCluster, crystalCluster, giantMushroom, dripstone, pillar, glowworms, pools, spores, beams } from './AlienFlora';
 import { wetFlesh } from '../entities/AlienCreatures';
 import { furnishStation, airlock, RECEIVER, type StationAnim, hullPlates } from './Level16Station';
 
@@ -551,7 +551,7 @@ export class Level16CaveBuilder {
 
   /** Something glowing at `p`: on the rock round it, and on whatever comes by. */
   private shine(p: THREE.Vector3, color: number, r: number, k: number, floor = 1): void {
-    this.lights.push({ p: p.clone(), c: new THREE.Color(color).lerp(Level16CaveBuilder.PALE, 0.13), r, k: k * 0.86 });
+    this.lights.push({ p: p.clone(), c: new THREE.Color(color).lerp(Level16CaveBuilder.PALE, 0.13), r, k: k * 0.97 });
     const h = Math.max(0, p.y - caveFloor(p.x, p.z));
     const g = Math.min(1, k * 0.42 * Math.max(0, 1 - h / 6)) * floor;
     if (g > 0.02) this.glows.push({ x: p.x, z: p.z, r: r * 0.85, color, k: g });
@@ -766,12 +766,10 @@ export class Level16CaveBuilder {
     };
     const caps: Inst[][] = [[], []];
     const cryst: Inst[][] = [[], []];
-    const roots = new Map<number, THREE.BufferGeometry[]>();
     const drip: Inst[][] = [[], [], []];
     const pillars: Inst[][] = [[], []];
     const stones: Inst[] = [];
     const bones: Inst[] = [];
-    const lures: Inst[] = [];
     const worms: { p: THREE.Vector3; s: number; c: THREE.Color }[] = [];
     // ---- Up the walls: a clump of shelves every few metres, and caps growing at their foot
     for (let i = 16; i < samples.length - 12; i += 5 + Math.floor(Math.random() * 6)) {
@@ -869,9 +867,9 @@ export class Level16CaveBuilder {
       if (r && !nearHole(r.p, 2.8)) grow(r.p, r.n, 0.22 + Math.random() * 0.4, this.hue(r.p.z), 0.8);
     }
     cryst.forEach((l, v) => this.instanced(crystalCluster(v), crystal, l));
-    // ---- Roofs: threads hung with lights; and over the last cavern, and patches of the others, a sky of them
+    // ---- Roofs: over the last cavern, and patches of the others, a sky of them
     const blue = new THREE.Color();
-    const sky = (z0: number, z1: number, n: number, hang: number): void => {
+    const sky = (z0: number, z1: number, n: number): void => {
       for (let k = 0; k < n; k++) {
         const { i } = nearest(0, z0 + Math.random() * (z1 - z0));
         const f = this.floorAt(i, (Math.random() + Math.random() - 1) * 0.95);
@@ -879,20 +877,14 @@ export class Level16CaveBuilder {
         if (!r || r.p.y < f.y + 3.2) continue;
         blue.setHSL(0.5 + Math.random() * 0.11, 0.9, 0.6);
         worms.push({ p: r.p.clone().addScaledVector(r.n, 0.03), s: 0.06 + Math.random() ** 3 * 0.17, c: blue.clone() });
-        if (Math.random() < hang) {
-          const l = Math.min(0.5 + Math.random() ** 2 * 1.6, r.p.y - f.y - 2.6);
-          q.setFromAxisAngle(up, Math.random() * 6.28);
-          if (l > 0.45) lures.push({ m: put(r.p.clone().add(new V3(0, 0.05, 0)), q, 1, l, 1), c: blue.clone() });
-        }
       }
     };
-    sky(-129, -147, 520, 0.09);
-    sky(-29, -47, 190, 0.09);
-    sky(-74, -91, 60, 0.04);
-    sky(-9, -18, 60, 0.09);
-    sky(-94, -104, 60, 0.1);
+    sky(-129, -147, 520);
+    sky(-29, -47, 190);
+    sky(-74, -91, 60);
+    sky(-9, -18, 60);
+    sky(-94, -104, 60);
     this.group.add(glowworms(worms));
-    this.instanced(lureThread(), this.bio, lures);
     for (const [z, k, r] of [[-133, 1.3, 9], [-138, 1.8, 10], [-143, 1.6, 10], [-34, 0.9, 7], [-41, 0.9, 7], [-13, 0.6, 5], [-99, 0.6, 5]]) {
       const { s } = nearest(0, z);
       this.shine(new V3(s.p.x, s.p.y + s.h * 0.86, s.p.z), 0x2a8cff, r, k, 0);
@@ -975,7 +967,11 @@ export class Level16CaveBuilder {
     }
     drip.forEach((l, v) => {
       const g = dripstone(v);
-      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 3).fill(0.36), 3));
+      // (dark as the roof where it comes out of it, paler down to the drip at its point)
+      const gp = g.getAttribute('position');
+      const col = new Float32Array(gp.count * 3);
+      for (let k = 0; k < gp.count; k++) col.fill(0.15 + 0.19 * THREE.MathUtils.smoothstep(-gp.getY(k), 0, 0.5), k * 3, k * 3 + 3);
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
       this.instanced(g, this.loosen, l);
     });
     pillars.forEach((l, v) => {
@@ -1027,32 +1023,6 @@ export class Level16CaveBuilder {
           bones.push({ m: put(p, q, s) });
         }
       this.instanced(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }), bones, 26);
-    }
-    // ---- Roots come through from above
-    for (let k = 0; k < 16; k++) {
-      const i = 10 + Math.floor(Math.random() * (samples.length - 30));
-      if (tight(samples[i].p.z)) continue;
-      const side = k % 2 ? 1 : -1;
-      const h = Math.min(samples[i].h * 0.72, 5.5);
-      const w = this.wallPoint(i, side, h);
-      const r = this.findRock(w.p, w.n, 0.05);
-      if (!r || nearHole(r.p, 2.5)) continue;
-      const { probe } = onWall(r);
-      const c = this.hue(r.p.z);
-      const cell = Math.floor(r.p.z / 18);
-      const n = 4 + Math.floor(Math.random() * 4);
-      for (let j = 0; j < n; j++) {
-        const pts = rootLine(probe, (j - (n - 1) / 2) * 0.22 + (Math.random() - 0.5) * 0.15, (h - 0.6) * (0.35 + Math.random() * 0.55), Math.random);
-        if (!pts) continue;
-        const l = roots.get(cell) ?? [];
-        l.push(rootStrand(pts, 0.014 + Math.random() * 0.014, j % 3 === 0 ? c : null));
-        roots.set(cell, l);
-      }
-    }
-    for (const [k, l] of roots) {
-      const m = new THREE.Mesh(whole(l), this.bio);
-      this.group.add(m);
-      this.chunks.push({ mesh: m, lo: 0, hi: 32, z0: k * 18, z1: k * 18 + 18 });
     }
     shelf.forEach((l, v) => l.length && this.instanced(shelfPlate(v), this.bio, l));
     caps.forEach((l, v) => this.instanced(capCluster(v), this.bio, l, 36));

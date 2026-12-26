@@ -520,18 +520,6 @@ export function shelf(v: number): THREE.BufferGeometry {
   return whole(parts);
 }
 
-/** One root down a rock face, along `pts` (AlienCrag's rootLine): thinning, some with a bead of light at the end. */
-export function rootStrand(pts: THREE.Vector3[], r: number, bead: number | null): THREE.BufferGeometry {
-  const c = new THREE.CatmullRomCurve3(pts);
-  const root = part(tube(c, Math.min(26, pts.length + 2), 5, (u) => r * (1.25 - u * 0.85)), 0x9a8a98, 0.015);
-  if (bead === null) return root;
-  const e = pts[pts.length - 1];
-  const b = new THREE.SphereGeometry(r * 2.2, 7, 6);
-  b.scale(1, 1.5, 1);
-  b.translate(e.x, e.y - r * 1.5, e.z);
-  return mergeGeometries([root, part(b, bead, 1)], false)!;
-}
-
 /**
  * The bones of something enormous, long dead: a spine along the ground, a
  * cage of ribs arching over the way he walks, a skull half sunk at one end.
@@ -786,7 +774,7 @@ export function dripstone(v: number): THREE.BufferGeometry {
   const c = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.12, 0), new THREE.Vector3(0.01, -0.35, 0.01), new THREE.Vector3((R() - 0.5) * 0.06, -0.7, (R() - 0.5) * 0.06), new THREE.Vector3((R() - 0.5) * 0.05, -1, (R() - 0.5) * 0.05)]);
   const g = tube(c, 21, 11, (u, a) => {
     const ring = Math.sin(u * 27 + ph + Math.sin(a + ph) * 0.8);
-    return (0.165 * Math.pow(1 - u, 1.1) * (1 - u * 0.25) + 0.016 * Math.sqrt(Math.max(0, 1 - u))) * (1 + 0.14 * Math.sin(a * 3 + ph + u * 2) + 0.07 * Math.sin(a * 5 - ph) + 0.1 * ring + 0.45 * Math.pow(Math.max(0, 1 - u * 5), 2));
+    return (0.165 * Math.pow(1 - u, 1.1) * (1 - u * 0.25) + 0.016 * Math.sqrt(Math.max(0, 1 - u))) * (1 + 0.14 * Math.sin(a * 3 + ph + u * 2) + 0.07 * Math.sin(a * 5 - ph) + 0.1 * ring + 1.7 * Math.pow(Math.max(0, 1 - u * 3.6), 2.4));
   });
   g.deleteAttribute('uv');
   const m = mergeVertices(g, 1e-4);
@@ -839,16 +827,6 @@ export function capCluster(v: number): THREE.BufferGeometry {
     cap.translate(top.x, top.y, top.z);
     parts.push(part(cap, (p, c) => void c.setScalar(p.y > top.y + r * 0.2 ? 0.42 : 0.95), (p) => (p.y > top.y + r * 0.2 ? 0.14 : 0.7)));
   }
-  return whole(parts);
-}
-
-/** A root come down through a roof, a drop of light on the end of it: a metre of it, from the origin. */
-export function lureThread(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [part(tube(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.02, 0), new THREE.Vector3(0.006, -0.5, 0), new THREE.Vector3(0, -1, 0.004)]), 3, 3, (u) => 0.016 - u * 0.009), 0x8a9aa4, 0.05)];
-  // (one drop of light, on its end)
-  const b = new THREE.SphereGeometry(0.03, 9, 7);
-  b.translate(0, -1, 0);
-  parts.push(part(b, 0xffffff, 0.95));
   return whole(parts);
 }
 

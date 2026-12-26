@@ -51,6 +51,7 @@ import { AIR, airOn, clearAir } from '../environment/AlienAir';
 import { TrackerTablet } from '../entities/TrackerTablet';
 import { SwimArms } from '../entities/SwimArms';
 import { PanicArms } from '../entities/PanicArms';
+import { StruggleArms } from '../entities/StruggleArms';
 import { pistolProp, shotgunProp, rifleProp } from '../entities/RaviRagdoll';
 import type { RaviRig } from '../entities/RaviVisual';
 import { dressSuitBody } from '../entities/SuitDress';
@@ -360,6 +361,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
   } | null = null;
   /** His hands up in front of him, shoving at it and shaking. */
   private panic!: PanicArms;
+  /** His hands on a crawler that's on him. */
+  private struggle!: StruggleArms;
   /** The tracker's up (M toggles it). */
   private tabletOn = false;
   private eatFade: HTMLElement | null = null;
@@ -712,6 +715,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     audio.helmetGuns(true);
     this.swimArms = new SwimArms(this.player.camera);
     this.panic = new PanicArms(this.player.camera);
+    this.struggle = new StruggleArms(this.player.camera);
     this.bubbles = new AcidBubbles(this.scene, {
       inWater: (x, z) => W.inLake(x, z),
       bed: (x, z) => Math.max(LAKE_BED - 0.4, W.groundY(x, z)),
@@ -782,6 +786,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.ctx.audio.helmetGuns(false);
     this.swimArms?.dispose();
     this.panic?.dispose();
+    this.struggle?.dispose();
     this.eating?.scream?.stop();
     this.bubbles?.dispose();
     this.ctx.audio.stopTrackMusic(0.8);
@@ -983,6 +988,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.tablet.update(dt, wantTablet, pos, p.yaw, L.portal.at, p.bob);
     this.swimArms.update(dt, p.swimming && p.alive, p.velocity.length());
     this.panic.update(dt);
+    this.handsFull = Math.max(0, Math.min(1, this.handsFull + (this.gateHand?.busy || this.struggle.busy ? dt * (this.struggle.busy ? 9 : 5) : -dt * 3)));
     this.breath.update(dt, this.effort(), p.alive && !this.eating);
     this.visor.update(dt, this.breath.mist, p.lastMouseDX, p.lastMouseDY, p.bob.phase * Math.min(1, p.bob.amount * 1.5));
     // Up out of the lake: water running down the visor
@@ -1007,6 +1013,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.updatePacks();
     this.updateHounds(dt);
     this.updateSeize(dt);
+    this.struggle.update(dt);
     this.updateSpiders(dt);
     this.updateLocalLights(dt);
     this.updateBoss(dt);
@@ -1805,13 +1812,14 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.seizeT = 0;
     this.seizeBite = 0.5;
     this.tearPresses = 0;
+    this.struggle.start(h);
     this.player.stunned = true;
     this.ctx.audio.houndScreech(0);
     this.ctx.audio.crawlerChitter(0);
     this.shake = Math.max(this.shake, 0.6);
     if (!this.seizeHinted) {
       this.seizeHinted = true;
-      this.hint('IT HAS YOU — HAMMER [F] TO TEAR FREE, OR KILL IT', 4);
+      this.hint('IT HAS YOU — HAMMER [F] TO TEAR FREE', 4);
     }
   }
 
@@ -1838,8 +1846,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const f = V(g.x - pp.x, 0, g.z - pp.z);
     if (f.lengthSq() < 1e-4) f.set(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
     f.normalize();
-    g.x += (pp.x + f.x * 0.95 - g.x) * Math.min(1, dt * 10);
-    g.z += (pp.z + f.z * 0.95 - g.z) * Math.min(1, dt * 10);
+    // (bearing down on him, bent back by every shove of his, and by a little more each time)
+    const off = 0.74 + Math.sin(this.t * 5.3) * 0.03 + this.struggle.heave * 0.2 + this.tearPresses * 0.01;
+    g.x += (pp.x + f.x * off - g.x) * Math.min(1, dt * 14);
+    g.z += (pp.z + f.z * off - g.z) * Math.min(1, dt * 14);
     g.y = W.groundY(g.x, g.z);
     h.yaw = Math.atan2(-f.x, -f.z);
     // His view onto its face
@@ -1869,6 +1879,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const NEED = 7;
     if (this.ctx.input.wasPressed('KeyF')) {
       this.tearPresses++;
+      this.struggle.push();
       this.shake = Math.max(this.shake, 0.3);
       this.ctx.audio.effortGrunt(0.6);
     }
@@ -1895,6 +1906,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private endSeize(freed: boolean): void {
     const h = this.seizedBy;
     this.seizedBy = null;
+    this.struggle.release(freed);
     this.hud.setPrompt(null);
     this.player.stunned = !!this.heldBy || this.grabbed;
     if (!this.heldBy && !this.grabbed) this.vignette.style.opacity = '0';
@@ -2299,6 +2311,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     });
   }
 
+  private lent: { c: number; i: number; d: number } | null = null;
   /** The chasm's light over the pillar nearest him; the cave's over its nearest eggs. */
   private updateLocalLights(dt: number): void {
     const pp = this.player.position;
@@ -2317,6 +2330,23 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.pillarLight.intensity += ((on ? 6 : 0) - this.pillarLight.intensity) * Math.min(1, dt * 3);
     }
     if (this.eggLights.length) {
+      // (with one of them at his face, the nearest's lent to that: his visor's own light on it, and on his hands)
+      const near0 = this.eggLights[0];
+      if (this.struggle.busy) {
+        this.lent ??= { c: near0.color.getHex(), i: near0.intensity, d: near0.distance };
+        near0.color.setHex(0xdfeaff);
+        near0.intensity = 1.5;
+        near0.distance = 3;
+        near0.position.copy(this.player.camera.position).add(this.player.forwardDir().multiplyScalar(0.12)).add(V(0, 0.3, 0));
+        this.eggLightT = 0;
+        return;
+      }
+      if (this.lent) {
+        near0.color.setHex(this.lent.c);
+        near0.intensity = this.lent.i;
+        near0.distance = this.lent.d;
+        this.lent = null;
+      }
       this.eggLightT -= dt;
       if (this.eggLightT > 0) return;
       this.eggLightT = 0.4;
@@ -4645,7 +4675,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const O = gp.z;
     const g = this.gateState;
     this.gateHand?.update(dt);
-    this.handsFull = Math.max(0, Math.min(1, this.handsFull + (this.gateHand?.busy ? dt * 5 : -dt * 3)));
     // Down here: one light over the camp and the reader, his way lit
     const d = Math.hypot(p.position.x - gp.x, p.position.z - O);
     if (d > 45 && this.caveWalk < 0) return;

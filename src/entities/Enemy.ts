@@ -1742,6 +1742,9 @@ export class Enemy {
     this.rifle.visible = !on;
   }
 
+  /** How high the middle of his hips is, knelt: over where his feet were. */
+  static readonly KNELT_HIPS = 0.96 - 0.38;
+
   /** Down on both knees, hands up, begging. */
   setKneeling(on: boolean): void {
     this.kneelTarget = on ? 1 : 0;
@@ -2253,7 +2256,7 @@ export class Enemy {
     hitPart: string = 'torso',
     impulseScale = 1,
     /** A fist, not a bullet: no hole. And a weapon that goes to his killer rather than the floor. */
-    opts: { wound?: boolean; keepWeapon?: boolean; /** Not dead yet (thrown about, screaming): the face he had. */ liveFace?: boolean } = {}
+    opts: { wound?: boolean; keepWeapon?: boolean; /** Nothing dropped where he fell (he's going down the road at sixty). */ noDrop?: boolean; /** Not dead yet (thrown about, screaming): the face he had. */ liveFace?: boolean } = {}
   ): void {
     if (!this.living) return;
     if (!this.staggering && Enemy.deferDeath?.(this, hitPoint, bulletDir, hitPart, impulseScale, opts)) {
@@ -2263,7 +2266,7 @@ export class Enemy {
     this.staggering = false;
     this.living = false;
     // (a one-in-five chance of a Deadbull where he fell)
-    Supplies.enemyDied(this.root.position, this.civilian);
+    if (!opts.noDrop) Supplies.enemyDied(this.root.position, this.civilian);
     // The lights go out behind the eyes
     const mats = this.head.material as THREE.Material[];
     const deadFace = this.civilian ? Enemy.faceDeadCivilian : Enemy.faceDead;
@@ -3627,6 +3630,15 @@ export class Enemy {
   /** Every ragdoll body, by name. */
   ragdollParts(): ReadonlyMap<string, CANNON.Body> {
     return this.ragdollByName;
+  }
+
+  /** A ragdoll a scene is holding up (hung out of a car's window): never settled, for as long as this is called. */
+  keepLimp(dt: number): void {
+    if (this.living) return;
+    this.settled = false;
+    this.deadTimer = Math.min(this.deadTimer, 1);
+    // (dropped a little on his knees, alive: that eased out, or he'd ride that much low of his own ragdoll)
+    this.kneelBlend *= Math.exp(-dt * 7);
   }
 
   /** Let the ragdoll go faster than a body thrown about a room ever does (up to `cap`), for `t` seconds. */

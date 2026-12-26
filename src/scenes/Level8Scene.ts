@@ -59,6 +59,12 @@ const SPARK_RANGE = 26;
 const pelletFactor = (d: number): number => Math.min(1, Math.max(0.04, (15.5 - d) / 8.5));
 const PELLET_SPARK_RANGE = 15;
 
+/**
+ * What he fights to. In with his roar from the top, building; from the drop on a
+ * retry. The last of it before it winds down is the same music as it was
+ * 76.96882 s before, to the sample: it goes back round from there.
+ */
+const FIGHT_SONG = { url: 'audio/general-knight.mp3', loopStart: 122 - 76.96882, loopEnd: 122, drop: 11.4, level: 0.6 };
 /** A glancing blow from a car: this many hit points, and a shove this far. */
 const GLANCE_DAMAGE = 2;
 const GLANCE_SHOVE = 3;
@@ -330,7 +336,8 @@ export class Level8Scene extends CombatScene<Level8Data> {
       world: this.world,
       level: { colliders: L.colliders, shootables: L.shootables, occluders: L.occluders },
       particles: this.particles,
-      audio
+      audio,
+      alarms: false
     });
     for (const s of L.parked) this.cars.addParked(s);
     for (const s of L.pile) this.cars.addPile(s);
@@ -420,6 +427,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
     document.addEventListener('keydown', this.keyHandler);
     input.requestPointerLock();
 
+    this.ctx.audio.readyTrackMusic(FIGHT_SONG.url, FIGHT_SONG.loopStart, FIGHT_SONG.loopEnd);
     if (this.retry) this.skipToFight();
     else this.startOpening();
   }
@@ -428,7 +436,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
     for (const u of this.unsubs) u();
     document.removeEventListener('click', this.clickHandler);
     document.removeEventListener('keydown', this.keyHandler);
-    this.ctx.audio.stopBossMusic(0.4);
+    this.ctx.audio.stopTrackMusic(0.4);
     this.cars.dispose();
     this.general.dispose();
     this.rockets.dispose();
@@ -890,7 +898,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
       this.beats.add('roar');
       this.roarAt = t;
       this.roarDur = g.play('roar', { at: this.player.position });
-      audio.startBossMusic();
+      this.fightSong(0);
     }
     // Then a car: lobbed to come down in front of Ravi, short
     if (this.roarAt >= 0 && t > this.roarAt + this.roarDur && !this.revealThrown) {
@@ -986,8 +994,13 @@ export class Level8Scene extends CombatScene<Level8Data> {
     this.camPitch = 0;
     this.titleEl.style.opacity = '0';
     this.fadeEl.style.opacity = '0';
-    this.ctx.audio.startBossMusic();
+    this.fightSong(FIGHT_SONG.drop);
     this.startFight();
+  }
+
+  /** The song he fights to, from `at` seconds in, round and round for as long as it takes. */
+  private fightSong(at: number): void {
+    this.ctx.audio.startTrackMusic(FIGHT_SONG.url, FIGHT_SONG.loopStart, FIGHT_SONG.loopEnd, FIGHT_SONG.level, 0.05, at);
   }
 
   /** Control back: bars away, HUD and his health up, the gun out, and he starts throwing. */
@@ -1168,10 +1181,9 @@ export class Level8Scene extends CombatScene<Level8Data> {
         break;
       case 'fell':
         audio.giantFall();
-        this.cars.alarmsNear(e.pos, 14);
         this.particles.dust(e.pos, 9, 3);
         this.addShake(1.5);
-        audio.stopBossMusic(3.5);
+        audio.stopTrackMusic(3.5);
         break;
       default:
         break;

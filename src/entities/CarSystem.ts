@@ -257,6 +257,8 @@ export class CarSystem implements ICarSystem {
   private readonly proxyGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly proxyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
+  /** No car alarms on this lot. */
+  private readonly noAlarms: boolean;
   private readonly alarms: { handle: { stop(): void }; until: number }[] = [];
   private readonly staticTall: Collider[] = [];
   private staticSeen = -1;
@@ -278,7 +280,10 @@ export class CarSystem implements ICarSystem {
     level: { colliders: Collider[]; shootables: THREE.Object3D[]; occluders: THREE.Object3D[] };
     particles: ParticleManager;
     audio: AudioManager;
+    /** False: nothing sets a car alarm off. */
+    alarms?: boolean;
   }) {
+    this.noAlarms = opts.alarms === false;
     this.scene = opts.scene;
     this.world = opts.world;
     this.level = opts.level;
@@ -1475,7 +1480,7 @@ export class CarSystem implements ICarSystem {
   }
 
   private startAlarm(car: Car): boolean {
-    if (car.alarmed) return false;
+    if (this.noAlarms || car.alarmed) return false;
     this.pruneAlarms();
     if (this.alarms.length >= MAX_ALARMS) return false;
     car.alarmed = true;

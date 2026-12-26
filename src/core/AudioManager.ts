@@ -5030,35 +5030,7 @@ export class AudioManager {
     out.connect(this.musicBus);
     const t: { src: AudioBufferSourceNode | null; out: GainNode; url: string } = { src: null, out, url };
     this.track = t;
-    let load = this.tracks.get(url);
-    if (!load) {
-      // (no-cache: a song that 404'd before it was uploaded mustn't stay missing from the browser's cache)
-      load = fetch(`${import.meta.env.BASE_URL}${url}`, { cache: 'no-cache' })
-        .then((r) => {
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          return r.arrayBuffer();
-        })
-        .then((b) => ctx.decodeAudioData(b))
-        .then((buf) => {
-          // The seam: the tail into the loop's end crossfaded with what led into its start
-          const sr = buf.sampleRate;
-          const ls = Math.round(loopStart * sr);
-          const le = Math.round(loopEnd * sr);
-          // (a file that loops whole, loopEnd 0, was made seamless before it got here)
-          const F = loopEnd > loopStart ? Math.min(Math.round(0.03 * sr), ls) : 0;
-          for (let c = 0; c < buf.numberOfChannels; c++) {
-            const d = buf.getChannelData(c);
-            for (let i = 0; i < F; i++) {
-              const w = (i + 0.5) / F;
-              const a = Math.cos((w * Math.PI) / 2);
-              const b = Math.sin((w * Math.PI) / 2);
-              d[le - F + i] = d[le - F + i] * a + d[ls - F + i] * b;
-            }
-          }
-          return buf;
-        });
-      this.tracks.set(url, load);
-    }
+    const load = this.loadTrack(url, loopStart, loopEnd);
     load
       .then((buf) => {
         // Stopped (or another song started) while it was loading
@@ -5083,6 +5055,61 @@ export class AudioManager {
         if (this.tracks.get(url) === load) this.tracks.delete(url);
         console.warn('[music] could not load', url, err);
       });
+  }
+
+  /** A song fetched and ready ahead of time (the numbers it'll be started with), so it comes in right on its cue. */
+  readyTrackMusic(url: string, loopStart: number, loopEnd: number): void {
+    if (!this.ctx) return;
+    const load = this.loadTrack(url, loopStart, loopEnd);
+    load.catch(() => {
+      if (this.tracks.get(url) === load) this.tracks.delete(url);
+    });
+  }
+
+  private loadTrack(url: string, loopStart: number, loopEnd: number): Promise<AudioBuffer> {
+    const ctx = this.ctx!;
+    let load = this.tracks.get(url);
+    if (!load) {
+      // (no-cache: a song that 404'd before it was uploaded mustn't stay missing from the browser's cache)
+      load = fetch(`${import.meta.env.BASE_URL}${url}`, { cache: 'no-cache' })
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.arrayBuffer();
+        })
+        .then((b) => ctx.decodeAudioData(b))
+        .then((buf) => {
+          // The seam: the tail into the loop's end crossfaded with what led into its start
+          const sr = buf.sampleRate;
+          const ls = Math.round(loopStart * sr);
+          const le = Math.round(loopEnd * sr);
+          // (a file that loops whole, loopEnd 0, was made seamless before it got here)
+          const F = loopEnd > loopStart ? Math.min(Math.round(0.03 * sr), ls) : 0;
+          for (let c = 0; c < buf.numberOfChannels; c++) {
+            const d = buf.getChannelData(c);
+            // (the same bar of the same music either side of it: the two add up as they are, or it would swell)
+            let xy = 0;
+            let xx = 1e-9;
+            let yy = 1e-9;
+            for (let i = 0; i < F; i++) {
+              const x = d[le - F + i];
+              const y = d[ls - F + i];
+              xy += x * y;
+              xx += x * x;
+              yy += y * y;
+            }
+            const same = xy / Math.sqrt(xx * yy) > 0.9;
+            for (let i = 0; i < F; i++) {
+              const w = (i + 0.5) / F;
+              const a = same ? 1 - w : Math.cos((w * Math.PI) / 2);
+              const b = same ? w : Math.sin((w * Math.PI) / 2);
+              d[le - F + i] = d[le - F + i] * a + d[ls - F + i] * b;
+            }
+          }
+          return buf;
+        });
+      this.tracks.set(url, load);
+    }
+    return load;
   }
 
   /** Fades the looping song out over `fadeSeconds` and lets it go. Safe to call when nothing's playing. */
@@ -6347,6 +6374,30 @@ export class AudioManager {
         for (const s of srcs) s.stop(ctx.currentTime + 1.5);
       }
     };
+  }
+
+  /** An empty steel bucket hitting tarmac: a dull bang, the ring of it hollow, the bail rattling. `hard` 0..1. */
+  bucketClank(dist: number, hard: number): void {
+    if (!this.ctx) return;
+    const d = this.far(dist);
+    const a = this.atten(d, 45) * (0.25 + 0.75 * hard);
+    if (a < 0.01) return;
+    const out = this.place(this.ctx, d, 0.55 * a, 0.16);
+    const r = Math.random;
+    const f = 430 + r() * 90;
+    this.burst(out, { D: 0.03, type: 'bandpass', f: 1500 + r() * 500, q: 1.2, gain: 0.8, attack: 0.001 });
+    this.partial(out, { D: 0.09, type: 'sine', f: 190, f1: 120, gain: 0.5, attack: 0.001 });
+    for (const [m, g, D] of [[1, 0.3, 0.22], [1.74, 0.2, 0.3], [2.61, 0.13, 0.26], [4.1, 0.07, 0.16]] as const) this.partial(out, { D: D * (0.6 + 0.6 * hard), type: 'sine', f: f * m * (0.99 + r() * 0.02), gain: g, attack: 0.001 });
+    for (let i = 0; i < 3; i++) this.burst(out, { at: 0.03 + r() * 0.12, D: 0.012, type: 'bandpass', f: 3200 + r() * 1500, q: 5, gain: 0.22, attack: 0.001 });
+  }
+
+  /** Oil out of a bucket for `seconds`: glugging, and a thick spatter on the road going by. */
+  oilPour(seconds: number, dist: number): void {
+    if (!this.ctx) return;
+    const d = this.far(dist);
+    const out = this.place(this.ctx, d, 0.5 * this.atten(d, 28), 0.05);
+    this.burst(out, { D: seconds, type: 'bandpass', f: 900, f1: 600, q: 0.7, gain: 0.3, attack: 0.2 });
+    for (let t = 0.1; t < seconds - 0.2; t += 0.13 + Math.random() * 0.09) this.partial(out, { at: t, D: 0.1, type: 'sine', f: 150 + Math.random() * 60, f1: 260 + Math.random() * 90, glide: 0.07, gain: 0.3, attack: 0.01 });
   }
 
   /** Into the sludge: a heavy plop and the slop after it (`big` for a whole body coming down in it). */

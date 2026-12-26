@@ -108,6 +108,8 @@ export class Backdrop {
   private mats: THREE.ShaderMaterial[] = [];
   private storm: THREE.ShaderMaterial | null = null;
   private span0 = 1.35;
+  /** The dust overhead, once it's over him. */
+  private lid: THREE.Mesh | null = null;
   private front: THREE.Mesh | null = null;
 
   /**
@@ -126,6 +128,12 @@ export class Backdrop {
     m.uniforms.uRadius.value = Math.min(1000, Math.max(170, dist));
     m.uniforms.uSpan.value = this.span0 + (Math.PI + 0.05 - this.span0) * sm(450, 60, dist);
     m.uniforms.uFill.value = sm(140, -30, dist);
+    if (this.lid) {
+      // (ahead of the wall going right round him: it's over his head before it's on his far side)
+      const over = sm(330, 20, dist);
+      this.lid.visible = over > 0.001;
+      (this.lid.material as THREE.ShaderMaterial).uniforms.uFill.value = over;
+    }
   }
 
   /**
@@ -183,6 +191,13 @@ export class Backdrop {
           vec2 mtr = vec2(d * uRadius, vH * 460.0);
           float bill = fbm(mtr / 62.0 + vec2(t * 0.02, -t * 0.035));
           float fine = fbm(mtr / 20.0 + vec2(-t * 0.05, t * 0.04));
+          // (round behind, where the two ends of it meet: each run into the other)
+          float back = smoothstep(2.6, 3.1416, abs(d)) * 0.5;
+          if (back > 0.0) {
+            vec2 far = vec2((d - sign(d) * 6.283185) * uRadius, mtr.y);
+            bill = mix(bill, fbm(far / 62.0 + vec2(t * 0.02, -t * 0.035)), back);
+            fine = mix(fine, fbm(far / 20.0 + vec2(-t * 0.05, t * 0.04)), back);
+          }
           vec3 dark = vec3(0.33, 0.21, 0.12);
           vec3 mid = vec3(0.6, 0.41, 0.24);
           vec3 lit = vec3(0.86, 0.68, 0.46);
@@ -208,6 +223,65 @@ export class Backdrop {
     this.span0 = span;
     m.renderOrder = -1;
     ride(m, ground - 20);
+    this.group.add(m);
+    this.mats.push(mat);
+    this.stormLid(bearing);
+  }
+
+  /**
+   * The storm overhead: the wall of it has no top once it's all round him,
+   * and straight up there'd be a round hole in it with the sky in. The
+   * underside of the dust, then, closing over from the side it's coming
+   * from, the same billows as the wall and running into the top of it.
+   */
+  private stormLid(bearing: number): void {
+    const R = 420;
+    const geo = new THREE.SphereGeometry(R, 48, 12, 0, Math.PI * 2, 0, 1.2);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      side: THREE.BackSide,
+      uniforms: { uTime: { value: 0 }, uFill: { value: 0 }, uFrom: { value: new THREE.Vector2(Math.sin(bearing), Math.cos(bearing)) } },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime, uFill;
+        uniform vec2 uFrom;
+        varying vec3 vDir;
+        ${NOISE}
+        void main() {
+          vec3 dir = normalize(vDir);
+          float t = uTime;
+          // On the underside of it, in metres, a few hundred up
+          vec2 m = dir.xz / dir.y * 400.0;
+          float bill = fbm(m / 74.0 + vec2(t * 0.05, -t * 0.03));
+          float fine = fbm(m / 24.0 + vec2(-t * 0.08, t * 0.06) + bill * 1.5);
+          float shade = clamp(0.5 + (bill - 0.5) * 1.3 + (fine - 0.5) * 0.45, 0.0, 1.0);
+          vec3 col = mix(vec3(0.33, 0.21, 0.12), vec3(0.6, 0.41, 0.24), smoothstep(0.0, 0.55, shade));
+          col = mix(col, vec3(0.86, 0.68, 0.46), smoothstep(0.55, 1.0, shade));
+          // Across from the side it comes from, ragged at its edge
+          float to = 0.5 - 0.5 * dot(dir.xz / 0.92, uFrom);
+          float over = smoothstep(0.0, 0.28, uFill * 1.65 - to * 1.1 - fine * 0.24);
+          // Into the top of the wall of it, all round
+          float a = over * smoothstep(0.38, 0.7, dir.y + (bill - 0.5) * 0.12);
+          gl_FragColor = vec4(col, a);
+          #include <colorspace_fragment>
+        }
+      `
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.name = 'street-duststorm-lid';
+    // (over the wall of it, whose top would show as a ring)
+    m.renderOrder = -0.9;
+    m.visible = false;
+    ride(m, 0);
+    this.lid = m;
     this.group.add(m);
     this.mats.push(mat);
   }

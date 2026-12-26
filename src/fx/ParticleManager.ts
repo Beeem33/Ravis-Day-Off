@@ -1032,6 +1032,17 @@ export class ParticleManager {
     d.cb = l * 0.055;
   }
 
+  /** A stream of oil coming down on a moving road at `pos`: black drops thrown up off it, going the way whatever's pouring it is (`vel`). */
+  oilSplash(pos: THREE.Vector3, vel: THREE.Vector3, amount: number): void {
+    const n = Math.round(1 + 4 * amount);
+    for (let i = 0; i < n; i++) {
+      const c = new THREE.Color().setHSL(0.07, 0.25, 0.018 + Math.random() * 0.02);
+      const keep = 0.45 + Math.random() * 0.4;
+      const v = ParticleManager.tmpV.set(vel.x * keep + (Math.random() - 0.5) * 3.4, 0.7 + Math.random() * 1.9, vel.z * keep + (Math.random() - 0.5) * 3.4);
+      this.solid.spawn(pos, v, 0.2 + Math.random() * 0.3, 0.025 + Math.random() * 0.045, c, 11, 0.8, pos.y - 0.02);
+    }
+  }
+
   /**
    * The air punched out of a man: a short burst of spit from the mouth, pale
    * and fast, falling almost at once. What makes a gut punch read as landing.

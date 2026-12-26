@@ -39,6 +39,8 @@ import type { FPSPlayer } from '../entities/FPSPlayer';
 import { track, smooth, clamp01, alongPath, pathLength, wrapAngle } from './cutscene';
 import { FireClouds, CarHail } from '../fx/FireCloud';
 import { OilSlicks } from '../fx/OilSlicks';
+import { TrunkMan } from '../entities/TrunkMan';
+import { KICK, KickMan, WindowSlump } from '../entities/WindowSlump';
 import { Roadblock, type Officer } from '../fx/Roadblock';
 import { DustBlow } from '../fx/DustBlow';
 
@@ -123,13 +125,14 @@ const MAN_FLIP_CLOSE = 35;
 /** How many of the boss's men there are for the passenger seat, one after another; and how long before the next climbs into it. */
 const PASSENGERS = 3;
 /**
- * The changeover (seconds after the shot): the dead man hangs out of the
- * window; the next one comes over from the back seat behind him (arrive);
- * the door swings open, he shoves the body out of it (push), the door
- * shuts, and he's into the seat (settle), and straight back at the window
- * giving Ravi the finger (end).
+ * The changeover (seconds after the shot): the dead man folds over the sill
+ * and hangs there; the next one comes over from the back seat behind him
+ * (arrive), gets his back against the driver and his boot in him, once to
+ * shift him and once to send him out of the window; then round onto his
+ * knees in the seat (settle), and straight back at the window giving Ravi
+ * the finger (end). His timings from arrive on are KICK's.
  */
-const SWAP = { arrive: 1.0, doorOpen: 2.3, push: 2.6, doorShut: 3.1, settle: 3.3, end: 4.6 };
+const SWAP = { arrive: 1.5, one: 1.5 + KICK.one, push: 1.5 + KICK.two, settle: 1.5 + KICK.done, end: 1.5 + KICK.done + 0.5 };
 /** Into another car faster than this (m/s) and he goes out through the windscreen; slower, his head into the wheel. */
 const EJECT_SPEED = 20;
 /** The storm's bearing, turned this far from straight off the highway's left (+: round toward its start). */
@@ -324,12 +327,14 @@ export class StreetScene implements GameScene {
   private manLean = 0;
   private manArms = 0;
   /** The boss's men shot dead at the window: each thrown out and down the road, a ragdoll in a little world of its own (the road as a floor). */
-  private corpses: { e: Enemy; world: CANNON.World; t: number }[] = [];
+  private corpses: { e: Enemy; step(dt: number): void; t: number }[] = [];
   /** How many more are left to climb into the seat, when the next one does, and how far through climbing in he is (1, in). */
   private spareMen = PASSENGERS - 1;
-  private manClimb = 1;
+  /** Where he kneels in the seat: his hips in the car's body's frame, and turned back at Ravi. */
+  private readonly seatEnd = { hips: new THREE.Vector3(), turn: new THREE.Quaternion() };
   /** The dead one, hanging limp out of the window till he's shoved out; and the changeover's clock (−1, none going). */
-  private hanging: Enemy | null = null;
+  private hanging: WindowSlump | null = null;
+  private readonly kicker = new KickMan();
   private swapT = -1;
   /** Seconds till the cop next goes for Ravi's bumper. */
   private copRamT = 8;
@@ -358,8 +363,9 @@ export class StreetScene implements GameScene {
   private lastNear = -10;
   /** Each traffic car alongside: ahead of him (+1) or behind (−1) last frame, for spotting him going by. */
   private readonly passSide = new Map<number, number>();
-  private oilCd = 10;
-  private oilQueue = -1;
+  /** The man in his boot with the oil, and how long till he's next up. */
+  private trunkMan!: TrunkMan;
+  private oilCd = 9;
   private slickT = 0;
   private clinkCd = 0;
   private roadblock: Roadblock | null = null;
@@ -410,13 +416,6 @@ export class StreetScene implements GameScene {
     elbow: new THREE.Vector3(0.7, -0.55, 0.2),
     curl: 1,
     lean: -0.05
-  };
-  private readonly deadPose = {
-    handL: new THREE.Vector3(-0.32, 0.42, -0.22),
-    handR: new THREE.Vector3(0.28, 0.38, -0.3),
-    elbow: new THREE.Vector3(0.6, -0.6, 0.3),
-    curl: 0.1,
-    lean: 0.55
   };
   private introClear = false;
   private armsAway = false;
@@ -623,10 +622,11 @@ export class StreetScene implements GameScene {
     this.missiles.onBurst = (pos, hit) => this.onMissileBurst(pos, hit);
     this.fireClouds = new FireClouds(this.particles);
     this.oil = new OilSlicks(this.scene, (x, z) => this.floorAt(x, z));
-    this.oil.onBurst = (at) => {
-      this.ctx.audio.splash(false);
-      this.particles.spit(at, StreetScene.tmpA.set(0, 1, 0), at.y - 0.2);
-    };
+    this.oil.onClank = (at, hard) => this.ctx.audio.bucketClank(this.camera.position.distanceTo(at), hard);
+    this.trunkMan = new TrunkMan(this.bossRig, this.oil, () => this.boss.car.position.y);
+    this.trunkMan.onLid = (open) => this.ctx.audio.carDoor(open, this.camera.position.distanceTo(this.boss.car.position));
+    this.trunkMan.onPour = () => this.ctx.audio.oilPour(1.9, this.camera.position.distanceTo(this.boss.car.position));
+    this.trunkMan.onShove = () => this.ctx.audio.bucketClank(this.camera.position.distanceTo(this.boss.car.position), 0.5);
     this.buildPassenger();
     this.findBossWindow();
     // The helicopter, built now and kept hidden: the warm-up compiles it
@@ -1497,6 +1497,15 @@ export class StreetScene implements GameScene {
     if (this.phase !== 'airport' && this.phase !== 'done') {
       this.player.applyTo(this.civicRig, dt);
       this.boss.car.applyTo(this.bossRig, dt);
+      // (the car where it is this frame: what's poured out of it comes down under it)
+      const T = this.trunkMan;
+      T.lastVel.copy(this.boss.car.velocity);
+      T.update(dt, this.boss.car.velocity);
+      if (this.oil.update(dt, this.phase === 'drive' ? this.player : undefined)) {
+        this.ctx.audio.bucketClank(0, 1);
+        this.shake = Math.min(1.2, this.shake + 0.18);
+      }
+      if (T.landing > 0.02 && dt > 0) this.particles.oilSplash(T.landAt, this.boss.car.velocity, T.landing);
       this.cop.car.applyTo(this.police, dt);
       // What everything loose in the car feels: how hard the car's speeding up, slowing, falling
       const vNow = StreetScene.tmpA.copy(this.player.velocity);
@@ -2597,6 +2606,12 @@ export class StreetScene implements GameScene {
 
   // ------------------------------------------------------------ the fights
 
+  /** His hands on the tube, up on his shoulder; and how far down it's held in his lap, in his seat. */
+  private static readonly GRIP_L = new THREE.Vector3(-0.2, 0.95, -0.24);
+  private static readonly GRIP_R = new THREE.Vector3(-0.06, 1.0, -0.5);
+  private static readonly TUBE = new THREE.Vector3(-0.17, 0.27, 0.05);
+  private static readonly LAP = new THREE.Vector3(0.05, -0.42, -0.16);
+
   /** The man in the boss's passenger seat, and his launcher: built hidden, shown leaning out of the window. */
   private buildPassenger(): void {
     const e = new Enemy(new THREE.Vector3(), Math.PI, 13 + (PASSENGERS - 1 - this.spareMen) * 7, { name: 'POLICE FORCE AGENT' });
@@ -2608,15 +2623,15 @@ export class StreetScene implements GameScene {
     const L = rocketLauncher();
     L.scale.setScalar(0.9);
     // On his left shoulder — the outside one, as he faces back — its muzzle the way he faces
-    L.position.set(-0.17, 0.27, 0.05);
+    L.position.copy(StreetScene.TUBE);
     e.chest.add(L);
     this.launcher = L;
     this.bossRig.body.add(e.root);
     e.root.visible = false;
     // Hands on its grips (the kneel takes 0.38 off his shoulders)
     e.pose = {
-      handL: new THREE.Vector3(-0.2, 0.95, -0.24),
-      handR: new THREE.Vector3(-0.06, 1.0, -0.5),
+      handL: StreetScene.GRIP_L.clone(),
+      handR: StreetScene.GRIP_R.clone(),
       elbow: new THREE.Vector3(0.8, -0.3, 0.4),
       lean: 0.05
     };
@@ -2671,8 +2686,8 @@ export class StreetScene implements GameScene {
    * launcher too. Dead, he hangs out of it.
    */
   private updateBossMan(dt: number, gap: number, missileSoon: boolean): void {
-    // The changeover: the next man over from the back seat behind the dead one; the door open, the
-    // body shoved out of it, the door shut, him into the seat — and the tube, the window, the finger, all his now
+    // The changeover: the next man over from the back seat behind the dead one, the body kicked out
+    // of the window, him into the seat — and the tube, the window, the finger, all his now
     if (this.swapT >= 0) {
       const t0 = this.swapT;
       this.swapT += dt;
@@ -2681,19 +2696,19 @@ export class StreetScene implements GameScene {
         this.spareMen--;
         this.buildPassenger();
         this.manDead = false;
-        this.manClimb = 0;
         this.launcherPose = null;
         this.manFlipT = -1;
         this.volleyCd = 7;
         this.volleyLeft = 0;
         this.lean = 0;
       }
-      const door = t < SWAP.doorOpen ? 0 : t < SWAP.doorOpen + 0.45 ? smooth((t - SWAP.doorOpen) / 0.45) : t < SWAP.doorShut ? 1 : t < SWAP.doorShut + 0.5 ? 1 - smooth((t - SWAP.doorShut) / 0.5) : 0;
-      this.bossRig.setPassengerDoor?.(door);
+      if (t0 < SWAP.one && t >= SWAP.one && this.hanging) {
+        this.hanging.jolt(0.1);
+        this.ctx.audio.bodyThud(this.camera.position.distanceTo(this.boss.car.position));
+      }
       if (t0 < SWAP.push && t >= SWAP.push && this.hanging) {
-        this.pushOut(this.hanging);
+        this.kickOut(this.hanging);
         this.hanging = null;
-        this.ctx.audio.carScrape(this.camera.position.distanceTo(this.boss.car.position));
       }
       if (t >= SWAP.end) {
         this.swapT = -1;
@@ -2701,10 +2716,6 @@ export class StreetScene implements GameScene {
         this.manFlipT = 0;
         this.manFlipCd = 12 + Math.random() * 10;
       }
-    }
-    if (this.manClimb < 1) {
-      const cap = this.swapT >= 0 && this.swapT < SWAP.settle ? 0.55 : 1;
-      this.manClimb = Math.min(cap, this.manClimb + dt / 1.2);
     }
     if (!this.manDead) {
       if (this.manFlipT < 0) {
@@ -2723,7 +2734,7 @@ export class StreetScene implements GameScene {
       }
     }
     const f = this.manFlipT;
-    const winWant = this.manDead || this.hanging !== null || this.swapT >= 0 || this.manClimb < 1 || this.lean > 0.02 || missileSoon || (f >= 0 && f < MAN_FLIP.winUp) ? 1 : 0;
+    const winWant = this.manDead || this.hanging !== null || this.swapT >= 0 || this.lean > 0.02 || missileSoon || (f >= 0 && f < MAN_FLIP.winUp) ? 1 : 0;
     this.winK = THREE.MathUtils.clamp(this.winK + (winWant ? 1 : -1) * (dt / MAN_FLIP.down), 0, 1);
     this.setBossWindow(smooth(this.winK));
     if (this.manDead) {
@@ -2762,9 +2773,8 @@ export class StreetScene implements GameScene {
     man.setMiddleFingers(false, false);
     man.setHeadLook(null);
     this.launcher.visible = false;
-    // Limp, hanging out of the window where he was; the next of them, if there's one left, gets rid of him
-    man.pose = this.deadPose;
-    this.hanging = man;
+    // Limp, over the sill and hanging out of the window; the next of them, if there's one left, gets rid of him
+    this.hanging = new WindowSlump(this.bossRig, man, at, dir);
     if (this.spareMen > 0) this.swapT = 0;
     this.hitMark = 1;
     audio.killConfirm();
@@ -2773,42 +2783,58 @@ export class StreetScene implements GameScene {
     this.setObjective(this.spareMen > 0 ? "HIS MAN'S DOWN — ANOTHER'S CLIMBING INTO THE SEAT" : "THAT'S THE LAST OF HIS MEN — NO MORE MISSILES");
   }
 
-  /** Shoved out of the open door, dead: limp, out sideways and down the road behind the car at its speed. */
-  private pushOut(man: Enemy): void {
-    const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -14, 0) });
-    world.allowSleep = true;
-    world.defaultContactMaterial.friction = 0.45;
-    world.defaultContactMaterial.restitution = 0.12;
-    const road = new CANNON.Body({ type: CANNON.Body.STATIC, shape: new CANNON.Plane() });
-    road.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
-    road.position.set(0, this.boss.car.position.y, 0);
-    world.addBody(road);
-    const outward = new THREE.Vector3(Math.cos(this.boss.car.yaw), 0, -Math.sin(this.boss.car.yaw));
-    man.pose = null;
-    this.scene.attach(man.root);
-    man.root.visible = true;
-    const at = man.chest.getWorldPosition(new THREE.Vector3());
-    man.die(at, outward, world, 'torso', 0.6);
-    const bv = this.boss.car.velocity;
-    man.launch(new THREE.Vector3(bv.x * 0.85, 1.6, bv.z * 0.85).addScaledVector(outward, 5));
-    this.corpses.push({ e: man, world, t: 0 });
-    this.particles.dust(at.clone().setY(this.boss.car.position.y), 1.5, 0.8);
+  /** Where along the highway the last one kicked out has got to. */
+  private barrierS = 0;
+
+  /** Booted out of the window, dead: over the sill and down the road behind the car at its speed. */
+  private kickOut(slump: WindowSlump): void {
+    const car = this.boss.car;
+    const at = this.bossRig.body.localToWorld(slump.seat(StreetScene.tmpA).setY(StreetScene.tmpA.y - this.bossRig.body.position.y)).clone();
+    this.barrierS = car.at.road === 'highway' ? car.at.s : 0;
+    const out = slump.kickOut(this.scene, car.velocity, car.position.y, (p, wall) => {
+      // The deck's outer barrier: a wall, square to the road where he is
+      const road = this.net.roads.highway;
+      let s = this.barrierS;
+      let f = this.net.sample('highway', s);
+      for (let i = 0; i < 2; i++) {
+        s = THREE.MathUtils.clamp(s + (p.x - f.pos.x) * f.tangent.x + (p.z - f.pos.z) * f.tangent.z, 0, road.length);
+        f = this.net.sample('highway', s);
+      }
+      this.barrierS = s;
+      const x = car.at.road === 'highway' ? STREET.deck.edge + 0.12 : 60;
+      wall.position.set(f.pos.x + f.right.x * x, 0, f.pos.z + f.right.z * x);
+      wall.quaternion.setFromVectors(new CANNON.Vec3(0, 0, 1), new CANNON.Vec3(-f.right.x, 0, -f.right.z));
+    });
+    this.corpses.push({ e: slump.man, step: out.step, t: 0 });
+    const d = this.camera.position.distanceTo(at);
+    if (d < 60) this.ctx.audio.kickImpact();
+    this.ctx.audio.bodyThud(d);
   }
 
-  /** One of the boss's men on the passenger seat: knelt facing back at Ravi, out of the window by `k`, `climb` of the way over from the back seat. */
-  private seatMan(e: Enemy, k: number, climb: number, dt: number): void {
+  /** One of the boss's men on the passenger seat: knelt facing back at Ravi, out of the window by `k`. */
+  private seatMan(e: Enemy, k: number, dt: number): void {
     const seat = this.bossRig.seat.hip;
     const axle = this.bossRig.body.position.y;
-    e.position.set(-seat.x + 0.28 * k, seat.y + 0.28 * k - axle, seat.z - 0.3);
-    if (climb < 1) {
-      const c = smooth(climb);
-      e.position.z += (1 - c) * 0.95;
-      e.position.x -= (1 - c) * 0.3;
-      e.position.y -= Math.sin(c * Math.PI) * 0.12 + (1 - c) * 0.1;
-    }
     e.yaw = Math.PI;
     e.update(dt);
+    e.position.set(-seat.x + 0.28 * k, seat.y + 0.28 * k - axle, seat.z - 0.3);
     e.root.rotation.set(0, Math.PI, 0.12 + 0.68 * k, 'YXZ');
+    // Right in, he's down under the roof, bent over the back of the seat; up off it as he goes out
+    const down = 1 - smooth(clamp01(k / 0.34));
+    if (down > 0) {
+      const E = this.seatDown();
+      e.root.quaternion.slerp(E.turn, down);
+      e.position.lerp(StreetScene.tmpA.set(0, -Enemy.KNELT_HIPS, 0).applyQuaternion(E.turn).add(E.hips), down);
+    }
+  }
+
+  /** Him in his seat with the window up: knelt low on it, bent forward so as to be under the roof. */
+  private seatDown(): { hips: THREE.Vector3; turn: THREE.Quaternion } {
+    const E = this.seatEnd;
+    const seat = this.bossRig.seat.hip;
+    E.turn.setFromEuler(new THREE.Euler(-0.66, -Math.PI, 0.1, 'YXZ'));
+    E.hips.set(-seat.x - 0.04, 0.76 - this.bossRig.body.position.y, seat.z - 0.36);
+    return E;
   }
 
   /** Where the passenger leans out of the window: in (0) or right out (1), placed on the car. */
@@ -2818,26 +2844,38 @@ export class StreetScene implements GameScene {
     for (const c of this.corpses) {
       c.t += dt;
       if (c.t < 12) {
-        c.world.step(1 / 60, dt, 4);
+        c.step(dt);
         c.e.update(dt);
       } else if (c.e.root.visible) {
         c.e.removeCorpse();
         c.e.root.visible = false;
       }
     }
-    // The dead one, hanging limp out of the window until he's shoved out
-    if (this.hanging) {
-      this.hanging.root.visible = true;
-      this.seatMan(this.hanging, 0.5, 1, dt);
-    }
+    // The dead one, hanging limp out of the window until he's kicked out of it
+    // (at the airport the car's on its path, not its wheels)
+    const g = this.bossRig.group;
+    this.hanging?.update(dt, this.phase === 'airport' ? StreetScene.tmpA.set(-Math.sin(g.rotation.y), 0, -Math.cos(g.rotation.y)).multiplyScalar(this.bossV) : this.boss.car.velocity);
     // Nobody alive in the seat yet
     if (this.manDead) return;
+    // The next one, over from the back, getting rid of him and into his seat
+    if (this.swapT >= SWAP.arrive && this.swapT < SWAP.settle) {
+      this.launcherPose ??= e.pose;
+      this.seatDown();
+      this.launcher.visible = false;
+      e.root.visible = true;
+      this.kicker.place(e, this.swapT - SWAP.arrive, dt, this.hanging, this.seatEnd);
+      return;
+    }
+    if (e.animator) {
+      e.animator = null;
+      e.root.rotation.order = 'YXZ';
+      e.pose = this.launcherPose;
+    }
     const f = this.manFlipT;
     const flipping = !this.manDead && f >= 0;
     // The launcher's pose, the finger, or dead: hands where they go, the tube with him or not
     if (this.launcherPose === null && e.pose && !this.manDead && !flipping) this.launcherPose = e.pose;
-    if (this.manDead) e.pose = this.deadPose;
-    else if (flipping) {
+    if (flipping) {
       // His hands come up off his knees to either side of his head and give it him, pumping,
       // his shoulders rocking with it
       const a = this.manArms;
@@ -2854,14 +2892,20 @@ export class StreetScene implements GameScene {
     e.setHeadLook(flipping && this.manLean > 0.05 ? this.camera.position : null);
     this.launcher.visible = !this.manDead && !flipping;
     const k = Math.max(this.lean, this.manLean);
+    // The tube down in his lap while he's in his seat (the roof's right over him), up onto his shoulder as he comes out
+    if (!flipping && this.launcherPose) {
+      const lap = 1 - smooth(clamp01((k - 0.05) / 0.4));
+      this.launcher.position.copy(StreetScene.TUBE).addScaledVector(StreetScene.LAP, lap);
+      this.launcherPose.handL!.copy(StreetScene.GRIP_L).addScaledVector(StreetScene.LAP, lap);
+      this.launcherPose.handR!.copy(StreetScene.GRIP_R).addScaledVector(StreetScene.LAP, lap);
+    }
     // In his seat, he's there to be seen whenever his window's open: he doesn't appear out of nowhere
     e.root.visible = k > 0.03 || this.winK > 0.04;
     if (!e.root.visible) return;
     // Knees on the passenger seat, facing back down the road at Ravi; he
     // gets up on them and leans out from there, hips in the window, until
     // his whole top half is out past the roof and his launcher is out over the road
-    // Climbing over from the back seat: hunched low between the seats, then up into his place
-    this.seatMan(e, k, this.manClimb, dt);
+    this.seatMan(e, k, dt);
   }
 
   /**
@@ -2931,6 +2975,7 @@ export class StreetScene implements GameScene {
     (this.scene.background as THREE.Color).copy(R.bg0).lerp(dust, inK);
     if (R.sky) (R.sky.material as THREE.MeshBasicMaterial).color.setRGB(1, 1, 1).lerp(StreetScene.stormSky, Math.max(nearK * 0.35, inK * 0.95));
     if (R.sun) R.sun.visible = inK < 0.6;
+    this.oil.sky.value.setRGB(0.5, 0.57, 0.64).lerp(dust, inK);
     for (const [l, i0] of R.lights) l.intensity = i0 * (1 - 0.4 * inK);
   }
   private static readonly stormDust = new THREE.Color(0x8c6c4a);
@@ -3360,36 +3405,22 @@ export class StreetScene implements GameScene {
   }
 
   /**
-   * The boss's oil: a bucket of it slung out of the back of his car now and
-   * then, with Ravi close behind him in his lane; and Ravi on a slick, the
-   * car gone light, sliding a second.
+   * The boss's oil: every so often along the highway the boot comes up and
+   * the man in it pours a bucket down on the road behind them, and sends the
+   * empty after it; and Ravi on the oil, the car gone light, sliding a second.
    */
   private updateOil(dt: number): void {
     const p = this.player;
     const b = this.boss.car;
+    const T = this.trunkMan;
     if (this.phase === 'drive' && !this.jump && b.at.road === 'highway' && p.at.road === 'highway') {
       const gap = this.net.routeS(b.at) - this.net.routeS(p.at);
-      this.oilCd -= dt;
-      const lined = gap > 14 && gap < 80 && Math.abs(b.at.d - p.at.d) < 2.6;
-      if (this.oilCd <= 0 && lined && this.swapT < 0) {
-        this.oilCd = 7 + Math.random() * 8;
-        this.dropBucket();
-        if (Math.random() < 0.45) this.oilQueue = 0.4;
+      if (!T.busy) this.oilCd -= dt;
+      if (this.oilCd <= 0 && gap > 8 && gap < 130 && this.swapT < 0 && b.at.s < this.level.exitS - 260) {
+        this.oilCd = 7 + Math.random() * 11;
+        T.start();
       }
-      if (this.oilQueue > 0) {
-        this.oilQueue -= dt;
-        if (this.oilQueue <= 0) {
-          this.oilQueue = -1;
-          this.dropBucket();
-        }
-      }
-    }
-    // Onto his car, mid-air: it bursts over the bonnet and the glass
-    if (this.oil.update(dt, this.phase === 'drive' ? p : undefined)) {
-      this.ctx.audio.carCrash(0, false);
-      this.shake = Math.min(1.2, this.shake + 0.5);
-      this.oilOnGlass();
-    }
+    } else if (this.phase === 'airport' && T.busy) T.shut();
     // On it
     if (this.phase === 'drive' && this.oil.slickAt(p.position.x, p.position.z)) {
       if (this.slickT < 0.5) {
@@ -3402,37 +3433,6 @@ export class StreetScene implements GameScene {
     this.slickT = Math.max(0, this.slickT - dt);
     p.slick = this.slickT > 0 ? Math.min(1, this.slickT / 0.3) : 0;
     if (p.slick > 0.3 && Math.abs(p.speed) > 6) this.particles.tyreSmoke(StreetScene.tmpA.copy(p.position).setY(p.position.y + 0.2), StreetScene.tmpB.set(0, 1, 0), 0.4);
-  }
-
-  /** One out of the back of his car, thrown back at Ravi. */
-  private dropBucket(): void {
-    const b = this.boss.car;
-    const back = StreetScene.tmpA.set(Math.sin(b.yaw), 0, Math.cos(b.yaw));
-    const right = StreetScene.tmpB.set(Math.cos(b.yaw), 0, -Math.sin(b.yaw));
-    const at = b.position.clone().addScaledVector(back, b.halfLength + 0.3).addScaledVector(right, (Math.random() - 0.5) * 0.6).setY(b.position.y + 1.05);
-    const vel = b.velocity.clone().addScaledVector(back, 5 + Math.random() * 3).addScaledVector(right, (Math.random() - 0.5) * 3).setY(2.2 + Math.random() * 1.5);
-    vel.y = 2.2 + Math.random() * 1.5;
-    this.oil.drop(at, vel);
-    this.ctx.audio.clink();
-  }
-
-  /** Oil all over the glass: black splashes on it, running. */
-  private oilOnGlass(): void {
-    const c = this.glassCanvas;
-    const ctx = c?.getContext('2d');
-    if (!c || !ctx || !this.glassTex) return;
-    for (let i = 0; i < 9; i++) {
-      const x = (0.15 + Math.random() * 0.7) * c.width;
-      const y = (0.2 + Math.random() * 0.6) * c.height;
-      const r = c.height * (0.03 + Math.random() * 0.07);
-      ctx.fillStyle = 'rgba(8,6,4,0.88)';
-      ctx.beginPath();
-      ctx.ellipse(x, y, r * (1 + Math.random()), r, Math.random() * 3, 0, Math.PI * 2);
-      ctx.fill();
-      // A run of it down the glass
-      ctx.fillRect(x - r * 0.15, y, r * 0.3, r * (2 + Math.random() * 3));
-    }
-    this.glassTex.needsUpdate = true;
   }
 
   /**
@@ -4157,7 +4157,7 @@ export class StreetScene implements GameScene {
     const { audio } = this.ctx;
     const FAR = 170;
     let best = FAR;
-    let what: 'heli' | 'man' | 'boss' | 'cop' | 'traffic' | null = null;
+    let what: 'heli' | 'man' | 'trunk' | 'dead' | 'boss' | 'cop' | 'traffic' | null = null;
     let carId = -1;
     const ray = new THREE.Ray(o, dir);
     const tmp = new THREE.Vector3();
@@ -4179,6 +4179,18 @@ export class StreetScene implements GameScene {
         manT = best;
       }
     }
+    // The one in the boot with his bucket; the dead one hung out of the window
+    const at = (e: Enemy, r: number, as: 'trunk' | 'dead'): void => {
+      const chest = e.chest.getWorldPosition(new THREE.Vector3());
+      if (ray.intersectSphere(new THREE.Sphere(chest, r), tmp) && tmp.distanceTo(o) < best) {
+        best = tmp.distanceTo(o);
+        what = as;
+        manT = best;
+      }
+    };
+    if (this.trunkMan.exposed) at(this.trunkMan.man, 0.42, 'trunk');
+    if (this.hanging) at(this.hanging.man, 0.42, 'dead');
+    const him = what;
     const tryCar = (pos: THREE.Vector3, yaw: number, hw: number, hl: number, kind: 'boss' | 'cop' | 'traffic', id = -1): void => {
       if (pos.distanceTo(o) > FAR + 5) return;
       const d = this.rayCar(o, dir, pos, yaw, hw, hl);
@@ -4195,7 +4207,7 @@ export class StreetScene implements GameScene {
     // box on the way (it's only a box): him, if he's no further in than the car is long
     if (manT !== null && (what as string | null) === 'boss' && manT - best < 2.5) {
       best = manT;
-      what = 'man';
+      what = him;
     }
     // An officer at the roadblock, nearer than anything else it'd hit
     const cop = this.rayOfficer(o, dir, best);
@@ -4213,7 +4225,18 @@ export class StreetScene implements GameScene {
         break;
       case 'man':
         this.killBossMan(end, dir);
-        void dist;
+        break;
+      case 'trunk':
+        // Down he goes, the lid with him, and what's left in the bucket over the road
+        this.particles.bloodSpray(end, dir, true, end.y - 1.2);
+        this.trunkMan.hit();
+        this.oilCd = 16 + Math.random() * 12;
+        this.hitMark = 1;
+        audio.killConfirm();
+        break;
+      case 'dead':
+        this.particles.bloodSpray(end, dir, false, end.y - 1);
+        this.hitMark = 0.6;
         break;
       default: {
         // Into a car: sparks off the body, now and then the glass

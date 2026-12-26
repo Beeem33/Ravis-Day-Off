@@ -223,8 +223,7 @@ export class Level7Builder {
         { pos: new THREE.Vector3(2.7, 0, 6.7), yaw: Math.PI, kneel: true, armour: false },
         { pos: new THREE.Vector3(5.1, 0, 6.55), yaw: Math.PI, kneel: false, armour: true },
         { pos: new THREE.Vector3(7.0, 0, 6.15), yaw: Math.PI, kneel: true, armour: false },
-        { pos: new THREE.Vector3(10.55, 0, 6.95), yaw: Math.PI, kneel: false, armour: false },
-        { pos: new THREE.Vector3(11.5, 0, 6.95), yaw: Math.PI, kneel: true, armour: false },
+        { pos: new THREE.Vector3(11.0, 0, 6.95), yaw: Math.PI, kneel: true, armour: false },
         { pos: new THREE.Vector3(14.7, 0, 6.3), yaw: Math.PI, kneel: false, armour: true }
       ],
       gunners: this.staffLine.map(([x, z]) => {

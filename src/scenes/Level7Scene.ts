@@ -23,20 +23,20 @@ import { FPSHUD } from '../ui/FPSHUD';
 /**
  * What it takes to put one of them down. With an AK in his hands a single
  * round was always the end of a man, and the floor went down too easily:
- * here it is two in the body, one in the head — and the ones in plate
- * carriers and helmets take a few more.
+ * here it is two in the body (or an arm, or a leg), one in the head — and
+ * the ones in plate carriers and helmets take three.
  */
 const AGENT_HP = 50;
 const ARMOURED_HP = 75;
-/** One of Ravi's AK rounds, by where it lands. */
+/** An AK round, by where it lands (an agent's stray; Ravi's own hit harder, below). */
 const AK_DAMAGE: Record<string, number> = { torso: 25, arm: 18, leg: 18, head: 100 };
 /**
- * The other two against that: a pistol round hits a little harder than one
- * of the AK's, but comes far slower; a shotgun pellet is under half of one,
- * and there are eight of them — murder up close, little at range. The AK
- * stays the gun for this floor.
+ * What Ravi fires against that. The AK's the gun for this floor: his rounds
+ * hit two thirds harder than theirs. A pistol round is well short of one of
+ * those, and comes far slower; a shotgun pellet is under half of theirs,
+ * and there are eight of them — murder up close, little at range.
  */
-const GUN_SCALE: Record<Gun, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45, quad: 0.45 };
+const GUN_SCALE: Record<Gun, number> = { rifle: 1.68, pistol: 1.2, shotgun: 0.45, quad: 0.45 };
 /** How much of a round gets through a plate, or a helmet. */
 const ARMOUR_LETS = { torso: 0.6, head: 0.5 };
 
@@ -61,8 +61,8 @@ const POUNDER_NAME = 'BIG STEVE';
 const COWER_NAMES = ['NEIL', 'PAUL', 'DEV'];
 
 /** The squad that comes in when the floor is going badly for them, and how many of it are in armour. */
-const SQUAD = 4;
-const SQUAD_ARMOURED = 2;
+const SQUAD = 3;
+const SQUAD_ARMOURED = 1;
 
 type AgentRole = 'shooter' | 'brawler' | 'pinned' | 'guard' | 'squad';
 

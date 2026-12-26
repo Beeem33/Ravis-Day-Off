@@ -36,7 +36,7 @@ export class BlastDebris {
   private m = new THREE.Matrix4();
   private dq = new THREE.Quaternion();
 
-  constructor(scene: THREE.Scene, private room: THREE.Box3, private counts = { steel: 34, stone: 70, tile: 44, paper: 26 }) {
+  constructor(scene: THREE.Scene, private room: THREE.Box3, private counts = { steel: 34, stone: 70, tile: 44, paper: 26 }, private lump = 1) {
     const add = (g: THREE.BufferGeometry, mat: THREE.Material, n: number, bounce: number): void => {
       const mesh = new THREE.InstancedMesh(g, mat, n);
       mesh.frustumCulled = false;
@@ -61,18 +61,19 @@ export class BlastDebris {
     add(new THREE.PlaneGeometry(0.21, 0.29), new THREE.MeshLambertMaterial({ color: 0xe9e6dc, side: THREE.DoubleSide }), counts.paper, 0);
   }
 
-  /** Off it goes, from `at`, mostly along `dir`, everything at once. `power` in metres a second. */
-  burst(at: THREE.Vector3, dir: THREE.Vector3, power = 11): void {
+  /** Off it goes, from `at`, mostly along `dir`, everything at once. `power` in metres a second; `wide` how much of a wall it comes off. */
+  burst(at: THREE.Vector3, dir: THREE.Vector3, power = 11, wide = 2.2): void {
     this.live = true;
     const n = [this.counts.steel, this.counts.stone, this.counts.tile, this.counts.paper];
     const d = dir.clone().normalize();
+    const across = Math.abs(d.z) > Math.abs(d.x); // (which way the wall runs)
     this.kinds.forEach((k, j) => {
       k.bits = Array.from({ length: n[j] }, () => {
         const v = power * (0.35 + R() * R() * 1.1) * (j === 3 ? 0.55 : 1);
         const vel = d.clone().multiplyScalar(v).add(V((R() - 0.5) * 3, (R() - 0.25) * 5, (R() - 0.5) * 5));
-        const s = j === 0 ? V(0.14 + R() * 0.5, 0.6 + R() * 0.7, 0.5 + R() * 0.7) : j === 1 ? V(1, 0.6 + R() * 0.6, 0.8 + R() * 0.4).multiplyScalar(0.03 + R() * R() * 0.2) : j === 2 ? V(0.07 + R() * 0.24, 0.3, 0.07 + R() * 0.24) : V(1, 1, 1);
+        const s = j === 0 ? V(0.14 + R() * 0.5, 0.6 + R() * 0.7, 0.5 + R() * 0.7) : j === 1 ? V(1, 0.6 + R() * 0.6, 0.8 + R() * 0.4).multiplyScalar((0.03 + R() * R() * 0.2) * this.lump) : j === 2 ? V(0.07 + R() * 0.24, 0.3, 0.07 + R() * 0.24) : V(1, 1, 1);
         return {
-          pos: at.clone().add(V((R() - 0.5) * 0.5, j === 2 ? 1.2 + R() * 0.4 : (R() - 0.5) * 1.9, (R() - 0.5) * 2.2)),
+          pos: at.clone().add(V((R() - 0.5) * (across ? wide : 0.5), j === 2 ? 1.2 + R() * 0.4 : (R() - 0.5) * 1.9, (R() - 0.5) * (across ? 0.5 : wide))),
           vel,
           q: new THREE.Quaternion().random(),
           axis: V(R() - 0.5, R() - 0.5, R() - 0.5).normalize(),

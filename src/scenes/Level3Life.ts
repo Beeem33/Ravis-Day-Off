@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Enemy } from '../entities/Enemy';
 import type { AudioManager } from '../core/AudioManager';
+import { PoseBlend } from '../entities/PoseBlend';
 import { ACT_LEN, deskActPose, mixPose, typingPose, type DeskAct, type Pose } from './StaffPoses';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -8,7 +9,7 @@ const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(
 /** The sister office's desks are a little lower than the call floor's. */
 const DESK_DROP = 0.025;
 
-type Job = 'type' | 'call' | 'cooler' | 'greeter' | 'after';
+type Job = 'type' | 'call' | 'cooler' | 'copier' | 'greeter' | 'after';
 
 interface Worker {
   e: Enemy;
@@ -28,6 +29,11 @@ interface Worker {
   faceYaw: number;
   /** After: which of the shocked poses. */
   shock: number;
+  /** Eases from one pose into the next, for whoever changes a lot. */
+  blend: PoseBlend;
+  /** The greeter: which line he was last on, and how long he's been on it. */
+  line: number;
+  lineT: number;
 }
 
 /**
@@ -51,7 +57,7 @@ export class Level3Life {
   constructor(private audio: AudioManager) {}
 
   private add(e: Enemy, job: Job, phase: number): Worker {
-    const w: Worker = { e, job, phase, actT: 0, nextAct: 2 + ((phase * 7.3) % 10), clatter: Math.random() * 2, heard: -1, side: 1, round: 0, faceYaw: e.yaw, shock: 0 };
+    const w: Worker = { e, job, phase, actT: 0, nextAct: 2 + ((phase * 7.3) % 10), clatter: Math.random() * 2, heard: -1, side: 1, round: 0, faceYaw: e.yaw, shock: 0, blend: new PoseBlend(e), line: -2, lineT: 0 };
     this.workers.set(e, w);
     e.naturalArms = true;
     return w;
@@ -66,6 +72,11 @@ export class Level3Life {
     const w = this.add(e, 'cooler', 0.7);
     w.faceYaw = faceYaw;
     w.round = 1.5;
+  }
+
+  /** At a copier, facing it, seeing to a stack of paper. */
+  copier(e: Enemy): void {
+    this.add(e, 'copier', 2.1);
   }
 
   greeter(e: Enemy): void {
@@ -85,6 +96,7 @@ export class Level3Life {
   /** Hand someone back to the scene: their held pose goes. */
   release(e: Enemy): void {
     if (!this.workers.delete(e)) return;
+    e.fingerOut('R', null);
     e.pose = null;
     e.setHeadLook(null);
   }
@@ -111,6 +123,8 @@ export class Level3Life {
   flinch(e: Enemy, seated: boolean): void {
     const w = this.workers.get(e);
     if (w) this.workers.delete(e);
+    e.fingerOut('R', null);
+    e.speaking = false;
     e.setHeadLook(null);
     e.pose = seated
       ? { handR: V(0.1, 1.38, -0.16), handL: V(-0.1, 1.38, -0.16), elbow: V(1, 0.2, -0.6), curl: 0.6, shift: V(0, -0.08, -0.14), head: new THREE.Euler(-0.5, 0, 0) }
@@ -151,14 +165,20 @@ export class Level3Life {
         case 'cooler':
           pose = this.atCooler(w, dt);
           break;
+        case 'copier':
+          pose = w.blend.step(dt, this.atCopier(w), w.heard > 0.7 ? 9 : 5);
+          break;
         case 'greeter':
-          pose = this.talking(w, talk);
+          pose = w.blend.step(dt, w.heard >= 0 ? this.hearkening(w) : this.talking(w, dt, talk, ravi), w.heard >= 0 ? 7 : 5.5);
           break;
         case 'after':
           pose = this.shocked(w);
           break;
       }
-      if (w.heard !== -1) pose = this.listen(w, dt, pose ?? {});
+      if (w.heard !== -1) {
+        if (w.job === 'greeter' || w.job === 'copier') w.heard += dt;
+        else pose = this.listen(w, dt, pose ?? {});
+      }
       e.pose = pose;
     }
   }
@@ -261,48 +281,145 @@ export class Level3Life {
   }
 
   /**
-   * The colleague who came over for a chat: the line on the box decides the
-   * hands. A point at Ravi and a grin with the first, hands up at the gun,
-   * leant in with the gossip, and at the end of it, the noise.
+   * Copying: feeding sheets in under the lid with one hand, a word with the
+   * panel, squaring up the stack. Then the engine the other side of the
+   * wall: stops, looks at it, and backs off with both hands up.
    */
-  private talking(w: Worker, talk: { line: number; progress: number; typing: boolean }): Pose | null {
+  private atCopier(w: Worker): Pose {
+    const t = this.t + w.phase;
+    if (w.heard > 0) {
+      const h = w.heard;
+      if (h < 0.7) return { handR: V(0.16, 1.14, -0.36), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), handL: V(-0.18, 1.14, -0.36), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.2, shift: V(0, 0.01, 0), head: new THREE.Euler(0.14, 0, 0) };
+      const j = 0.012 * Math.sin(this.t * 26);
+      return {
+        handR: V(0.2, 1.36 + j, -0.38), handL: V(-0.22, 1.3 - j, -0.36),
+        palmR: V(0, 0.1, -1).normalize(), thumbR: V(-1, 0.3, 0).normalize(), palmL: V(0, 0.1, -1).normalize(), thumbL: V(1, 0.3, 0).normalize(),
+        curl: 0.08, lean: 0.07, shift: V(0, -0.02, 0.06), head: new THREE.Euler(0.12, 0, 0)
+      };
+    }
+    const u = t % 7.5;
+    if (u < 3.4) {
+      // Sheet after sheet, over to the feed
+      const s = Math.sin(u * 3.7);
+      return { handR: V(0.12 - 0.1 * s, 1.2 + 0.03 * Math.abs(s), -0.42), palmR: V(-0.4, -0.9, 0).normalize(), thumbR: V(-0.6, 0.4, -0.7).normalize(), handL: V(-0.2, 1.17, -0.36), palmL: V(0.3, -0.95, 0).normalize(), thumbL: V(0.9, 0.3, -0.3).normalize(), curl: 0.4, shift: V(0.01 * s, 0, -0.03), head: new THREE.Euler(-0.32, -0.1 + 0.06 * s, 0) };
+    }
+    if (u < 5.2) {
+      // Jabbing at the panel
+      const tap = Math.max(0, Math.sin(u * 9));
+      return { handR: V(-0.12, 1.2 - 0.03 * tap, -0.46), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), handL: V(-0.22, 1.1, -0.3), curl: 0.55, shift: V(-0.03, 0, -0.05), head: new THREE.Euler(-0.38, 0.22, 0) };
+    }
+    // Waiting on it, weight on one leg, a hand on the lid
+    return { handR: V(0.24, 1.2, -0.34), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), handL: V(-0.2, 0.98, -0.02), palmL: V(1, 0, 0.2).normalize(), thumbL: V(0, 0.2, -1).normalize(), curl: 0.35, shift: V(0.035, -0.01, 0), twist: 0.12, head: new THREE.Euler(-0.05, 0.4 * Math.sin(this.t * 0.9), 0.04) };
+  }
+
+  /** His coffee, carried in the left hand, upright: at his chest, or `x, y, z`. */
+  private cup(x = -0.17, y = 1.1, z = -0.27): Pick<Pose, 'handL' | 'palmL' | 'thumbL' | 'curlL'> {
+    return { handL: V(x, y, z), palmL: V(1, 0, 0), thumbL: V(0, 1, 0), curlL: 0.72 };
+  }
+
+  /**
+   * The colleague who came over for a chat, his coffee in one hand and the
+   * other doing the talking. He looks at whoever he's talking to, and at the
+   * gun when it's the gun he's talking about; nods along with himself; his
+   * weight goes from one foot to the other; and every gesture follows what
+   * the line has got to, coming to rest between them.
+   */
+  private talking(w: Worker, dt: number, talk: { line: number; progress: number; typing: boolean }, ravi: THREE.Vector3): Pose {
+    const e = w.e;
     const t = this.t;
-    if (talk.line < 0) return null;
-    const go = talk.typing ? 1 : 0.35;
-    const beat = Math.sin(t * 3.1 + w.phase) * go;
+    if (talk.line !== w.line) {
+      w.line = talk.line;
+      w.lineT = 0;
+    }
+    w.lineT += dt;
+    // Breathing, and the weight going over from one leg to the other
+    const breath = 0.006 * Math.sin(t * 1.9);
+    const over = Math.sin(t * 0.55 + w.phase);
+    const shift = V(0.028 * over, -0.006 * Math.abs(over) + breath, 0);
+    const twist = 0.05 * Math.sin(t * 0.8);
+    const dist = Math.hypot(ravi.x - e.position.x, ravi.z - e.position.z);
+    if (talk.line < 0) {
+      if (dist > 8.5) {
+        // Before Ravi's anywhere near: stood with his coffee, a sip now and then
+        const u = (t + w.phase) % 9;
+        const k = THREE.MathUtils.smoothstep(u, 5.6, 6.2) * (1 - THREE.MathUtils.smoothstep(u, 7.2, 7.8));
+        const c = this.cup(-0.16 + 0.12 * k, 1.1 + 0.35 * k, -0.27 + 0.1 * k);
+        if (k > 0.3) c.thumbL = V(0, 1, 0.35).normalize();
+        return { ...c, handR: V(0.21, 0.96, -0.03), palmR: V(-1, 0, 0.2).normalize(), thumbR: V(0, 0.1, -1).normalize(), curl: 0.5, shift, twist, head: new THREE.Euler(0.16 * k, 0.4 * Math.sin(t * 0.45), 0) };
+      }
+      // On his way over: a wave, once Ravi's looking
+      const wave = THREE.MathUtils.smoothstep(dist, 2.6, 3.2) * (1 - THREE.MathUtils.smoothstep(dist, 5.2, 5.9));
+      if (wave > 0.15)
+        return { ...this.cup(), handR: V(0.33 + 0.07 * Math.sin(t * 11), 1.55, -0.24), palmR: V(-0.15, 0, -1).normalize(), thumbR: V(-1, 0.25, 0).normalize(), elbowR: V(0.9, -0.8, 0.2), curlR: 0.08 };
+      return this.cup();
+    }
+    // Eyes on him, a nod on the beat while he talks
+    const beat = talk.typing ? Math.sin(t * 6.2) * Math.max(0, Math.sin(t * 1.7)) : 0;
+    const at = ravi.clone();
+    at.y += 0.07 * beat;
+    const p = talk.progress;
+    const rest: Pose = { ...this.cup(), handR: V(0.2, 0.97, -0.04), palmR: V(-1, 0, 0.2).normalize(), thumbR: V(0, 0.1, -1).normalize(), curlR: 0.5, shift, twist };
+    let out: Pose = rest;
+    let finger = false;
     if (talk.line === 0) {
-      // Finger-guns at him, a little bob with it
-      const k = Math.min(1, talk.progress * 3);
-      return {
-        handR: V(0.16, 1.18 + 0.03 * beat, -0.42 * k - 0.1 * (1 - k)),
-        palmR: V(-1, 0, 0),
-        thumbR: V(0, 1, 0),
-        curl: 0.75,
-        handL: V(-0.2, 1.0, -0.12),
-        head: new THREE.Euler(0.08 * beat, 0, 0.06)
-      };
+      if (p < 0.5) {
+        // "Working hard...": the hand turned over at the state of the place
+        out = { ...rest, handR: V(0.3, 1.13 + 0.02 * beat, -0.33), palmR: V(-0.25, 0.95, -0.1).normalize(), thumbR: V(0.8, 0.2, -0.5).normalize(), curlR: 0.18, twist: twist - 0.12 };
+      } else if (w.lineT < 4.2) {
+        // "...huh, Ravi?": and a finger at him
+        const k = Math.min(1, (p - 0.5) * 5);
+        out = { ...rest, handR: V(0.17, 1.2 + 0.03 * k, -0.34 - 0.14 * k), palmR: V(-1, 0, 0), thumbR: V(0, 1, 0), curlR: 0.8, shift: shift.clone().add(V(0, 0, -0.03)) };
+        finger = true;
+      }
+    } else if (talk.line === 1) {
+      if (p < 0.6) {
+        // Looks at the gun; the hand up, only half joking
+        const down = p < 0.34 || (p > 0.44 && p < 0.52);
+        if (down) at.y -= 0.42;
+        out = p < 0.2
+          ? { ...rest, ...this.cup(-0.2, 1.16, -0.2), handR: V(0.25, 1.27, -0.31), palmR: V(0, 0.15, -1).normalize(), thumbR: V(-1, 0.3, 0).normalize(), curlR: 0.1, shift: shift.clone().add(V(0, 0, 0.05)), lean: 0.03 }
+          : { ...rest, handR: V(0.2, 1.08 + 0.025 * beat, -0.4), palmR: V(-0.45, -0.85, 0).normalize(), thumbR: V(-0.3, 0.3, -0.9).normalize(), curlR: 0.3, twist: twist - 0.06 };
+      } else {
+        // Laughs at his own joke, waves it off
+        const go = THREE.MathUtils.smoothstep(p, 0.6, 0.72);
+        const ha = go * Math.max(0, 1 - Math.max(0, w.lineT - 6) * 0.8) * Math.abs(Math.sin(t * 8.5));
+        out = { ...rest, ...this.cup(-0.17, 1.06 + 0.012 * ha, -0.24), handR: V(0.27 + 0.09 * Math.sin(t * 6.5) * go, 1.24, -0.32), palmR: V(-0.2, -0.1, -1).normalize(), thumbR: V(-1, 0.25, 0).normalize(), curlR: 0.14, shift: shift.clone().add(V(0, 0.016 * ha, 0.02)), lean: 0.05 * go };
+        at.y += 0.12 * go;
+      }
+    } else if (p < 0.13) {
+      // "What brings you here?"
+      out = { ...rest, handR: V(0.31, 1.15, -0.3), palmR: V(-0.15, 1, 0).normalize(), thumbR: V(0.85, 0.1, -0.5).normalize(), curlR: 0.15 };
+    } else if (p < 0.27) {
+      // "Is it the boss?": a thumb back over his shoulder at the offices
+      out = { ...rest, handR: V(0.33, 1.33 + 0.02 * beat, -0.06), palmR: V(-0.5, 0, 0.85).normalize(), thumbR: V(0.45, 0.35, 0.8).normalize(), elbowR: V(0.9, -0.9, -0.2), curlR: 0.85, twist: twist - 0.14 };
+    } else if (p < 0.55) {
+      // Leans in with it, the hand up to the side of his mouth, a look either way
+      const look = p > 0.33 && p < 0.4;
+      if (look) at.add(V(0, 0, 1.6));
+      out = { ...rest, handR: V(0.13, 1.47, -0.2), palmR: V(-0.75, 0, 0.65).normalize(), thumbR: V(-0.1, 1, 0.1).normalize(), elbowR: V(0.75, -1, 0.1), curlR: 0.12, shift: shift.clone().add(V(0, -0.015, -0.07)), lean: -0.12, twist: 0.05 };
+    } else if (p < 0.82) {
+      // "...what his assistants have been saying": the hand going round with it
+      out = { ...rest, handR: V(0.24 + 0.05 * Math.cos(t * 4.6), 1.14 + 0.04 * Math.sin(t * 4.6), -0.36), palmR: V(-0.6, 0.75, 0).normalize(), thumbR: V(0.35, 0.5, -0.8).normalize(), curlR: 0.3, shift: shift.clone().add(V(0, 0, -0.03)), lean: -0.06 };
+    } else {
+      // "...what was that sound?"
+      out = this.hearkening(w);
+      at.copy(this.noise.lengthSq() ? this.noise : at.clone().set(e.position.x + 6, 1.5, e.position.z - 9));
     }
-    if (talk.line === 1) {
-      // Palms up to the gun, then a laugh and an "only joking" wave
-      const laugh = talk.progress > 0.62 ? Math.abs(Math.sin(t * 9)) * 0.03 : 0;
-      return talk.progress < 0.62
-        ? { handR: V(0.24, 1.25, -0.3), handL: V(-0.24, 1.25, -0.3), palmR: V(0, 0, -1), thumbR: V(-1, 0, 0), palmL: V(0, 0, -1), thumbL: V(1, 0, 0), curl: 0.05, shift: V(0, 0, 0.04), head: new THREE.Euler(-0.05, 0, 0) }
-        : { handR: V(0.22 + 0.05 * Math.sin(t * 7), 1.22, -0.34), handL: V(-0.12, 1.02 + laugh, -0.12), palmR: V(0, 0, -1), thumbR: V(-1, 0, 0), curl: 0.1, shift: V(0, laugh, 0), head: new THREE.Euler(0.25 + laugh * 3, 0, 0) };
+    e.fingerOut('R', finger ? 'Index' : null);
+    e.setHeadLook(at);
+    return out;
+  }
+
+  /** Stopped mid-word, his ear to it, then round to the wall it's coming from. */
+  private hearkening(w: Worker): Pose {
+    const h = Math.max(0, w.heard);
+    if (w.heard >= 0) w.e.setHeadLook(this.noise);
+    if (h > 1.3) {
+      // It's getting louder: back on his heels, an arm across himself
+      const j = 0.01 * Math.sin(this.t * 24);
+      return { ...this.cup(-0.2, 1.12 + j, -0.24), handR: V(0.2, 1.3 + j, -0.36), palmR: V(0, 0.1, -1).normalize(), thumbR: V(-1, 0.3, 0).normalize(), curlR: 0.12, shift: V(0, -0.03, 0.05), lean: 0.06 };
     }
-    // The gossip: leant in, a hand at the side of his mouth; then the sound
-    if (talk.progress < 0.86) {
-      return {
-        handR: V(0.07, 1.5, -0.2),
-        palmR: V(-0.6, 0, -0.8),
-        thumbR: V(0, 1, 0),
-        curl: 0.1,
-        handL: V(-0.18, 1.0 + 0.04 * beat, -0.3),
-        shift: V(0, -0.02, -0.08),
-        twist: 0.08,
-        head: new THREE.Euler(0.05, -0.15, 0)
-      };
-    }
-    return { handR: V(0.18, 1.0, -0.2), handL: V(-0.18, 1.0, -0.2), curl: 0.4, twist: 0.3, head: new THREE.Euler(0.05, 0.9, 0) };
+    return { ...this.cup(-0.18, 1.1, -0.24), handR: V(0.22, 1.12, -0.26), palmR: V(-0.6, -0.8, 0).normalize(), thumbR: V(-0.6, 0.4, -0.7).normalize(), curlR: 0.25, shift: V(0, 0.01, 0.01), twist: -0.16 };
   }
 
   /** Afterwards: a hand over the mouth, both on the head, arms wrapped round, or holding the back of the neck. */

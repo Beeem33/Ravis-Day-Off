@@ -23,7 +23,7 @@ import { Shockwaves } from '../fx/Shockwave';
 import { RaviVisual, HAND, type RaviRig } from '../entities/RaviVisual';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
-import { swatTruck } from '../environment/OfficeProps';
+import { breachTruck } from '../environment/BreachTruck';
 import type { CarRig, CivicRig, GeneralEvent, GeneralWorld, Level8Data, RainPattern } from './Level8Contracts';
 import { track, clamp01, smooth, yawPitchTo, wrapAngle, alongPath, pathLength } from './cutscene';
 
@@ -608,7 +608,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
    * be seen.
    */
   private parkTruck(): void {
-    const t = swatTruck();
+    const t = breachTruck();
     const lights: THREE.Object3D[] = [];
     t.group.traverse((o) => {
       if ((o as THREE.Light).isLight) lights.push(o);
@@ -618,7 +618,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
     t.group.rotation.y = Math.PI; // nose north, up the road
     t.group.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh) {
+      if (m.isMesh && !m.userData.fx) {
         m.userData.surface = 'metal';
         m.userData.noDecal = true;
         this.level.shootables.push(m);

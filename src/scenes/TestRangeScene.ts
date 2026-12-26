@@ -74,10 +74,11 @@ const ARMOUR_LETS = { torso: 0.6, head: 0.5 };
 /**
  * The testing range, from the admin panel: a long concrete hall with
  * dummies that face Ravi over a pistol, step about and fire blanks (the moves
- * B filmed: RangeGunmen; M holds them all on one), and everything he can
+ * B filmed: RangeGunmen; M holds them all on one) until they're shot at, when
+ * they shoot back and some of them run for cover; and everything he can
  * carry: all three guns (the quad-barrel too), the launcher, the Uzis,
  * grenades that never run out, Deadbull and both vending drinks without
- * limit — Amped's dust clap included. Nothing here shoots back.
+ * limit — Amped's dust clap included.
  */
 export class TestRangeScene extends CombatScene<CombatLevel> {
   /** The vending drinks, the Deadbull, the quick melee and Frenzy all read these by name. */
@@ -486,6 +487,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       colliders: () => this.level.colliders,
       player: () => this.player.position,
       dropMag: (pose) => this.dropMagazine(pose),
+      fire: (e) => this.dummyFires(e),
       bounds: { halfW: HALF_W, back: BACK, front: FRONT }
     });
     this.buildUi();
@@ -633,7 +635,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `<b>TESTING RANGE</b>\n<span class="rh-body">` +
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
-        `MOVES: the dummies' animations, all or one at a time (${this.gunmen.move})\n` +
+        `MOVES: the dummies' animations, all or one at a time (${this.gunmen.move})\nShoot near them: they fire back, some run for cover\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
         `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
@@ -646,7 +648,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>TESTING RANGE</b>   [I] hide\n` +
       `<span class="rh-body">` +
       `<b>N</b>  dummy at crosshair\n<b>B</b>  row of 5 at crosshair\n<b>K</b>  clear the range\n` +
-      `<b>M</b>  their moves: all, or one at a time (now: ${this.gunmen.move})\n` +
+      `<b>M</b>  their moves: all, or one at a time (now: ${this.gunmen.move})\n   shoot at them: they fire back, some run for cover\n` +
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
       `<b>1-3</b> pistol · shotgun V2 (and the quad, L) · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
@@ -730,7 +732,10 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.gunmen.tick(dt);
     for (const e of this.enemies) {
       const own = e.alive && !e.beingExecuted && !this.blaster.owns(e) && !this.deaths.has(e) && !this.reacts.has(e) && !e.hold;
-      if (own) e.faceToward(this.player.position, dt, 3);
+      if (own) {
+        const f = this.gunmen.facing(e);
+        e.faceToward(f.at, dt, f.rate);
+      }
       this.gunmen.update(e, dt, own);
       e.update(dt);
     }
@@ -750,6 +755,48 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       }
     }
     while (this.corpses.length > MAX_CORPSES) this.dropBody(this.corpses.shift()!);
+  }
+
+  /** Ravi's rounds go where they go, and whoever they went near has something to say about it. */
+  protected castBullet(origin: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null): THREE.Vector3 {
+    const end = super.castBullet(origin, dir, shooter);
+    if (!shooter) this.gunmen.shotAt(origin, end);
+    return end;
+  }
+
+  /**
+   * A dummy who's been shot at, firing back: as an enemy does in any level (enemyFire), but a poorer
+   * shot, and never through one of his own. False if one's in the way, and he holds it.
+   */
+  private dummyFires(e: Enemy): boolean {
+    const p = this.player;
+    // (not while Ravi's busy with something he can't duck out of)
+    if (!p.alive || p.cinematic || this.inTakedown || this.kicking) return true;
+    const muzzle = e.muzzleWorld(V());
+    const eye = p.eyePosition();
+    const first = (dir: THREE.Vector3): THREE.Intersection | undefined => {
+      this.raycaster.set(muzzle, dir);
+      this.raycaster.far = 80;
+      return this.raycaster.intersectObjects(this.level.shootables, false).find((h) => h.distance > 0.02 && h.object.userData.enemy !== e);
+    };
+    const dist = eye.distanceTo(muzzle);
+    const at = eye.clone().add(V((Math.random() - 0.5) * 0.2, -0.2 - Math.random() * 0.4, (Math.random() - 0.5) * 0.2));
+    const straight = first(at.clone().sub(muzzle).normalize());
+    if (straight?.object.userData.enemy && straight.distance < dist) return false;
+    const open = !straight || straight.distance > dist - 0.3;
+    const chance = THREE.MathUtils.clamp(0.6 - dist * 0.022 - Math.min(1, p.currentSpeed / 6.6) * 0.25 - (p.crouching ? 0.12 : 0), 0.08, 0.8) * 0.35;
+    if (open && Math.random() < chance) {
+      this.particles.tracer(muzzle, at, 0xffe0b0);
+      p.hit(e.name, muzzle);
+      return true;
+    }
+    // Wide of him
+    const off = 0.35 + Math.random() * 0.7;
+    const dir = eye.add(V((Math.random() - 0.5) * off * 2, (Math.random() - 0.5) * off, (Math.random() - 0.5) * off * 2)).sub(muzzle).normalize();
+    if (first(dir)?.object.userData.enemy) return false;
+    this.particles.tracer(muzzle, this.castBullet(muzzle, dir, e), 0xffe0b0);
+    this.ctx.audio.bulletWhiz();
+    return true;
   }
 
   protected killEnemy(
@@ -782,8 +829,12 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     }
     // Slow deaths: a round (nothing heavier, nothing the arms have hold of, not the knife), and two in five he walks a
     // little way with it — every time, if it's only an arm or a leg it's gone into
+    // Down behind cover: he goes over from there, not stood back up to do it
+    const knelt = this.gunmen.down(enemy) && !enemy.beingExecuted;
+    if (knelt) enemy.ragdollFromPose = enemy.ragdollKeepBends = true;
     const limb = hitPart === 'arm' || hitPart === 'leg';
     const slow =
+      !knelt &&
       this.slowDeaths &&
       opts.wound !== false &&
       !headshot &&

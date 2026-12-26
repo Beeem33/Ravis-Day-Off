@@ -69,6 +69,9 @@ export interface HitmanDrive {
    * Left out (or 0), the feet ride the shins as they always have.
    */
   plant?: number;
+  /** The same for one foot alone, over `plant`: a knee on the floor has its foot up on its toes behind it. */
+  plantL?: number;
+  plantR?: number;
   handL: HandGoal;
   handR: HandGoal;
 }
@@ -4467,7 +4470,8 @@ export class HitmanVisual {
       if (j.drive === 'rest') {
         if (par) j.q.copy(par.q).multiply(j.rest.localQ);
         else j.q.copy(j.rest.modelQ);
-        if (j.foot && plant > 0) this.flatFoot(j, plant);
+        const flat = j.foot ? (j.bone.name === 'Foot_L' ? d.plantL : d.plantR) ?? plant : 0;
+        if (flat > 0) this.flatFoot(j, flat);
       } else {
         j.q.copy(drv[j.drive]).multiply(j.rest.modelQ);
       }

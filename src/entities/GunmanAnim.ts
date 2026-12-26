@@ -22,6 +22,14 @@ import type { Enemy, EnemyRig } from './Enemy';
  *    the hand behind his hip for a fresh one, up and in; over the top to let
  *    the slide go; and back on the sights
  *
+ * And from a second clip (IMG_8218), going for cover:
+ *
+ *  - running: bent well over, the gun held in low against his belly
+ *  - tucked: down on the knee nearer the cover's edge-side, sat back on that
+ *    heel and turned side-on to it, head down, the gun upright by his face
+ *  - leaning out: the feet stay put and he turns and tips out past the edge,
+ *    the gun canted over; a few rounds, and back in
+ *
  * It takes over a man's whole pose while `active`: nothing of it runs for an
  * enemy that has not been given one (Enemy.animator), and only the testing
  * range gives them out.
@@ -44,6 +52,8 @@ const FOOT_L = { x: -0.13, z: -0.15, yaw: -0.05 };
 const FOOT_R = { x: 0.15, z: 0.15, yaw: -0.62 };
 /** The gun's hold from between his shoulders, body frame (−Z ahead, +X his right). */
 const AIM = V(0.07, 0.035, -0.43);
+/** Running for it: quicker, longer, higher steps, the feet under him. */
+const RUN = { cycle: 0.56, grounded: 0.4, lift: 0.2, x: 0.085, z: 0.04 };
 /** One shot, thrown up and back down. */
 const KICK = 0.42;
 
@@ -102,6 +112,20 @@ const RELOAD_GUN: GunKey[] = [
   gk(3.5, V(0.05, 0.01, -0.34), ...CANT),
   gk(3.92, AIM, ...LEVEL)
 ];
+
+/** Held in low, running; upright by his face, tucked; and canted over, leaning out (to his left: `s` −1 to his right). */
+const RUN_HOLD = gk(0, V(0.05, -0.3, -0.27), V(-0.45, -0.6, -0.66), V(-0.1, 0.75, -0.65));
+const TUCK_HOLD = gk(0, V(0.05, -0.02, -0.25), V(-0.08, 0.94, -0.33), V(0, 0.33, 0.94));
+const PEEK_HOLD = {
+  1: gk(0, V(-0.1, 0.03, -0.4), V(0, 0, -1), V(-0.8, 0.6, 0)),
+  [-1]: gk(0, V(0.12, 0.03, -0.4), V(0, 0, -1), V(0.3, 0.95, 0))
+} as Record<1 | -1, GunKey>;
+/** Turned side-on behind it, and how far round he comes to lean out; and how far over he tips. */
+const TUCK_YAW = 108 * DEG;
+const TUCK_HIPS = 98 * DEG;
+
+/** Knelt, with the edge on his left (mirrored for his right): the ankle behind the knee that's down, how high that knee is, and the other foot. */
+const KNEEL = { ankle: V(0.36, 0.19, -0.06), kneeY: 0.07, front: V(-0.3, 0, 0.08) };
 
 const DOWN = V(-0.4, -1, 0.05);
 const OUT = V(-1, -0.35, 0.1);
@@ -182,6 +206,20 @@ export class GunmanAnim {
   /** The empty mag leaves his hand: where, how it's turned, and which way it's flung (world). */
   onMagFlung: ((pose: { position: THREE.Vector3; quaternion: THREE.Quaternion; direction: THREE.Vector3 }) => void) | null = null;
 
+  /** Running, bent over with the gun in low, rather than walking his guard. */
+  running = false;
+  /** Down behind something: 1 with its edge on his left, −1 on his right. Null, on his feet. */
+  cover: 1 | -1 | null = null;
+  /** Down in cover, leant out past the edge to shoot. */
+  leaning = false;
+  /** Radians up (+) or down to what he's aiming at. */
+  pitch = 0;
+  private side: 1 | -1 = 1;
+  /** How far into each: the run, the kneel and the lean (0..1). */
+  private runK = 0;
+  private kneel = 0;
+  private lean = 0;
+
   /** `move`, eased: what the feet push against the ground at — so what he should be moved by. */
   readonly vel = new THREE.Vector2();
   private was = false;
@@ -242,7 +280,20 @@ export class GunmanAnim {
   }
   /** Back on the sights and ready for another. */
   get steady(): boolean {
-    return !this.reloading && this.shotT > KICK * 0.9;
+    return !this.reloading && this.shotT > KICK * (this.kneel > 0.5 ? 0.7 : 0.9);
+  }
+
+  /** Down on his knee, or most of the way. */
+  get down(): boolean {
+    return this.kneel > 0.4;
+  }
+  /** Right out past the edge with the gun up. */
+  get out(): boolean {
+    return this.kneel > 0.95 && this.lean > 0.93;
+  }
+  /** Right back in behind it. */
+  get tucked(): boolean {
+    return this.kneel > 0.95 && this.lean < 0.06;
   }
 
   /** One shot's worth of recoil. The scene makes the flash and the noise. */
@@ -265,6 +316,9 @@ export class GunmanAnim {
     this.reloadT = -1;
     this.shotT = 9;
     this.stride = 0;
+    this.runK = this.kneel = this.lean = 0;
+    this.cover = null;
+    this.running = this.leaning = false;
     this.vel.set(0, 0);
     this.magG.visible = true;
     this.magG.position.set(0, 0, 0);
@@ -294,10 +348,21 @@ export class GunmanAnim {
 
     // ---- Which way, and how much of a walk it is
     this.vel.lerp(this.move, 1 - Math.exp(-dt * 7));
+    if (this.cover && this.kneel < 0.02) this.side = this.cover;
+    const toward = (v: number, to: number, s: number): number => (v < to ? Math.min(to, v + dt / s) : Math.max(to, v - dt / s));
+    this.runK = toward(this.runK, this.running ? 1 : 0, 0.25);
+    this.kneel = toward(this.kneel, this.cover ? 1 : 0, this.cover ? 0.42 : 0.5);
+    // (out in under half a second, back in a shade slower: as in the clip)
+    this.lean = toward(this.lean, this.leaning && this.kneel > 0.9 ? 1 : 0, 0.45);
+    const rn = ease(this.runK);
+    const kn = ease(this.kneel);
+    const pk = ease(this.lean);
+    const sd = this.side;
+    const mix = THREE.MathUtils.lerp;
     const speed = this.vel.length();
     this.stride += (c01(speed / 0.35) - this.stride) * (1 - Math.exp(-dt * 10));
     const w = this.stride;
-    if (w > 0.02) this.phase = (this.phase + dt / CYCLE) % 1;
+    if (w > 0.02) this.phase = (this.phase + dt / mix(CYCLE, RUN.cycle, rn)) % 1;
 
     // ---- The reload's clock
     let rt = this.reloadT;
@@ -316,46 +381,84 @@ export class GunmanAnim {
     const drift = Math.sin(this.t * 0.62) * 0.012 * (1 - w);
     const step = Math.cos(this.phase * Math.PI * 4 - 0.6); // twice a cycle: lowest as each foot lands
     const pelvis = rig.pelvis;
-    pelvis.position.set(drift + Math.sin(this.phase * Math.PI * 2) * 0.016 * w, 0.96 - 0.045 - 0.03 * w - 0.016 * step * w, 0.02 + 0.025 * w);
-    pelvis.quaternion.setFromEuler(A._e.set(-0.05 - 0.05 * w, -20 * DEG, Math.sin(this.phase * Math.PI * 2) * 0.025 * w, 'YXZ'));
+    pelvis.position.set(drift + Math.sin(this.phase * Math.PI * 2) * 0.016 * w, 0.96 - 0.045 - 0.03 * w - 0.12 * rn - 0.016 * step * w * (1 + rn), 0.02 + 0.025 * w);
+    const hipYaw = mix(mix(-20 * DEG, 0, rn), sd * mix(TUCK_HIPS, 38 * DEG, pk), kn);
+    pelvis.quaternion.setFromEuler(A._e.set(-0.05 - 0.05 * w - 0.12 * rn, hipYaw, Math.sin(this.phase * Math.PI * 2) * 0.025 * w, 'YXZ'));
+
+    // Down on a knee: sat back on that heel, tucked; up off it and out over the front foot to lean out
+    if (kn > 0) {
+      const x = sd * mix(0.24, -0.15, pk);
+      pelvis.position.lerp(V(x, this.kneelHeight(x, pelvis.quaternion), 0), kn);
+      pelvis.position.y += 0.05 * Math.sin(pk * Math.PI) * kn;
+    }
 
     // ---- Legs
-    for (let i = 0; i < 2; i++) this.leg(i, rig, w);
+    for (let i = 0; i < 2; i++) this.leg(i, rig, w, rn, kn);
 
     // ---- Chest and head
     const [ba, bb, bk] = rt >= 0 ? span(RELOAD_BODY, rt) : [RELOAD_BODY[0], RELOAD_BODY[0], 0];
-    const mix = (k: 'yaw' | 'side' | 'look' | 'dip'): number => THREE.MathUtils.lerp(ba[k], bb[k], bk);
-    const yaw = mix('yaw');
-    const lean = 10 * DEG + 7 * DEG * w + breathe * 0.006 - 5 * DEG * kick;
-    rig.torso.quaternion.setFromEuler(A._e.set(-lean, yaw, -mix('side'), 'YXZ'));
+    const key = (k: 'yaw' | 'side' | 'look' | 'dip'): number => mix(ba[k], bb[k], bk);
+    // Everything he does with his hands turns with him, side-on in the tuck
+    const turned = sd * TUCK_YAW * kn * (1 - pk);
+    const swing = Math.sin(this.phase * Math.PI * 2) * 0.16 * rn * w;
+    const yaw = mix(mix(key('yaw'), swing, rn), turned + (sd * 20 * DEG * pk + (key('yaw') - YAW) * 0.5), kn);
+    const bend = mix(mix(10 * DEG + 7 * DEG * w, 34 * DEG, rn), mix(42 * DEG, 9 * DEG, pk), kn) + breathe * 0.006 - 5 * DEG * kick;
+    const tip = mix(-key('side'), sd * 31 * DEG * pk, kn);
+    rig.torso.quaternion.setFromEuler(A._e.set(-bend, yaw, tip, 'YXZ'));
     rig.torso.position.set(0, 0.31, 0).applyQuaternion(rig.torso.quaternion).add(pelvis.position);
     const chest = V(0, 0.45, 0).applyQuaternion(rig.torso.quaternion).add(pelvis.position);
     chest.y += breathe * 0.003;
     // Chin down to the sights, head tipped over them; eyes on whoever he's facing
     const nod = rt >= 0 ? 0.35 : 1;
-    rig.head.quaternion.setFromEuler(A._e.set(-0.1 + mix('dip') + 0.07 * kick, mix('look') - 0.04, -0.21 * nod, 'YXZ'));
+    rig.head.quaternion.setFromEuler(
+      A._e.set(
+        mix(mix(-0.1, -0.06, rn), mix(-0.68, -0.04, pk), kn) + key('dip') * (1 - 0.5 * kn) + 0.07 * kick,
+        turned * 0.85 + (key('look') - 0.04) * (1 - rn),
+        mix(-0.21 * nod * (1 - rn), sd * 0.3 * pk, kn),
+        'YXZ'
+      )
+    );
     rig.head.position.set(0, 0.185, -0.015).applyQuaternion(rig.torso.quaternion).add(chest);
 
     // ---- The gun, in the body's frame
     const at = V();
     const gq = A._q;
-    if (rt >= 0) {
-      const [a, b, k] = span(RELOAD_GUN, rt);
-      at.lerpVectors(a.p, b.p, k);
-      gq.slerpQuaternions(a.q, b.q, k);
-    } else {
+    {
       at.copy(AIM);
-      gq.identity();
       at.y += breathe * 0.004 + 0.006 * step * w;
       at.x += Math.sin(this.t * 0.9) * 0.004;
       gq.setFromEuler(A._e.set(Math.sin(this.t * 1.3) * 0.008, Math.sin(this.t * 0.8) * 0.008, 0));
     }
+    if (rn > 0) {
+      at.lerp(RUN_HOLD.p, rn);
+      at.y += 0.02 * step * w * rn;
+      gq.slerp(RUN_HOLD.q, rn);
+    }
+    if (kn > 0) {
+      const out = PEEK_HOLD[sd];
+      at.lerp(TUCK_HOLD.p.clone().lerp(out.p, pk), kn);
+      gq.slerp(new THREE.Quaternion().slerpQuaternions(TUCK_HOLD.q, out.q, pk), kn);
+    }
+    if (rt >= 0) {
+      // From however he was holding it into the reload, and back to it
+      const [a, b, k] = span(RELOAD_GUN, rt);
+      const in01 = ease(rt / 0.3) * (1 - ease((rt - 3.6) / 0.32));
+      at.lerp(V().lerpVectors(a.p, b.p, k), in01);
+      gq.slerp(new THREE.Quaternion().slerpQuaternions(a.q, b.q, k), in01);
+    }
+    if (this.pitch !== 0) {
+      const up = this.pitch * (1 - rn) * (1 - kn * (1 - pk)) * (rt >= 0 ? 0 : 1);
+      gq.premultiply(A._q2.setFromEuler(A._e.set(up, 0, 0, 'YXZ')));
+      at.y += Math.sin(up) * 0.4;
+    }
     if (kick > 0.001) {
       at.y += 0.075 * kick;
       at.z += 0.07 * kick;
-      gq.premultiply(A._q2.setFromEuler(A._e.set(this.shotAmp * kick, this.shotTwist * kick, 0, 'YXZ')));
+      gq.premultiply(A._q2.setFromEuler(A._e.set(this.shotAmp * kick * (1 - 0.45 * kn), this.shotTwist * kick, 0, 'YXZ')));
     }
-    at.add(chest); // the grip in his fist
+    const frame = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), turned);
+    at.applyQuaternion(frame).add(chest); // the grip in his fist
+    gq.premultiply(frame);
     const gunAt = at.clone().sub(GRIP.clone().applyQuaternion(gq)); // the gun's own origin
     const onGun = (p: THREE.Vector3): THREE.Vector3 => p.clone().applyQuaternion(gq).add(gunAt);
 
@@ -372,25 +475,26 @@ export class GunmanAnim {
     R.palm.set(-1, 0, 0).applyQuaternion(gq);
     // Elbow out to the side on the sights, tucked down with the gun up by his face
     const tuck = rt >= 0 ? ease((rt - 1.1) / 0.3) * (1 - ease((rt - 3.0) / 0.4)) : 0;
-    R.pole.set(0.95 - 0.55 * tuck, -0.62 - 0.4 * tuck, 0.05);
+    const drop = Math.max(tuck, rn, kn * (1 - pk));
+    R.pole.set(0.95 - 0.55 * drop, mix(-0.62 - 0.4 * drop, sd > 0 ? 0.05 : -0.6, kn * pk * (rt >= 0 ? 0 : 1)), 0.05 + 0.3 * rn).applyQuaternion(frame);
     if (rt >= 0) {
       const [a, b, k] = span(RELOAD_HAND, rt);
       const put = (key: HandKey): [THREE.Vector3, THREE.Vector3, THREE.Vector3] =>
         key.on === 'gun'
           ? [onGun(key.at), key.thumb.clone().applyQuaternion(gq), key.palm.clone().applyQuaternion(gq)]
-          : [key.at.clone().add(chest), key.thumb.clone(), key.palm.clone()];
+          : [key.at.clone().applyQuaternion(frame).add(chest), key.thumb.clone().applyQuaternion(frame), key.palm.clone().applyQuaternion(frame)];
       const [p0, t0, m0] = put(a);
       const [p1, t1, m1] = put(b);
       L.at.lerpVectors(p0, p1, k);
       L.thumb.lerpVectors(t0.normalize(), t1.normalize(), k).normalize();
       L.palm.lerpVectors(m0.normalize(), m1.normalize(), k).normalize();
-      L.pole.lerpVectors(a.pole, b.pole, k);
+      L.pole.lerpVectors(a.pole, b.pole, k).applyQuaternion(frame);
       L.curl = THREE.MathUtils.lerp(a.curl, b.curl, k);
     } else {
       L.at.copy(onGun(ON_GRIP.at));
       L.thumb.copy(RAKE).applyQuaternion(gq);
       L.palm.copy(ON_GRIP.palm).applyQuaternion(gq);
-      L.pole.copy(ON_GRIP.pole);
+      L.pole.copy(ON_GRIP.pole).applyQuaternion(frame);
       L.curl = ON_GRIP.curl;
     }
 
@@ -437,7 +541,7 @@ export class GunmanAnim {
       this.onMagFlung?.({
         position: root.localToWorld(L.at.clone()),
         quaternion: rq.clone(),
-        direction: V(-1, 0.25, -0.25).normalize().applyQuaternion(rq)
+        direction: V(-1, 0.25, -0.25).normalize().applyQuaternion(frame).applyQuaternion(rq)
       });
     }
 
@@ -454,32 +558,64 @@ export class GunmanAnim {
     return true;
   }
 
+  /** How high his hips are with the outside knee on the floor, sat `x` across from it. */
+  private kneelHeight(x: number, q: THREE.Quaternion): number {
+    const L = this.legs[this.side > 0 ? 1 : 0];
+    const hip = L.hip.clone().applyQuaternion(q);
+    const knee = this.side * (KNEEL.ankle.x - Math.sqrt(Math.max(0, L.b * L.b - (KNEEL.ankle.y - KNEEL.kneeY) ** 2)));
+    const off = x + hip.x - knee;
+    return KNEEL.kneeY + Math.sqrt(Math.max(0.02, L.a * L.a - off * off)) - hip.y;
+  }
+
   /**
    * One leg: the ankle where the step has it, the hip where the pelvis does,
    * and the knee bent out over the toes between them. On the ground the foot
    * goes back exactly as fast as he goes forward, so it stays where it was put.
+   * Down in cover the one away from the edge is on its knee, the other's foot
+   * flat out in front of it.
    */
-  private leg(i: number, rig: EnemyRig, w: number): void {
+  private leg(i: number, rig: EnemyRig, w: number, rn: number, kn: number): void {
+    const mix = THREE.MathUtils.lerp;
     const L = this.legs[i];
     const stand = i === 0 ? FOOT_L : FOOT_R;
     const ph = (this.phase + (i === 0 ? 0 : 0.5)) % 1;
-    const reach = CYCLE * GROUNDED;
+    const grounded = mix(GROUNDED, RUN.grounded, rn);
+    const reach = mix(CYCLE, RUN.cycle, rn) * grounded;
     let k: number;
     let up = 0;
-    if (ph < GROUNDED) k = 0.5 - ph / GROUNDED;
+    let flat = 1;
+    if (ph < grounded) k = 0.5 - ph / grounded;
     else {
-      const f = (ph - GROUNDED) / (1 - GROUNDED);
+      const f = (ph - grounded) / (1 - grounded);
       k = -0.5 + ease(f);
-      up = Math.sin(f * Math.PI) * LIFT * w;
+      up = Math.sin(f * Math.PI) * mix(LIFT, RUN.lift, rn) * w;
+      // Running, the foot hangs off the shin as it comes through
+      flat = 1 - rn * w * Math.sin(Math.min(1, f * 1.15) * Math.PI) * 0.85;
     }
-    const foot = V(stand.x + this.vel.x * reach * k, L.ankle + up, stand.z + this.vel.y * reach * k);
+    const yaw = stand.yaw * (1 - rn);
+    const foot = V(mix(stand.x, i === 0 ? -RUN.x : RUN.x, rn) + this.vel.x * reach * k, L.ankle + up, mix(stand.z, RUN.z, rn) + this.vel.y * reach * k);
+    const ahead = V(-Math.sin(yaw), 0, -Math.cos(yaw));
+    if (kn > 0) {
+      const sd = this.side;
+      const isDown = sd > 0 ? i === 1 : i === 0;
+      if (isDown) {
+        foot.lerp(V(sd * KNEEL.ankle.x, KNEEL.ankle.y, KNEEL.ankle.z), kn);
+        ahead.lerp(V(-sd * 0.75, -0.65, 0), kn);
+        flat *= 1 - kn;
+      } else {
+        foot.lerp(V(sd * KNEEL.front.x, L.ankle, KNEEL.front.z), kn);
+        ahead.lerp(V(-sd * 0.9, 0.35, -0.3), kn);
+      }
+      foot.y += 0.06 * Math.sin(kn * Math.PI);
+    }
+    if (i === 0) rig.flatL = flat;
+    else rig.flatR = flat;
     const [leg, shin] = i === 0 ? [rig.legL, rig.shinL] : [rig.legR, rig.shinR];
     const hip = L.hip.clone().applyQuaternion(rig.pelvis.quaternion).add(rig.pelvis.position);
     leg.position.copy(hip);
     const d = foot.sub(hip);
     const dist = THREE.MathUtils.clamp(d.length(), Math.abs(L.a - L.b) + 0.01, (L.a + L.b) * 0.998);
     d.normalize();
-    const ahead = V(-Math.sin(stand.yaw), 0, -Math.cos(stand.yaw));
     ahead.addScaledVector(d, -ahead.dot(d)).normalize();
     const cosA = THREE.MathUtils.clamp((L.a * L.a + dist * dist - L.b * L.b) / (2 * L.a * dist), -1, 1);
     const thigh = d.clone().multiplyScalar(cosA).addScaledVector(ahead, Math.sqrt(1 - cosA * cosA));

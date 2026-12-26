@@ -25,6 +25,9 @@ export interface EnemyRig {
   weapon: THREE.Object3D;
   /** On his feet, his own man and with his gun still in his hand. */
   able: boolean;
+  /** How flat on the floor each foot is, 0..1; set by the animator. */
+  flatL: number;
+  flatR: number;
   /** Put one of the block arms' hands on a point; `side` −1 left, 1 right, and `pole` which way the elbow goes (x outwards). */
   reach(arm: THREE.Object3D, fore: THREE.Object3D, hand: THREE.Vector3, side: number, pole: THREE.Vector3): void;
 }
@@ -2562,6 +2565,8 @@ export class Enemy {
       shinR: this.shinR,
       weapon: this.rifle,
       able: true,
+      flatL: 1,
+      flatR: 1,
       reach: (arm, fore, hand, side, pole) => this.reachArm(arm as THREE.Group, fore as THREE.Group, hand, side, pole)
     });
     rig.able = !this.staggering && !this.beingExecuted && !this.hold && !this.rifleDropped && !this.slung && !this.pose;
@@ -2570,7 +2575,10 @@ export class Enemy {
     this.plantNow = 1;
     this.legsPlanted = true;
     this.twisted = true;
+    this.animated = true;
   }
+  /** An animator posed him this frame. */
+  private animated = false;
 
   update(dt: number): void {
     const h = this.hold;
@@ -2581,6 +2589,7 @@ export class Enemy {
       this.runTarget = h.run ? 1 : 0;
     }
     this.animate(dt);
+    this.animated = false;
     if (this.animator && this.living) this.runAnimator(dt);
     // The model is posed off the rig once the rig is done for the frame,
     // takedown and cutscene poses included. Dead, updateDead does it.
@@ -2783,6 +2792,8 @@ export class Enemy {
       }
     d.kneel = this.kneelBlend;
     d.plant = this.plantNow;
+    d.plantL = this.animated ? this.animRig!.flatL : undefined;
+    d.plantR = this.animated ? this.animRig!.flatR : undefined;
     this.hitman!.sync(d);
 
     // His face, which the block build painted on and the model has to move:

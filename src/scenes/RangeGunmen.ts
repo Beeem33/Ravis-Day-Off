@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { AudioManager } from '../core/AudioManager';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import type { Enemy } from '../entities/Enemy';
+import { NavGrid } from '../entities/NavGrid';
 import { GunmanAnim, type GunmanEvent } from '../entities/GunmanAnim';
 
 /**
@@ -10,8 +11,15 @@ import { GunmanAnim, type GunmanEvent } from '../entities/GunmanAnim';
  * forward, back or across, fires a few and reloads when he's dry; or the
  * whole range is held on one move, on the spot, to look at it (M).
  * They fire blanks: a flash and a bang, and nothing comes out.
+ *
+ * Until Ravi shoots at them. A round close by puts everyone near it on alert,
+ * and from then on what they fire is live. Each of them makes up his own mind
+ * (RUN_CHANCE, and never the lot of them): some stand and shoot it out, the
+ * rest run for the closest cover, get down on a knee behind it and lean out
+ * to fire (the second clip he filmed). When it's been quiet a while they get
+ * back up.
  */
-export const MOVES = ['ALL', 'IDLE', 'FORWARD', 'BACK', 'SIDEWAYS', 'SHOOT', 'RELOAD'] as const;
+export const MOVES = ['ALL', 'IDLE', 'FORWARD', 'BACK', 'SIDEWAYS', 'SHOOT', 'RELOAD', 'COVER'] as const;
 export type Move = (typeof MOVES)[number];
 
 /** Steps, m/s: ahead, back, across. */
@@ -23,6 +31,27 @@ const NEAR = 2.6;
 /** His own half-width, for what he won't walk into. */
 const ROOM = 0.42;
 
+/** Shot at, how likely each is to run for it, and the most of them that will be at it at once. */
+const RUN_CHANCE = 0.5;
+const RUN_SHARE = 0.65;
+/** A round passing this close is one fired at him. */
+const EARSHOT = 2.3;
+const RUN_SPEED = 3.4;
+/** How far he'll go for it. */
+const FAR = 16;
+/** Knelt behind it: how far in from its edge, and back from it. */
+const IN = 0.24;
+const BEHIND = 0.42;
+/** Tall enough to kneel behind. */
+const COVER_H = 0.95;
+
+/** Somewhere to kneel: behind `box`, with its edge on his left (1) or his right (−1). */
+interface Slot {
+  box: THREE.Box3;
+  side: 1 | -1;
+  at: THREE.Vector3;
+}
+
 interface Man {
   anim: GunmanAnim;
   home: THREE.Vector3;
@@ -31,6 +60,13 @@ interface Man {
   shots: number;
   rounds: number;
   wait: number;
+  /** Shooting to hit until then. */
+  alert: number;
+  going: null | 'about' | 'run' | 'down';
+  slot: Slot | null;
+  path: THREE.Vector3[];
+  /** Out of cover's shelter this long. */
+  bare: number;
 }
 
 export interface RangeGunmenHost {
@@ -38,6 +74,8 @@ export interface RangeGunmenHost {
   colliders: () => Collider[];
   player: () => THREE.Vector3;
   dropMag: (pose: { position: THREE.Vector3; quaternion: THREE.Quaternion; direction: THREE.Vector3 }) => void;
+  /** Fire on Ravi for real, from this man's muzzle. False if he can't (one of his own is in the way). */
+  fire: (e: Enemy) => boolean;
   bounds: { halfW: number; back: number; front: number };
 }
 
@@ -53,7 +91,7 @@ export class RangeGunmen {
     const anim = new GunmanAnim(e);
     anim.onEvent = (ev) => this.sound(e, ev);
     anim.onMagFlung = (pose) => this.host.dropMag(pose);
-    this.men.set(e, { anim, home: e.position.clone(), doing: 'stand', until: this.t + 0.6 + Math.random() * 2.5, shots: 0, rounds: 3 + Math.floor(Math.random() * (MAG - 2)), wait: 0 });
+    this.men.set(e, { anim, home: e.position.clone(), doing: 'stand', until: this.t + 0.6 + Math.random() * 2.5, shots: 0, rounds: 3 + Math.floor(Math.random() * (MAG - 2)), wait: 0, alert: 0, going: null, slot: null, path: [], bare: 0 });
   }
 
   forget(e: Enemy): void {
@@ -68,6 +106,234 @@ export class RangeGunmen {
       m.until = this.t + 0.4 + Math.random() * 1.5;
       m.wait = 0.3;
       m.anim.move.set(0, 0);
+      this.up(m);
+    }
+  }
+
+  /** On his knee behind something, or nearly. */
+  down(e: Enemy): boolean {
+    return !!this.men.get(e)?.anim.down;
+  }
+
+  /** What he should be facing, and how quickly he turns to it. */
+  facing(e: Enemy): { at: THREE.Vector3; rate: number } {
+    const m = this.men.get(e);
+    if (m?.going === 'run' && m.path.length) return { at: m.path[0].clone().sub(e.position).setY(0).normalize().multiplyScalar(4).add(e.position), rate: 11 };
+    return { at: this.host.player(), rate: m?.going === 'down' ? 9 : 3 };
+  }
+
+  /** Ravi's fired: `from` to where it ended. Whoever it went close to knows about it. */
+  shotAt(from: THREE.Vector3, end: THREE.Vector3): void {
+    if (this.move !== 'ALL') return;
+    const seg = new THREE.Line3(from, end);
+    const near = new THREE.Vector3();
+    for (const [e, m] of this.men) {
+      if (!e.alive || !m.anim.active) continue;
+      const mid = new THREE.Vector3(e.position.x, m.anim.down ? 0.7 : 1.2, e.position.z);
+      seg.closestPointToPoint(mid, true, near);
+      if (near.distanceTo(mid) < EARSHOT) this.alarm(e, m);
+    }
+  }
+
+  private alarm(e: Enemy, m: Man): void {
+    const fresh = this.t >= m.alert;
+    m.alert = this.t + 9 + Math.random() * 6;
+    if (m.going === 'down') {
+      // Leant out with rounds coming in: often as not he ducks back
+      if (m.anim.leaning && Math.random() < 0.3) m.shots = 0;
+      return;
+    }
+    if (m.going) return;
+    // (he makes up his mind once, when it starts: stands or runs, till it's gone quiet again)
+    if (fresh) {
+      if (this.wantsCover()) {
+        const slot = this.closest(e);
+        if (slot) {
+          m.slot = slot.slot;
+          m.path = slot.path;
+          m.going = 'about';
+          m.until = this.t + 0.1 + Math.random() * 0.45;
+          return;
+        }
+      }
+    }
+    if (fresh && !m.anim.reloading) {
+      // Stands his ground
+      m.anim.move.set(0, 0);
+      m.doing = 'shoot';
+      m.shots = 3 + Math.floor(Math.random() * 4);
+      m.wait = 0.25 + Math.random() * 0.5;
+    }
+  }
+
+  private wantsCover(): boolean {
+    let up = 0;
+    let gone = 0;
+    for (const [e, m] of this.men) {
+      if (!e.alive) continue;
+      up++;
+      if (m.going) gone++;
+    }
+    if (up > 1 && gone + 1 > Math.max(1, Math.floor(up * RUN_SHARE))) return false;
+    return Math.random() < RUN_CHANCE;
+  }
+
+  /** Every place to kneel out of Ravi's sight as things stand: two to a box, one by each edge. */
+  private slots(): Slot[] {
+    const eye = this.host.player();
+    const boxes = this.host.colliders().filter(({ box: b }) => b.min.y < 0.2 && b.max.y >= COVER_H && b.max.x - b.min.x < 8 && b.max.z - b.min.z < 8);
+    const inside = (p: THREE.Vector3, r: number): boolean => boxes.some(({ box: b }) => p.x > b.min.x - r && p.x < b.max.x + r && p.z > b.min.z - r && p.z < b.max.z + r);
+    const b = this.host.bounds;
+    const out: Slot[] = [];
+    for (const { box } of boxes) {
+      const d = box.getCenter(new THREE.Vector3()).sub(eye).setY(0);
+      if (d.length() < 3) continue;
+      d.normalize();
+      const across = new THREE.Vector3(-d.z, 0, d.x); // to Ravi's right, so to the left of a man facing him
+      const corners = [box.min.x, box.max.x].flatMap((x) => [box.min.z, box.max.z].map((z) => new THREE.Vector3(x, 0, z)));
+      for (const side of [1, -1] as const) {
+        const edge = corners.reduce((a, c) => (c.dot(across) * side > a.dot(across) * side ? c : a));
+        const at = edge.clone().addScaledVector(across, -side * IN);
+        // Straight back from there till he's clear of it
+        let k = 0;
+        while (k < 4 && inside(at, BEHIND)) {
+          at.addScaledVector(d, 0.06);
+          k += 0.06;
+        }
+        // Room for him, and for him to lean out past the edge
+        const lean = at.clone().addScaledVector(across, side * 0.75);
+        if (k >= 4 || inside(lean, 0.05) || Math.abs(at.x) > b.halfW - 0.8 || at.z < b.back + 0.6 || at.z > b.front - 0.6) continue;
+        out.push({ box, side, at });
+      }
+    }
+    return out;
+  }
+
+  /** The closest of them that nobody's in, by the way he'd have to run. */
+  private closest(e: Enemy): { slot: Slot; path: THREE.Vector3[] } | null {
+    const b = this.host.bounds;
+    const grid = NavGrid.of(this.host.colliders(), new THREE.Box3(new THREE.Vector3(-b.halfW, 0, b.back), new THREE.Vector3(b.halfW, 0, b.front)), 0.3);
+    let best: { slot: Slot; path: THREE.Vector3[] } | null = null;
+    let bestD = FAR;
+    for (const slot of this.slots()) {
+      if (slot.at.distanceTo(e.position) >= bestD) continue;
+      let taken = false;
+      for (const [o, m] of this.men) if (o !== e && o.alive && ((m.slot && m.slot.at.distanceTo(slot.at) < 0.95) || o.position.distanceTo(slot.at) < 0.7)) taken = true;
+      if (taken) continue;
+      const way = grid.path(e.position, slot.at);
+      if (!way) continue;
+      const path = [...way.slice(0, -1), slot.at.clone()];
+      let len = 0;
+      let p = e.position;
+      for (const q of path) {
+        len += Math.hypot(q.x - p.x, q.z - p.z);
+        p = q;
+      }
+      if (len < bestD) {
+        bestD = len;
+        best = { slot, path };
+      }
+    }
+    return best;
+  }
+
+  /** Back on his feet, wherever he's got to. */
+  private up(m: Man): void {
+    m.going = null;
+    m.slot = null;
+    m.path = [];
+    m.anim.running = m.anim.leaning = false;
+    m.anim.cover = null;
+    m.anim.pitch = 0;
+  }
+
+  /** Off to it, and down behind it. */
+  private run(e: Enemy, m: Man, dt: number): void {
+    const a = m.anim;
+    if (m.going === 'about') {
+      a.move.set(0, 0);
+      if (this.t < m.until || a.reloading) return;
+      m.going = 'run';
+    }
+    const last = m.path.length === 1;
+    const to = m.path[0];
+    const left = Math.hypot(to.x - e.position.x, to.z - e.position.z);
+    a.running = true;
+    a.move.set(0, -RUN_SPEED * (last ? Math.min(1, 0.35 + left * 0.8) : 1));
+    const go = Math.min(left, a.vel.length() * dt);
+    if (left > 1e-3) {
+      e.position.x += ((to.x - e.position.x) / left) * go;
+      e.position.z += ((to.z - e.position.z) / left) * go;
+    }
+    if (last && left < 0.35) {
+      // Down onto his knee over the last of it
+      m.going = 'down';
+      m.bare = 0;
+      a.running = false;
+      a.move.set(0, 0);
+      a.cover = m.slot!.side;
+      a.leaning = false;
+      m.shots = 0;
+      m.until = this.t + 1.0 + Math.random() * 0.9;
+    } else if (!last && left < 0.12) m.path.shift();
+  }
+
+  /** Behind it: sit tight, lean out and fire a few, back in; reload in there when he's dry. */
+  private hide(e: Enemy, m: Man, dt: number): void {
+    const a = m.anim;
+    a.move.set(0, 0);
+    // The last step to his place; and if Ravi's moved round a little, shuffled along to stay behind it
+    const eye = this.host.player();
+    if (!a.leaning) {
+      const now = this.slots().filter((s) => s.box === m.slot!.box && s.side === m.slot!.side)[0];
+      if (now && now.at.distanceTo(e.position) < 0.9) m.slot = now;
+      const to = m.slot!.at;
+      const off = Math.hypot(to.x - e.position.x, to.z - e.position.z);
+      if (off > 0.02) e.position.lerp(new THREE.Vector3(to.x, e.position.y, to.z), Math.min(1, (dt * (a.down ? 1.1 : 2.6)) / off));
+    }
+    // Got round the side of him: off again, or up and at it
+    const chest = new THREE.Vector3(e.position.x, 0.45, e.position.z);
+    const ray = new THREE.Ray(eye.clone().setY(1.5), chest.clone().sub(eye.clone().setY(1.5)).normalize());
+    m.bare = ray.intersectBox(m.slot!.box, new THREE.Vector3()) || a.leaning ? 0 : m.bare + dt;
+    if (m.bare > 0.7 && a.tucked && !a.reloading) {
+      this.up(m);
+      const next = Math.random() < 0.6 ? this.closest(e) : null;
+      if (next) {
+        m.slot = next.slot;
+        m.path = next.path;
+        m.going = 'about';
+        m.until = this.t + 0.3;
+      }
+      return;
+    }
+    if (a.reloading) return;
+    if (a.leaning) {
+      if ((m.shots <= 0 || m.rounds <= 0) && a.steady) {
+        a.leaning = false;
+        m.until = this.t + 1.1 + Math.random() * 1.7;
+      } else if (a.out && m.wait <= 0 && a.steady && m.shots > 0) {
+        m.shots--;
+        this.shoot(e, m, 0.34 + Math.random() * 0.3);
+      }
+      return;
+    }
+    if (!a.tucked) return;
+    if (m.rounds <= 0) {
+      a.reload();
+      m.rounds = MAG;
+      m.until = this.t + GunmanAnim.RELOAD_TIME + 0.3 + Math.random() * 0.6;
+    } else if (this.t >= m.until) {
+      if (this.move === 'ALL' && this.t >= m.alert) {
+        // Gone quiet: up he gets, and this is where he is now
+        this.up(m);
+        m.home.copy(e.position);
+        m.doing = 'stand';
+        m.until = this.t + 1.5 + Math.random() * 2;
+        return;
+      }
+      a.leaning = true;
+      m.shots = 2 + Math.floor(Math.random() * 4);
+      m.wait = 0;
     }
   }
 
@@ -81,11 +347,16 @@ export class RangeGunmen {
     if (!m) return;
     m.anim.active = own;
     if (!own) {
+      this.up(m);
       m.home.copy(e.position);
       return;
     }
     m.wait -= dt;
-    if (this.move === 'ALL') this.live(e, m, dt);
+    const eye = this.host.player();
+    m.anim.pitch = Math.atan2(1.45 - (m.anim.down ? 0.95 : 1.42), Math.max(1.5, Math.hypot(eye.x - e.position.x, eye.z - e.position.z)));
+    if (m.going === 'down') this.hide(e, m, dt);
+    else if (m.going) this.run(e, m, dt);
+    else if (this.move === 'ALL') this.live(e, m, dt);
     else this.show(e, m);
   }
 
@@ -113,6 +384,24 @@ export class RangeGunmen {
           m.wait = GunmanAnim.RELOAD_TIME + 0.9;
         }
         break;
+      case 'COVER': {
+        // Down where he is, as if there were an edge there: in, out, a few rounds, in
+        a.cover ??= Math.random() < 0.5 ? 1 : -1;
+        if (a.leaning) {
+          if (m.shots <= 0 && a.steady) {
+            a.leaning = false;
+            m.until = this.t + 1.9;
+          } else if (a.out && m.wait <= 0 && a.steady) {
+            m.shots--;
+            this.shoot(e, m, 0.4 + Math.random() * 0.25);
+          }
+        } else if (a.tucked && this.t >= m.until) {
+          a.leaning = true;
+          m.shots = 4;
+          m.wait = 0;
+        }
+        break;
+      }
     }
   }
 
@@ -210,8 +499,10 @@ export class RangeGunmen {
   }
 
   private shoot(e: Enemy, m: Man, next: number): void {
-    m.rounds--;
     m.wait = next;
+    // (live only once he's been shot at)
+    if (this.t < m.alert && this.move === 'ALL' && !this.host.fire(e)) return;
+    m.rounds--;
     e.flashMuzzle();
     m.anim.fire();
     this.host.audio.enemyGunshot(this.dist(e), 'pistol');

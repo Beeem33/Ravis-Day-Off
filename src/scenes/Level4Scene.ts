@@ -33,6 +33,9 @@ const smooth = (v: number): number => {
  * 4's small rooms had been hiding. Measured by screenshot, not guessed.
  */
 const TORCH_ON = 16;
+/** The ceiling lights once the power's gone: this much of what they were, and this cold. */
+const BACKUP = 0.3;
+const BACKUP_COLOR = 0x9db8e8;
 
 /**
  * Level4Scene — the dark floor.
@@ -798,16 +801,32 @@ export class Level4Scene extends CombatScene<Level4Data> {
   }
 
   /**
-   * The floor loses power. Every fixture drops to zero rather than being
+   * The floor loses power. The fixtures are left on what's in their backup
+   * batteries, a cold glow: dark, but the walls, the doorways and whoever's
+   * standing in one can be made out without the torch. (Turned down, never
    * hidden — the visible light count is part of every material's shader, and
-   * moving it would recompile the level on the darkest frame of the game.
+   * moving it would recompile the level on the darkest frame of the game.)
    */
   private cutPower(): void {
     this.blackout = true;
-    for (const l of this.level.lights) l.intensity = 0;
-    for (const m of this.level.lampMats) m.emissiveIntensity = 0;
+    this.level.lights.forEach((l, i) => {
+      l.intensity = this.lightBase[i] * BACKUP;
+      l.color.setHex(BACKUP_COLOR);
+    });
+    for (const m of this.level.lampMats) {
+      m.emissive.setHex(BACKUP_COLOR);
+      m.emissiveIntensity = 0.2;
+    }
     this.scene.traverse((o) => {
-      if (o.type === 'AmbientLight') (o as THREE.AmbientLight).intensity = 0.12;
+      if (o.type === 'AmbientLight') {
+        (o as THREE.AmbientLight).color.setHex(0x5a6a8c);
+        (o as THREE.AmbientLight).intensity = 0.38;
+      } else if (o.type === 'HemisphereLight') {
+        const h = o as THREE.HemisphereLight;
+        h.color.setHex(0x9fb4dc);
+        h.groundColor.setHex(0x3a3e4a);
+        h.intensity = 0.45;
+      }
     });
     // And now the torch is worth knowing about
     const th = this.ui.querySelector<HTMLElement>('.torch-hint');
@@ -815,7 +834,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
     // Fog from four metres was quietly eating the level: every weapon light
     // more than about six metres off faded to nothing, which is why the beams
     // read as bright up close and absent at any useful range. The dark here
-    // should come from there being no light, not from a grey wash.
+    // should come from there being little light, not from a grey wash.
     this.scene.fog = new THREE.Fog(0x020305, 16, 70);
     this.ctx.audio.powerDown();
   }

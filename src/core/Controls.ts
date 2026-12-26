@@ -49,7 +49,7 @@ export const ACTIONS: Action[] = [
 export const FIXED: [string, string][] = [
   ['Fire', 'LEFT CLICK'],
   ['Aim down sights', 'RIGHT CLICK'],
-  ['Skip a cutscene', 'HOLD RIGHT CLICK 5 S'],
+  ['Skip a cutscene', 'HOLD RIGHT CLICK 3 S'],
   ['Pause / menu', 'ESC']
 ];
 

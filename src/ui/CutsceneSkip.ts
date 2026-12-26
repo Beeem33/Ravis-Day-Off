@@ -4,7 +4,7 @@ import type { InputManager } from '../core/InputManager';
 import { TOUCH } from '../core/Touch';
 
 /** How long the right button has to be held, without letting go, to skip a cutscene. */
-const HOLD = 5;
+const HOLD = 3;
 /** To black before it's skipped, and back up out of it after. */
 const TO_BLACK = 0.28;
 const FROM_BLACK = 0.5;
@@ -15,7 +15,7 @@ const BUDGET_MS = 40;
 const MAX_PLAYED = 400;
 
 /**
- * Skipping a cutscene, in any level: the right button held for five seconds
+ * Skipping a cutscene, in any level: the right button held for three seconds
  * straight, with a bar filling across the bottom of the screen the whole
  * time. Let go and it's back to nothing, and a button already down when the
  * cutscene starts doesn't count till it's been let go of and pressed again,

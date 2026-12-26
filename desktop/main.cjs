@@ -52,14 +52,14 @@ function open() {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: !TEST, spellcheck: false, devTools: !app.isPackaged || TEST }
   });
-  if (TEST) {
-    win.webContents.setAudioMuted(true);
-    if (process.env.RAVI_AT) {
+  if (TEST) win.webContents.setAudioMuted(true);
+  win.once('ready-to-show', () => {
+    if (!TEST) win.show();
+    else if (process.env.RAVI_AT) {
       win.setPosition(+process.env.RAVI_AT, 0);
       win.showInactive();
     }
-  }
-  else win.once('ready-to-show', () => win.show());
+  });
   win.on('page-title-updated', (e) => e.preventDefault());
   win.on('closed', () => (win = null));
   win.on('enter-full-screen', () => !TEST && keep({ fullscreen: true }));

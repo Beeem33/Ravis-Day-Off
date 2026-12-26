@@ -161,6 +161,35 @@ function withFog<T>(scene: THREE.Object3D | null | undefined, go: () => T): T {
   }
 }
 
+/**
+ * Every picture in the scene up to the graphics card, on things that are shown
+ * and things that aren't yet: otherwise each goes up on the frame it's first
+ * seen, and a few big ones together (a man coming through a door) stop the game.
+ */
+function sendPictures(renderer: THREE.WebGLRenderer, scene: THREE.Object3D): void {
+  const done = new Set<unknown>();
+  const send = (v: unknown): void => {
+    const t = v as (THREE.Texture & { isVideoTexture?: boolean; isFramebufferTexture?: boolean; isDepthTexture?: boolean }) | null;
+    if (!t?.isTexture || done.has(t)) return;
+    done.add(t);
+    // (not one that's drawn on the card itself, or isn't here yet)
+    const image = t.image as { width?: number; complete?: boolean } | null;
+    if (!t.version || t.isRenderTargetTexture || t.isVideoTexture || t.isFramebufferTexture || t.isDepthTexture || !image?.width || image.complete === false) return;
+    renderer.initTexture(t);
+  };
+  scene.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    if (!m) return;
+    for (const one of Array.isArray(m) ? m : [m]) {
+      if (!one || done.has(one)) continue;
+      done.add(one);
+      for (const k in one) send((one as unknown as Record<string, unknown>)[k]);
+      const u = (one as THREE.ShaderMaterial).uniforms;
+      if (u) for (const k in u) send(u[k]?.value);
+    }
+  });
+}
+
 /** Wrap the renderer once, so every draw and every warm-up compile holds the count. */
 export function installLightLock(renderer: THREE.WebGLRenderer): void {
   const r = renderer as THREE.WebGLRenderer & { __lightLock?: boolean };
@@ -209,6 +238,7 @@ export function installLightLock(renderer: THREE.WebGLRenderer): void {
       if ((scene as THREE.Scene).isScene && !met.has(scene)) {
         met.add(scene);
         compile(scene, camera);
+        sendPictures(renderer, scene);
       }
       render(scene, camera);
     });

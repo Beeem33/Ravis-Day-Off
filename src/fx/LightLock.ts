@@ -19,12 +19,24 @@ import * as THREE from 'three';
  * group, removed — are stood in for by a light of the same kind at zero
  * intensity, far away. The number the shaders see never moves, so nothing is
  * ever rebuilt for it, and the stand-ins light nothing.
+ *
+ * And the count's the same in every scene that's lit at all, near enough
+ * (ROOM): a shader one level has built is the very one the next asks for,
+ * and the browser has it already. The stand-ins come last and end the loop
+ * over the lights (see shaderPatches), so room for more costs nothing.
  */
 type Kind = 'PointLight' | 'SpotLight' | 'DirectionalLight' | 'HemisphereLight' | 'RectAreaLight';
+/** Counted up to a whole number of these. */
+const ROOM: Record<string, number> = { PointLight: 24, SpotLight: 4, DirectionalLight: 2, HemisphereLight: 2 };
 const KINDS: readonly Kind[] = ['PointLight', 'SpotLight', 'DirectionalLight', 'HemisphereLight', 'RectAreaLight'];
 
+/** So many shaders are kept, and no more. */
+const MOST = 900;
+
 interface Lock {
-  /** The most of each kind (and shadow flag) the scene has had. */
+  /** The most of each kind (`*`: casting shadows) the scene has had. */
+  most: Map<string, number>;
+  /** How many of each it's drawn with. */
   target: Map<string, number>;
   /** Its stand-ins, by kind. */
   pool: Map<string, THREE.Light[]>;
@@ -35,8 +47,18 @@ const locks = new WeakMap<THREE.Scene, Lock>();
 const seen = new Map<string, number>();
 const lit = new Map<string, number>();
 
+/** Whether shadows are drawn at all just now: a few levels have them on (and the menu). */
+let shadows = false;
+/** Lights that would cast one, if they were. */
+const casters = new WeakSet<THREE.Light>();
+
 function keyOf(l: THREE.Light): string | null {
   if (!(KINDS as readonly string[]).includes(l.type)) return null;
+  // (with shadows off, a light that says it casts one still gets shaders of its own)
+  if (l.castShadow && !(shadows && l.type !== 'PointLight')) {
+    l.castShadow = false;
+    casters.add(l);
+  } else if (shadows && l.type !== 'PointLight' && casters.delete(l)) l.castShadow = true;
   return l.type + (l.castShadow ? '*' : '');
 }
 
@@ -59,8 +81,10 @@ function standIn(key: string): THREE.Light {
     default:
       l = new THREE.RectAreaLight(0x000000, 0, 0.01, 0.01);
   }
-  l.castShadow = key.endsWith('*');
+  if (key.endsWith('*')) l.castShadow = true;
   l.position.set(0, -10000, 0);
+  // (below zero: nothing after it, the end of the lights)
+  if (type === 'PointLight' || type === 'SpotLight') (l as THREE.PointLight).decay = -1;
   l.name = 'LightLock stand-in';
   return l;
 }
@@ -85,14 +109,24 @@ export function holdLights(scene: THREE.Scene): void {
   if (!lock) {
     const group = new THREE.Group();
     group.name = 'LightLock';
-    lock = { target: new Map(), pool: new Map(), group };
+    lock = { most: new Map(), target: new Map(), pool: new Map(), group };
     locks.set(scene, lock);
   }
-  if (lock.group.parent !== scene) scene.add(lock.group);
+  // (last, always: whatever's been added since goes in front)
+  if (scene.children[scene.children.length - 1] !== lock.group) scene.add(lock.group);
   seen.clear();
   lit.clear();
   count(scene, true, lock.group);
-  for (const [k, n] of seen) if (n > (lock.target.get(k) ?? 0)) lock.target.set(k, n);
+  const { most } = lock;
+  for (const [k, n] of seen) {
+    if (n > (most.get(k) ?? 0)) most.set(k, n);
+    lock.target.set(k, most.get(k)!);
+  }
+  if (most.size)
+    for (const k in ROOM) {
+      const cast = most.get(k + '*') ?? 0;
+      lock.target.set(k, Math.max(1, Math.ceil(((most.get(k) ?? 0) + cast) / ROOM[k])) * ROOM[k] - cast);
+    }
   for (const [k, n] of lock.target) {
     const need = n - (lit.get(k) ?? 0);
     let pool = lock.pool.get(k);
@@ -106,20 +140,71 @@ export function holdLights(scene: THREE.Scene): void {
   }
 }
 
+const plains = new WeakMap<THREE.FogExp2, THREE.Fog>();
+
+/** Draw (or compile) with the thickening kind of fog put as the plain kind (see shaderPatches). */
+function withFog<T>(scene: THREE.Object3D | null | undefined, go: () => T): T {
+  const s = scene as THREE.Scene | null | undefined;
+  const fog = s?.isScene ? s.fog : null;
+  if (!fog || !(fog as THREE.FogExp2).isFogExp2) return go();
+  const thick = fog as THREE.FogExp2;
+  let f = plains.get(thick);
+  if (!f) plains.set(thick, (f = new THREE.Fog(0)));
+  f.color = thick.color;
+  f.near = -1e6;
+  f.far = thick.density;
+  s!.fog = f;
+  try {
+    return go();
+  } finally {
+    s!.fog = fog;
+  }
+}
+
 /** Wrap the renderer once, so every draw and every warm-up compile holds the count. */
 export function installLightLock(renderer: THREE.WebGLRenderer): void {
   const r = renderer as THREE.WebGLRenderer & { __lightLock?: boolean };
   if (r.__lightLock) return;
   r.__lightLock = true;
-  const render = renderer.render.bind(renderer);
-  renderer.render = (scene: THREE.Object3D, camera: THREE.Camera): void => {
-    if ((scene as THREE.Scene).isScene) holdLights(scene as THREE.Scene);
-    render(scene, camera);
+  // A shader's thrown away with the last material that used it, which is when a level's left: the
+  // next level, or the same one again, would have to build it over. They're kept instead.
+  type Program = { usedTimes: number };
+  const kept = new WeakSet<Program>();
+  const met = new WeakSet<THREE.Object3D>();
+  let many = 0;
+  const keep = (): void => {
+    const all = renderer.info.programs as unknown as Program[] | null;
+    if (!all || all.length === many || all.length > MOST) return;
+    for (const p of all) {
+      if (kept.has(p)) continue;
+      kept.add(p);
+      p.usedTimes++;
+    }
+    many = all.length;
   };
+  const render = renderer.render.bind(renderer);
   const compile = renderer.compile.bind(renderer);
+  renderer.render = (scene: THREE.Object3D, camera: THREE.Camera): void => {
+    shadows = renderer.shadowMap.enabled;
+    if ((scene as THREE.Scene).isScene) holdLights(scene as THREE.Scene);
+    withFog(scene, () => {
+      // The first time a scene's drawn, everything in it is asked for at once, shown or not: the
+      // browser builds them side by side. Drawn straight off, each was only asked for when it was
+      // come to, and waited for before the next.
+      if ((scene as THREE.Scene).isScene && !met.has(scene)) {
+        met.add(scene);
+        compile(scene, camera);
+      }
+      render(scene, camera);
+    });
+    keep();
+  };
   renderer.compile = ((scene: THREE.Object3D, camera: THREE.Camera, target?: THREE.Scene | null) => {
+    shadows = renderer.shadowMap.enabled;
     if ((scene as THREE.Scene).isScene) holdLights(scene as THREE.Scene);
     if (target && target.isScene) holdLights(target);
-    return compile(scene, camera, target);
+    const made = withFog(target ?? scene, () => compile(scene, camera, target));
+    keep();
+    return made;
   }) as typeof renderer.compile;
 }

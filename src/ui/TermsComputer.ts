@@ -114,7 +114,7 @@ const TITLES: Record<'terms' | 'chrome' | 'bin', string> = {
 };
 
 export class TermsComputer {
-  readonly texture: THREE.CanvasTexture;
+  readonly texture: THREE.DataTexture;
   readonly material: THREE.MeshBasicMaterial;
   /** Set once I AGREE has gone through and the "thank you" has been read. */
   done = false;
@@ -213,11 +213,18 @@ export class TermsComputer {
   ) {
     this.canvas.width = W;
     this.canvas.height = H;
-    this.g = this.canvas.getContext('2d')!;
+    // (kept in ordinary memory, to be read out of every frame: see show)
+    this.g = this.canvas.getContext('2d', { willReadFrequently: true })!;
     this.wallpaper = TermsComputer.paintWallpaper();
-    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture = new THREE.DataTexture(null, W, H);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 8;
+    this.texture.magFilter = THREE.LinearFilter;
+    this.texture.minFilter = THREE.LinearMipmapLinearFilter;
+    this.texture.generateMipmaps = true;
+    // (a canvas is top row first)
+    this.texture.repeat.y = -1;
+    this.texture.offset.y = 1;
     // Not tone-mapped: a lit screen, and the small print has to stay readable
     this.material = new THREE.MeshBasicMaterial({ map: this.texture, toneMapped: false });
     this.draw();
@@ -243,7 +250,7 @@ export class TermsComputer {
     document.removeEventListener('keydown', this.onKey);
     document.body.classList.remove('terms-cursor');
     this.draw();
-    this.texture.needsUpdate = true;
+    this.show();
   }
 
   dispose(): void {
@@ -472,6 +479,16 @@ export class TermsComputer {
 
   // =============================================================== update
 
+  /**
+   * What's drawn, onto the 3D screen: its bytes, as they are. Handed the canvas itself, the browser
+   * took longer turning it into a texture than drawing the whole office round it, every frame.
+   */
+  private show(): void {
+    const px = this.g.getImageData(0, 0, W, H).data;
+    this.texture.image = { data: px as unknown as Uint8Array, width: W, height: H } as typeof this.texture.image;
+    this.texture.needsUpdate = true;
+  }
+
   update(dt: number, camera: THREE.Camera): void {
     this.time += dt;
     this.dt = dt;
@@ -534,7 +551,7 @@ export class TermsComputer {
     this.draw();
     const h = this.at(this.mx, this.my);
     this.hoverId = h?.id ?? '';
-    this.texture.needsUpdate = true;
+    this.show();
   }
 
   // ============================================================== drawing

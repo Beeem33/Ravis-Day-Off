@@ -505,16 +505,35 @@ const V3 = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3
  * A run of blood down a face, from `a`, `len` long and about `w` either side: it wanders, thickens
  * and thins, and ends in the bead it's running from.
  */
+/** What the noise's hash makes of a whole number, worked out here (it's touchy about how it's rounded). */
+const hashed = (v: number): number => Math.fround(Math.fround(Math.fround(Math.fround(v * Math.fround(0.3183099)) + Math.fround(0.1)) % 1) * 17);
 const BLOOD_RUN = /* glsl */ `
+// (cvNoise along a line: at (x, whole, whole), those two hashed already)
+float cvLine(float x, float y, float z) {
+  float i = floor(x), f = fract(x);
+  vec2 h = fract(vec2(i, i + 1.0) * 0.3183099 + 0.1) * 17.0;
+  h = fract(h * y * z * (h + y + z));
+  return mix(h.x, h.y, f * f * (3.0 - 2.0 * f));
+}
 float bloodRun(vec2 p, vec2 a, float len, float w, float s) {
   float d = a.y - p.y;
   if (d < -0.004 || len < 0.002) return 0.0;
   float t = d / len;
-  float x = a.x + (cvNoise(vec3(p.y * 55.0, s, 1.0)) - 0.5) * 0.013 * smoothstep(0.0, 0.025, d);
+  float x = a.x + (cvLine(p.y * 55.0, s, ${hashed(1)}) - 0.5) * 0.013 * smoothstep(0.0, 0.025, d);
   float b = (t - 0.93) / 0.07;
-  float ww = w * (mix(1.2, 0.62, smoothstep(0.0, 0.6, t)) + 0.6 * exp(-b * b)) * (0.7 + 0.6 * cvNoise(vec3(p.y * 170.0, s, 4.0)));
+  float ww = w * (mix(1.2, 0.62, smoothstep(0.0, 0.6, t)) + 0.6 * exp(-b * b)) * (0.7 + 0.6 * cvLine(p.y * 170.0, s, ${hashed(4)}));
   return (1.0 - smoothstep(ww * 0.45, ww, abs(p.x - x))) * smoothstep(-0.004, 0.0, d) * (1.0 - smoothstep(0.96, 1.04, t));
 }`;
+
+// Every run of blood on him, and all the noise: from the top of it, how wide, its seed. One loop
+// apiece (to uOne, which is 1, so it stays a loop): Windows' shader compiler took over a second on
+// each of his thirteen materials with them written out one after another.
+const RUNS = /* glsl */ `
+const vec4 RUN[9] = vec4[9](
+  vec4(0.0055, -0.043, 0.0048, ${hashed(3)}), vec4(-0.0055, -0.043, 0.0036, ${hashed(11)}), vec4(0.012, -0.05, 0.0028, ${hashed(23)}),
+  vec4(0.036, 0.05, 0.004, ${hashed(37)}), vec4(-0.02, -0.066, 0.0036, ${hashed(51)}),
+  vec4(-0.02, 0.002, 0.0048, ${hashed(61)}), vec4(0.021, 0.0, 0.0044, ${hashed(73)}), vec4(0.012, -0.012, 0.004, ${hashed(89)}),
+  vec4(-0.036, -0.05, 0.0042, ${hashed(97)}));`;
 
 export interface BeatenFace {
   /**
@@ -569,6 +588,7 @@ export function beatenFace(model: THREE.Object3D, head: () => Frame, skip: (o: T
     uJaw: { value: 0 },
     uBeat: { value: 0 },
     uStain: { value: 0 },
+    uOne: { value: 1 },
     uChestC: { value: new THREE.Vector3() },
     uChestU: { value: new THREE.Vector3(0, 1, 0) },
     uChestF: { value: new THREE.Vector3(0, 0, 1) },
@@ -627,21 +647,60 @@ if (uBeat > 0.0 && aArm < 0.5) {
 uniform float uBeat;
 uniform float uStain;
 uniform float uJaw;
+uniform int uOne;
 varying vec3 vCave;
 varying vec3 vChest;
 varying vec3 vRest;
 float vWet = 0.0;
 ${CAVE_NOISE}
-${BLOOD_RUN}`)
+${BLOOD_RUN}
+${RUNS}`)
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
 // Beaten: bruised round the eyes and down one cheek and his jaw, blood from his nose,
 // a split brow and the corner of his mouth (head frame: y up, z out of his face)
-if (uBeat > 0.0 && vCave.z > 0.02) {
+bool onFace = uBeat > 0.0 && vCave.z > 0.02;
+bool onChest = uStain > 0.0 && vChest.z > 0.02 && vChest.z < 0.42 && vChest.y < -0.02 && vChest.y > -0.62;
+bool onJaw = uJaw > 0.0 && vRest.y > 1.46 && vRest.y < 1.64 && vRest.z < 0.02;
+float nz[9];
+float rn[9];
+if (onFace || onChest || onJaw) {
+  // (what each needs, and how far each has run: nothing, for a part of him this isn't)
+  vec3 at[9];
+  at[0] = vCave * 140.0;
+  at[1] = vCave * 230.0;
+  at[2] = vChest * 90.0;
+  at[3] = vRest * 160.0;
+  at[4] = vRest * 420.0 + 9.0;
+  at[5] = vec3(vRest.x * 120.0, vRest.y * 38.0, 4.0);
+  at[6] = vRest * 210.0 + 6.0;
+  at[7] = vRest * 70.0;
+  at[8] = vec3(vRest.x * 75.0, vRest.y * 45.0, 3.0);
+  for (int i = 0; i < 9 * uOne; i++) {
+    bool on = i < 2 ? onFace : i == 2 ? onChest : onJaw;
+    nz[i] = on ? cvNoise(at[i]) : 0.0;
+  }
+  float far = smoothstep(0.35, 0.7, uBeat);
+  float len[9];
+  len[0] = 0.034 + 0.035 * far;
+  len[1] = 0.02 + 0.03 * far;
+  len[2] = 0.02 + 0.03 * far;
+  len[3] = 0.13 * smoothstep(0.55, 0.95, uBeat);
+  len[4] = 0.06 * smoothstep(0.45, 0.85, uBeat);
+  len[5] = 0.085 * uJaw;
+  len[6] = 0.075 * uJaw;
+  len[7] = 0.085 * uJaw;
+  len[8] = 0.07 * uJaw;
+  for (int i = 0; i < 9 * uOne; i++) {
+    vec2 p = i < 5 ? vCave.xy : i < 8 ? vec2(vRest.x, vRest.y - 1.544) : vec2(vRest.z, vRest.y - 1.6);
+    rn[i] = bloodRun(p, RUN[i].xy, (i < 5 ? onFace : onJaw) ? len[i] : 0.0, RUN[i].z, RUN[i].w);
+  }
+}
+if (onFace) {
   vec3 f = vCave;
   float front = smoothstep(0.03, 0.075, f.z) * (1.0 - smoothstep(0.16, 0.2, length(f)));
-  float n = cvNoise(f * 140.0);
+  float n = nz[0];
   float b1 = (1.0 - smoothstep(0.012, 0.032, length(f.xy - vec2(0.034, 0.016)))) * smoothstep(0.12, 0.32, uBeat);
   float b2 = (1.0 - smoothstep(0.012, 0.03, length(f.xy - vec2(-0.034, 0.016)))) * smoothstep(0.5, 0.7, uBeat);
   float b3 = (1.0 - smoothstep(0.01, 0.036, length((f.xy - vec2(-0.05, -0.034)) * vec2(1.0, 1.3)))) * smoothstep(0.3, 0.5, uBeat);
@@ -649,15 +708,13 @@ if (uBeat > 0.0 && vCave.z > 0.02) {
   float bruise = clamp(max(max(b1, b2), max(b3, b4)) * (0.7 + 0.4 * n), 0.0, 1.0) * front;
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.36, 0.13, 0.24), vec3(0.16, 0.05, 0.11), n), bruise * 0.78);
   // (from both nostrils, one worse than the other, over his lips and down his chin; caught and smeared round his mouth)
-  float far = smoothstep(0.35, 0.7, uBeat);
-  float nose = max(bloodRun(f.xy, vec2(0.0055, -0.043), 0.034 + 0.035 * far, 0.0048, 3.0), bloodRun(f.xy, vec2(-0.0055, -0.043), 0.02 + 0.03 * far, 0.0036, 11.0));
-  nose = max(nose, bloodRun(f.xy, vec2(0.012, -0.05), 0.02 + 0.03 * far, 0.0028, 23.0));
+  float nose = max(max(rn[0], rn[1]), rn[2]);
   float smear = 1.0 - length((f.xy - vec2(0.003, -0.05)) * vec2(52.0, 95.0));
-  nose = max(nose, smoothstep(0.42, 0.62, smear * 0.7 + cvNoise(f * 230.0) * 0.45) * 0.75);
+  nose = max(nose, smoothstep(0.42, 0.62, smear * 0.7 + nz[1] * 0.45) * 0.75);
   nose *= smoothstep(0.22, 0.38, uBeat);
   float brow = 1.0 - smoothstep(0.004, 0.009, length(f.xy - vec2(0.032, 0.05)) + 0.004 * (n - 0.5));
-  brow = max(brow, bloodRun(f.xy, vec2(0.036, 0.05), 0.13 * smoothstep(0.55, 0.95, uBeat), 0.004, 37.0)) * smoothstep(0.55, 0.7, uBeat);
-  float lip = bloodRun(f.xy, vec2(-0.02, -0.066), 0.06 * smoothstep(0.45, 0.85, uBeat), 0.0036, 51.0) * smoothstep(0.45, 0.6, uBeat);
+  brow = max(brow, rn[3]) * smoothstep(0.55, 0.7, uBeat);
+  float lip = rn[4] * smoothstep(0.45, 0.6, uBeat);
   float bl = clamp(max(nose, max(brow, lip)), 0.0, 1.0) * front;
   // Thick and dark down the middle of a run, thinner and redder at its edges
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.34, 0.016, 0.012), vec3(0.15, 0.004, 0.005), smoothstep(0.35, 1.0, bl) * (0.55 + 0.45 * n)), smoothstep(0.0, 0.45, bl) * 0.95);
@@ -666,9 +723,9 @@ if (uBeat > 0.0 && vCave.z > 0.02) {
 // What's run off his chin: down the front of him from under his collar, soaked into the
 // shirt and the suit, more of it the longer it goes on (chest frame: origin the base of his
 // neck, y up his spine, z out of his chest)
-if (uStain > 0.0 && vChest.z > 0.02 && vChest.z < 0.42 && vChest.y < -0.02 && vChest.y > -0.62) {
+if (onChest) {
   vec3 c = vChest;
-  float n = cvNoise(c * 90.0);
+  float n = nz[2];
   // a soak under the chin, spreading
   float soak = 1.0 - smoothstep(0.0, 0.03 + 0.05 * uStain, length((c.xy - vec2(0.008, -0.075)) * vec2(1.0, 0.75)) - 0.02 * n);
   // (how it goes on down the front of him from there is in his clothes: see soakShirt)
@@ -681,13 +738,13 @@ if (uStain > 0.0 && vChest.z > 0.02 && vChest.z < 0.42 && vChest.y < -0.02 && vC
 }
 // Where the bat caught him, and what came out of his mouth (his face's own rest frame: his left −X, the
 // mouth at y 1.544, z out behind him)
-if (uJaw > 0.0 && vRest.y > 1.46 && vRest.y < 1.64 && vRest.z < 0.02) {
+if (onJaw) {
   vec3 r = vRest;
   vec2 m = vec2(r.x, r.y - 1.544);
   float front = 1.0 - smoothstep(-0.05, -0.028, r.z);
   float side = 1.0 - smoothstep(-0.012, 0.012, r.z);
-  float n = cvNoise(r * 160.0);
-  float n2 = cvNoise(r * 420.0 + 9.0);
+  float n = nz[3];
+  float n2 = nz[4];
   // The whole of that cheek and jaw: swelling dark, the weal of the barrel redder across the middle of it
   vec2 q = vec2(r.z + 0.03, r.y - 1.552);
   float left = 1.0 - smoothstep(-0.034, -0.02, r.x);
@@ -703,28 +760,28 @@ if (uJaw > 0.0 && vRest.y > 1.46 && vRest.y < 1.64 && vRest.z < 0.02) {
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.03, 0.035), clamp(weal * smoothstep(0.25, 0.7, n * 0.6 + n2 * 0.5) * 1.1, 0.0, 0.85) * uJaw);
   // Split open along the bone: ragged, dark down in it, wet at the lips of it
   float gx = r.z + 0.034;
-  float line = abs(r.y - 1.549 - gx * 0.42 - 0.0035 * (cvNoise(vec3(gx * 260.0, 3.0, 1.0)) - 0.5) * 2.0);
+  float line = abs(r.y - 1.549 - gx * 0.42 - 0.0035 * (cvLine(gx * 260.0, ${hashed(3)}, ${hashed(1)}) - 0.5) * 2.0);
   float open = 0.0042 * (1.0 - smoothstep(0.004, 0.021, abs(gx))) * (0.7 + 0.6 * n);
   float gash = left * (1.0 - smoothstep(open * 0.6, open + 0.0009, line)) * step(0.0004, open);
   float lipG = left * (1.0 - smoothstep(open + 0.0006, open + 0.0042, line)) * step(0.0004, open);
   // From his mouth: over both lips, down his chin in sheets and strings, flung across his far cheek
   float pour = 0.0;
   if (front > 0.0) {
-    float wide = 0.021 + 0.012 * cvNoise(vec3(r.y * 90.0, 2.0, 5.0));
+    float wide = 0.021 + 0.012 * cvLine(r.y * 90.0, ${hashed(2)}, ${hashed(5)});
     float sheet = (1.0 - smoothstep(wide * 0.75, wide, abs(m.x - 0.003))) * smoothstep(0.0135, 0.008, m.y);
     float gone = 0.02 + 0.075 * uJaw;
-    float ends = smoothstep(-gone, -gone + 0.02 + 0.03 * cvNoise(vec3(r.x * 150.0, 1.0, 8.0)), m.y);
-    pour = sheet * ends * smoothstep(0.26, 0.48, cvNoise(vec3(r.x * 120.0, r.y * 38.0, 4.0)) + 0.3 * smoothstep(-0.03, 0.0, m.y));
-    pour = max(pour, bloodRun(m, vec2(-0.02, 0.002), 0.085 * uJaw, 0.0048, 61.0));
-    pour = max(pour, bloodRun(m, vec2(0.021, 0.0), 0.075 * uJaw, 0.0044, 73.0));
-    pour = max(pour, bloodRun(m, vec2(0.012, -0.012), 0.085 * uJaw, 0.004, 89.0));
+    float ends = smoothstep(-gone, -gone + 0.02 + 0.03 * cvLine(r.x * 150.0, ${hashed(1)}, ${hashed(8)}), m.y);
+    pour = sheet * ends * smoothstep(0.26, 0.48, nz[5] + 0.3 * smoothstep(-0.03, 0.0, m.y));
+    pour = max(pour, rn[5]);
+    pour = max(pour, rn[6]);
+    pour = max(pour, rn[7]);
     pour *= front * smoothstep(1.468, 1.49, r.y);
   }
-  float flung = smoothstep(-0.01, 0.03, r.x) * side * smoothstep(0.7, 0.76, cvNoise(r * 210.0 + 6.0) * 0.7 + cvNoise(r * 70.0) * 0.3) * smoothstep(1.6, 1.575, r.y) * smoothstep(1.485, 1.5, r.y);
-  float run = left * side * bloodRun(vec2(r.z, r.y - 1.6), vec2(-0.036, -0.05), 0.07 * uJaw, 0.0042, 97.0);
+  float flung = smoothstep(-0.01, 0.03, r.x) * side * smoothstep(0.7, 0.76, nz[6] * 0.7 + nz[7] * 0.3) * smoothstep(1.6, 1.575, r.y) * smoothstep(1.485, 1.5, r.y);
+  float run = left * side * rn[8];
   float b = clamp(max(max(pour, flung), max(run, lipG * 0.85)), 0.0, 1.0) * smoothstep(0.0, 0.3, uJaw);
   // (thin where it's run over him, near black where it lies thick)
-  float thick = smoothstep(0.3, 0.75, cvNoise(vec3(r.x * 75.0, r.y * 45.0, 3.0)) * 0.7 + n2 * 0.3);
+  float thick = smoothstep(0.3, 0.75, nz[8] * 0.7 + n2 * 0.3);
   vec3 blood = mix(vec3(0.25, 0.011, 0.01), vec3(0.055, 0.001, 0.003), smoothstep(0.35, 1.0, b) * thick);
 #ifdef BEARD
   blood *= 0.4;

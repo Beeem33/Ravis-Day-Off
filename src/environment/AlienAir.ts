@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices } from '../core/mergeVertices';
 
 /**
  * AlienAir — what the alien levels' light and air are made of, shared by
@@ -137,11 +138,8 @@ export function air<M extends THREE.Material>(mat: M, o: AirOpts = {}): M {
       .replace(
         '#include <fog_fragment>',
         `#ifdef USE_FOG
-          #ifdef FOG_EXP2
-            float airF = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-          #else
-            float airF = smoothstep(fogNear, fogFar, vFogDepth);
-          #endif
+          // (the thickening kind of fog, as shaderPatches gives it)
+          float airF = fogNear < -100000.0 ? 1.0 - exp(-fogFar * fogFar * vFogDepth * vFogDepth) : smoothstep(fogNear, fogFar, vFogDepth);
           ${o.lum ? 'airF *= 1.0 - 0.45 * min(vLum, 1.0);' : ''}
           ${
             add

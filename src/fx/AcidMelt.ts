@@ -18,20 +18,28 @@ import type { Slobber } from './Slobber';
  * him and `eat` how far it's got, 0..1 each.
  */
 
+// (loops that go on to a number out of a uniform, uOne, which is 1: Windows' shader compiler writes
+// out every turn of a loop it can count, and took over a second on each of these)
 const NOISE = /* glsl */ `
+  uniform int uOne;
   float mh(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
   float mn(vec3 p) {
     vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(mix(mh(i), mh(i + vec3(1,0,0)), f.x), mix(mh(i + vec3(0,1,0)), mh(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(mh(i + vec3(0,0,1)), mh(i + vec3(1,0,1)), f.x), mix(mh(i + vec3(0,1,1)), mh(i + vec3(1,1,1)), f.x), f.y), f.z);
   }
-  float mf(vec3 p) { return 0.55 * mn(p) + 0.29 * mn(p * 2.13 + 7.1) + 0.16 * mn(p * 4.4 + 3.7); }
+  const vec3 MF[3] = vec3[3](vec3(0.55, 1.0, 0.0), vec3(0.29, 2.13, 7.1), vec3(0.16, 4.4, 3.7));
+  float mf(vec3 p) {
+    float s = 0.0;
+    for (int i = 0; i < 3 * uOne; i++) s += MF[i].x * mn(p * MF[i].y + MF[i].z);
+    return s;
+  }
   // Foam: round bubbles packed together, each one swelling and going in its own time. 0 between them .. 1 on top of one
   float mFoam(vec3 p, float t) {
     vec3 i = floor(p), f = fract(p);
     float best = 0.0;
-    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
-      vec3 o = vec3(float(x), float(y), float(z));
+    for (int n = 0; n < 27 * uOne; n++) {
+      vec3 o = vec3(float(n / 9), float((n / 3) % 3), float(n % 3)) - 1.0;
       float h = mh(i + o);
       vec3 c = o + 0.5 + 0.42 * (vec3(h, fract(h * 57.3), fract(h * 113.7)) * 2.0 - 1.0) - f;
       float r = 0.62 * fract(h * 7.7 + t * (0.5 + h));
@@ -63,7 +71,7 @@ const RATE: Record<Kind, [number, number]> = {
   [Kind.Other]: [-0.2, 0.9]
 };
 
-type Uni = Record<'uEat' | 'uWet' | 'uT' | 'uSeed', { value: number }>;
+type Uni = Record<'uEat' | 'uWet' | 'uT' | 'uSeed' | 'uOne', { value: number }>;
 
 /** A copy of `m`, that the acid eats. */
 function eaten(m: THREE.MeshStandardMaterial, kind: Kind, uni: Uni): THREE.MeshStandardMaterial {
@@ -125,11 +133,13 @@ function eaten(m: THREE.MeshStandardMaterial, kind: Kind, uni: Uni): THREE.MeshS
               ? 'if (mG > 0.0) discard;'
               : `// Through: raw, stranded, wet; yellow where there was fat; burnt in patches; and then what's under it
           mRaw = smoothstep(0.0, 0.05, mG);
-          float str = mf(vRest * vec3(120.0, 17.0, 120.0) + 3.0);
-          float pits = mf(vRest * 58.0 + 11.0);
+          const vec4 AT[3] = vec4[3](vec4(120.0, 17.0, 120.0, 3.0), vec4(58.0, 58.0, 58.0, 11.0), vec4(24.0, 24.0, 24.0, 31.0));
+          float lay[3];
+          for (int i = 0; i < 3 * uOne; i++) lay[i] = mf(vRest * AT[i].xyz + AT[i].w);
+          float str = lay[0], pits = lay[1];
           vec3 meat = mix(vec3(0.09, 0.006, 0.007), vec3(0.32, 0.036, 0.028), str);
           meat = mix(meat, vec3(0.52, 0.31, 0.12), smoothstep(0.6, 0.75, pits) * (1.0 - smoothstep(0.12, 0.45, mG)) * 0.75);
-          meat = mix(meat, vec3(0.025, 0.013, 0.01), smoothstep(0.52, 0.72, mf(vRest * 24.0 + 31.0)) * 0.85);
+          meat = mix(meat, vec3(0.025, 0.013, 0.01), smoothstep(0.52, 0.72, lay[2]) * 0.85);
           diffuseColor.rgb = mix(diffuseColor.rgb, meat, mRaw);`
           }
         }`
@@ -147,8 +157,9 @@ function eaten(m: THREE.MeshStandardMaterial, kind: Kind, uni: Uni): THREE.MeshS
           // Its lie, out of its own height (slope taken on him, not between pixels, which comes out in blocks)
           vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
           float near = 1.0 - smoothstep(1.2, 5.0, length(vViewPosition));
-          float h0 = mLie(vRest);
-          vec3 sl = (vec3(mLie(vRest + vec3(0.0016, 0.0, 0.0)), mLie(vRest + vec3(0.0, 0.0016, 0.0)), mLie(vRest + vec3(0.0, 0.0, 0.0016))) - h0) / 0.0016;
+          float lie[4];
+          for (int i = 0; i < 4 * uOne; i++) lie[i] = mLie(vRest + 0.0016 * vec3(float(i == 1), float(i == 2), float(i == 3)));
+          vec3 sl = (vec3(lie[1], lie[2], lie[3]) - lie[0]) / 0.0016;
           float amp = 0.0042 * mRaw * near;
           float hx = dot(sl, dFdx(vRest)) * amp, hy = dot(sl, dFdy(vRest)) * amp;
           vec3 r1 = cross(dy, normal), r2 = cross(normal, dx);
@@ -166,7 +177,9 @@ function eaten(m: THREE.MeshStandardMaterial, kind: Kind, uni: Uni): THREE.MeshS
           float patchy = smoothstep(0.3, 0.62, mn(vRest * 31.0 + vec3(0.0, uT * 0.5, 9.0)));
           // (too far off to see one from the next: the colour of the lot of them)
           float fine = length(fwidth(vRest));
-          float b = max(mix(mFoam(vRest * 190.0, uT * 1.1), 0.42, smoothstep(0.0012, 0.0032, fine)), 0.75 * mix(mFoam(vRest * 390.0 + 5.0, uT * 1.7), 0.42, smoothstep(0.0006, 0.0016, fine)));
+          float foam[2];
+          for (int i = 0; i < 2 * uOne; i++) foam[i] = mFoam(i == 0 ? vRest * 190.0 : vRest * 390.0 + 5.0, uT * (i == 0 ? 1.1 : 1.7));
+          float b = max(mix(foam[0], 0.42, smoothstep(0.0012, 0.0032, fine)), 0.75 * mix(foam[1], 0.42, smoothstep(0.0006, 0.0016, fine)));
           float k = mFizz * live * patchy * smoothstep(0.03, 0.45, b);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.43, 0.21) * (0.35 + 0.65 * b), k * mix(0.85, 0.6, smoothstep(0.0012, 0.0032, fine)));
           totalEmissiveRadiance += vec3(0.16, 0.3, 0.07) * k * b * 0.45;
@@ -301,7 +314,7 @@ export class AcidMelt {
   readonly group = new THREE.Group();
   wet = 0;
   eat = 0;
-  private uni: Uni = { uEat: { value: 0 }, uWet: { value: 0 }, uT: { value: 0 }, uSeed: { value: 0 } };
+  private uni: Uni = { uEat: { value: 0 }, uWet: { value: 0 }, uT: { value: 0 }, uSeed: { value: 0 }, uOne: { value: 1 } };
   private mine: THREE.Material[] = [];
   private films: THREE.SkinnedMesh[] = [];
   private skins: THREE.SkinnedMesh[] = [];

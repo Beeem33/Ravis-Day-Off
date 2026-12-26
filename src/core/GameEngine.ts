@@ -8,6 +8,7 @@ import { EventBus, Events } from './EventBus';
 import { Colognes } from '../entities/Colognes';
 import { TOUCH } from './Touch';
 import { installLightLock } from '../fx/LightLock';
+import { installTargetTwin } from '../fx/TargetTwin';
 
 /**
  * A GameScene owns its own THREE.Scene/camera and is driven by the engine.
@@ -100,6 +101,10 @@ export class GameEngine {
     // The number of lights each scene is drawn with never changes mid-level: a lamp shown or
     // hidden would otherwise rebuild every lit shader on that frame (see LightLock)
     installLightLock(this.renderer);
+    // ...and the same shaders do for a render target as for the screen
+    installTargetTwin(this.renderer);
+    // (asking after every shader's mistakes holds everything up while it's built: only while they're being written)
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     const dpr = window.devicePixelRatio || 1;
     // A phone's GPU is a fraction of a PC's: it may drop below 1x, and starts at 1x
     this.scaleMin = Math.min(dpr, TOUCH ? 0.6 : 1);

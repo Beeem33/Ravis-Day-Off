@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices } from '../core/mergeVertices';
 import { CAVE_X, CAVE_MOUTH_Z, CHASM, LEDGE_Y, DENS, baseY, chasmFar, chasmNear, fbm, groundY, halfWidth, ridged, valleyX } from './Level16Builder';
 
 /**

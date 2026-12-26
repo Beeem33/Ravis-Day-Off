@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices } from '../core/mergeVertices';
 import type { Collider } from './OfficeLevelBuilder';
 import { makeCanvas } from './Level8Builder';
 import { triplanar, fbm, ridged, periodicFbm, type Level16Data } from './Level16Builder';

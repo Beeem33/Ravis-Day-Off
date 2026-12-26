@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { furnishStation, airlock, RECEIVER, type StationAnim, stationHull } from './Level16Station';
-import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices } from '../core/mergeVertices';
 import type { Collider } from './OfficeLevelBuilder';
 import type { CombatLevel } from '../scenes/CombatScene';
 import { makeCanvas } from './Level8Builder';
@@ -516,7 +517,8 @@ function spongeCanvas(put: (h: number, i: number, j: number, d: Uint8ClampedArra
   const c = makeCanvas(S, S);
   const g = c.getContext('2d')!;
   const img = g.createImageData(S, S);
-  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) put(spongePx[j * S + i], i, j, img.data, (j * S + i) * 4);
+  const d = img.data; // (asked for once: the asking's slow)
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) put(spongePx[j * S + i], i, j, d, (j * S + i) * 4);
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;

@@ -53,6 +53,7 @@ import type { RaviRig } from '../entities/RaviVisual';
 import { dressSuitBody } from '../entities/SuitDress';
 import type { HelmetBreath } from '../core/AudioManager';
 import { HelmetVisor } from '../ui/HelmetVisor';
+import { FisheyeLens } from '../fx/FisheyeLens';
 import { AcidBubbles } from '../fx/AcidBubbles';
 import { puddleMaterial } from '../fx/AcidPuddle';
 import { Controls } from '../core/Controls';
@@ -253,6 +254,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   /** Looking out through his helmet's visor. */
   private visor!: HelmetVisor;
   private breath!: HelmetBreath;
+  private lens = new FisheyeLens();
   /** His arms doing the breaststroke in the lake. */
   private swimArms!: SwimArms;
   private bubbles!: AcidBubbles;
@@ -767,6 +769,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     RaviVisual.dressBody = null;
     this.eatFade?.remove();
     this.visor?.dispose();
+    this.lens.dispose();
     this.breath?.stop();
     this.ctx.audio.helmetGuns(false);
     this.swimArms?.dispose();
@@ -5238,6 +5241,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   render(renderer: THREE.WebGLRenderer): void {
     this.warmUp(renderer, this.player.camera);
-    renderer.render(this.scene, this.player.camera);
+    // Through the helmet's glass, while it's his eyes we're looking out of
+    if (this.visor.visible) this.lens.render(renderer, this.scene, this.player.camera);
+    else renderer.render(this.scene, this.player.camera);
   }
 }

@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import { Supplies } from './Supplies';
 import { Vending } from './Vending';
 import { LEVELS, type LevelId } from './EventBus';
+import { Colognes } from '../entities/Colognes';
 
 /**
  * The save slots: three of them, kept in this browser.
@@ -9,7 +10,8 @@ import { LEVELS, type LevelId } from './EventBus';
  * A run belongs to a slot from the moment it's started (NEW GAME asks which),
  * and saves itself into it: on reaching a level, and at every checkpoint in
  * one. What's kept is exactly what dying puts back — the level, the
- * checkpoint, and the drinks and credits he had there — so a loaded game and
+ * checkpoint, and the drinks and credits he had there, and the colognes he's
+ * found — so a loaded game and
  * a retry can never disagree. The pause menu's SAVE GAME puts the same thing
  * in whichever slot is picked, and carries on in that one.
  *
@@ -29,6 +31,8 @@ export interface SaveData {
   credits: number;
   frenzy: number;
   amped: number;
+  /** The colognes found in this run (null: saved before a run kept its own). */
+  colognes: string[] | null;
   /** Seconds played. */
   played: number;
   /** When it was saved (ms). */
@@ -74,6 +78,7 @@ export class SaveGame {
         credits: Math.floor(num(raw.credits)),
         frenzy: Math.floor(num(raw.frenzy)),
         amped: Math.floor(num(raw.amped)),
+        colognes: Array.isArray(raw.colognes) ? raw.colognes.filter((c) => typeof c === 'string') : null,
         played: num(raw.played),
         at: num(raw.at),
         done: raw.done === true,
@@ -116,6 +121,7 @@ export class SaveGame {
       cp: SaveGame.cp,
       deadbull: Supplies.kept,
       ...Vending.kept,
+      colognes: [...Colognes.found()],
       played: Math.round(SaveGame.played),
       at: Date.now(),
       done,
@@ -131,7 +137,24 @@ export class SaveGame {
 
   // ------------------------------------------------------------- the run
 
-  /** A new game in a slot (whatever was in it goes), or a level off the admin list (null). */
+  /** A new game: from nothing, his colognes too. (Slot null: played without being kept.) */
+  static newGame(slot: number | null): void {
+    // Games saved before a run kept its own colognes: what's been found up to now is theirs, before it goes
+    const had = [...Colognes.found()];
+    for (let s = 1; s <= SLOTS; s++) {
+      const d = SaveGame.read(s);
+      if (!d || d.colognes) continue;
+      try {
+        localStorage.setItem(KEY(s), JSON.stringify({ ...d, colognes: had }));
+      } catch {
+        /* no room: it goes on as it was */
+      }
+    }
+    SaveGame.begin(slot);
+    Colognes.restore([]);
+  }
+
+  /** A run started in a slot (whatever was in it goes), or a level off the level list (null). */
   static begin(slot: number | null): void {
     SaveGame.slot = slot;
     SaveGame.played = 0;
@@ -150,6 +173,7 @@ export class SaveGame {
     SaveGame.thumb = d.thumb;
     Supplies.restore(d.deadbull);
     Vending.restore(d);
+    if (d.colognes) Colognes.restore(d.colognes);
     return d;
   }
 
@@ -160,6 +184,11 @@ export class SaveGame {
     SaveGame.cp = cp;
     SaveGame.thumbIn = 6;
     if (SaveGame.slot !== null && SaveGame.write(SaveGame.slot) && fresh) SaveGame.saved();
+  }
+
+  /** Something that's his for good, wherever he dies next (a cologne): kept in the slot now, not at the next checkpoint. */
+  static keep(): void {
+    if (SaveGame.slot !== null) SaveGame.write(SaveGame.slot);
   }
 
   /** Back at the menu: the time played kept, and nothing more saved until a level's under way. */

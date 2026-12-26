@@ -8,8 +8,10 @@ import type { InputManager } from '../core/InputManager';
 
 /**
  * The fourteen ultra-niche colognes: one hidden somewhere in each of fourteen
- * levels, picked up by walking right up to it. An achievement each — they
- * stay collected between sessions (localStorage), and the menu lists them.
+ * levels, picked up by walking right up to it. An achievement each, and part
+ * of the run they're found in: a new game starts with none, and a saved game
+ * keeps its own (SaveGame), put back when it's loaded. The ones he has now
+ * are what the menu lists (localStorage, so they're there next time too).
  *
  * Every bottle is built here, procedurally, base at y = 0 and its label
  * facing +Z, about 12–14 cm tall. A level only has to say where its one goes:
@@ -150,6 +152,14 @@ class CologneHunt {
   has(id: CologneId): boolean {
     return this.found().has(id);
   }
+
+  /** The collection as a game was saved with it (or none, for a new one). */
+  restore(ids: readonly string[]): void {
+    this.save(new Set(COLOGNES.map((c) => c.id).filter((id) => ids.includes(id))));
+  }
+
+  /** One's just been added to the collection: the run's slot keeps it there and then. */
+  onCollect: (() => void) | null = null;
 
   private save(set: Set<CologneId>): void {
     try {
@@ -823,6 +833,7 @@ class CologneHunt {
     const set = this.found();
     set.add(id);
     this.save(set);
+    this.onCollect?.();
     this.audio?.cologneGet();
     this.toast(id, set.size);
   }

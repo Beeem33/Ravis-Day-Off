@@ -37,6 +37,8 @@ export class CameraFX {
   static fov = BASE_FOV;
   /** Thrown wider still, by a blow of melee V3's (deg). */
   static widen = 0;
+  /** Set for the length of one draw: a lens in front of the camera, taking its final field of view and changing its projection. */
+  static lens: ((cam: THREE.PerspectiveCamera) => void) | null = null;
   private static players = new WeakMap<THREE.Camera, Tracked>();
   private static trauma = 0;
   private static kickTarget = 0;
@@ -96,6 +98,7 @@ export class CameraFX {
         cam.quaternion.multiply(CameraFX.q.setFromEuler(CameraFX.e));
       }
       cam.updateMatrixWorld(true);
+      CameraFX.lens?.(cam);
       render(scene, camera);
       cam.quaternion.copy(CameraFX.saved);
       cam.fov = fov0;

@@ -29,19 +29,19 @@ export interface OutlinePoint {
   s: number;
 }
 
-/** The visor's opening: wide, square-shouldered, drawn in toward the chin, the chin piece up into the bottom. */
+/** The visor's opening: a wide round bubble, drawn in a little toward the chin, the chin piece up into the bottom. */
 export function visorOutline(aspect: number, n = 720): OutlinePoint[] {
   const raw: [number, number][] = [];
   const M = 4000;
-  const p = 2 / 3.7;
+  const p = 2 / 2.75;
   for (let i = 0; i < M; i++) {
     const a = (i / M) * Math.PI * 2;
     const c = Math.cos(a);
     const s = Math.sin(a);
-    let x = 0.955 * Math.sign(c) * Math.abs(c) ** p;
-    let y = 0.945 * Math.sign(s) * Math.abs(s) ** p;
+    let x = 0.95 * Math.sign(c) * Math.abs(c) ** p;
+    let y = 0.94 * Math.sign(s) * Math.abs(s) ** p;
     const low = Math.max(0, -y);
-    x *= 1 - 0.1 * low * low;
+    x *= 1 - 0.06 * low * low;
     if (y < 0) y += 0.085 * Math.exp(-((x / 0.24) ** 2)) * low * low;
     raw.push([x * aspect, y]);
   }

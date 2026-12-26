@@ -64,7 +64,7 @@ const PELLET_SPARK_RANGE = 15;
  * retry. The last of it before it winds down is the same music as it was
  * 76.96882 s before, to the sample: it goes back round from there.
  */
-const FIGHT_SONG = { url: 'audio/general-knight.mp3', loopStart: 122 - 76.96882, loopEnd: 122, drop: 11.4, level: 0.6 };
+const FIGHT_SONG = { url: 'audio/general-knight.mp3', loopStart: 122 - 76.96882, loopEnd: 122, drop: 11.4, level: 0.95 };
 /** A glancing blow from a car: this many hit points, and a shove this far. */
 const GLANCE_DAMAGE = 2;
 const GLANCE_SHOVE = 3;

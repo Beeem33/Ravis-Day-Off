@@ -95,6 +95,7 @@ Supplies.init(audio);
 QuickMelee.init(engine, input, audio);
 Vending.init(engine, input, audio);
 Colognes.input = input;
+Colognes.onCollect = () => SaveGame.keep();
 Colognes.uiRoot = uiRoot;
 
 // ---- Scene flow
@@ -220,7 +221,7 @@ bus.on(Events.ReturnToMenu, () => {
 // NEW GAME, into a slot
 bus.on<{ slot?: number }>(Events.StartGame, (p) => {
   audio.stopMenuMusic();
-  SaveGame.begin(p?.slot ?? null);
+  SaveGame.newGame(p?.slot ?? null);
   play('prologue');
 });
 // CONTINUE and LOAD GAME (from the main menu, or the pause menu in the middle of another)

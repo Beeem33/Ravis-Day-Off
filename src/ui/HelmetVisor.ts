@@ -24,6 +24,35 @@ interface Drop {
   trail: number;
 }
 
+/**
+ * `src` blurred by about `px` pixels: shrunk by halves and brought back up.
+ * (The canvas's own blur filter would do, but Safari hasn't got one, and
+ * drew all of this hard-edged.)
+ */
+function blurred(src: HTMLCanvasElement, px: number): HTMLCanvasElement {
+  const n = Math.max(1, Math.round(Math.log2(Math.max(1, px)) + 0.6));
+  const at = (w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] => {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, w);
+    c.height = Math.max(1, h);
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    return [c, g];
+  };
+  const sizes: [number, number][] = [[src.width, src.height]];
+  for (let i = 0; i < n; i++) sizes.push([Math.ceil(sizes[i][0] / 2), Math.ceil(sizes[i][1] / 2)]);
+  let c = src;
+  const go = ([w, h]: [number, number]): void => {
+    const [d, g] = at(w, h);
+    g.drawImage(c, 0, 0, w, h);
+    c = d;
+  };
+  for (let i = 1; i <= n; i++) go(sizes[i]);
+  for (let i = n - 1; i >= 0; i--) go(sizes[i]);
+  return c;
+}
+
 export class HelmetVisor {
   private el: HTMLDivElement;
   private frame: HTMLCanvasElement;
@@ -94,8 +123,14 @@ export class HelmetVisor {
     this.el.style.opacity = on ? '1' : '0';
   }
 
+  private shown = true;
   set visible(on: boolean) {
+    if (on === this.shown) return;
+    this.shown = on;
     this.el.style.display = on ? '' : 'none';
+  }
+  get visible(): boolean {
+    return this.shown;
   }
 
   dispose(): void {
@@ -203,20 +238,21 @@ export class HelmetVisor {
     }
     // Too near to be sharp: the ring a hair out, the lining well out
     const px = (H / 1080) * dpr;
-    g.filter = `blur(${(0.7 * px).toFixed(2)}px)`;
     g.drawImage(helmet, 0, 0);
-    const soft = document.createElement('canvas');
-    soft.width = c.width;
-    soft.height = c.height;
+    g.globalAlpha = 0.5;
+    g.drawImage(blurred(helmet, 1.2 * px), 0, 0);
+    g.globalAlpha = 1;
+    const soft = blurred(helmet, 5 * px);
+    const near = document.createElement('canvas');
+    near.width = c.width;
+    near.height = c.height;
+    const m = near.getContext('2d')!;
+    m.setTransform(dpr, 0, 0, dpr, dpr * pad, dpr * pad);
+    opening(m, 0.16);
+    m.fill();
     const s = soft.getContext('2d')!;
-    s.filter = `blur(${(5 * px).toFixed(2)}px)`;
-    s.drawImage(helmet, 0, 0);
-    s.filter = `blur(${(16 * px).toFixed(2)}px)`;
     s.globalCompositeOperation = 'destination-out';
-    s.setTransform(dpr, 0, 0, dpr, dpr * pad, dpr * pad);
-    opening(s, 0.16);
-    s.fill();
-    g.filter = 'none';
+    s.drawImage(blurred(near, 16 * px), 0, 0);
     g.drawImage(soft, 0, 0);
     // Darker the further round him it goes
     g.globalCompositeOperation = 'source-atop';
@@ -242,62 +278,69 @@ export class HelmetVisor {
     g.clip();
     const cx = W / 2;
     const u = H / 1080;
+    /** Something soft: drawn on its own, blurred by `blur`, and laid on. */
+    const soft = (blur: number, alpha: number, draw: (q: CanvasRenderingContext2D) => void): void => {
+      const q = document.createElement('canvas');
+      q.width = c.width;
+      q.height = c.height;
+      const x = q.getContext('2d')!;
+      x.setTransform(dpr, 0, 0, dpr, dpr * pad, dpr * pad);
+      draw(x);
+      g.globalAlpha = alpha;
+      g.drawImage(blurred(q, blur * u * dpr), -pad, -pad, W + pad * 2, H + pad * 2);
+      g.globalAlpha = 1;
+    };
     // Thicker to look through where it curves away: a shade at its edge, close in under the seal
-    for (const [w, a] of [[230, 0.05], [130, 0.07], [60, 0.11], [24, 0.2]] as const) {
-      g.filter = `blur(${w * u * 0.45}px)`;
-      g.strokeStyle = `rgba(2, 8, 14, ${a * 2})`;
-      g.lineWidth = w * u;
-      opening(g, 0.01);
-      g.stroke();
-    }
-    g.filter = 'none';
+    for (const [w, a] of [[190, 0.1], [90, 0.16], [30, 0.34]] as const)
+      soft(w * 0.4, a, (q) => {
+        q.strokeStyle = 'rgb(2, 8, 14)';
+        q.lineWidth = w * u;
+        opening(q, 0.01);
+        q.stroke();
+      });
     const tint = g.createLinearGradient(0, 0, 0, H);
-    tint.addColorStop(0, 'rgba(70, 120, 170, 0.075)');
-    tint.addColorStop(0.45, 'rgba(120, 180, 220, 0.015)');
-    tint.addColorStop(1, 'rgba(60, 90, 90, 0.05)');
+    tint.addColorStop(0, 'rgba(70, 120, 170, 0.06)');
+    tint.addColorStop(0.45, 'rgba(120, 180, 220, 0.01)');
+    tint.addColorStop(1, 'rgba(60, 90, 90, 0.04)');
     g.fillStyle = tint;
     g.fillRect(-pad, -pad, W + pad * 2, H + pad * 2);
-    // The helmet's ring, thrown back faintly off the inside of the glass, further in and out of focus
     g.globalCompositeOperation = 'lighter';
-    if (helmet) {
-      for (const [k, a, b] of [[0.9, 0.1, 5], [0.82, 0.045, 11]] as const) {
-        g.save();
-        g.globalAlpha = a;
-        g.filter = `blur(${b * u}px)`;
-        g.translate(cx, H * 0.5);
-        g.scale(k, k);
-        g.translate(-cx, -H * 0.5);
-        // (only the ring's bright enough to show)
-        opening(g, 0.075);
-        g.clip();
-        g.drawImage(helmet, -pad, -pad, W + pad * 2, H + pad * 2);
-        g.restore();
-      }
-    }
-    // Daylight on the curve of it: long soft crescents hugging the brow, brightest in the middle of their length
-    const crescent = (r: number, a0: number, a1: number, w: number, alpha: number, blur: number): void => {
-      const N = 40;
-      g.filter = `blur(${blur * u}px)`;
-      g.fillStyle = `rgba(222, 236, 255, ${alpha})`;
-      g.beginPath();
-      for (let i = 0; i <= N * 2; i++) {
-        const back = i > N;
-        const t = (back ? N * 2 - i : i) / N;
-        const a = a0 + (a1 - a0) * t;
-        const q = r + ((back ? -1 : 1) * w * u * Math.sin(t * Math.PI) ** 0.8) / H;
-        const x = cx + Math.cos(a) * W * 0.5 * q;
-        const y = H * 0.56 + Math.sin(a) * H * 0.58 * q;
-        if (i) g.lineTo(x, y);
-        else g.moveTo(x, y);
-      }
-      g.fill();
-    };
-    crescent(0.87, Math.PI * 1.07, Math.PI * 1.4, 34, 0.05, 16);
-    crescent(0.885, Math.PI * 1.12, Math.PI * 1.33, 5, 0.12, 2.5);
-    crescent(0.845, Math.PI * 1.15, Math.PI * 1.25, 2.5, 0.07, 1.5);
-    crescent(0.88, Math.PI * 1.66, Math.PI * 1.82, 14, 0.045, 7);
-    crescent(0.86, Math.PI * 0.08, Math.PI * 0.2, 18, 0.03, 10);
-    g.filter = 'none';
+    // The helmet's ring, thrown back faintly off the inside of the glass, further in and out of focus
+    if (helmet)
+      for (const [k, a, blur] of [[0.9, 0.09, 5], [0.81, 0.04, 11]] as const)
+        soft(blur, a, (q) => {
+          q.translate(cx, H * 0.5);
+          q.scale(k, k);
+          q.translate(-cx, -H * 0.5);
+          // (only the ring's bright enough to show)
+          opening(q, 0.075);
+          q.clip();
+          q.drawImage(helmet, -pad, -pad, W + pad * 2, H + pad * 2);
+        });
+    // Daylight on the bulge of it: soft crescents following its edge, tapering away at both ends
+    const line = visorOutline(W / H, 360);
+    const crescent = (from: number, to: number, inset: number, w: number, alpha: number, blur: number): void =>
+      soft(blur, alpha, (q) => {
+        const N = 60;
+        q.fillStyle = 'rgb(222, 236, 255)';
+        q.beginPath();
+        for (let i = 0; i <= N * 2 + 1; i++) {
+          const back = i > N;
+          const t = (back ? N * 2 + 1 - i : i) / N;
+          const p = line[(Math.round((from + (to - from) * t) * 360) + 720) % 360];
+          const k = inset - (back ? 1 : 0) * w * Math.sin(t * Math.PI) ** 1.2;
+          const x = cx + (p.x * k * H) / 2;
+          const y = H / 2 - (p.y * k * H) / 2;
+          if (i) q.lineTo(x, y);
+          else q.moveTo(x, y);
+        }
+        q.fill();
+      });
+    // (round from the right-hand side, anticlockwise: the brow, left of the middle, is about a third of the way)
+    crescent(0.29, 0.45, 0.91, 0.07, 0.07, 16);
+    crescent(0.32, 0.43, 0.9, 0.014, 0.16, 4);
+    crescent(0.08, 0.16, 0.9, 0.035, 0.06, 9);
+    crescent(0.84, 0.92, 0.9, 0.04, 0.035, 12);
     // Hairline scratches: seen where the light catches them, up by the brow, and hardly anywhere else
     let seed = 7;
     const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -328,17 +371,16 @@ export class HelmetVisor {
       g.fillRect(x - r * 2, y - r * 2, r * 4, r * 4);
     }
     // A smudge, low on the left, where a glove wiped it
-    g.save();
-    g.translate(W * 0.2, H * 0.72);
-    g.rotate(-0.5);
-    g.filter = `blur(${7 * u}px)`;
-    for (let i = 0; i < 9; i++) {
-      g.fillStyle = `rgba(214, 224, 232, ${0.012 + rnd() * 0.014})`;
-      g.beginPath();
-      g.ellipse((rnd() - 0.5) * 40 * u, (i - 4) * 13 * u, (90 + rnd() * 50) * u, (5 + rnd() * 6) * u, 0, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.restore();
+    soft(8, 1, (q) => {
+      q.translate(W * 0.2, H * 0.72);
+      q.rotate(-0.5);
+      for (let i = 0; i < 9; i++) {
+        q.fillStyle = `rgba(214, 224, 232, ${0.012 + rnd() * 0.014})`;
+        q.beginPath();
+        q.ellipse((rnd() - 0.5) * 40 * u, (i - 4) * 13 * u, (90 + rnd() * 50) * u, (5 + rnd() * 6) * u, 0, 0, Math.PI * 2);
+        q.fill();
+      }
+    });
     g.globalCompositeOperation = 'source-over';
     g.restore();
 

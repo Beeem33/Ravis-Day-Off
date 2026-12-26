@@ -59,11 +59,11 @@ export class MenuUI {
         ${this.header()}
         ${at ? `<button class="menu-item" data-act="continue">CONTINUE<span class="mi-sub">SLOT ${last} · LEVEL ${at.n} — ${at.name}</span></button>` : ''}
         <button class="menu-item" data-act="new">NEW GAME</button>
+        <button class="menu-item" data-act="admin">LEVEL SELECT</button>
         ${any ? '<button class="menu-item" data-act="load">LOAD GAME</button>' : ''}
         <button class="menu-item" data-act="audio">AUDIO SETTINGS</button>
         <button class="menu-item" data-act="controls">CONTROLS</button>
         <button class="menu-item" data-act="colognes">COLOGNES — ${Colognes.found().size} / ${COLOGNES.length}</button>
-        <button class="menu-item" data-act="admin">ADMIN — LEVEL SELECT</button>
         <button class="menu-item" data-act="credits">CREDITS</button>
         <button class="menu-item" data-act="quit">QUIT</button>
       `;

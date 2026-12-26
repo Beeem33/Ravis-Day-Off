@@ -167,14 +167,16 @@ export function buildTree(v: number): { near: THREE.BufferGeometry; far: THREE.B
     f.translate(t.p.x, t.p.y, t.p.z);
     far.push(part(f, shade(t.p.y, 1.15 * t.s)));
     far.push(part(leaves(t.p, 1.2 * t.s, Math.round(20 * t.s), R, 1.7), shade(t.p.y, 1.15 * t.s)));
-    // Vines hanging from under it, a glowing fruit on the end of each
+    // Fruit under it, close in against the leaves, each on a stout stalk (there from any distance: a light with
+    // nothing holding it up is a light floating in the air)
     if (i > 0 && R() < 0.62)
       for (let k = 0; k < (R() < 0.4 ? 2 : 1); k++) {
         const s = t.p.clone().add(new THREE.Vector3((R() - 0.5) * 0.9, -0.4 * t.s, (R() - 0.5) * 0.9));
-        const len = 0.9 + R() * 1.6;
-        const e = s.clone().add(new THREE.Vector3((R() - 0.5) * 0.3, -len, (R() - 0.5) * 0.3));
-        const c = new THREE.CatmullRomCurve3([s, s.clone().add(new THREE.Vector3((R() - 0.5) * 0.2, -len * 0.5, (R() - 0.5) * 0.2)), e]);
-        near.push(part(tube(c, 6, 3, (u) => 0.022 * (1 - u * 0.5)), 0x4a3450, 0, 2));
+        const len = 0.55 * t.s + 0.16 + R() * 0.3;
+        const e = s.clone().add(new THREE.Vector3((R() - 0.5) * 0.16, -len, (R() - 0.5) * 0.16));
+        const c = new THREE.CatmullRomCurve3([s, s.clone().add(new THREE.Vector3((R() - 0.5) * 0.1, -len * 0.5, (R() - 0.5) * 0.1)), e]);
+        near.push(part(tube(c, 5, 6, (u) => 0.034 * (1 - u * 0.45)), 0x6e5a6a, 0.04, 2));
+        far.push(part(tube(c, 1, 3, () => 0.03), 0x6e5a6a, 0.04, 2));
         const b = new THREE.SphereGeometry(0.055 + R() * 0.03, 7, 6);
         b.scale(1, 1.4, 1);
         b.translate(e.x, e.y - 0.05, e.z);

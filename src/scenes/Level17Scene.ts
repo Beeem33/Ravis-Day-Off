@@ -3974,6 +3974,11 @@ export class Level17Scene extends CombatScene<Level17Data> {
 
   // ------------------------------------------------------------- the frame
 
+  /** Skippable: the night shift going by, and Sanjay through the lab door. */
+  get cutscene(): boolean {
+    return !this.dead && (this.stage === 'arrive' || (this.stage === 'kick' && this.beats.has('kicked') && !this.beats.has('talked')));
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     const p = this.player;

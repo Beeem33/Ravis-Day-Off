@@ -29,6 +29,10 @@ export interface GameScene {
    * `checkpoint` (see SaveGame).
    */
   readonly savePoint?: number;
+  /** A cutscene's on that can be skipped (see CutsceneSkip): nothing in it is waiting on the player. */
+  readonly cutscene?: boolean;
+  /** Skip it the scene's own way; false (or none) and it's played through at speed instead. */
+  skipCutscene?(): boolean;
   /** After update(), every frame: what every combat level shares (the shotgun's gore, men staggering off a wound). */
   afterUpdate?(dt: number): void;
 }
@@ -120,6 +124,8 @@ export class GameEngine {
 
   /** Held by the pause menu: nothing updates or draws (the last frame stays up). */
   paused = false;
+  /** Holding the right button to skip a cutscene (main sets it). */
+  skipper: { frame(dt: number, scene: GameScene): boolean } | null = null;
   /** How fast the world runs (1 normal; Ravi's death slows it right down). */
   timeScale = 1;
   /** Called whenever a new scene is asked for (the pause menu closes). */
@@ -254,6 +260,7 @@ export class GameEngine {
         if (--this.pendingFrames <= 0) this.buildPending();
         return; // card only until then
       }
+      if (this.scene && this.skipper?.frame(dt, this.scene)) return; // (skipping: black, and nothing to draw)
       if (this.scene) {
         QuickMelee.preUpdate(dt * this.timeScale, this.scene);
         Vending.preUpdate(this.scene);

@@ -1563,6 +1563,11 @@ export class Level14Scene extends CombatScene<Level14Data> {
     return (this.phase === 'play' || this.phase === 'run') && this.player.alive;
   }
 
+  /** Skippable: the man with the launcher. (The crate and the way out are over before the button could be held long enough.) */
+  get cutscene(): boolean {
+    return !this.dead && this.phase === 'fight';
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     // Slow motion: eased toward what's wanted; held a moment

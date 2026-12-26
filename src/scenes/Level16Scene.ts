@@ -892,6 +892,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ frame
 
+  /** Skippable: the pack coming over the hill, and the graft. */
+  get cutscene(): boolean {
+    return !this.dead && (this.phase === 'intro' || this.phase === 'harvest');
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     this.t += dt;
@@ -5216,10 +5221,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (e.code === 'Enter' && this.phase === 'intro') {
-      this.endIntro();
-      return;
-    }
     if (this.dead) {
       if (e.code === 'Escape') this.ctx.bus.emit(Events.ReturnToMenu);
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.restart();

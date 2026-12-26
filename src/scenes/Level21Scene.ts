@@ -244,7 +244,6 @@ export class Level21Scene implements GameScene {
   private ui!: HTMLElement;
   private roll!: HTMLElement;
   private last!: HTMLElement;
-  private skip!: HTMLElement;
   private rollH = 0;
 
   constructor(private readonly ctx: GameContext) {
@@ -292,14 +291,10 @@ export class Level21Scene implements GameScene {
       this.ravi.rig.root.rotation.y = Math.PI;
       this.van.body.add(this.ravi.rig.root);
     });
-    document.addEventListener('keydown', this.onKey);
-    if (TOUCH) document.addEventListener('pointerdown', this.onTap);
   }
 
   exit(): void {
     this.over = true;
-    document.removeEventListener('keydown', this.onKey);
-    document.removeEventListener('pointerdown', this.onTap);
     this.ctx.audio.stopFilmSong();
     this.ctx.audio.hushSfx(false, 0.2);
     this.ctx.engine.renderer.shadowMap.enabled = false;
@@ -369,7 +364,6 @@ export class Level21Scene implements GameScene {
         .l21-roll p { font-size:clamp(13px, 1.5vw, 25px); letter-spacing:.14em; margin:.42em 0; font-weight:600; }
         .l21-roll p i { display:block; font-weight:400; font-style:normal; font-size:.62em; letter-spacing:.1em; color:#f0d3c4; margin-top:.25em; }
         .l21-last { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; opacity:0; font-family: Impact, 'Arial Black', sans-serif; font-size:clamp(26px, 4vw, 66px); letter-spacing:.12em; }
-        .l21-skip { position:absolute; right:26px; bottom:20px; font-size:11px; letter-spacing:.28em; color:#b9aeb0; opacity:0; transition:opacity .6s; }
       </style>
       <div class="l21-credits"><div class="l21-roll">
         <h1>RAVI'S DAY OFF</h1>
@@ -390,32 +384,29 @@ export class Level21Scene implements GameScene {
         <p><i>The boss was.</i></p>
       </div></div>
       <div class="l21-last">THANKS FOR PLAYING</div>
-      <div class="l21-skip">${TOUCH ? 'TAP' : 'SPACE'} — SKIP</div>
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
     const q = (c: string): HTMLElement => el.querySelector<HTMLElement>(c)!;
     this.roll = q('.l21-roll');
     this.last = q('.l21-last');
-    this.skip = q('.l21-skip');
   }
 
   // ================================================================ skipping
 
-  private readonly onKey = (e: KeyboardEvent): void => {
-    if (e.repeat || (e.code !== 'Space' && e.code !== 'Enter')) return;
-    e.preventDefault();
-    this.onTap();
-  };
+  /** Skippable: all of it. */
+  get cutscene(): boolean {
+    return this.started && !this.over && this.t >= 1;
+  }
 
   /** On to the credits; or, in them, out. */
-  private readonly onTap = (): void => {
-    if (!this.started || this.over || this.t < 1) return;
+  skipCutscene(): boolean {
     if (this.t < CREDITS) {
       this.t = CREDITS;
       this.ctx.audio.startFilmSong(CREDITS);
     } else this.finish();
-  };
+    return true;
+  }
 
   private finish(): void {
     if (this.over) return;
@@ -444,8 +435,6 @@ export class Level21Scene implements GameScene {
       this.spray.clear();
       this.smoke.clear();
       this.ctx.audio.startFilmSong(0);
-      this.skip.style.opacity = '0.7';
-      window.setTimeout(() => (this.skip.style.opacity = '0'), 5000);
     }
     // The song's clock, smoothed: it only ticks every few ms, and unevenly
     this.t += dt;

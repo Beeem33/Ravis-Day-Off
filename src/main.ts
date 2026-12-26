@@ -51,6 +51,7 @@ import { SaveGame, SLOTS } from './core/SaveGame';
 import { QuickMelee } from './core/QuickMelee';
 import { Vending } from './core/Vending';
 import { TestRangeScene } from './scenes/TestRangeScene';
+import { CutsceneSkip } from './ui/CutsceneSkip';
 
 // cannon-es's trimesh octree visits every node on every query; prune it (see cannonPatches)
 patchCannon();
@@ -94,6 +95,7 @@ Colognes.audio = audio;
 Supplies.init(audio);
 QuickMelee.init(engine, input, audio);
 Vending.init(engine, input, audio);
+engine.skipper = new CutsceneSkip(engine, input, audio, uiRoot);
 Colognes.input = input;
 Colognes.onCollect = () => SaveGame.keep();
 Colognes.uiRoot = uiRoot;

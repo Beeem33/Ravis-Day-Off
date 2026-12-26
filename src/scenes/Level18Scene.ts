@@ -3165,6 +3165,21 @@ export class Level18Scene extends CombatScene<Level18Data> {
 
   // ================================================================ the frame
 
+  /** Skippable: the look up the shaft. */
+  get cutscene(): boolean {
+    return this.step === 'intro' && this.player.cinematic;
+  }
+
+  /** His eyes down on the lift, Sanjay said his piece, and it's his. */
+  skipCutscene(): boolean {
+    const p = this.player;
+    p.pitch = -0.12;
+    p.yaw = this.level.start.yaw + 0.55;
+    p.cinematic = false;
+    this.dialogue.close();
+    return true;
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     const p = this.player;

@@ -1276,6 +1276,11 @@ export class Level5Scene extends CombatScene<Level5Data> {
 
   // --------------------------------------------------------------- update
 
+  /** Skippable: the breaker, and who is stood behind him. */
+  get cutscene(): boolean {
+    return this.cutT >= 0;
+  }
+
   update(dt: number, _time: number): void {
     this.lamps.update(dt, this.player.camera.getWorldPosition(this.eye), () => true);
     const { input } = this.ctx;

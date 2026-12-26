@@ -1288,6 +1288,11 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
   // --------------------------------------------------------------- update
 
+  /** Skippable: Dev, and the truck coming through the wall. */
+  get cutscene(): boolean {
+    return this.phase === 'talk' || this.phase === 'crash';
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     const barrier = this.level.breachBarrier;

@@ -404,7 +404,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
   private fadeEl!: HTMLElement;
   private letterbox!: HTMLElement;
   private murk!: HTMLElement;
-  private skipEl!: HTMLElement;
   private unsubs: (() => void)[] = [];
   private clickHandler = (): void => this.onClick();
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
@@ -622,7 +621,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
         background:radial-gradient(ellipse at center, rgba(70,110,20,0.75) 0%, rgba(20,40,6,0.97) 100%)"></div>
       <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
-      <div class="intro-skip">[ ENTER ] SKIP</div>
       <div class="intro-fade" style="opacity:1"></div>
     `;
     this.ctx.uiRoot.appendChild(el);
@@ -630,7 +628,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
     this.murk = el.querySelector('.l13-murk')!;
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.banner = el.querySelector('.intro-objective')!;
-    this.skipEl = el.querySelector('.intro-skip')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
   }
 
@@ -709,7 +706,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
     this.player.cinematic = false;
     this.cinema(false);
     this.murk.style.opacity = '0';
-    this.skipEl.classList.add('gone');
     this.fadeEl.style.transition = 'opacity 0.8s';
     this.fadeEl.style.opacity = '0';
     const s = L.checkpoints[this.checkpoint];
@@ -729,6 +725,11 @@ export class Level13Scene extends CombatScene<Level13Data> {
 
   private get playable(): boolean {
     return this.phase === 'play' && this.player.alive && !this.falling;
+  }
+
+  /** Skippable: down the tube, and the charge on the wall. (The crate's over before the button could be held long enough.) */
+  get cutscene(): boolean {
+    return !this.dead && (this.phase === 'tube' || this.phase === 'plant');
   }
 
   update(dt: number, _time: number): void {
@@ -2373,7 +2374,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.restart();
       return;
     }
-    if (e.code === 'Enter' && this.phase === 'tube') this.startPlay();
   }
 
   private restart(): void {

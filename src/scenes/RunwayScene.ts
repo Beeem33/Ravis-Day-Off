@@ -771,6 +771,21 @@ export class RunwayScene implements GameScene {
     this.beatT = 0;
   }
 
+  /** Skippable: the lot. Nothing in it is his to play. */
+  get cutscene(): boolean {
+    return this.beat !== 'end';
+  }
+
+  /** There's nothing after it to leave as it should be: straight on to where the van's taking him. */
+  skipCutscene(): boolean {
+    if (this.dialogue.isActive) this.dialogue.close();
+    if (!this.completed) {
+      this.completed = true;
+      this.ctx.bus.emit(Events.RunwayComplete);
+    }
+    return true;
+  }
+
   update(dt: number, _time: number): void {
     dt = Math.min(dt, 0.05);
     // The odd moment in slow motion: real time ticks it down

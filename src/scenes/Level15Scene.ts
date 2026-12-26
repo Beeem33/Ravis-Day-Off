@@ -847,6 +847,18 @@ export class Level15Scene extends CombatScene<Level15Data> {
 
   // ============================================================ the frame
 
+  /** Skippable: the suit, and the machine taking him. (Coming in's over before the button could be held long enough.) */
+  get cutscene(): boolean {
+    return this.phase === 'suit' || this.phase === 'warp';
+  }
+
+  /** The machine: straight to the silence after it. */
+  skipCutscene(): boolean {
+    if (this.phase !== 'warp') return false;
+    this.endWarp();
+    return true;
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     this.t += dt;
@@ -905,25 +917,6 @@ export class Level15Scene extends CombatScene<Level15Data> {
   private onKey(e: KeyboardEvent): void {
     if (this.ctx.engine.paused) return;
     if (e.code === 'Escape' && this.phase === 'end') this.ctx.bus.emit(Events.ReturnToMenu);
-    // Enter skips the cutscenes (on a replay nobody wants to sit through them again)
-    if (e.code !== 'Enter') return;
-    if (this.phase === 'arrive') {
-      this.phaseT = Math.max(this.phaseT, 3.65);
-    } else if (this.phase === 'suit') {
-      const L = this.level;
-      L.suit.model.visible = false;
-      L.suit.light.intensity = 3;
-      this.helmetOn();
-      this.fadeEl.style.transition = 'opacity 0.3s';
-      this.fadeEl.style.opacity = '0';
-      this.arms.visible = false;
-      this.suited = true;
-      this.phase = 'play';
-      this.phaseT = 0;
-      this.player.cinematic = false;
-      this.player.position.copy(L.suit.stand);
-      this.cinema(false);
-    }
   }
 
   render(renderer: THREE.WebGLRenderer): void {

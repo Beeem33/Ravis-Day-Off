@@ -922,6 +922,12 @@ export class ReturnScene extends CombatScene<PrologueData> {
 
   // ---------------------------------------------------------------- update
 
+  /** Skippable: from being seen under the shutter to coming round on the floor. */
+  get cutscene(): boolean {
+    const s = this.stage;
+    return s === 'spotted' || s === 'missile' || s === 'flight' || s === 'lying' || s === 'down';
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     this.realDt = this.slow.update(dt);

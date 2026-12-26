@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { foldRig } from './mergeStatic';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { car, seeded } from './MarketProps';
+import { StreetCrowd, STREET_HAIR, type StreetLook } from './StreetCrowd';
 
 /**
  * The street outside the call centre, alive: people walking both ways along
@@ -9,93 +11,53 @@ import { car, seeded } from './MarketProps';
  * stallholder behind each one, a couple sat on the benches, and traffic
  * going by on the road.
  *
- * The level's own people are full rigs, sixty-odd draw calls each; a crowd
- * of them through the glass would cost more than the rest of the level put
- * together. So these are drawn instanced: every body part is one
- * InstancedMesh shared by everyone on the street (a dozen draw calls for the
- * lot), each person a little skeleton of joints posed by hand each frame and
- * its parts' matrices written out. At thirty metres through the lobby glass,
- * walking, it reads as a street.
+ * They're the same modelled people as the rest of the game's, drawn all
+ * together (see StreetCrowd): each is a little skeleton of joints posed by
+ * hand, and the model follows it as an agent follows his.
  *
  * Nothing out here is reachable or shootable: it's scenery that moves.
  */
 
 const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
-type PartName = 'pelvis' | 'skirt' | 'torso' | 'head' | 'hair' | 'hairLong' | 'upperArm' | 'forearm' | 'hand' | 'thigh' | 'shin' | 'shoe' | 'bag' | 'phone';
-
-/** Each part's shape, in its joint's frame (hanging down -y from it; forward is -z). */
-function partGeometry(name: PartName): THREE.BufferGeometry {
-  const T = (g: THREE.BufferGeometry, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1): THREE.BufferGeometry => {
-    g.scale(sx, sy, sz);
-    g.translate(x, y, z);
-    return g;
-  };
-  // (everything merged here has to carry the same attributes: drop what the capsules and the rest disagree on)
-  const clean = (gs: THREE.BufferGeometry[]): THREE.BufferGeometry => {
-    const ok = gs.map((g) => {
-      const n = g.index ? g.toNonIndexed() : g;
-      for (const k of Object.keys(n.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') n.deleteAttribute(k);
-      return n;
-    });
-    return mergeGeometries(ok, false)!;
-  };
-  switch (name) {
-    case 'pelvis':
-      return T(new THREE.CylinderGeometry(0.165, 0.155, 0.22, 10), 0, -0.02, 0, 1, 1, 0.64);
-    case 'skirt':
-      return T(new THREE.CylinderGeometry(0.19, 0.27, 0.58, 12, 1, true), 0, -0.24, 0, 1, 1, 0.74);
-    case 'torso':
-      return clean([
-        T(new THREE.CylinderGeometry(0.19, 0.16, 0.56, 12), 0, 0.28, 0, 1, 1, 0.6),
-        T(new THREE.SphereGeometry(0.075, 8, 6), -0.16, 0.5, 0),
-        T(new THREE.SphereGeometry(0.075, 8, 6), 0.16, 0.5, 0)
-      ]);
-    case 'head':
-      return clean([
-        T(new THREE.CylinderGeometry(0.045, 0.05, 0.12, 8), 0, 0.04, 0),
-        T(new THREE.SphereGeometry(0.1, 12, 9), 0, 0.17, 0, 0.9, 1.12, 1.0),
-        T(new THREE.SphereGeometry(0.02, 6, 4), 0, 0.155, -0.098, 0.9, 1.2, 1),
-        T(new THREE.SphereGeometry(0.02, 6, 4), -0.09, 0.165, 0.0, 0.6, 1.2, 0.9),
-        T(new THREE.SphereGeometry(0.02, 6, 4), 0.09, 0.165, 0.0, 0.6, 1.2, 0.9)
-      ]);
-    case 'hair':
-      return T(new THREE.SphereGeometry(0.106, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.52), 0, 0.185, 0.008, 0.95, 1.05, 1.04);
-    case 'hairLong':
-      return T(new THREE.BoxGeometry(0.19, 0.24, 0.06), 0, 0.1, 0.07);
-    case 'upperArm':
-      return T(new THREE.CapsuleGeometry(0.047, 0.22, 3, 8), 0, -0.14, 0);
-    case 'forearm':
-      return T(new THREE.CapsuleGeometry(0.039, 0.2, 3, 8), 0, -0.13, 0);
-    case 'hand':
-      return T(new THREE.SphereGeometry(0.042, 8, 6), 0, -0.05, 0, 0.75, 1.2, 0.5);
-    case 'thigh':
-      return T(new THREE.CapsuleGeometry(0.068, 0.32, 3, 8), 0, -0.22, 0);
-    case 'shin':
-      return T(new THREE.CapsuleGeometry(0.053, 0.34, 3, 8), 0, -0.22, 0);
-    case 'shoe':
-      return T(new THREE.BoxGeometry(0.1, 0.075, 0.25), 0, -0.035, -0.055);
-    case 'bag':
-      return clean([
-        T(new THREE.BoxGeometry(0.26, 0.3, 0.12), 0, -0.24, 0),
-        T(new THREE.TorusGeometry(0.06, 0.008, 4, 10, Math.PI), 0, -0.09, 0)
-      ]);
-    case 'phone':
-      return T(new THREE.BoxGeometry(0.07, 0.01, 0.13), 0, -0.08, -0.02);
-  }
-}
-
-/** How many of each part a person has. */
-const PER: Record<PartName, number> = {
-  pelvis: 1, skirt: 1, torso: 1, head: 1, hair: 1, hairLong: 1, upperArm: 2, forearm: 2, hand: 2, thigh: 2, shin: 2, shoe: 2, bag: 1, phone: 1
-};
-
-const SKIN = [0x8d5a3b, 0x6b4226, 0xc68e64, 0xe0b48e, 0x4a2c1a, 0xa8714a, 0xf0c8a4];
-const HAIR = [0x1a1410, 0x2a1d14, 0x4a3020, 0x111111, 0x6a5a48, 0xb8b0a4, 0x3a2418];
+/** Skin, and the hair that goes with it. */
+const PEOPLE: [number, number[]][] = [
+  [0xe6bf9f, [0xc6a369, 0x6e4c32, 0x4a3122, 0x98784c, 0xb8b0a4]],
+  [0xd4a27c, [0x4a3122, 0x2a1c14, 0x121010, 0x6e4c32]],
+  [0xbf8a62, [0x2a1c14, 0x121010, 0x4a3122]],
+  [0xa8744e, [0x121010, 0x2a1c14, 0x8d8a86]],
+  [0x8a5a3b, [0x121010, 0x2a1c14]],
+  [0x6c4229, [0x121010, 0x8d8a86]],
+  [0x52301d, [0x121010, 0x2a1c14]]
+];
+const CAPS = [0x1d3f6e, 0x7a1f24, 0x26282c, 0x3b5a3a, 0xd8d2c4];
 const TOPS = [0x2f4a6b, 0xe8e6df, 0x6b2f3a, 0x3b5a3a, 0x5b5f66, 0x8a6a4a, 0x1f2a44, 0xc23b5a, 0xd8a03a, 0x2c6e8a, 0xf2ece0, 0x7a3a8a, 0x3a3d40, 0xc8643a];
 const LEGS = [0x1f2a44, 0x2a2c30, 0x3a3d40, 0x4a5a78, 0x6a5a48, 0x1a1a1c, 0x5a6a7a, 0xc8b89a];
 const SHOES = [0x111111, 0x3a2418, 0xf2f2f2, 0x5a3a24, 0x2a2c30];
 const BAGS = [0xf2ece0, 0x2c6e8a, 0x3b5a3a, 0xc8a070, 0x1f1f22];
+
+/** A carrier bag, its handles at the origin: open at the top, fuller at the bottom, two loops to hold it by. */
+function bagGeometry(): THREE.BufferGeometry {
+  const body = new THREE.BoxGeometry(0.12, 0.32, 0.28, 3, 4, 5).toNonIndexed();
+  const p = body.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i) / 0.32 + 0.5;
+    const z = p.getZ(i) / 0.28;
+    p.setX(i, p.getX(i) * (1.15 - 0.75 * y * y) * (1 - 0.5 * z * z) + 0.008 * Math.sin(z * 9 + y * 7));
+    p.setZ(i, p.getZ(i) * (1.04 - 0.1 * Math.sin(y * Math.PI)));
+    p.setY(i, p.getY(i) - 0.3 + 0.012 * Math.cos(z * 7));
+  }
+  const loops = [-0.018, 0.018].map((x) => {
+    const g = new THREE.TorusGeometry(0.07, 0.006, 5, 14, Math.PI).toNonIndexed();
+    g.rotateY(Math.PI / 2);
+    g.scale(1, 2.1, 1);
+    g.translate(x, -0.15, 0);
+    return g;
+  });
+  const out = mergeGeometries([body, ...loops], false)!;
+  out.computeVertexNormals();
+  return out;
+}
 
 type Job = 'walk' | 'shop' | 'vendor' | 'sit';
 
@@ -113,7 +75,7 @@ interface Person {
   /** Their own clock offset, so nobody moves in step with anyone else. */
   seed: number;
   /** What they wear and carry. */
-  look: { skin: number; hair: number; top: number; legs: number; shoes: number; bag: number | null; phone: boolean; skirt: number | null; long: boolean; bald: boolean };
+  look: StreetLook & { bag: number | null; phone: boolean };
   /** Shopping: the stall they're at, how long before they move on, and the way there. */
   stall: number;
   linger: number;
@@ -134,7 +96,13 @@ export interface StreetLayout {
 
 export class StreetLife {
   readonly group = new THREE.Group();
-  private parts = new Map<PartName, THREE.InstancedMesh>();
+  private crowd: StreetCrowd;
+  private bags: THREE.InstancedMesh;
+  private phones: THREE.InstancedMesh;
+  /** Whose each bag and each phone is. */
+  private carries: number[] = [];
+  private rings: number[] = [];
+  private frame = 0;
   private people: Person[] = [];
   /** 0..1: how hard a wind's blowing down the street (toward +z) for them to lean into. */
   wind = 0;
@@ -155,7 +123,12 @@ export class StreetLife {
     knee: [new THREE.Object3D(), new THREE.Object3D()],
     ankle: [new THREE.Object3D(), new THREE.Object3D()]
   };
-  private static zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  private static c = new THREE.Color();
+  private static v = new THREE.Vector3();
+  private static m = new THREE.Matrix4();
+  private static p = new THREE.Vector3();
+  private static q = new THREE.Quaternion();
+  private static s = new THREE.Vector3(1, 1, 1);
 
   constructor(private readonly L: StreetLayout) {
     const rnd = seeded(4242);
@@ -164,18 +137,22 @@ export class StreetLife {
 
     // ---- Who's out
     const dress = (p: Partial<Person['look']> = {}): Person['look'] => {
-      const skirt = rnd() < 0.28 ? (rnd() < 0.5 ? TOPS[Math.floor(rnd() * TOPS.length)] : LEGS[Math.floor(rnd() * LEGS.length)]) : null;
+      const [skin, hairs] = PEOPLE[Math.floor(rnd() * PEOPLE.length)];
+      const cap = rnd() < 0.14 ? CAPS[Math.floor(rnd() * CAPS.length)] : null;
       return {
-        skin: SKIN[Math.floor(rnd() * SKIN.length)],
-        hair: HAIR[Math.floor(rnd() * HAIR.length)],
+        skin,
+        hair: hairs[Math.floor(rnd() * hairs.length)],
         top: TOPS[Math.floor(rnd() * TOPS.length)],
+        shortSleeves: rnd() < 0.4,
         legs: LEGS[Math.floor(rnd() * LEGS.length)],
         shoes: SHOES[Math.floor(rnd() * SHOES.length)],
+        // (under a cap, only what fits under one)
+        style: cap !== null ? 'Slick' : rnd() < 0.06 ? null : STREET_HAIR[Math.floor(rnd() * STREET_HAIR.length)],
+        cap,
+        girth: 0.93 + rnd() * 0.17,
+        head: 1,
         bag: rnd() < 0.35 ? BAGS[Math.floor(rnd() * BAGS.length)] : null,
         phone: rnd() < 0.15,
-        skirt,
-        long: rnd() < (skirt !== null ? 0.7 : 0.15),
-        bald: rnd() < 0.08,
         ...p
       };
     };
@@ -201,7 +178,8 @@ export class StreetLife {
           const kid = person('walk', V(x + 0.45, 0, z), p.yaw, { laneX: x + 0.45, dir, speed: p.speed, scale: 0.6 + rnd() * 0.08, follow: p, offset: V(0.45, 0, 0) });
           kid.look.bag = null;
           kid.look.phone = false;
-          kid.look.skirt = null;
+          kid.look.head = 1.26;
+          kid.look.girth = 1.02;
           p.look.phone = false;
         }
       }
@@ -218,17 +196,22 @@ export class StreetLife {
     // On the benches
     for (const s of L.seats) person('sit', s.at, s.yaw, { look: dress({ phone: rnd() < 0.5, bag: null }) });
 
-    // ---- The parts, instanced over everyone
-    const white = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    const n = this.people.length;
-    for (const name of Object.keys(PER) as PartName[]) {
-      const m = new THREE.InstancedMesh(partGeometry(name), white, n * PER[name]);
+    // ---- All of them, and what they're carrying
+    this.crowd = new StreetCrowd(this.people.map((p) => p.look), this.j);
+    this.group.add(this.crowd.group);
+    this.people.forEach((p, i) => {
+      if (p.look.bag !== null && p.job === 'walk') this.carries.push(i);
+      if (p.look.phone && p.job !== 'vendor') this.rings.push(i);
+    });
+    const c = new THREE.Color();
+    this.bags = new THREE.InstancedMesh(bagGeometry(), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, side: THREE.DoubleSide }), Math.max(1, this.carries.length));
+    this.carries.forEach((i, k) => this.bags.setColorAt(k, c.setHex(this.people[i].look.bag!)));
+    this.phones = new THREE.InstancedMesh(new RoundedBoxGeometry(0.072, 0.15, 0.009, 2, 0.004), new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.25 }), Math.max(1, this.rings.length));
+    for (const m of [this.bags, this.phones]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
-      this.parts.set(name, m);
       this.group.add(m);
     }
-    this.colour();
 
     // ---- Traffic: two each way, parked cars are the builder's
     const colours = [0x3a6ea8, 0xb8262a, 0xe8e6df, 0x2a2c30, 0x9aa0a6, 0x2f5a46, 0xd8a03a, 0x5a2a4a];
@@ -240,7 +223,6 @@ export class StreetLife {
       this.group.add(g);
       this.cars.push({ g, x: dir < 0 ? x0 + 17.6 : x0 + 24.4, dir, speed: 7 + rnd() * 4, z: -dir * (20 + i * 30), wait: 0 });
     }
-    this.update(0);
   }
 
   /** Joints, parented as a body is. */
@@ -268,44 +250,25 @@ export class StreetLife {
     j.torso.position.set(0, 0.06, 0);
   }
 
-  /** Everyone's colours, part by part (set once). */
-  private colour(): void {
-    const c = new THREE.Color();
-    this.people.forEach((p, i) => {
-      const L = p.look;
-      const set = (name: PartName, k: number, hex: number): void => this.parts.get(name)!.setColorAt(i * PER[name] + k, c.setHex(hex));
-      const sleeve = (p.seed | 0) % 3 === 0 ? L.skin : L.top;
-      set('pelvis', 0, L.skirt ?? L.legs);
-      set('skirt', 0, L.skirt ?? L.legs);
-      set('torso', 0, L.top);
-      set('head', 0, L.skin);
-      set('hair', 0, L.hair);
-      set('hairLong', 0, L.hair);
-      set('bag', 0, L.bag ?? 0);
-      set('phone', 0, 0x1a1a1c);
-      for (let k = 0; k < 2; k++) {
-        set('upperArm', k, L.top);
-        set('forearm', k, sleeve);
-        set('hand', k, L.skin);
-        set('thigh', k, L.skirt !== null ? L.skin : L.legs);
-        set('shin', k, L.skirt !== null ? L.skin : L.legs);
-        set('shoe', k, L.shoes);
-      }
-    });
-    for (const m of this.parts.values()) if (m.instanceColor) m.instanceColor.needsUpdate = true;
-  }
-
   /** Show or hide the lot (nobody on the call floor can see the street). */
   setVisible(v: boolean): void {
     this.group.visible = v;
   }
 
-  update(dt: number): void {
+  update(dt: number, cam: THREE.PerspectiveCamera): void {
     if (!this.group.visible && dt > 0) return;
     this.t += dt;
     for (const p of this.people) this.move(p, dt);
-    this.people.forEach((p, i) => this.pose(p, i));
-    for (const m of this.parts.values()) m.instanceMatrix.needsUpdate = true;
+    this.frame++;
+    this.crowd.see(cam);
+    const eye = StreetLife.p.setFromMatrixPosition(cam.matrixWorld).clone();
+    this.people.forEach((p, i) => {
+      const w = this.crowd.wanted(i, p.pos, eye, this.frame);
+      if (w === 2) this.pose(p, i);
+      if (w) this.crowd.stand(i, p.pos, p.yaw, p.scale);
+    });
+    this.crowd.flush();
+    this.hold();
     for (const c of this.cars) {
       if (this.quiet && c.dir < 0 && Math.abs(c.z) > 55) c.wait = Math.max(c.wait, 1 + Math.random() * 3);
       if (c.wait > 0) {
@@ -393,9 +356,10 @@ export class StreetLife {
     const t = this.t + p.seed;
     const walking = p.job === 'walk' || (p.job === 'shop' && p.route.length > 0);
     // Rest
-    j.root.position.copy(p.pos);
-    j.root.rotation.set(0, p.yaw, 0);
-    j.root.scale.setScalar(p.scale);
+    // (posed at the origin, facing ahead: where they are and which way they've turned is the crowd's)
+    const flat: [number, number] = [0, 0];
+    const curl: [number, number] = [0.14, 0.14];
+    let shield = 0;
     j.hips.position.set(0, 0.955, 0);
     j.hips.rotation.set(0, 0, 0);
     j.torso.rotation.set(0, 0, 0);
@@ -422,6 +386,8 @@ export class StreetLife {
         j.ankle[k].rotation.x = 0.25 * fwd - 0.1 * Math.max(0, -sw);
         j.shoulder[k].rotation.x = -0.36 * sw;
         j.elbow[k].rotation.x = 0.22 + 0.18 * Math.max(0, -sw);
+        // (the foot it's standing on is flat, till it rolls up onto its toes behind)
+        flat[k] = THREE.MathUtils.clamp(-3 * side * Math.cos(ph), 0, 1) * THREE.MathUtils.clamp((sw + 0.95) * 2.4, 0, 1);
       }
       j.hips.position.y = 0.955 + 0.022 * Math.cos(2 * ph);
       j.hips.rotation.y = -0.07 * s;
@@ -487,40 +453,52 @@ export class StreetLife {
         j.torso.rotation.z += w * 0.16 * side;
       }
       j.neck.rotation.x -= w * 0.22;
-      if (!phone && p.job !== 'vendor' && into > -0.6 && Math.sin(p.seed * 5.1) > -0.45) {
+      if (!phone && p.job !== 'vendor' && p.job !== 'sit' && (p.look.bag === null || p.job !== 'walk') && into > -0.6 && Math.sin(p.seed * 5.1) > -0.45) {
         j.shoulder[0].rotation.set(1.35 * w, 0, 0.35 * w);
         j.elbow[0].rotation.x = 1.7 * w;
         j.elbow[0].rotation.z = 0;
+        shield = THREE.MathUtils.smoothstep(w, 0.25, 0.75);
       }
     }
+    if (p.look.bag !== null && p.job === 'walk') curl[0] = 1;
+    if (phone) curl[1] = 0.8;
+    if (!walking) flat[0] = flat[1] = 1;
     j.root.updateMatrixWorld(true);
+    this.crowd.pose(i, flat, curl, p.job === 'sit', shield);
+  }
 
-    // ---- Out to the instances
-    const L = p.look;
-    const put = (name: PartName, k: number, node: THREE.Object3D | null): void => {
-      const m = this.parts.get(name)!;
-      m.setMatrixAt(i * PER[name] + k, node ? node.matrixWorld : StreetLife.zero);
-    };
-    put('pelvis', 0, j.hips);
-    put('skirt', 0, L.skirt !== null ? j.hips : null);
-    put('torso', 0, j.torso);
-    put('head', 0, j.neck);
-    put('hair', 0, L.bald ? null : j.neck);
-    put('hairLong', 0, L.long && !L.bald ? j.neck : null);
-    put('bag', 0, L.bag !== null && p.job === 'walk' ? j.wrist[0] : null);
-    put('phone', 0, phone ? j.wrist[1] : null);
-    for (let k = 0; k < 2; k++) {
-      put('upperArm', k, j.shoulder[k]);
-      put('forearm', k, j.elbow[k]);
-      put('hand', k, j.wrist[k]);
-      put('thigh', k, j.hip[k]);
-      put('shin', k, j.knee[k]);
-      put('shoe', k, j.ankle[k]);
+  /** What's in their hands, hung from them. */
+  private hold(): void {
+    const { m, p, q, s } = StreetLife;
+    let k = 0;
+    for (const i of this.carries) {
+      if (!this.crowd.seen(i)) continue;
+      const who = this.people[i];
+      this.crowd.handAt(i, 0, p);
+      // (it swings, a little behind his step, and hangs plumb)
+      q.setFromEuler(new THREE.Euler(0.16 * Math.sin(who.phase - 0.7) + 0.35 * this.wind * Math.cos(who.yaw), who.yaw, 0, 'YXZ'));
+      this.bags.setMatrixAt(k, m.compose(p.setY(p.y - 0.07), q, s));
+      this.bags.setColorAt(k++, StreetLife.c.setHex(who.look.bag!));
     }
+    this.bags.count = k;
+    this.bags.instanceMatrix.needsUpdate = true;
+    if (this.bags.instanceColor) this.bags.instanceColor.needsUpdate = true;
+    k = 0;
+    for (const i of this.rings) {
+      if (!this.crowd.seen(i)) continue;
+      const who = this.people[i];
+      this.crowd.handAt(i, 1, p);
+      q.setFromEuler(new THREE.Euler(-0.65, who.yaw, 0, 'YXZ'));
+      p.add(StreetLife.v.set(0, 0.09, -0.045).applyQuaternion(q));
+      this.phones.setMatrixAt(k++, m.compose(p, q, s));
+    }
+    this.phones.count = k;
+    this.phones.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {
-    for (const m of this.parts.values()) {
+    this.crowd.dispose();
+    for (const m of [this.bags, this.phones]) {
       m.geometry.dispose();
       m.dispose();
     }

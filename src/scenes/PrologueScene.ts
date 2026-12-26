@@ -1254,7 +1254,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.street.wind = 0.7 + 0.4 * this.storm.gust;
     this.street.quiet = this.blown.inRoad;
     this.storm.lull = this.blown.inRoad ? 1 : 0;
-    this.street.update(dt);
+    this.street.update(dt, this.player.camera);
     const near = this.ravi.x - 60;
     this.storm.group.visible = this.ravi.x > 44;
     if (this.ravi.x > 44) this.storm.update(dt);

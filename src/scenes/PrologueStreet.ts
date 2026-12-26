@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { AudioManager } from '../core/AudioManager';
 import type { Enemy } from '../entities/Enemy';
+import { StormBody } from '../entities/StormBody';
 import { DAD, GRANNY, KID, StormFigure, Streamer, wheelchair } from '../entities/StormFigure';
 
 /**
@@ -53,11 +54,14 @@ export class PrologueStreet {
   // ---- The father and his boy
   private dad = new StormFigure(DAD);
   private kid = new StormFigure(KID);
+  private dadBody = new StormBody(this.dad, { scale: 0.965, head: 1, skin: 0xa8744e, hair: 0x121010, style: 'SidePart', top: 0x35506b, legs: 0x3a3d40, shoes: 0x2a1c14, girth: 1.03 });
+  private kidBody = new StormBody(this.kid, { scale: 0.535, head: 1.32, skin: 0xbf8a62, hair: 0x2a1c14, style: 'CurlyTop', top: 0xe0a81e, legs: 0x2f4a78, shoes: 0xd23c30, girth: 1.06 });
   private kidScarf = new Streamer(0.62, 0.085, 0xc23b3b, 0xf2ece0);
   private walk = { z: 0, on: false, phase: 0, wait: 0, slip: 0, slipIn: 5, cry: 3 };
 
   // ---- The old lady
   private gran = new StormFigure(GRANNY);
+  private granBody = new StormBody(this.gran, { scale: 0.875, head: 1.04, skin: 0xe6bf9f, hair: 0xd8d6d2, style: 'Bun', top: 0xc8588f, legs: 0x5f8070, shoes: 0x5a3a2c, girth: 1.02 });
   private shawl = new Streamer(0.75, 0.16, 0x3f7d7a, 0xe8d9b0);
   private chair = wheelchair();
   private ride: { do: 'away' | 'drive' | 'tip' | 'fly' | 'gone'; t: number; wait: number; z: number; v: number } = { do: 'away', t: 0, wait: 6, z: 0, v: 0 };
@@ -287,14 +291,14 @@ export class PrologueStreet {
     j.head.rotation.set(lean * 0.45 - 0.1, -0.25 + 0.55 * ramp(Math.sin(t * 0.45), 0.55, 0.8), 0);
     D.root.updateMatrixWorld(true);
     // An arm up across his eyes; the other back, with all the boy's weight on it
-    D.reach('R', V(-0.03, 0.62, -0.27).add(V(0, 0.012 * Math.sin(t * 9), 0)), V(1, -0.4, -0.2));
+    D.reach('R', V(-0.03, 0.7, -0.26).add(V(0, 0.012 * Math.sin(t * 9), 0)), V(1, -0.4, -0.2));
     const tug = 0.03 * Math.sin(t * 6.1) + 0.02 * Math.sin(t * 9.7);
     const hold = D.root.localToWorld(V(-0.4 + 0.04 * Math.sin(t * 1.9), 1.12 + tug + 0.12 * (g - 0.6), 0.44));
     D.reach('L', j.torso.worldToLocal(hold.clone()), V(-0.6, -0.4, 0.5));
     D.root.updateMatrixWorld(true);
-    D.ripple(dt, 0.8 + 0.5 * g);
+    this.dadBody.update([1, 0.85], [0.9, 0.15], 0.25 + 0.2 * Math.max(0, Math.sin(t * 0.9)), true);
     D.jointWorld('handL', hold);
-    hold.add(V(0, 0, 0.05));
+    hold.add(V(0, 0, 0.005));
 
     // ---- The boy: out flat on the wind, face down, hanging on by his hands
     K.rest();
@@ -333,7 +337,7 @@ export class PrologueStreet {
     const flail = V(0.24 + 0.05 * Math.sin(t * 17), 0.1 + 0.1 * Math.sin(t * 13), 0.02 + 0.1 * Math.cos(t * 15));
     K.reach('R', to.add(V(0.018, -0.02, 0)).lerp(flail, off), V(1, 0, 0.4));
     K.root.updateMatrixWorld(true);
-    K.ripple(dt, 1.3 + 0.7 * g);
+    this.kidBody.update([1, 1 - off], [1, 1 - 0.8 * off], 0.55 + 0.35 * Math.sin(t * 2.2) + 0.2 * off);
     this.kidScarf.update(dt, K.jointWorld('head').add(V(0, 0.035, 0)), 0.85 + 0.3 * (g - 0.6));
     w.cry -= dt;
     if (w.cry < 0 || (w.slip > 1.4 && w.cry < 2.5)) {
@@ -370,7 +374,6 @@ export class PrologueStreet {
     }
     this.showRide(true);
     G.rest();
-    G.ripple(dt, 1 + 0.6 * view.gust);
     if (r.do === 'drive' || r.do === 'tip') {
       // Up the side of the road, into the teeth of it
       let tip = 0;
@@ -452,6 +455,8 @@ export class PrologueStreet {
         return this.showRide(false);
       }
     }
+    const sat = r.do === 'drive' || r.do === 'tip';
+    this.granBody.update(sat ? [1, 1] : [0, 0], sat ? [0.8, 0.9] : [0.1, 0.1], r.do === 'drive' ? 0.12 : 0.75 + 0.25 * Math.sin(t * 5));
     this.shawl.update(dt, G.jointWorld('head').add(V(0, -0.01, 0.05)), 0.85 + 0.35 * (view.gust - 0.6));
   }
 
@@ -495,7 +500,7 @@ export class PrologueStreet {
   }
 
   dispose(): void {
-    for (const f of [this.dad, this.kid, this.gran]) f.dispose();
+    for (const b of [this.dadBody, this.kidBody, this.granBody]) b.dispose();
     this.kidScarf.dispose();
     this.shawl.dispose();
   }

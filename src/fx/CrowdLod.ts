@@ -33,7 +33,7 @@ const still = (): void => {};
 const made = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry[]>();
 
 /** `g` again, its vertices the same and its triangles those left once every vertex in a cell is one of them. */
-function thinned(g: THREE.BufferGeometry, cell: number): THREE.BufferGeometry {
+export function thinned(g: THREE.BufferGeometry, cell: number): THREE.BufferGeometry {
   const pos = g.attributes.position;
   const nor = g.attributes.normal;
   const n = pos.count;

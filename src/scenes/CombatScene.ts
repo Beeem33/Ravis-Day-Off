@@ -1334,20 +1334,26 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     position: THREE.Vector3;
     quaternion: THREE.Quaternion;
     direction: THREE.Vector3;
+    /** The magazine itself, about its middle, and half its size, if it isn't Ravi's pistol's. */
+    mesh?: THREE.Object3D;
+    half?: THREE.Vector3;
   }): void {
     const { position, quaternion, direction } = pose;
-    const polymer = new THREE.MeshStandardMaterial({ color: 0x24262a, roughness: 0.95 });
     const mesh = new THREE.Group();
-    mesh.add(new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.1, 0.04), polymer));
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.012, 0.056), polymer);
-    plate.position.set(0, -0.053, 0.004);
-    mesh.add(plate);
+    if (pose.mesh) mesh.add(pose.mesh);
+    else {
+      const polymer = new THREE.MeshStandardMaterial({ color: 0x24262a, roughness: 0.95 });
+      mesh.add(new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.1, 0.04), polymer));
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.012, 0.056), polymer);
+      plate.position.set(0, -0.053, 0.004);
+      mesh.add(plate);
+    }
     mesh.position.copy(position);
     mesh.quaternion.copy(quaternion);
 
     const body = new CANNON.Body({
       mass: 0.15,
-      shape: new CANNON.Box(new CANNON.Vec3(0.013, 0.056, 0.02)),
+      shape: new CANNON.Box(pose.half ? new CANNON.Vec3(pose.half.x, pose.half.y, pose.half.z) : new CANNON.Vec3(0.013, 0.056, 0.02)),
       position: new CANNON.Vec3(position.x, position.y, position.z),
       linearDamping: 0.05,
       angularDamping: 0.2

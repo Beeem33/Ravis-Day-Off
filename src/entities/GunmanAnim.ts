@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { withGlock } from './GunModels';
+import { withWorkedAK } from './AkModel';
 import { HitmanVisual } from './HitmanVisual';
 import type { Enemy, EnemyRig } from './Enemy';
 
@@ -33,6 +34,9 @@ import type { Enemy, EnemyRig } from './Enemy';
  * And from a third (IMG_8219), his support arm shot: see WING_BODY.
  *
  * And from a fourth (IMG_8220), throwing himself out of the way of a round: see DODGE.
+ *
+ * All of that is the pistol's (PISTOL). A man with a rifle does every bit of
+ * it too, on the same feet, with the rifle's own way of holding it: see RIFLE.
  *
  * It takes over a man's whole pose while `active`: nothing of it runs for an
  * enemy that has not been given one (Enemy.animator), and only the testing
@@ -278,6 +282,285 @@ const RELOAD_EVENTS: [number, GunmanEvent][] = [
   [3.42, 'slideHome']
 ];
 
+/** Everything about how he moves that depends on what's in his hands. */
+interface Kit {
+  grip: THREE.Vector3;
+  muzzle: THREE.Vector3;
+  /** Which way his fist's turned on the grip, and the magazine stands, in the gun's frame. */
+  rake: THREE.Vector3;
+  magUp: THREE.Vector3;
+  magHold: THREE.Vector3;
+  /** Where the other hand goes. */
+  hold: Omit<HandKey, 't'>;
+  aim: THREE.Vector3;
+  hips: number;
+  yaw: number;
+  /** Head on the sights: tipped over, turned, down; and moved to them. */
+  head: { roll: number; turn: number; dip: number; to: THREE.Vector3 };
+  /** His elbow on the grip's side: out on the sights; and with the gun in one hand. */
+  elbow: THREE.Vector3;
+  elbowOne: THREE.Vector3;
+  reload: {
+    time: number;
+    gun: GunKey[];
+    hand: HandKey[];
+    body: BodyKey[];
+    events: [number, GunmanEvent][];
+    /** Back up on the sights from; the elbow's in between; the old mag's in his hand between, and the new one. */
+    up: number;
+    elbow: [number, number];
+    off: [number, number];
+    on: [number, number];
+    fling: THREE.Vector3;
+    /** How far back the slide or the bolt's been hauled. */
+    action: (t: number) => number;
+  };
+  /** How far a shot throws that back, and for how long. */
+  cycle: { far: number; for: number };
+  kick: Kick;
+  kickOne: Kick;
+  run: GunKey;
+  runOne: GunKey;
+  tuck: GunKey;
+  peek: Record<1 | -1, GunKey>;
+  peekYaw: Record<1 | -1, number>;
+  peekHips: Record<1 | -1, number>;
+  wing: { body: WingKey[]; gun: GunKey[]; L: typeof WING_L; R: typeof WING_R };
+  low: GunKey;
+  close: THREE.Vector3;
+  /** How much of a dodge's turn he does. */
+  dodgeTurn: number;
+  /** From the pivot he aims up and down about to his fist. */
+  arm: number;
+}
+/** One shot: thrown up by, held till, and back down; how far up and back (m), and the muzzle (degrees, at least and as much again at most). */
+interface Kick {
+  up: number;
+  held: number;
+  time: number;
+  rise: number;
+  back: number;
+  amp: [number, number];
+  twist: number;
+  /** The chest rocked back by it (degrees). */
+  rock: number;
+}
+
+const PISTOL: Kit = {
+  grip: GRIP,
+  muzzle: MUZZLE,
+  rake: RAKE,
+  magUp: RAKE,
+  magHold: MAG_HOLD,
+  hold: ON_GRIP,
+  aim: AIM,
+  hips: -20 * DEG,
+  yaw: YAW,
+  head: { roll: -0.21, turn: -0.04, dip: -0.1, to: V() },
+  elbow: V(0.95, -0.62, 0.05),
+  elbowOne: V(0.45, -1, 0.1),
+  reload: {
+    time: 3.95,
+    gun: RELOAD_GUN,
+    hand: RELOAD_HAND,
+    body: RELOAD_BODY,
+    events: RELOAD_EVENTS,
+    up: 3.6,
+    elbow: [1.1, 3.0],
+    off: [1.48, 1.7],
+    on: [2.3, 3.02],
+    fling: V(-1, 0.25, -0.25).normalize(),
+    action: (t) => (t < 0.72 ? 0 : t < 3.42 ? 0.038 * ease((t - 0.72) / 0.18) : 0.038 * (1 - c01((t - 3.42) / 0.04)))
+  },
+  cycle: { far: 0.038, for: 0.09 },
+  kick: { up: 0.06, held: 0.12, time: KICK, rise: 0.075, back: 0.07, amp: [42, 28], twist: 0.16, rock: 5 },
+  kickOne: { up: 0.06, held: 0.12, time: WING_KICK, rise: 0.195, back: 0.12, amp: [42, 28], twist: 0.16, rock: 5 },
+  run: RUN_HOLD,
+  runOne: RUN_HOLD,
+  tuck: TUCK_HOLD,
+  peek: PEEK_HOLD,
+  peekYaw: { 1: 20 * DEG, [-1]: -20 * DEG } as Record<1 | -1, number>,
+  peekHips: { 1: 38 * DEG, [-1]: -38 * DEG } as Record<1 | -1, number>,
+  wing: { body: WING_BODY, gun: WING_GUN, L: WING_L, R: WING_R },
+  low: LOW_HOLD,
+  close: CLOSE_HOLD,
+  dodgeTurn: 1,
+  arm: 0.4
+};
+
+// ---------------------------------------------------------------- the rifle
+
+/**
+ * The same man with an AK. Everything his feet do is the clips', and when he
+ * does what; what changes is what a rifle makes of the top half of him. The
+ * butt's in his shoulder, so he stands further round to it, his cheek down on
+ * the stock and the other hand out under the wood. It climbs a little and
+ * shoves him, over and over, where the pistol is thrown up once. Running, it's
+ * across his chest. Out of rounds: the magazine rocked out forward and flung,
+ * a fresh one hooked in at the front and rocked home, and the bolt hauled back
+ * and let go. And with the one arm left it's clamped in under his armpit, and
+ * fired from there.
+ *
+ * The AK's own frame is the Glock's: barrel down −Z, +Y up. Its bolt handle is
+ * on the left of it, as Ravi's is.
+ */
+const AK = {
+  GRIP: V(0, -0.045, 0.074),
+  RAKE: V(0, 1, -0.55).normalize(),
+  MUZZLE: V(0, 0.021, -0.55),
+  MAG_UP: V(0, 0.94, 0.34).normalize(),
+  MAG_HOLD: V(0, -0.1, -0.118),
+  HANDLE: V(-0.04, 0.034, -0.028),
+  BOLT: 0.085,
+  AIM: V(0.1, 0.05, -0.25),
+  YAW: -40 * DEG
+};
+const UNDER = { on: 'gun' as const, at: V(-0.003, 0.0, -0.215), thumb: V(0.1, 0.12, -1).normalize(), palm: V(0.45, 1, 0.1), curl: 0.62, pole: V(-0.45, -1, 0.1) };
+/** Turned over to get at the magazine, the butt still in his shoulder; and level again for the bolt. */
+const OPEN = [V(-0.24, 0.3, -0.92), V(0.62, 0.78, 0.1)] as const;
+const BOLT = [V(-0.16, 0.2, -0.96), V(0.42, 0.9, 0.1)] as const;
+/** On the magazine, that far out of the well, rocked that far forward about its front lip (radians). */
+const akMag = (t: number, down: number, rock: number, curl = 0.9): HandKey => {
+  const lip = V(0, 0, -0.14);
+  const q = new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), rock);
+  const at = AK.MAG_HOLD.clone().sub(lip).applyQuaternion(q).add(lip);
+  at.y -= down;
+  return { t, on: 'gun', at, thumb: AK.MAG_UP.clone().applyQuaternion(q), palm: V(1, 0, 0), curl, pole: OUT };
+};
+const handle = (t: number, back: number, out = 0, curl = 0.85): HandKey => ({ t, on: 'gun', at: AK.HANDLE.clone().add(V(-out, 0, back)), thumb: V(0, 1, 0.1), palm: V(1, 0, 0.25), curl, pole: V(-1, -0.45, 0.2) });
+const RIFLE: Kit = {
+  grip: AK.GRIP,
+  muzzle: AK.MUZZLE,
+  rake: AK.RAKE,
+  magUp: AK.MAG_UP,
+  magHold: AK.MAG_HOLD,
+  hold: UNDER,
+  aim: AK.AIM,
+  hips: -28 * DEG,
+  yaw: AK.YAW,
+  head: { roll: -0.32, turn: -0.02, dip: -0.23, to: V(0.034, -0.03, -0.035) },
+  elbow: V(0.75, -0.85, 0.1),
+  elbowOne: V(0.5, -0.55, 0.9),
+  reload: {
+    time: 3.75,
+    gun: [
+      gk(0, AK.AIM, ...LEVEL),
+      gk(0.34, V(0.1, -0.05, -0.23), ...OPEN),
+      gk(0.62, V(0.1, -0.055, -0.23), ...OPEN),
+      // (dips as the mag's wrenched out of it, and is shoved up as the next goes home)
+      gk(0.8, V(0.105, -0.075, -0.235), V(-0.24, 0.24, -0.94), V(0.62, 0.78, 0.1)),
+      gk(1.1, V(0.1, -0.055, -0.225), ...OPEN),
+      gk(1.9, V(0.1, -0.05, -0.225), V(-0.26, 0.34, -0.9), V(0.62, 0.78, 0.1)),
+      gk(2.26, V(0.1, -0.05, -0.23), ...OPEN),
+      gk(2.36, V(0.1, -0.032, -0.225), V(-0.24, 0.35, -0.9), V(0.6, 0.78, 0.1)),
+      gk(2.62, V(0.095, -0.035, -0.24), ...BOLT),
+      gk(2.86, V(0.095, -0.04, -0.225), ...BOLT),
+      gk(2.98, V(0.095, -0.03, -0.245), ...BOLT),
+      gk(3.6, AK.AIM, ...LEVEL)
+    ],
+    hand: [
+      { t: 0, ...UNDER },
+      { t: 0.12, ...UNDER },
+      { ...akMag(0.32, 0.03, 0, 0.25), at: V(-0.05, -0.1, -0.17) },
+      akMag(0.5, 0, 0),
+      akMag(0.6, 0, 0),
+      akMag(0.76, 0.012, 0.55),
+      akMag(0.86, 0.1, 0.6),
+      // Flung away down to his left, the hand open
+      free(1.02, V(-0.55, -0.2, -0.3), V(0, 0.75, -0.65), V(0.1, -0.6, -0.8), 0.08, V(-0.6, -1, 0.3)),
+      free(1.18, V(-0.44, -0.4, -0.12), V(0, 0.3, -0.95), V(0.4, -0.5, -0.3), 0.12, V(-0.6, -0.4, 0.8)),
+      // The next one out of the pouch on his hip
+      free(1.42, V(-0.23, -0.47, 0.04), V(0.1, -0.85, -0.4), V(0.85, 0, -0.5), 0.5, V(-1, 0, 0.6)),
+      free(1.62, V(-0.22, -0.46, 0.04), V(0.1, -0.85, -0.4), V(0.85, 0, -0.5), 0.9, V(-1, 0, 0.6)),
+      free(1.8, V(-0.38, -0.38, -0.14), V(0.1, 0.35, -0.9), V(0.95, 0, 0), 0.9, V(-1, -0.2, 0.5)),
+      akMag(2.02, 0.12, 0.55),
+      akMag(2.16, 0.012, 0.5),
+      akMag(2.3, 0, 0),
+      akMag(2.4, 0, 0),
+      handle(2.62, -0.01, 0.06, 0.25),
+      handle(2.7, 0, 0.004),
+      handle(2.76, 0),
+      handle(2.92, AK.BOLT),
+      handle(3.0, AK.BOLT + 0.045, 0.02, 0.4),
+      { t: 3.16, on: 'gun', at: V(-0.1, -0.03, -0.1), thumb: V(0.05, 0.6, -0.75).normalize(), palm: V(0.8, 0.6, 0), curl: 0.2, pole: V(-0.7, -0.9, 0.1) },
+      { t: 3.36, ...UNDER, curl: 0.35 },
+      { t: 3.46, ...UNDER },
+      { t: 3.75, ...UNDER }
+    ],
+    body: [
+      { t: 0, yaw: AK.YAW, side: 0, look: 0, dip: 0 },
+      { t: 0.4, yaw: -24 * DEG, side: 2 * DEG, look: 0.16, dip: -0.2 },
+      { t: 0.75, yaw: -22 * DEG, side: 3 * DEG, look: 0.18, dip: -0.24 },
+      { t: 1.02, yaw: -10 * DEG, side: 6 * DEG, look: 0.2, dip: -0.16 },
+      { t: 1.45, yaw: -8 * DEG, side: 9 * DEG, look: 0.4, dip: -0.28 },
+      { t: 1.65, yaw: -9 * DEG, side: 9 * DEG, look: 0.36, dip: -0.28 },
+      { t: 2.1, yaw: -20 * DEG, side: 4 * DEG, look: 0.18, dip: -0.26 },
+      { t: 2.36, yaw: -23 * DEG, side: 2 * DEG, look: 0.14, dip: -0.2 },
+      { t: 2.7, yaw: -24 * DEG, side: 1 * DEG, look: 0.08, dip: -0.12 },
+      { t: 2.95, yaw: -20 * DEG, side: 2 * DEG, look: 0.06, dip: -0.08 },
+      { t: 3.6, yaw: AK.YAW, side: 0, look: 0, dip: 0 },
+      { t: 3.75, yaw: AK.YAW, side: 0, look: 0, dip: 0 }
+    ],
+    events: [
+      [0.72, 'magOut'],
+      [2.28, 'magIn'],
+      [2.84, 'slideBack'],
+      [2.95, 'slideHome']
+    ],
+    up: 3.2,
+    elbow: [0.1, 3.0],
+    off: [0.6, 0.99],
+    on: [1.55, 2.3],
+    fling: V(-0.95, -0.05, -0.35).normalize(),
+    action: (t) => (t < 2.76 || t > 3 ? 0 : t < 2.92 ? AK.BOLT * ease((t - 2.76) / 0.16) : AK.BOLT * (1 - c01((t - 2.92) / 0.05)))
+  },
+  cycle: { far: AK.BOLT, for: 0.075 },
+  kick: { up: 0.022, held: 0.04, time: 0.17, rise: 0.004, back: 0.022, amp: [1.6, 1.8], twist: 0.03, rock: 1.6 },
+  kickOne: { up: 0.035, held: 0.07, time: 0.36, rise: 0.05, back: 0.05, amp: [9, 7], twist: 0.12, rock: 3 },
+  run: gk(0, V(0.17, -0.25, -0.17), V(-0.74, 0.42, -0.5), V(0.1, 0.62, 0.75)),
+  runOne: gk(0, V(0.25, -0.42, -0.1), V(-0.22, -0.42, -0.88), V(-0.1, 0.9, -0.4)),
+  tuck: gk(0, V(0.12, -0.25, -0.15), V(-0.16, 0.91, -0.38), V(0.1, 0.38, 0.92)),
+  peek: {
+    1: gk(0, V(0.075, 0.085, -0.25), V(0, 0, -1), V(-0.42, 0.9, 0)),
+    [-1]: gk(0, V(0.095, 0.0, -0.25), V(0, 0, -1), V(0.4, 0.9, 0))
+  } as Record<1 | -1, GunKey>,
+  peekYaw: { 1: -36 * DEG, [-1]: -40 * DEG } as Record<1 | -1, number>,
+  peekHips: { 1: 6 * DEG, [-1]: -38 * DEG } as Record<1 | -1, number>,
+  wing: {
+    body: [
+      wk(0, -28, -40, 10, -1, -11),
+      wk(0.14, -20, -8, 14, 10, -16),
+      wk(0.34, -2, 18, 14, 40, -30),
+      wk(0.65, 12, 32, 18, 60, -38),
+      wk(1.0, 22, 44, 30, 68, -42),
+      wk(1.35, 34, 52, 30, 66, -32),
+      wk(1.6, 34, 46, 18, 24, -14),
+      wk(1.95, 28, 34, 9, -2, -6)
+    ],
+    gun: [
+      gk(0, AK.AIM, ...LEVEL),
+      gk(0.18, V(0.1, -0.03, -0.24), V(-0.12, 0.14, -0.98), V(0.15, 1, 0.1)),
+      gk(0.45, V(0.1, -0.16, -0.25), V(-0.42, -0.18, -0.88), V(0.3, 0.9, -0.1)),
+      // Too much of it for one hand: the muzzle goes down
+      gk(0.8, V(0.08, -0.3, -0.25), V(-0.5, -0.62, -0.6), V(0.1, 0.75, -0.6)),
+      gk(1.3, V(0.06, -0.37, -0.24), V(-0.42, -0.72, -0.55), V(0.1, 0.6, -0.75)),
+      // Heaved up, and the stock clamped in under his arm
+      gk(1.62, V(0.14, -0.27, -0.33), V(-0.22, -0.12, -0.97), V(0.1, 1, 0)),
+      gk(1.78, V(0.16, -0.215, -0.34), V(-0.06, 0.07, -0.99), V(0.12, 1, 0)),
+      gk(1.95, V(0.165, -0.23, -0.33), V(0, 0.015, -1), V(0.12, 1, 0))
+    ],
+    L: { x: -0.17, z: 0.17, yaw: 0.75, from: 0.32, for: 0.42 },
+    R: { x: 0.14, z: -0.1, yaw: 0.0, from: 0.92, for: 0.42 }
+  },
+  low: gk(0, V(0.13, -0.19, -0.2), V(-0.5, -0.12, -0.86), V(0.1, 0.95, -0.1)),
+  close: V(0.09, -0.05, -0.235),
+  dodgeTurn: 0.65,
+  arm: 0.25
+};
+
+export type GunmanGun = 'pistol' | 'rifle';
+const KITS: Record<GunmanGun, Kit> = { pistol: PISTOL, rifle: RIFLE };
+
 /** The two keys either side of `t`, and how far between. */
 function span<K extends { t: number }>(keys: K[], t: number): [K, K, number] {
   let i = 0;
@@ -288,7 +571,6 @@ function span<K extends { t: number }>(keys: K[], t: number): [K, K, number] {
 }
 
 export class GunmanAnim {
-  static readonly RELOAD_TIME = 3.95;
   static readonly DODGE_TIME = 1.2;
   /** Off, he is left to whatever else poses him (a death, a grab, a throw). */
   active = true;
@@ -353,10 +635,33 @@ export class GunmanAnim {
   /** The model's legs: hip joints from the pelvis' middle, and the bones' lengths. */
   private readonly legs: { hip: THREE.Vector3; a: number; b: number; ankle: number }[];
 
-  constructor(private readonly e: Enemy) {
+  private readonly kit: Kit;
+  /** How far it's climbed over the rounds of a burst (radians). */
+  private climb = 0;
+  /** The reload, start to finish (s). */
+  get reloadTime(): number {
+    return this.kit.reload.time;
+  }
+
+  constructor(private readonly e: Enemy, readonly carries: GunmanGun = 'pistol') {
+    this.kit = KITS[carries];
     const body = new THREE.Group();
-    body.rotation.y = Math.PI / 2;
     this.gun.add(body, this.slideG, this.magG);
+    if (carries === 'rifle') {
+      withWorkedAK((ak) => {
+        body.add(ak.body);
+        this.slideG.add(ak.bolt);
+        this.magG.add(ak.mag);
+      });
+      e.equipWeapon(this.gun, this.kit.grip, this.kit.hold.at, this.kit.muzzle);
+    } else this.glock(body);
+    this.legs = this.measure();
+    e.animator = this;
+  }
+
+  private glock(body: THREE.Group): void {
+    const e = this.e;
+    body.rotation.y = Math.PI / 2;
     withGlock((glb) => {
       body.add(glb);
       const inv = new THREE.Matrix4().copy(body.matrix.compose(body.position, body.quaternion, body.scale));
@@ -372,7 +677,10 @@ export class GunmanAnim {
     });
     e.equipWeapon(this.gun, GRIP, ON_GRIP.at, MUZZLE);
     e.gunHalf.set(0.02, 0.09, 0.12);
-    this.legs = (['L', 'R'] as const).map((sd) => {
+  }
+
+  private measure(): { hip: THREE.Vector3; a: number; b: number; ankle: number }[] {
+    return (['L', 'R'] as const).map((sd) => {
       if (!HitmanVisual.ready) return { hip: V(sd === 'L' ? -0.115 : 0.115, -0.14, 0), a: 0.41, b: 0.41, ankle: 0 };
       const p = (n: string): THREE.Vector3 => HitmanVisual.restOf(`${n}_${sd}`).modelP;
       return {
@@ -382,7 +690,17 @@ export class GunmanAnim {
         ankle: p('Foot').y
       };
     });
-    e.animator = this;
+  }
+
+  /** What's in his hand while he's changing it, for whoever drops it: a copy, in the gun's frame, about its own middle. */
+  get magazine(): THREE.Group {
+    const g = new THREE.Group();
+    const m = this.magG.clone(true);
+    m.visible = true;
+    m.position.copy(this.kit.magHold).negate();
+    m.quaternion.identity();
+    g.add(m);
+    return g;
   }
 
   get reloading(): boolean {
@@ -392,8 +710,11 @@ export class GunmanAnim {
   get steady(): boolean {
     return !this.reloading && !this.reeling && !this.dodging && this.shotT > this.kickTime * (this.kneel > 0.5 ? 0.7 : 0.9);
   }
+  private get kick(): Kick {
+    return this.limp && this.kneel < 0.5 ? this.kit.kickOne : this.kit.kick;
+  }
   private get kickTime(): number {
-    return this.limp && this.kneel < 0.5 ? WING_KICK : KICK;
+    return this.kick.time;
   }
   /** Still taking the hit to his arm. */
   get reeling(): boolean {
@@ -461,8 +782,10 @@ export class GunmanAnim {
   /** One shot's worth of recoil. The scene makes the flash and the noise. */
   fire(): void {
     this.shotT = 0;
-    this.shotAmp = (42 + Math.random() * 28) * DEG;
-    this.shotTwist = (Math.random() - 0.35) * 0.16;
+    const k = this.kick;
+    this.shotAmp = (k.amp[0] + Math.random() * k.amp[1]) * DEG;
+    this.shotTwist = (Math.random() - 0.35) * k.twist;
+    if (this.carries === 'rifle') this.climb = Math.min(5 * DEG, this.climb + (0.5 + Math.random() * 0.7) * DEG);
   }
 
   reload(): void {
@@ -508,6 +831,7 @@ export class GunmanAnim {
     }
     this.was = true;
     const A = GunmanAnim;
+    const kit = this.kit;
     this.t += dt;
     this.shotT += dt;
     this.limpT += dt;
@@ -538,13 +862,19 @@ export class GunmanAnim {
     let rt = this.reloadT;
     if (rt >= 0) {
       rt = this.reloadT += dt;
-      while (this.fired < RELOAD_EVENTS.length && rt >= RELOAD_EVENTS[this.fired][0]) this.onEvent?.(RELOAD_EVENTS[this.fired++][1]);
-      if (rt >= A.RELOAD_TIME) rt = this.reloadT = -1;
+      const ev = kit.reload.events;
+      while (this.fired < ev.length && rt >= ev[this.fired][0]) {
+        const [, what] = ev[this.fired++];
+        this.onEvent?.(what);
+      }
+      if (rt >= kit.reload.time) rt = this.reloadT = -1;
     }
 
     // ---- A shot: up in a snap, held an instant, and settled back down
     const s = this.shotT;
-    const kick = s < 0.06 ? ease(s / 0.06) : s < 0.12 ? 1 : 1 - ease((s - 0.12) / (this.kickTime - 0.12));
+    const kk = this.kick;
+    const kick = s < kk.up ? ease(s / kk.up) : s < kk.held ? 1 : 1 - ease((s - kk.held) / (kk.time - kk.held));
+    this.climb *= Math.exp(-dt * (s > 0.14 ? 9 : 2.5));
 
     // ---- Hips: low and back, sinking on each step, his weight drifting while he stands
     const breathe = Math.sin(this.t * 1.7);
@@ -554,10 +884,10 @@ export class GunmanAnim {
     pelvis.position.set(drift + Math.sin(this.phase * Math.PI * 2) * 0.016 * w, 0.96 - 0.045 - 0.03 * w - 0.12 * rn - 0.016 * step * w * (1 + rn), 0.02 + 0.025 * w);
     // Winged: how far through the reeling he is (straight to the end of it, if he was down or running), and how
     // much of that is him: none of it while he runs or kneels
-    const [wa, wb, wt] = span(WING_BODY, this.reel > 0.5 ? this.limpT : WING_TIME);
+    const [wa, wb, wt] = span(kit.wing.body, this.reel > 0.5 ? this.limpT : WING_TIME);
     const wing = (k: 'hips' | 'yaw' | 'bend' | 'look' | 'dip'): number => mix(wa[k], wb[k], wt);
     const hurt = this.limp ? 1 : 0;
-    const hipYaw = mix(mix(mix(-20 * DEG, wing('hips'), hurt), 0, rn), sd * mix(TUCK_HIPS, 38 * DEG, pk), kn);
+    const hipYaw = mix(mix(mix(kit.hips, wing('hips'), hurt), 0, rn), mix(sd * TUCK_HIPS, kit.peekHips[sd], pk), kn);
     pelvis.quaternion.setFromEuler(A._e.set(-0.05 - 0.05 * w - 0.12 * rn, hipYaw, Math.sin(this.phase * Math.PI * 2) * 0.025 * w, 'YXZ'));
 
     // Out of the way of something: over, down, and his feet after him
@@ -601,41 +931,46 @@ export class GunmanAnim {
     for (let i = 0; i < 2; i++) this.leg(i, rig, w, rn, kn);
 
     // ---- Chest and head
-    const [ba, bb, bk] = rt >= 0 ? span(RELOAD_BODY, rt) : [RELOAD_BODY[0], RELOAD_BODY[0], 0];
+    const [ba, bb, bk] = rt >= 0 ? span(kit.reload.body, rt) : [kit.reload.body[0], kit.reload.body[0], 0];
     const key = (k: 'yaw' | 'side' | 'look' | 'dip'): number => mix(ba[k], bb[k], bk);
     // Everything he does with his hands turns with him, side-on in the tuck
     const turned = sd * TUCK_YAW * kn * (1 - pk);
     const swing = Math.sin(this.phase * Math.PI * 2) * 0.16 * rn * w;
-    const yaw = mix(mix(mix(key('yaw'), wing('yaw'), hurt), swing, rn), turned + (sd * 20 * DEG * pk + (key('yaw') - YAW) * 0.5), kn);
-    const bend = duck('bend') + mix(mix(mix(10 * DEG, wing('bend'), hurt) + 7 * DEG * w, 34 * DEG, rn), mix(42 * DEG, 9 * DEG, pk), kn) + breathe * 0.006 - 5 * DEG * kick;
+    const yaw = mix(mix(mix(key('yaw'), wing('yaw'), hurt), swing, rn), turned + (kit.peekYaw[sd] * pk + (key('yaw') - kit.yaw) * 0.5), kn);
+    const bend = duck('bend') + mix(mix(mix(10 * DEG, wing('bend'), hurt) + 7 * DEG * w, 34 * DEG, rn), mix(42 * DEG, 9 * DEG, pk), kn) + breathe * 0.006 - kk.rock * DEG * kick;
     const tip = this.dodgeTo * duck('side') + mix(-key('side'), sd * 31 * DEG * pk, kn);
-    rig.torso.quaternion.setFromEuler(A._e.set(-bend, yaw + duck('yaw') * (this.limp ? 0.3 : 1), tip, 'YXZ'));
+    rig.torso.quaternion.setFromEuler(A._e.set(-bend, yaw + duck('yaw') * (this.limp ? 0.3 : kit.dodgeTurn), tip, 'YXZ'));
     rig.torso.position.set(0, 0.31, 0).applyQuaternion(rig.torso.quaternion).add(pelvis.position);
     const chest = V(0, 0.45, 0).applyQuaternion(rig.torso.quaternion).add(pelvis.position);
     chest.y += breathe * 0.003;
     // Chin down to the sights, head tipped over them; eyes on whoever he's facing
-    const nod = rt >= 0 ? 0.35 : 1;
+    const rifle = this.carries === 'rifle';
+    const busy = rt >= 0 ? ease(rt / 0.3) * (1 - ease((rt - kit.reload.up) / 0.32)) : 0;
+    const nod = rifle ? 1 - 0.75 * busy : rt >= 0 ? 0.35 : 1;
+    // (a rifle's sights are only any use with his cheek down on the stock)
+    const weld = rifle ? (1 - busy) * (1 - rn) * (1 - hurt * (1 - kn)) * mix(1, pk, kn) * (1 - duck('low')) : 0;
+    const peer = (kit.head.dip + 0.1) * weld;
     rig.head.quaternion.setFromEuler(
       A._e.set(
-        mix(mix(mix(-0.1, wing('dip'), hurt), -0.06, rn), mix(-0.68, -0.04, pk), kn) + key('dip') * (1 - 0.5 * kn) + 0.07 * kick,
-        turned * 0.85 + mix(key('look') - 0.04, wing('look') * (1 - kn), hurt) * (1 - rn),
-        this.dodgeTo * duck('side') * 0.55 + mix(-0.21 * nod * (1 - rn) * (1 - 1.5 * hurt), sd * 0.3 * pk, kn),
+        mix(mix(mix(-0.1 + peer, wing('dip'), hurt), -0.06, rn), mix(-0.68, -0.04 + peer, pk), kn) + key('dip') * (1 - 0.5 * kn) + 0.07 * kick,
+        turned * 0.85 + mix(key('look') + kit.head.turn, wing('look') * (1 - kn), hurt) * (1 - rn),
+        this.dodgeTo * duck('side') * 0.55 + mix(kit.head.roll * nod * (1 - rn) * (1 - 1.5 * hurt), (sd * 0.3 + kit.head.roll * 0.6 * weld) * pk, kn),
         'YXZ'
       )
     );
-    rig.head.position.set(0, 0.185, -0.015).applyQuaternion(rig.torso.quaternion).add(chest);
+    rig.head.position.set(0, 0.185, -0.015).applyQuaternion(rig.torso.quaternion).add(chest).addScaledVector(kit.head.to, weld);
 
     // ---- The gun, in the body's frame
     const at = V();
     const gq = A._q;
     {
-      at.copy(AIM);
+      at.copy(kit.aim);
       at.y += breathe * 0.004 + 0.006 * step * w;
       at.x += Math.sin(this.t * 0.9) * 0.004;
       gq.setFromEuler(A._e.set(Math.sin(this.t * 1.3) * 0.008, Math.sin(this.t * 0.8) * 0.008, 0));
       if (hurt) {
-        const [a, b, k] = span(WING_GUN, this.reel > 0.5 ? this.limpT : WING_TIME);
-        at.add(V().lerpVectors(a.p, b.p, k).sub(AIM));
+        const [a, b, k] = span(kit.wing.gun, this.reel > 0.5 ? this.limpT : WING_TIME);
+        at.add(V().lerpVectors(a.p, b.p, k).sub(kit.aim));
         gq.multiply(new THREE.Quaternion().slerpQuaternions(a.q, b.q, k));
         // One hand's never as still as two
         at.x += Math.sin(this.t * 2.3) * 0.006;
@@ -643,64 +978,70 @@ export class GunmanAnim {
       }
     }
     if (dg) {
-      at.lerp(CLOSE_HOLD, duck('close'));
-      at.lerp(LOW_HOLD.p, duck('low'));
-      gq.slerp(LOW_HOLD.q, duck('low'));
+      at.lerp(kit.close, duck('close'));
+      at.lerp(kit.low.p, duck('low'));
+      gq.slerp(kit.low.q, duck('low'));
     }
     if (rn > 0) {
-      at.lerp(RUN_HOLD.p, rn);
+      const run = hurt ? kit.runOne : kit.run;
+      at.lerp(run.p, rn);
       at.y += 0.02 * step * w * rn;
-      gq.slerp(RUN_HOLD.q, rn);
+      gq.slerp(run.q, rn);
+      // (a rifle rocks across him with his shoulders)
+      if (rifle) gq.premultiply(A._q2.setFromEuler(A._e.set(0, swing * 0.7 * rn, swing * 0.35 * rn)));
     }
     if (kn > 0) {
-      const out = PEEK_HOLD[sd];
-      at.lerp(TUCK_HOLD.p.clone().lerp(out.p, pk), kn);
-      gq.slerp(new THREE.Quaternion().slerpQuaternions(TUCK_HOLD.q, out.q, pk), kn);
+      const out = kit.peek[sd];
+      at.lerp(kit.tuck.p.clone().lerp(out.p, pk), kn);
+      gq.slerp(new THREE.Quaternion().slerpQuaternions(kit.tuck.q, out.q, pk), kn);
     }
     if (rt >= 0) {
       // From however he was holding it into the reload, and back to it
-      const [a, b, k] = span(RELOAD_GUN, rt);
-      const in01 = ease(rt / 0.3) * (1 - ease((rt - 3.6) / 0.32));
+      const [a, b, k] = span(kit.reload.gun, rt);
+      const in01 = busy;
       at.lerp(V().lerpVectors(a.p, b.p, k), in01);
       gq.slerp(new THREE.Quaternion().slerpQuaternions(a.q, b.q, k), in01);
     }
     if (this.pitch !== 0) {
       const up = this.pitch * (1 - rn) * (1 - kn * (1 - pk)) * (rt >= 0 ? 0 : 1);
       gq.premultiply(A._q2.setFromEuler(A._e.set(up, 0, 0, 'YXZ')));
-      at.y += Math.sin(up) * 0.4;
+      at.y += Math.sin(up) * kit.arm;
+    }
+    if (rifle && this.climb > 1e-4) {
+      at.y += Math.sin(this.climb) * 0.12;
+      gq.premultiply(A._q2.setFromEuler(A._e.set(this.climb, 0, 0, 'YXZ')));
     }
     if (kick > 0.001) {
       const one = hurt * (1 - kn);
-      at.y += (0.075 + 0.12 * one) * kick;
-      at.z += (0.07 + 0.05 * one) * kick;
+      at.y += (one ? mix(kit.kick.rise, kit.kickOne.rise, one) : kit.kick.rise) * kick;
+      at.z += (one ? mix(kit.kick.back, kit.kickOne.back, one) : kit.kick.back) * kick;
       gq.premultiply(A._q2.setFromEuler(A._e.set(this.shotAmp * kick * (1 - 0.45 * kn + 0.15 * one), this.shotTwist * kick, 0, 'YXZ')));
     }
     const frame = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), turned);
     at.applyQuaternion(frame).add(chest); // the grip in his fist
     gq.premultiply(frame);
-    const gunAt = at.clone().sub(GRIP.clone().applyQuaternion(gq)); // the gun's own origin
+    const gunAt = at.clone().sub(kit.grip.clone().applyQuaternion(gq)); // the gun's own origin
     const onGun = (p: THREE.Vector3): THREE.Vector3 => p.clone().applyQuaternion(gq).add(gunAt);
 
     // The slide: thrown by a shot, hauled and locked by hand, home when it's let go
-    let back = s < 0.09 ? Math.sin((s / 0.09) * Math.PI) * 0.038 : 0;
-    if (rt >= 0.72 && rt < 3.42) back = 0.038 * ease((rt - 0.72) / 0.18);
-    else if (rt >= 3.42) back = 0.038 * (1 - c01((rt - 3.42) / 0.04));
-    this.slideG.position.z = back;
+    const cyc = kit.cycle;
+    this.slideG.position.z = (rt >= 0 && kit.reload.action(rt)) || (s < cyc.for ? Math.sin((s / cyc.for) * Math.PI) * cyc.far : 0);
 
     // ---- Hands
     const { R, L } = this.goal;
     R.at.copy(at);
-    R.thumb.copy(RAKE).applyQuaternion(gq);
+    R.thumb.copy(kit.rake).applyQuaternion(gq);
     R.palm.set(-1, 0, 0).applyQuaternion(gq);
     // Elbow out to the side on the sights, tucked down with the gun up by his face
-    const tuck = rt >= 0 ? ease((rt - 1.1) / 0.3) * (1 - ease((rt - 3.0) / 0.4)) : 0;
+    const tuck = rt >= 0 ? ease((rt - kit.reload.elbow[0]) / 0.3) * (1 - ease((rt - kit.reload.elbow[1]) / 0.4)) : 0;
     const drop = Math.max(tuck, rn, kn * (1 - pk));
-    R.pole.set(0.95 - 0.55 * drop, mix(-0.62 - 0.4 * drop, sd > 0 ? 0.05 : -0.6, kn * pk * (rt >= 0 ? 0 : 1)), 0.05 + 0.3 * rn).applyQuaternion(frame);
+    const el = kit.elbow;
+    R.pole.set(el.x - 0.55 * drop, mix(el.y - 0.4 * drop, sd > 0 ? (rifle ? -0.45 : 0.05) : -0.6, kn * pk * (rt >= 0 ? 0 : 1)), el.z + 0.3 * rn).applyQuaternion(frame);
     if (hurt) {
-      R.pole.lerp(V(0.45, -1, 0.1).applyQuaternion(frame), 1 - Math.max(rn, kn));
+      R.pole.lerp(kit.elbowOne.clone().applyQuaternion(frame), 1 - Math.max(rn, kn));
     }
     if (rt >= 0) {
-      const [a, b, k] = span(RELOAD_HAND, rt);
+      const [a, b, k] = span(kit.reload.hand, rt);
       const put = (key: HandKey): [THREE.Vector3, THREE.Vector3, THREE.Vector3] =>
         key.on === 'gun'
           ? [onGun(key.at), key.thumb.clone().applyQuaternion(gq), key.palm.clone().applyQuaternion(gq)]
@@ -713,11 +1054,11 @@ export class GunmanAnim {
       L.pole.lerpVectors(a.pole, b.pole, k).applyQuaternion(frame);
       L.curl = THREE.MathUtils.lerp(a.curl, b.curl, k);
     } else {
-      L.at.copy(onGun(ON_GRIP.at));
-      L.thumb.copy(RAKE).applyQuaternion(gq);
-      L.palm.copy(ON_GRIP.palm).applyQuaternion(gq);
-      L.pole.copy(ON_GRIP.pole).applyQuaternion(frame);
-      L.curl = ON_GRIP.curl;
+      L.at.copy(onGun(kit.hold.at));
+      L.thumb.copy(kit.hold.thumb).applyQuaternion(gq);
+      L.palm.copy(kit.hold.palm).applyQuaternion(gq);
+      L.pole.copy(kit.hold.pole).applyQuaternion(frame);
+      L.curl = kit.hold.curl;
     }
     if (hurt) this.dangle(dt, L, chest, rig.torso.quaternion);
 
@@ -742,15 +1083,16 @@ export class GunmanAnim {
     // ---- The magazine: in the gun, or in his hand
     const root = this.e.root;
     root.updateWorldMatrix(true, false);
-    const carried = rt >= 0 && ((rt >= 1.48 && rt < 1.7) || (rt >= 2.3 && rt < 3.02));
-    this.magG.visible = rt < 0 || rt < 1.7 || rt >= 2.3;
+    const { off, on } = kit.reload;
+    const carried = rt >= 0 && ((rt >= off[0] && rt < off[1]) || (rt >= on[0] && rt < on[1]));
+    this.magG.visible = rt < 0 || rt < off[1] || rt >= on[0];
     if (carried) {
       const y = L.thumb.clone();
       const x = L.palm.clone().addScaledVector(y, -L.palm.dot(y)).normalize();
       const handQ = new THREE.Quaternion().setFromRotationMatrix(A._m.makeBasis(x, y, x.clone().cross(y)));
       // (the hand lies along the mag's rake: turned back to the mag's own upright)
-      handQ.multiply(new THREE.Quaternion().setFromUnitVectors(RAKE, V(0, 1, 0)));
-      const pos = L.at.clone().sub(MAG_HOLD.clone().applyQuaternion(handQ));
+      handQ.multiply(new THREE.Quaternion().setFromUnitVectors(kit.magUp, V(0, 1, 0)));
+      const pos = L.at.clone().sub(kit.magHold.clone().applyQuaternion(handQ));
       const inv = gq.clone().invert();
       this.magG.position.copy(pos).sub(gunAt).applyQuaternion(inv);
       this.magG.quaternion.copy(inv).multiply(handQ);
@@ -758,13 +1100,13 @@ export class GunmanAnim {
       this.magG.position.set(0, 0, 0);
       this.magG.quaternion.identity();
     }
-    if (rt >= 1.7 && !this.flung) {
+    if (rt >= off[1] && !this.flung) {
       this.flung = true;
       const rq = root.getWorldQuaternion(new THREE.Quaternion());
       this.onMagFlung?.({
         position: root.localToWorld(L.at.clone()),
-        quaternion: rq.clone(),
-        direction: V(-1, 0.25, -0.25).normalize().applyQuaternion(frame).applyQuaternion(rq)
+        quaternion: rifle ? rq.clone().multiply(gq) : rq.clone(),
+        direction: kit.reload.fling.clone().applyQuaternion(frame).applyQuaternion(rq)
       });
     }
 
@@ -838,7 +1180,7 @@ export class GunmanAnim {
     const from = i === 0 ? FOOT_L : FOOT_R;
     if (!this.limp) return { ...from, f: 0 };
     const mix = THREE.MathUtils.lerp;
-    const to = i === 0 ? WING_L : WING_R;
+    const to = this.kit.wing[i === 0 ? 'L' : 'R'];
     const f = this.reel > 0.5 ? c01((this.limpT - to.from) / to.for) : 1;
     const e = ease(f);
     return { x: mix(from.x, to.x, e), z: mix(from.z, to.z, e), yaw: mix(from.yaw, to.yaw, e), f };

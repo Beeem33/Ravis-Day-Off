@@ -216,6 +216,41 @@ function issueParts(t: THREE.Group): { geo: THREE.BufferGeometry; mat: THREE.Mat
 }
 
 /**
+ * The issue rifle for a man who works it in front of you: the whole textured
+ * model in weapon space, with its magazine and its bolt apart from the rest of
+ * it, each a group of its own in the gun's frame. Baked once, shared by every copy.
+ */
+let worked: Record<'body' | 'mag' | 'bolt', THREE.Group> | null = null;
+export function withWorkedAK(fn: (gun: Record<'body' | 'mag' | 'bolt', THREE.Group>) => void): void {
+  withTemplate((t) => {
+    if (!worked) {
+      const copy = t.clone(true);
+      copy.traverse((o) => {
+        if (/^(Wrap|Charm|Chain)/.test(o.name)) o.visible = false;
+      });
+      const gun = fullAK(copy);
+      gun.updateMatrixWorld(true);
+      const out = { body: new THREE.Group(), mag: new THREE.Group(), bolt: new THREE.Group() };
+      const walk = (o: THREE.Object3D, to: THREE.Group): void => {
+        if (!o.visible) return;
+        const into = o.name === 'MagPivot' ? out.mag : o.name === 'BoltPivot' ? out.bolt : to;
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          const part = new THREE.Mesh(m.geometry, m.material);
+          m.matrixWorld.decompose(part.position, part.quaternion, part.scale);
+          into.add(part);
+        }
+        for (const c of o.children) walk(c, into);
+      };
+      walk(gun, out.body);
+      for (const g of Object.values(out)) foldProp(g);
+      worked = out;
+    }
+    fn({ body: worked.body.clone(true), mag: worked.mag.clone(true), bolt: worked.bolt.clone(true) });
+  });
+}
+
+/**
  * An AK hung on a wall rack: the whole textured model at an agent's scale,
  * upright, barrel down −Z, so it reads properly from a metre away. The group
  * comes back at once; the gun goes into it as soon as the model is there.

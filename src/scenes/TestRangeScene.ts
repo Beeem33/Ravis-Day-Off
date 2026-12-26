@@ -487,7 +487,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       colliders: () => this.level.colliders,
       player: () => this.player.position,
       dropMag: (pose) => this.dropMagazine(pose),
-      fire: (e) => this.dummyFires(e),
+      fire: (e, gun) => this.dummyFires(e, gun === 'rifle' ? 0.4 : 1),
       bounds: { halfW: HALF_W, back: BACK, front: FRONT }
     });
     this.buildUi();
@@ -677,7 +677,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       this.hp.set(e, ARMOURED_HP);
     }
     this.scene.add(e.root);
-    this.gunmen.arm(e);
+    this.gunmen.arm(e, this.dummyN % 2 ? 'pistol' : 'rifle');
     this.enemies.push(e);
     for (const part of e.parts) this.level.shootables.push(part);
     return e;
@@ -766,9 +766,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
 
   /**
    * A dummy who's been shot at, firing back: as an enemy does in any level (enemyFire), but a poorer
-   * shot, and never through one of his own. False if one's in the way, and he holds it.
+   * shot (a round out of a burst poorer again: `aim`), and never through one of his own. False if one's in the way, and he holds it.
    */
-  private dummyFires(e: Enemy): boolean {
+  private dummyFires(e: Enemy, aim = 1): boolean {
     const p = this.player;
     // (not while Ravi's busy with something he can't duck out of)
     if (!p.alive || p.cinematic || this.inTakedown || this.kicking) return true;
@@ -784,7 +784,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     const straight = first(at.clone().sub(muzzle).normalize());
     if (straight?.object.userData.enemy && straight.distance < dist) return false;
     const open = !straight || straight.distance > dist - 0.3;
-    const chance = THREE.MathUtils.clamp(0.6 - dist * 0.022 - Math.min(1, p.currentSpeed / 6.6) * 0.25 - (p.crouching ? 0.12 : 0), 0.08, 0.8) * 0.35;
+    const chance = THREE.MathUtils.clamp(0.6 - dist * 0.022 - Math.min(1, p.currentSpeed / 6.6) * 0.25 - (p.crouching ? 0.12 : 0), 0.08, 0.8) * 0.35 * aim;
     if (open && Math.random() < chance) {
       this.particles.tracer(muzzle, at, 0xffe0b0);
       p.hit(e.name, muzzle);

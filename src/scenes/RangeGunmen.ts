@@ -3,7 +3,7 @@ import type { AudioManager } from '../core/AudioManager';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import type { Enemy } from '../entities/Enemy';
 import { NavGrid } from '../entities/NavGrid';
-import { GunmanAnim, type GunmanEvent } from '../entities/GunmanAnim';
+import { GunmanAnim, type GunmanEvent, type GunmanGun } from '../entities/GunmanAnim';
 
 /**
  * What the testing range's dummies do with the moves B filmed for them
@@ -25,13 +25,18 @@ import { GunmanAnim, type GunmanEvent } from '../entities/GunmanAnim';
  * Shot in the support arm (the hand off the gun's other side) one of them
  * doesn't go down: the arm hangs, and he fights on one-handed (the third clip)
  * with a gun that never runs dry, since he's no hand left to reload it.
+ *
+ * Half of them have pistols and half have rifles. It's all the same to a man
+ * with a rifle, except that where the others fire a round he fires a burst.
  */
 export const MOVES = ['ALL', 'IDLE', 'FORWARD', 'BACK', 'SIDEWAYS', 'SHOOT', 'RELOAD', 'COVER', 'ARM HIT', 'DODGE'] as const;
 export type Move = (typeof MOVES)[number];
 
 /** Steps, m/s: ahead, back, across. */
 const SPEED = { ahead: 0.62, back: 0.52, across: 0.42 };
-const MAG = 10;
+const MAG: Record<GunmanGun, number> = { pistol: 10, rifle: 30 };
+/** A rifle's rounds, one after the next (s). */
+const BETWEEN = 0.105;
 /** No further than this from where he was put, and no nearer to Ravi. */
 const LEASH = 2.6;
 const NEAR = 2.6;
@@ -66,8 +71,12 @@ interface Man {
   home: THREE.Vector3;
   doing: 'stand' | 'walk' | 'shoot';
   until: number;
+  /** Rounds still to fire; with a rifle, bursts. */
   shots: number;
   rounds: number;
+  /** The rest of the burst he's in the middle of, and how long to the next round of it. */
+  burst: number;
+  gap: number;
   wait: number;
   /** Shooting to hit until then. */
   alert: number;
@@ -86,9 +95,9 @@ export interface RangeGunmenHost {
   audio: AudioManager;
   colliders: () => Collider[];
   player: () => THREE.Vector3;
-  dropMag: (pose: { position: THREE.Vector3; quaternion: THREE.Quaternion; direction: THREE.Vector3 }) => void;
+  dropMag: (pose: { position: THREE.Vector3; quaternion: THREE.Quaternion; direction: THREE.Vector3; mesh?: THREE.Object3D; half?: THREE.Vector3 }) => void;
   /** Fire on Ravi for real, from this man's muzzle. False if he can't (one of his own is in the way). */
-  fire: (e: Enemy) => boolean;
+  fire: (e: Enemy, gun: GunmanGun) => boolean;
   bounds: { halfW: number; back: number; front: number };
 }
 
@@ -99,12 +108,12 @@ export class RangeGunmen {
 
   constructor(private readonly host: RangeGunmenHost) {}
 
-  /** Put a pistol in a new dummy's hands. */
-  arm(e: Enemy): void {
-    const anim = new GunmanAnim(e);
-    anim.onEvent = (ev) => this.sound(e, ev);
-    anim.onMagFlung = (pose) => this.host.dropMag(pose);
-    this.men.set(e, { anim, home: e.position.clone(), doing: 'stand', until: this.t + 0.6 + Math.random() * 2.5, shots: 0, rounds: 3 + Math.floor(Math.random() * (MAG - 2)), wait: 0, alert: 0, going: null, slot: null, path: [], bare: 0, shown: false, spry: 0 });
+  /** Put a gun in a new dummy's hands. */
+  arm(e: Enemy, gun: GunmanGun): void {
+    const anim = new GunmanAnim(e, gun);
+    anim.onEvent = (ev) => this.sound(e, ev, gun);
+    anim.onMagFlung = (pose) => this.host.dropMag(gun === 'rifle' ? { ...pose, mesh: anim.magazine, half: new THREE.Vector3(0.012, 0.08, 0.035) } : pose);
+    this.men.set(e, { anim, home: e.position.clone(), doing: 'stand', until: this.t + 0.6 + Math.random() * 2.5, shots: 0, rounds: 3 + Math.floor(Math.random() * (MAG[gun] - 2)), burst: 0, gap: 0, wait: 0, alert: 0, going: null, slot: null, path: [], bare: 0, shown: false, spry: 0 });
   }
 
   forget(e: Enemy): void {
@@ -118,11 +127,12 @@ export class RangeGunmen {
       m.doing = 'stand';
       m.until = this.t + 0.4 + Math.random() * 1.5;
       m.wait = 0.3;
+      m.burst = 0;
       m.anim.move.set(0, 0);
       if (m.shown) {
         m.shown = false;
         m.anim.heal();
-        m.rounds = MAG;
+        m.rounds = MAG[m.anim.carries];
       }
       this.up(m);
     }
@@ -142,6 +152,7 @@ export class RangeGunmen {
     m.anim.wing(dir);
     m.rounds = Infinity;
     m.shots = 0;
+    m.burst = 0;
     if (!m.going) {
       // On his feet: he takes it, then he shoots back
       m.doing = 'shoot';
@@ -201,6 +212,7 @@ export class RangeGunmen {
       room = true;
     }
     m.anim.move.set(0, 0);
+    m.burst = 0;
     m.anim.dodge(to, room);
     m.spry = this.t + GunmanAnim.DODGE_TIME + 0.4 + Math.random() * 1.4;
     // Then he's back at it
@@ -384,10 +396,10 @@ export class RangeGunmen {
     }
     if (a.reloading) return;
     if (a.leaning) {
-      if ((m.shots <= 0 || m.rounds <= 0) && a.steady) {
+      if ((m.shots <= 0 || m.rounds <= 0) && this.ready(m)) {
         a.leaning = false;
         m.until = this.t + 1.1 + Math.random() * 1.7;
-      } else if (a.out && m.wait <= 0 && a.steady && m.shots > 0) {
+      } else if (a.out && m.wait <= 0 && this.ready(m) && m.shots > 0) {
         m.shots--;
         this.shoot(e, m, 0.34 + Math.random() * 0.3);
       }
@@ -396,8 +408,8 @@ export class RangeGunmen {
     if (!a.tucked) return;
     if (m.rounds <= 0) {
       a.reload();
-      m.rounds = MAG;
-      m.until = this.t + GunmanAnim.RELOAD_TIME + 0.3 + Math.random() * 0.6;
+      m.rounds = MAG[a.carries];
+      m.until = this.t + a.reloadTime + 0.3 + Math.random() * 0.6;
     } else if (this.t >= m.until) {
       if (this.move === 'ALL' && this.t >= m.alert) {
         // Gone quiet: up he gets, and this is where he is now
@@ -423,6 +435,7 @@ export class RangeGunmen {
     if (!m) return;
     m.anim.active = own;
     if (!own) {
+      m.burst = 0;
       this.up(m);
       m.home.copy(e.position);
       return;
@@ -439,6 +452,8 @@ export class RangeGunmen {
     if (m.anim.dodging && !m.going) return void m.anim.move.set(0, 0);
     // Taking a round in the arm on his feet: nothing else till he's got the gun back up
     if (m.anim.reeling && !m.going) return void m.anim.move.set(0, 0);
+    // The rest of a burst
+    if (m.burst > 0 && (m.gap -= dt) <= 0) this.round(e, m);
     if (m.going === 'down') this.hide(e, m, dt);
     else if (m.going) this.run(e, m, dt);
     else if (this.move === 'ALL') this.live(e, m, dt);
@@ -461,12 +476,12 @@ export class RangeGunmen {
         a.move.set(Math.floor(this.t / 2) % 2 ? SPEED.across : -SPEED.across, 0);
         break;
       case 'SHOOT':
-        if (m.wait <= 0 && a.steady) this.shoot(e, m, 0.5 + Math.random() * 0.2);
+        if (m.wait <= 0 && this.ready(m)) this.shoot(e, m, 0.5 + Math.random() * 0.2);
         break;
       case 'RELOAD':
         if (m.wait <= 0 && !a.reloading && !a.limp) {
           a.reload();
-          m.wait = GunmanAnim.RELOAD_TIME + 0.9;
+          m.wait = a.reloadTime + 0.9;
         }
         break;
       case 'DODGE':
@@ -480,18 +495,18 @@ export class RangeGunmen {
       case 'ARM HIT':
         // Hit, up again one-handed, a few rounds; made good, and hit again
         if (m.anim.limp && !m.shown) {
-          if (m.wait <= 0 && a.steady) this.shoot(e, m, 0.7 + Math.random() * 0.3);
+          if (m.wait <= 0 && this.ready(m)) this.shoot(e, m, 0.7 + Math.random() * 0.3);
         } else if (!m.shown) {
           if (this.t < m.until) break;
           m.shown = true;
           m.shots = 4;
           a.wing(new THREE.Vector3());
         } else if (m.shots > 0) {
-          if (m.wait <= 0 && a.steady) {
+          if (m.wait <= 0 && this.ready(m)) {
             m.shots--;
             this.shoot(e, m, 0.65 + Math.random() * 0.25);
           }
-        } else if (a.steady && m.wait <= 0) {
+        } else if (this.ready(m) && m.wait <= 0) {
           m.shown = false;
           a.heal();
           m.until = this.t + 1.2;
@@ -501,10 +516,10 @@ export class RangeGunmen {
         // Down where he is, as if there were an edge there: in, out, a few rounds, in
         a.cover ??= Math.random() < 0.5 ? 1 : -1;
         if (a.leaning) {
-          if (m.shots <= 0 && a.steady) {
+          if (m.shots <= 0 && this.ready(m)) {
             a.leaning = false;
             m.until = this.t + 1.9;
-          } else if (a.out && m.wait <= 0 && a.steady) {
+          } else if (a.out && m.wait <= 0 && this.ready(m)) {
             m.shots--;
             this.shoot(e, m, 0.4 + Math.random() * 0.25);
           }
@@ -522,19 +537,19 @@ export class RangeGunmen {
   private live(e: Enemy, m: Man, dt: number): void {
     const a = m.anim;
     if (a.reloading) return void a.move.set(0, 0);
-    if (m.rounds <= 0 && a.steady && m.wait <= 0) {
+    if (m.rounds <= 0 && this.ready(m) && m.wait <= 0) {
       a.move.set(0, 0);
       a.reload();
-      m.rounds = MAG;
+      m.rounds = MAG[a.carries];
       m.doing = 'stand';
-      m.until = this.t + GunmanAnim.RELOAD_TIME + 0.8 + Math.random() * 1.5;
+      m.until = this.t + a.reloadTime + 0.8 + Math.random() * 1.5;
       return;
     }
     if (m.doing === 'shoot') {
       if (m.shots <= 0 || m.rounds <= 0) {
         m.doing = 'stand';
         m.until = this.t + 0.7 + Math.random() * 1.8;
-      } else if (m.wait <= 0 && a.steady) {
+      } else if (m.wait <= 0 && this.ready(m)) {
         m.shots--;
         this.shoot(e, m, 0.48 + Math.random() * 0.25);
       }
@@ -611,22 +626,39 @@ export class RangeGunmen {
     return this.host.player().distanceTo(e.position);
   }
 
+  /** Back on the sights, and not halfway through a burst. */
+  private ready(m: Man): boolean {
+    return m.anim.steady && m.burst <= 0;
+  }
+
+  /** A round, or with a rifle three to five of them (one or two, one-handed); and not again for `next`. */
   private shoot(e: Enemy, m: Man, next: number): void {
-    m.wait = next;
+    m.burst = m.anim.carries === 'pistol' ? 1 : m.anim.limp ? 1 + Math.floor(Math.random() * 2) : 3 + Math.floor(Math.random() * 3);
+    m.wait = next + (m.burst - 1) * BETWEEN;
+    this.round(e, m);
+  }
+
+  private round(e: Enemy, m: Man): void {
+    // (gone dry, or something's stopped him)
+    if (m.rounds <= 0 || m.anim.reloading || m.anim.reeling || m.anim.dodging) return void (m.burst = 0);
+    m.burst--;
+    m.gap = BETWEEN + (m.anim.limp ? 0.09 : 0);
     // (live only once he's been shot at)
-    if (this.t < m.alert && this.move === 'ALL' && !this.host.fire(e)) return;
+    if (this.t < m.alert && this.move === 'ALL' && !this.host.fire(e, m.anim.carries)) return void (m.burst = 0);
     m.rounds--;
     e.flashMuzzle();
     m.anim.fire();
-    this.host.audio.enemyGunshot(this.dist(e), 'pistol');
+    this.host.audio.enemyGunshot(this.dist(e), m.anim.carries);
   }
 
-  private sound(e: Enemy, ev: GunmanEvent): void {
+  private sound(e: Enemy, ev: GunmanEvent, gun: GunmanGun): void {
     // (only near enough to hear it: these have no distance of their own)
     if (this.dist(e) > 9) return;
     const { audio } = this.host;
     if (ev === 'magOut') audio.magOut();
     else if (ev === 'magIn') audio.magIn();
-    else audio.slideRack();
+    else if (gun === 'pistol') audio.slideRack();
+    else if (ev === 'slideBack') audio.boltBack();
+    else audio.boltForward();
   }
 }

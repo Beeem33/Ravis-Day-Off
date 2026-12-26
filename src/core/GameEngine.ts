@@ -33,6 +33,8 @@ export interface GameScene {
   readonly cutscene?: boolean;
   /** Skip it the scene's own way; false (or none) and it's played through at speed instead. */
   skipCutscene?(): boolean;
+  /** Before update(), every frame (the frame's key presses still there): the moves every combat level shares. */
+  beforeUpdate?(dt: number): void;
   /** After update(), every frame: what every combat level shares (the shotgun's gore, men staggering off a wound). */
   afterUpdate?(dt: number): void;
 }
@@ -267,6 +269,7 @@ export class GameEngine {
       if (this.scene) {
         QuickMelee.preUpdate(dt * this.timeScale, this.scene);
         Vending.preUpdate(this.scene);
+        this.scene.beforeUpdate?.(dt * this.timeScale);
         this.scene.update(dt * this.timeScale, this.elapsed);
         this.scene.afterUpdate?.(dt * this.timeScale);
         Colognes.update(dt * this.timeScale);

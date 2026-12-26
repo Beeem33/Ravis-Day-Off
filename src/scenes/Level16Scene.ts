@@ -897,6 +897,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
     return this.phase === 'play' && this.player.alive;
   }
 
+  protected solids(): Collider[] {
+    return this.allCols.length ? this.allCols : this.level.colliders;
+  }
+
   /** Something else has the prompt (a maw, its grabber): leave it be. */
   private get promptBusy(): boolean {
     return !!this.heldBy || this.grabbed;
@@ -994,7 +998,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     // Up out of the lake: water running down the visor
     if (this.wasSwimming && !p.swimming && p.alive) this.visor.splash();
     this.wasSwimming = p.swimming;
-    this.visor.visible = p.alive && !this.eating?.cut; // the death camera, and the last of the cutscene, are out of his head
+    this.visor.visible = p.alive && !this.eating?.cut && !this.outOfHead; // the death camera, and the last of the cutscene, are out of his head
     this.bubbles.update(dt, pos);
     this.updateMarkers();
     if (this.phase === 'play') {

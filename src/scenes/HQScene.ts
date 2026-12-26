@@ -14,7 +14,7 @@ import { Storm } from '../fx/Storm';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { Arsenal, loadoutFor, type Gun } from '../entities/Arsenal';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
-import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import type { DropKickV2 } from '../entities/DropKickV2';
 import { Enemy } from '../entities/Enemy';
 import { EnemyAI, type CoverSpot } from '../entities/EnemyAI';
 import { armWithAK, rackAK } from '../entities/AkModel';
@@ -149,7 +149,7 @@ const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(
 export class HQScene extends CombatScene<HQData> {
   private arsenal!: Arsenal;
   private drink!: DrinkViewmodel;
-  private dropKick!: DropKickViewmodel;
+  private dropKick!: DropKickV2;
   private kickVictim: Enemy | null = null;
   private hud!: FPSHUD;
   private launcher!: LauncherViewmodel;
@@ -415,7 +415,7 @@ export class HQScene extends CombatScene<HQData> {
       else if (e === 'toss') this.dropCan(this.drink.tossPose());
     };
     this.setupTakedown();
-    this.dropKick = new DropKickViewmodel(this.player.camera);
+    this.dropKick = this.makeDropKick();
     this.dropKick.onEvent = (e) => {
       if (e === 'launch') audio.kickWhoosh();
       else if (e === 'impact') {

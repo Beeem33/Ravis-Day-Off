@@ -8,7 +8,7 @@ const sm = THREE.MathUtils.smoothstep;
 const c01 = (x: number): number => Math.min(1, Math.max(0, x));
 
 /**
- * How each cut takes a man down (the range's MELEE V2). Every one of them
+ * How each knife cut (V) takes a man down, in every level and the range. Every one of them
  * has his hands go to where the knife went in and stay there all the way
  * down, and every one goes down its own way:
  *
@@ -151,6 +151,12 @@ interface Reacting {
   toRavi: THREE.Vector3;
   w: number;
   seed: number;
+  /** A level's: he's dead to it already (Enemy.staggering), and this puts him on the floor. */
+  deferred: boolean;
+  /** When he next looks where he's going, whether there's something there, and the floor he last found under him. */
+  nextLook: number;
+  stuck: boolean;
+  floorY: number;
 }
 
 /** The walk cycle's ground speed at stride w (as RangeDeaths). */
@@ -166,13 +172,25 @@ export class RangeMeleeReact {
   constructor(
     private readonly o: {
       world: CANNON.World;
-      halfW: number;
-      back: number;
-      front: number;
+      /** The range's hall, to stay in. */
+      halfW?: number;
+      back?: number;
+      front?: number;
+      /** A level's walls instead: something in the way from a to b, or no floor at b? */
+      blocked?: (a: THREE.Vector3, b: THREE.Vector3) => boolean;
+      /** The floor under his feet there (null: none). */
+      floor?: (p: THREE.Vector3) => number | null;
+      /** He's gone down: the ragdoll has him. */
+      fell?: (e: Enemy) => void;
       owned: (e: Enemy) => boolean;
       groan: (k: number) => void;
     }
   ) {}
+
+  /** All of them. */
+  get men(): Enemy[] {
+    return [...this.on.keys()];
+  }
 
   has(e: Enemy): boolean {
     return this.on.has(e);
@@ -191,7 +209,7 @@ export class RangeMeleeReact {
   }
 
   /** The knife's gone in: `push` the blow (world), `from` where Ravi is. */
-  start(e: Enemy, kind: CutReact, push: THREE.Vector3, from: THREE.Vector3): boolean {
+  start(e: Enemy, kind: CutReact, push: THREE.Vector3, from: THREE.Vector3, deferred = false): boolean {
     if (this.on.has(e)) return false;
     const s = SCRIPTS[kind];
     e.root.updateMatrixWorld(true);
@@ -223,7 +241,11 @@ export class RangeMeleeReact {
       yaw0: e.yaw,
       toRavi,
       w: 0,
-      seed: Math.random() * 100
+      seed: Math.random() * 100,
+      deferred,
+      nextLook: 0,
+      stuck: false,
+      floorY: e.position.y
     });
     e.setAiming(false);
     e.dropGun(this.o.world, flat.clone().multiplyScalar(0.6));
@@ -259,7 +281,13 @@ export class RangeMeleeReact {
 
   update(dt: number): void {
     for (const r of [...this.on.values()]) {
-      if (!r.e.alive || this.o.owned(r.e)) {
+      if (r.deferred && (!r.e.staggering || !r.e.root.parent)) {
+        // (taken out of the level meanwhile)
+        this.on.delete(r.e);
+        if (r.e.staggering) r.e.abandonStagger();
+        continue;
+      }
+      if ((!r.deferred && !r.e.alive) || this.o.owned(r.e)) {
         this.forget(r.e);
         continue;
       }
@@ -278,18 +306,34 @@ export class RangeMeleeReact {
 
     // ---- Where he goes: knocked along the blow, then his steps, then nowhere
     const pos = e.position;
+    // (a level's walls, its desks, the edge of a drop: looked for just ahead, and he stops short of them)
+    if (this.o.blocked && t >= r.nextLook) {
+      r.nextLook = t + 0.12;
+      const y = this.o.floor?.(pos) ?? null;
+      if (y !== null && Math.abs(y - r.floorY) < 0.4) r.floorY = y;
+      if (r.shove.lengthSq() > 0.02 && this.o.blocked(pos, RangeMeleeReact._a.copy(r.push).multiplyScalar(0.6).add(pos))) r.shove.set(0, 0, 0);
+      r.stuck = this.o.blocked(pos, RangeMeleeReact._a.copy(r.travel).multiplyScalar(0.6).add(pos));
+    }
     r.shove.multiplyScalar(Math.exp(-dt * 6));
     pos.addScaledVector(r.shove, dt);
-    const want = t > s.hitT * 0.6 && down < 0.6 ? s.stride * (1 - 0.5 * stag) * (1 - down) : 0;
+    if (this.o.floor) pos.y += (r.floorY - pos.y) * Math.min(1, dt * 10);
+    if (r.stuck) r.w = 0;
+    const want = !r.stuck && t > s.hitT * 0.6 && down < 0.6 ? s.stride * (1 - 0.5 * stag) * (1 - down) : 0;
     r.w += (want - r.w) * Math.min(1, dt * 9);
     e.setWalk(r.w);
     // Off the walls
-    const W = this.o.halfW - 1.2;
-    if ((pos.x > W && r.travel.x > 0) || (pos.x < -W && r.travel.x < 0)) r.travel.x = -r.travel.x;
-    if ((pos.z > this.o.front - 1.2 && r.travel.z > 0) || (pos.z < this.o.back + 1.2 && r.travel.z < 0)) r.travel.z = -r.travel.z;
+    const { halfW, back, front } = this.o;
+    const hall = halfW !== undefined && back !== undefined && front !== undefined;
+    if (hall) {
+      const W = halfW - 1.2;
+      if ((pos.x > W && r.travel.x > 0) || (pos.x < -W && r.travel.x < 0)) r.travel.x = -r.travel.x;
+      if ((pos.z > front - 1.2 && r.travel.z > 0) || (pos.z < back + 1.2 && r.travel.z < 0)) r.travel.z = -r.travel.z;
+    }
     pos.addScaledVector(r.travel, groundSpeed(r.w) * 0.8 * dt);
-    pos.x = THREE.MathUtils.clamp(pos.x, -this.o.halfW + 0.6, this.o.halfW - 0.6);
-    pos.z = THREE.MathUtils.clamp(pos.z, this.o.back + 0.6, this.o.front - 0.6);
+    if (hall) {
+      pos.x = THREE.MathUtils.clamp(pos.x, -halfW + 0.6, halfW - 0.6);
+      pos.z = THREE.MathUtils.clamp(pos.z, back + 0.6, front - 0.6);
+    }
     // Spun round with it: most of the turn in the jolt, the rest as he staggers
     const spin = s.spin * (0.7 * sm(hit, 0, 1) + 0.3 * sm(stag, 0, 1));
     e.yaw = r.yaw0 + spin;
@@ -376,6 +420,7 @@ export class RangeMeleeReact {
       e.pose = null;
       e.walkDir = 0;
       e.setKneeling(false);
+      this.o.fell?.(e);
     }
   }
 }

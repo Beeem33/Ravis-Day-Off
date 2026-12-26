@@ -169,6 +169,12 @@ export class QuickMeleeV2Arms {
     this.root.visible = false;
   }
 
+  /**
+   * How much room there is in front of the camera (m): up against a wall the arm's drawn that much nearer and
+   * smaller — the very same picture, but in front of the wall instead of in it.
+   */
+  room = Infinity;
+
   update(dt: number): void {
     const c = this.cut;
     if (!c || this.t < 0) return;
@@ -203,8 +209,11 @@ export class QuickMeleeV2Arms {
       this.stop();
       return;
     }
+    this.root.scale.setScalar(1);
     this.root.updateMatrixWorld(true);
     this.arms.update();
+    this.root.scale.setScalar(THREE.MathUtils.clamp((this.room - 0.04) / 0.78, 0.35, 1));
+    this.root.updateMatrixWorld(true);
   }
 
   /** Test hook: where the shoulder joint of the drawn arm is (world), or null before the model is in. */

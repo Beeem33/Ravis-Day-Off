@@ -291,7 +291,7 @@ export class Vending {
     const h = sceneObj as Host;
     Vending.host = h;
     const p = h.player;
-    const ok = Vending.usable(h) && !!p && p.alive && !p.cinematic && input.pointerLocked;
+    const ok = Vending.usable(h) && !!p && p.alive && !p.cinematic && !p.kicking && input.pointerLocked;
     if (!ok) {
       if (Vending.menu) Vending.closeMenu();
       if (Vending.wheel) Vending.closeWheel();
@@ -755,7 +755,7 @@ export class Vending {
     const h = Vending.host;
     const input = Vending.input;
     const p = h?.player;
-    if (!h || !input || !p || !Vending.usable(h) || !p.alive || p.cinematic || !input.pointerLocked) return;
+    if (!h || !input || !p || !Vending.usable(h) || !p.alive || p.cinematic || p.kicking || !input.pointerLocked) return;
     if (Vending.menu || Vending.wheel || Vending.drinking || Vending.clap || QuickMelee.busy) return;
     Vending.drink(k, h);
   }

@@ -13,7 +13,11 @@ import type { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import type { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { HitmanVisual } from '../entities/HitmanVisual';
-import type { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import { DropKickV2 } from '../entities/DropKickV2';
+import { CUTS, CUT_IMPACT_T, QuickMeleeV2Arms, type CutDef } from '../entities/QuickMeleeV2Arms';
+import { CameraFX } from '../core/CameraFX';
+import { QuickMelee } from '../core/QuickMelee';
+import { RangeMeleeReact } from './RangeMeleeReact';
 import { TakedownViewmodel } from '../entities/TakedownViewmodel';
 import { RaviRagdoll } from '../entities/RaviRagdoll';
 import type { Gun } from '../entities/Arsenal';
@@ -71,6 +75,15 @@ class SweepAndPrune extends CANNON.SAPBroadphase {
       }
     }
   }
+}
+
+/** What the run-up needs of a drop kick (the one seen from outside, or the range's first one). */
+export interface KickMove {
+  readonly engaged: boolean;
+  readonly lunge: number;
+  readonly pastImpact: boolean;
+  travel(entry: number): number;
+  face?(yaw: number): void;
 }
 
 /** The parts of a level's data that the shared combat code touches. */
@@ -735,6 +748,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
 
   private dropDying(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, part: string, impulse: number): void {
     this.staggers?.forget(e);
+    this.mvReacts?.forget(e);
     e.ragdollFromPose = true;
     e.ragdollKeepBends = true;
     e.die(point, dir, this.world, part, impulse);
@@ -842,7 +856,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       const d = new THREE.Vector3(e.position.x - at.x, 0, e.position.z - at.z);
       return d.lengthSq() < 1e-4 ? d.set(1, 0, 0) : d;
     };
-    for (const e of this.staggers?.men ?? []) {
+    for (const e of [...(this.staggers?.men ?? []), ...(this.mvReacts?.men ?? [])]) {
       const away = flat(e);
       const d = away.length();
       if (men.includes(e) || d > reach || Math.abs(e.position.y - at.y) > 3) continue;
@@ -953,7 +967,11 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   afterUpdate(dt: number): void {
     this.levelGore?.update(dt);
     this.staggers?.update(dt);
+    this.mvReacts?.update(dt);
     this.bleeders?.update(dt);
+    // (last, over whatever the level's done with the view)
+    if (this.mvKick) this.mvKick.applyCamera(this.player);
+    if (this.mvCutT >= 0) this.mvStepCut(dt);
   }
 
   /**
@@ -1123,6 +1141,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
 
   private static _wr = new THREE.Ray();
   private static _wp = new THREE.Vector3();
+  private static _wd = new THREE.Vector3();
   /** Heights looked along for a man on his feet, and for one on his face. */
   private static readonly UPRIGHT = [0.9, 1.4];
   private static readonly LOW = [0.25, 0.6];
@@ -1351,9 +1370,15 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   }
 
   /** Carry him along for this frame. Call where the scene steps the kick, before player.update(). */
-  protected runKick(kick: DropKickViewmodel, dt: number): void {
+  protected runKick(kick: KickMove, dt: number): void {
     const run = this.kickRun;
     if (!run || !kick.engaged) return;
+    // Round to face the man he's kicking, on the way there
+    if (!kick.pastImpact) {
+      const off = Math.atan2(-run.dir.x, -run.dir.z) - this.player.yaw;
+      this.player.yaw += Math.atan2(Math.sin(off), Math.cos(off)) * Math.min(1, dt * 14);
+      kick.face?.(this.player.yaw);
+    }
     let step = kick.travel(run.entry) * dt;
     if (run.reach >= 0 && !kick.pastImpact) {
       // Somebody's in front of him. Go where the momentum takes him, but be
@@ -1365,7 +1390,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       step = want - run.gone;
     }
     run.gone += step;
-    this.player.shove(run.dir.x * step, run.dir.z * step, this.level.colliders);
+    this.player.shove(run.dir.x * step, run.dir.z * step, this.solids());
   }
 
   protected endKickRun(): void {
@@ -1385,19 +1410,292 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
    *   like a man who has been hit hard, but it is NOT what moves him. It
    *   lands on the torso alone and the joints hand most of it straight to the
    *   other ten bodies. The travel comes from launch() instead, which throws
-   *   every part of him at the same speed: about half a second of air, half a
-   *   metre up and three metres back before he lands and slides.
+   *   every part of him at the same speed. The kick seen from outside sends
+   *   him most of the way down a hall, off his leash (unleash); the range's
+   *   first one (`far` false) three metres.
    */
-  protected dropKickEnemy(enemy: Enemy): void {
+  protected dropKickEnemy(enemy: Enemy, far = true): void {
     const chest = enemy.position.clone();
     chest.y += 1.27;
     const fwd = this.player.forwardDir();
     const boot = fwd.clone().multiplyScalar(0.547);
     boot.y = 0.837;
-    this.killEnemy(enemy, chest, boot, true, false, 'torso', 1.2, { wound: false });
-    enemy.launch(new THREE.Vector3(fwd.x * 6.2, 4.6, fwd.z * 6.2));
+    this.killEnemy(enemy, chest, boot, true, false, 'torso', far ? 1.6 : 1.2, { wound: false });
+    // (not dead of it: the level had its own idea of who he was)
+    if (!enemy.breathing) {
+      if (far) enemy.unleash(1.4, 22);
+      enemy.launch(far ? new THREE.Vector3(fwd.x * 13.5, 6.8, fwd.z * 13.5) : new THREE.Vector3(fwd.x * 6.2, 4.6, fwd.z * 6.2));
+    }
     this.ctx.audio.kickImpact();
     this.ctx.bus.emit(Events.Sound, { position: enemy.position.clone(), radius: 12, kind: 'impact' });
+    if (!far) return;
+    this.ctx.audio.punchImpact(true);
+    this.particles.concreteChips(chest, fwd.clone().negate(), 0x8a8478);
+    QuickMelee.hitStop(0.05, 110);
+  }
+
+  // ---------------------------------------- the drop kick and the knife cuts
+
+  /** The range's own: it has its toggles for them, and runs them itself. */
+  protected ownMoves = false;
+  /** The level's drop kick, whoever's running it. */
+  private outKick: DropKickV2 | null = null;
+  /** The drop kick of a level that hasn't one of its own: run from here. */
+  private mvKick: DropKickV2 | null = null;
+  private mvVictim: Enemy | null = null;
+  private mvArms: QuickMeleeV2Arms | null = null;
+  private mvReacts: RangeMeleeReact | null = null;
+  private mvCut: CutDef | null = null;
+  private mvCutT = -1;
+  private mvStruck = false;
+  private mvLast = -1;
+
+  /** The drop kick (DropKickV2), with this level's walls for its camera to keep off. */
+  protected makeDropKick(): DropKickV2 {
+    const kick = new DropKickV2(this.scene, () => this.player.yaw);
+    kick.clear = (from, to, people) => this.clearTo(from, to, people);
+    this.outKick = kick;
+    return kick;
+  }
+
+  /** How far from one point towards another before there's a wall, a desk or a pane in the way (the whole of it: nothing is). */
+  private clearTo(from: THREE.Vector3, to: THREE.Vector3, people = false): number {
+    const dir = to.clone().sub(from);
+    let far = dir.length();
+    dir.divideScalar(far);
+    const ray = CombatScene._wr;
+    ray.origin.copy(from);
+    ray.direction.copy(dir);
+    for (const c of this.solids()) {
+      if (c.disabled || c.box.containsPoint(from)) continue;
+      const hit = ray.intersectBox(c.box, CombatScene._wp);
+      if (hit) far = Math.min(far, hit.distanceTo(from));
+    }
+    this.raycaster.set(from, dir);
+    this.raycaster.far = far;
+    const seen = this.raycaster.intersectObjects(this.level.shootables, false).find((h) => people || !h.object.userData.enemy);
+    return seen ? seen.distance : far;
+  }
+
+  /** What he can't walk through (a level with more of it than its own colliders says so). */
+  protected solids(): Collider[] {
+    return this.level.colliders;
+  }
+
+  /** QuickMelee's fists (H) stand down for these. */
+  get ownQuickMelee(): boolean {
+    return this.mvCutT >= 0 || !!this.player?.kicking;
+  }
+
+  /** What's to be seen on the camera: only the knife arm for a cut, nothing with the view out of his head, or (undefined) all of it. */
+  handsOnly(): THREE.Object3D | null | undefined {
+    if (this.outKick && this.outKick.outside > 0.05) return null;
+    return this.mvCutT >= 0 && this.mvArms ? this.mvArms.root : undefined;
+  }
+
+  /** The view's out of his head, for the drop kick. */
+  protected get outOfHead(): boolean {
+    return !!this.outKick && this.outKick.outside > 0.3;
+  }
+
+  /** His hands are full: a can, a grenade, a ladder, something that's got hold of him. */
+  private get mvBusy(): boolean {
+    const s = this as unknown as {
+      drink?: { engaged?: boolean };
+      nadeVm?: { busy?: boolean };
+      doorKick?: { engaged?: boolean };
+      climbing?: unknown;
+      climbT?: number;
+      heldBy?: unknown;
+      grabbed?: boolean;
+      eating?: unknown;
+      handsFull?: number;
+    };
+    return !!(s.drink?.engaged || s.nadeVm?.busy || s.doorKick?.engaged || s.climbing || (s.climbT ?? -1) >= 0 || s.heldBy || s.grabbed || s.eating || (s.handsFull ?? 0) > 0);
+  }
+
+  private get movesFree(): boolean {
+    const p = this.player;
+    const { input } = this.ctx;
+    return (
+      p.alive &&
+      !p.cinematic &&
+      !p.kicking &&
+      !p.swimming &&
+      this.mvCutT < 0 &&
+      input.pointerLocked &&
+      !input.weaponsBlocked &&
+      !input.vendBlock &&
+      !QuickMelee.busy &&
+      !this.inTakedown &&
+      !this.tdArms &&
+      !this.mvBusy
+    );
+  }
+
+  /**
+   * Before the level's own update: V, a cut of the knife — and Q, the drop
+   * kick, in a level with none of its own. The same guards as the fists
+   * (H, see QuickMelee), and the same levels go without: the ones with
+   * nobody to hit, and the fight on the beach.
+   */
+  beforeUpdate(dt: number): void {
+    const p = this.player;
+    if (this.ownMoves || !p?.camera || (this.constructor as { noQuickMelee?: boolean }).noQuickMelee) return;
+    const { input } = this.ctx;
+    if (!this.mvArms) {
+      // (built with the level, so their shaders are warmed with its)
+      this.mvArms = new QuickMeleeV2Arms(p.camera);
+      if (!(this as unknown as { dropKick?: unknown }).dropKick) this.buildKick();
+    }
+    // ---- The knife
+    if (this.mvCutT >= 0 && (!p.alive || p.cinematic)) this.mvEndCut();
+    if (this.movesFree && input.wasPressed('KeyV')) this.mvStartCut();
+    if (this.mvCutT >= 0) input.meleeBlock = true;
+    // ---- The kick
+    const kick = this.mvKick;
+    if (!kick) return;
+    if (this.movesFree && p.grounded && input.wasPressed('KeyQ') && !(this as unknown as { arsenal?: { reloading?: boolean } }).arsenal?.reloading && kick.start()) {
+      p.kicking = true;
+      p.aiming = false;
+      this.mvVictim = this.kickTargetFrom(QuickMelee.menIn(this));
+      this.beginKickRun(this.mvVictim);
+    }
+    if (kick.engaged && (!p.alive || p.cinematic)) {
+      kick.abort();
+      this.mvEndKick();
+    }
+    if (!kick.engaged) return;
+    input.meleeBlock = true;
+    this.runKick(kick, dt);
+    kick.update(dt);
+  }
+
+  private buildKick(): void {
+    const { audio } = this.ctx;
+    const kick = this.makeDropKick();
+    this.mvKick = kick;
+    kick.onEvent = (e) => {
+      if (e === 'launch') audio.kickWhoosh();
+      else if (e === 'impact') {
+        const victim = this.mvVictim?.alive ? this.mvVictim : this.kickTargetFrom(QuickMelee.menIn(this));
+        this.mvVictim = null;
+        if (!victim) return;
+        kick.hit = true;
+        // (one who can't be taken off his feet: what the level makes of a blow to him)
+        const chest = victim.position.clone().setY(victim.position.y + 1.27);
+        if (!this.canCarry(victim) && this.absorbHit(victim, chest, this.player.forwardDir(), null, 'torso')) audio.kickImpact();
+        else this.dropKickEnemy(victim);
+      } else if (e === 'land') audio.backLanding();
+      else if (e === 'up') audio.scuff();
+      else if (e === 'done') this.mvEndKick();
+    };
+  }
+
+  private mvEndKick(): void {
+    this.player.kicking = false;
+    this.mvVictim = null;
+    this.ctx.input.meleeBlock = false;
+    this.endKickRun();
+  }
+
+  // ---- The knife
+
+  private mvStartCut(): void {
+    let i = Math.floor(Math.random() * CUTS.length);
+    if (i === this.mvLast) i = (i + 1 + Math.floor(Math.random() * (CUTS.length - 1))) % CUTS.length;
+    this.mvLast = i;
+    this.mvCut = CUTS[i];
+    this.mvArms!.play(this.mvCut);
+    this.mvCutT = 0;
+    this.mvStruck = false;
+    this.ctx.audio.knifeSlash();
+  }
+
+  private mvEndCut(): void {
+    this.mvArms?.stop();
+    this.mvCut = null;
+    this.mvCutT = -1;
+    this.ctx.input.meleeBlock = false;
+  }
+
+  private mvStepCut(dt: number): void {
+    this.mvCutT += dt;
+    if (!this.mvStruck && this.mvCutT >= CUT_IMPACT_T) {
+      this.mvStruck = true;
+      this.mvStrike();
+    }
+    const eye = this.player.eyePosition();
+    this.mvArms!.room = this.clearTo(eye, eye.clone().add(this.player.camera.getWorldDirection(CombatScene._wd)));
+    this.mvArms!.update(dt);
+    if (!this.mvArms!.busy) this.mvEndCut();
+  }
+
+  /** Whoever's in front of him within an arm and a blade (two at most, nearest first) goes down the cut's way. */
+  private mvStrike(): void {
+    const c = this.mvCut;
+    if (!c) return;
+    const { audio, bus } = this.ctx;
+    const p = this.player;
+    const fwd = p.forwardDir();
+    const cone = Math.cos(THREE.MathUtils.degToRad(52));
+    // (what a level's own knife can cut that isn't a man: its rats, its hounds)
+    (this as unknown as { knifeSlash?: () => void }).knifeSlash?.();
+    const hits: { e: Enemy; d: number }[] = [];
+    for (const e of QuickMelee.menIn(this)) {
+      if (e.hold) continue;
+      const to = e.position.clone().sub(p.position);
+      if (Math.abs(to.y) > 1.4) continue;
+      to.y = 0;
+      const d = to.length();
+      if (d > 2.5 || (d > 0.25 && to.normalize().dot(fwd) < cone) || this.wallBetween(p.position, e.position)) continue;
+      hits.push({ e, d });
+    }
+    if (!hits.length) return;
+    hits.sort((a, b) => a.d - b.d);
+    const push = c.push.clone().applyQuaternion(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw)).normalize();
+    const head = c.part === 'head';
+    for (const { e } of hits.slice(0, 2)) {
+      const at = e.position.clone();
+      at.y += head ? 1.55 : c.react === 'gut' ? 1.05 : 1.28;
+      const falls = this.canCarry(e);
+      if (!falls && this.absorbHit(e, at, push.clone(), null, c.part)) {
+        this.spatter(at, push.clone(), false);
+        continue;
+      }
+      // The level has him dead here and now; he clutches it and goes down his own way (RangeMeleeReact)
+      if (falls) Enemy.deferDeath = (x) => x === e && this.cutFalls().start(e, c.react, push, p.position, true);
+      try {
+        this.killEnemy(e, at, push.clone(), true, head, c.part, 1.5, { wound: false });
+      } finally {
+        Enemy.deferDeath = null;
+      }
+      if (!e.alive) bus.emit(Events.HitMarker, { lethal: true });
+      // Blood along the cut (not a cloud of it: you want to see him go down)
+      this.spatter(at, push.clone(), false);
+    }
+    audio.bladeHit();
+    CameraFX.kick('shotgun');
+    QuickMelee.hitStop(0.08, 70);
+  }
+
+  /** The men going down off the knife. */
+  private cutFalls(): RangeMeleeReact {
+    if (!this.mvReacts) {
+      // eslint-disable-next-line @typescript-eslint/no-this-alias
+      const self = this;
+      this.mvReacts = new RangeMeleeReact({
+        get world() {
+          return self.world;
+        },
+        blocked: (a, b) => this.staggerBlocked(a, b),
+        floor: (p) => this.floorUnder(p),
+        fell: (e) => this.levelGore?.afterDeath(e),
+        owned: () => false,
+        groan: (k) => this.ctx.audio.groan(k)
+      });
+    }
+    return this.mvReacts;
   }
 
   // ------------------------------------------------------------------- gore

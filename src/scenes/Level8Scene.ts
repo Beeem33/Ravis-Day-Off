@@ -13,7 +13,7 @@ import { FPSPlayer } from '../entities/FPSPlayer';
 import { Arsenal, loadoutFor, type Gun } from '../entities/Arsenal';
 import { EmoteViewmodel } from '../entities/EmoteViewmodel';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
-import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import type { DropKickV2 } from '../entities/DropKickV2';
 import { Enemy } from '../entities/Enemy';
 import { CarSystem } from '../entities/CarSystem';
 import { General } from '../entities/General';
@@ -129,7 +129,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
   private arsenal!: Arsenal;
   private emote!: EmoteViewmodel;
   private drink!: DrinkViewmodel;
-  private dropKick!: DropKickViewmodel;
+  private dropKick!: DropKickV2;
   private hud!: FPSHUD;
   private dialogue!: DialogueBox;
 
@@ -289,7 +289,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
       else if (e === 'crush') audio.canCrush();
       else if (e === 'toss') this.dropCan(this.drink.tossPose());
     };
-    this.dropKick = new DropKickViewmodel(this.player.camera);
+    this.dropKick = this.makeDropKick();
     this.dropKick.onEvent = (e) => {
       // Nobody on this lot can be kicked: the boss is gone and the General is
       // three metres tall. The kick still goes, and lands on nothing.

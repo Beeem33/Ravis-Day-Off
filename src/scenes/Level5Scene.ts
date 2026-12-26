@@ -11,7 +11,7 @@ import { FPSPlayer } from '../entities/FPSPlayer';
 import { EmoteViewmodel } from '../entities/EmoteViewmodel';
 import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
-import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import type { DropKickV2 } from '../entities/DropKickV2';
 import { Enemy } from '../entities/Enemy';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
@@ -148,7 +148,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
   /** Deadbull on G: three seconds with no gun, and he's back on full health. */
   private drink!: DrinkViewmodel;
   /** Drop kick on Q. */
-  private dropKick!: DropKickViewmodel;
+  private dropKick!: DropKickV2;
   /** Who the kick was aimed at when Q went down. */
   private kickVictim: Enemy | null = null;
   private hud!: FPSHUD;
@@ -302,7 +302,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
       else if (e === 'crush') audio.canCrush();
       else if (e === 'toss') this.dropCan(this.drink.tossPose());
     };
-    this.dropKick = new DropKickViewmodel(this.player.camera);
+    this.dropKick = this.makeDropKick();
     this.dropKick.onEvent = (e) => {
       if (e === 'launch') {
         audio.kickWhoosh();

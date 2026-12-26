@@ -13,7 +13,7 @@ import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { TakedownViewmodel } from '../entities/TakedownViewmodel';
 import { EmoteViewmodel } from '../entities/EmoteViewmodel';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
-import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import type { DropKickV2 } from '../entities/DropKickV2';
 import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
 import { CivilianAI, type StaffAct, type StaffWorld } from '../entities/CivilianAI';
@@ -49,7 +49,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
   /** Deadbull on G: three seconds with no gun, and he's back on full health. */
   private drink!: DrinkViewmodel;
   /** Drop kick on Q. */
-  private dropKick!: DropKickViewmodel;
+  private dropKick!: DropKickV2;
   /** Who the kick was aimed at when Q went down. */
   private kickVictim: Enemy | null = null;
   /** The enemy currently held for a knife execution, if any. */
@@ -200,7 +200,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       else if (e === 'crush') audio.canCrush();
       else if (e === 'toss') this.dropCan(this.drink.tossPose());
     };
-    this.dropKick = new DropKickViewmodel(this.player.camera);
+    this.dropKick = this.makeDropKick();
     this.dropKick.onEvent = (e) => {
       if (e === 'launch') {
         audio.kickWhoosh();

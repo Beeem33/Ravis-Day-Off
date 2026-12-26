@@ -46,6 +46,8 @@ interface Host {
   onTakedownStart?: (e: Enemy) => void;
   spatter?: (point: THREE.Vector3, dir: THREE.Vector3, big: boolean) => void;
   wallBetween?: (a: THREE.Vector3, b: THREE.Vector3) => boolean;
+  /** Mid-move of the scene's own: the one thing on the camera to be seen (null: not even that). */
+  handsOnly?: () => THREE.Object3D | null | undefined;
 }
 
 const NONE: Collider[] = [];
@@ -81,6 +83,7 @@ export class QuickMelee {
     QuickMelee.people = [];
     QuickMelee.peopleAt = -1;
     CameraFX.widen = 0;
+    document.body.classList.remove('out-of-head');
     if (QuickMelee.input) QuickMelee.input.meleeBlock = false;
     QuickMelee.endStop(true);
   }
@@ -98,7 +101,7 @@ export class QuickMelee {
 
   private static usable(h: Host, sceneObj: object): boolean {
     if (!QuickMelee.fits(h, sceneObj)) return false;
-    // A scene throwing its own quick melee just now (the range's MELEE V2) has H to itself
+    // A scene in the middle of a move of its own (a knife cut, a drop kick; the range's MELEE V2) has him to itself
     if ((sceneObj as { ownQuickMelee?: boolean }).ownQuickMelee) return false;
     return h.player!.alive && !h.player!.cinematic;
   }
@@ -182,6 +185,11 @@ export class QuickMelee {
     CameraFX.widen = v3.widen;
   }
 
+  /** The same men, for a scene's own moves (the knife cuts, the drop kick). */
+  static menIn(sceneObj: object): Enemy[] {
+    return QuickMelee.free(sceneObj as Host);
+  }
+
   /** The men in the scene who might be hit: on their feet, seen, not the staff, not the boss. */
   private static free(h: Host): Enemy[] {
     const now = performance.now();
@@ -198,7 +206,7 @@ export class QuickMelee {
   }
 
   /** The world near enough still for a breath: on the wall clock, and only if nothing else has hold of the speed. */
-  private static hitStop(scale: number, ms: number): void {
+  static hitStop(scale: number, ms: number): void {
     const eng = QuickMelee.engine;
     if (!eng) return;
     if (QuickMelee.stopUntil) {
@@ -221,13 +229,24 @@ export class QuickMelee {
   static beforeRender(sceneObj: object | null): void {
     QuickMelee.hidden.length = 0;
     const v3 = QuickMelee.v3;
-    if (!v3?.busy || !sceneObj) return;
-    const cam = (sceneObj as Host).player?.camera;
-    if (!cam) return;
+    const h = sceneObj as Host | null;
+    // (the arms of the move that's on, and nothing else he's got; or, the view out of his head for a drop kick, nothing at all)
+    const only = v3?.busy ? v3.arms.root : h?.handsOnly?.();
+    document.body.classList.toggle('out-of-head', only === null);
+    const cam = h?.player?.camera;
+    if (only === undefined || !cam) return;
     for (const c of cam.children) {
-      if (c === v3.arms.root || !c.visible || (c as THREE.Light).isLight) continue;
+      if (c === only || !c.visible || (c as THREE.Light).isLight) continue;
       c.visible = false;
       QuickMelee.hidden.push(c);
+    }
+    if (only !== null) return;
+    // (and nobody stood right up against the lens, out there)
+    const at = cam.getWorldPosition(new THREE.Vector3());
+    for (const e of QuickMelee.free(h!)) {
+      if (Math.hypot(e.position.x - at.x, e.position.z - at.z) > 1.4 || Math.abs(e.position.y + 1 - at.y) > 1.6) continue;
+      e.root.visible = false;
+      QuickMelee.hidden.push(e.root);
     }
   }
 

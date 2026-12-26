@@ -13,7 +13,7 @@ import { FPSPlayer } from '../entities/FPSPlayer';
 import { Arsenal, CASE_LIFE } from '../entities/Arsenal';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
-import { DropKickV2 } from '../entities/DropKickV2';
+import type { DropKickV2 } from '../entities/DropKickV2';
 import { QuickMeleeV2Arms, CUTS, CUT_IMPACT_T, type CutDef } from '../entities/QuickMeleeV2Arms';
 import { RangeMeleeReact } from './RangeMeleeReact';
 import { QuickMelee } from '../core/QuickMelee';
@@ -88,10 +88,10 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private drink!: DrinkViewmodel;
   private dropKick!: DropKickViewmodel;
   private kickVictim: Enemy | null = null;
-  /** Z: the drop kick seen from outside, tucked and fired out with both legs (DropKickV2). */
-  private kickV2Mode = false;
+  /** Z: the drop kick seen from outside, as in every level (DropKickV2), or the first one. */
+  private kickV2Mode = true;
   private kickV2!: DropKickV2;
-  /** O: the quick melee's knife-only cuts, each with its own way of going down (RangeMeleeReact). */
+  /** O: H throws the knife cuts too (V always does, as in every level), each with its own way of going down (RangeMeleeReact). */
   private meleeV2Mode = false;
   private cutArms!: QuickMeleeV2Arms;
   private cut: CutDef | null = null;
@@ -161,6 +161,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     super(ctx);
     // (started here, in killEnemy, where what else might have hold of a dummy is known)
     this.ownDeaths = true;
+    this.ownMoves = true;
   }
 
   /** Either drop kick under way. */
@@ -375,7 +376,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         this.kickVictim = null;
         if (!victim) return;
         this.dropKick.hit = true;
-        this.dropKickEnemy(victim);
+        this.dropKickEnemy(victim, false);
       } else if (e === 'land') audio.backLanding();
       else if (e === 'up') audio.scuff();
       else if (e === 'done') {
@@ -385,7 +386,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     };
 
     // Drop kick V2 (Q, with Z on): the same contact, seen from outside, and a far bigger throw
-    this.kickV2 = new DropKickV2(this.scene);
+    this.kickV2 = this.makeDropKick();
     this.kickV2.clampCam = (c) => {
       c.x = THREE.MathUtils.clamp(c.x, -HALF_W + 0.4, HALF_W - 0.4);
       c.z = THREE.MathUtils.clamp(c.z, BACK + 0.4, FRONT - 0.4);
@@ -398,7 +399,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         this.kickVictim = null;
         if (!victim) return;
         this.kickV2.hit = true;
-        this.dropKickV2Enemy(victim);
+        this.dropKickEnemy(victim);
       } else if (e === 'land') audio.backLanding();
       else if (e === 'up') audio.scuff();
       else if (e === 'done') {
@@ -406,7 +407,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         this.endKickRun();
       }
     };
-    // Melee V2 (H, with O on)
+    // Melee V2 (V, and H with O on)
     this.cutArms = new QuickMeleeV2Arms(this.player.camera);
     this.reacts = new RangeMeleeReact({
       world: this.world,
@@ -638,8 +639,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `MOVES: the dummies' animations, all or one at a time (${this.gunmen.move})\nShoot near them: they fire back, some run for cover\nHit the arm off the gun: it hangs, he shoots one-handed\nNear misses: they try to dodge\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
         `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
-        `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
-        `MELEE V2: knife cuts, a fall for each (${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
+        `KICK V2: Q, the full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
+        `MELEE V2: V cuts with the knife; H as well (${this.meleeV2Mode ? 'ON' : 'OFF'})\n` +
         `MELEE: V3, the game's: up off his feet, then a punch or a kick sends him off\n` +
         `Shotgun now: ${quad}\n\n${count}</span>`;
       return;
@@ -657,7 +658,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>T</b>  grenade (unlimited)\n<b>G</b>  Deadbull (unlimited)\n<b>J</b>  drink wheel: Frenzy / Amped\n` +
       `<b>Q</b>  drop kick   <b>F</b> takedown\n<b>H</b>  quick melee (V3): up off his feet, along with you, then a hook, an uppercut or a kick sends him off\n` +
       `<b>Z</b>  drop kick V2: full body, tuck and fire (now: ${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
-      `<b>O</b>  quick melee V2: knife cuts, a fall for each (now: ${this.meleeV2Mode ? 'ON' : 'OFF'})\n\n` +
+      `<b>V</b>  knife cuts, a fall for each\n<b>O</b>  H cuts with the knife too (now: ${this.meleeV2Mode ? 'ON' : 'OFF'})\n\n` +
       `${count}</span>`;
   }
 
@@ -940,28 +941,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   }
 
   // -------------------------------------------------------------- drop kick V2 and melee V2
-
-  /**
-   * Drop kick V2's contact: the boots on his chest as the first kick's, but
-   * the ragdoll let off its leash and thrown about twice as far and higher —
-   * he goes most of the way down the hall.
-   */
-  private dropKickV2Enemy(enemy: Enemy): void {
-    const { audio, bus } = this.ctx;
-    const chest = enemy.position.clone();
-    chest.y += 1.27;
-    const fwd = this.player.forwardDir();
-    const boot = fwd.clone().multiplyScalar(0.547);
-    boot.y = 0.837;
-    this.killEnemy(enemy, chest, boot, true, false, 'torso', 1.6, { wound: false });
-    enemy.unleash(1.4, 22);
-    enemy.launch(V(fwd.x * 13.5, 6.8, fwd.z * 13.5));
-    audio.kickImpact();
-    audio.punchImpact(true);
-    bus.emit(Events.Sound, { position: enemy.position.clone(), radius: 12, kind: 'impact' });
-    this.particles.concreteChips(chest, fwd.clone().negate(), 0x8a8478);
-    this.hitStop(0.05, 110);
-  }
 
   /** The world near enough still for a moment, on the wall clock. */
   private hitStop(scale: number, ms: number): void {
@@ -1541,14 +1520,14 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       this.kickVictim = null;
       this.endKickRun();
     }
-    this.runKick(this.kickV2.engaged ? (this.kickV2 as unknown as DropKickViewmodel) : this.dropKick, dt);
+    this.runKick(this.kickV2.engaged ? this.kickV2 : this.dropKick, dt);
     this.dropKick.update(dt);
     this.kickV2.update(dt);
 
-    // ---- Melee V2 (H, with O on): the range's own, QuickMelee standing down for it
-    if (this.meleeV2Mode && this.cutT < 0 && input.wasPressed('KeyH') && free && !input.weaponsBlocked && !input.vendBlock && !this.inTakedown && !busyHands) this.startCut();
+    // ---- Melee V2 (V, and H with O on): the range's own, QuickMelee standing down for it
+    if (this.cutT < 0 && (input.wasPressed('KeyV') || (this.meleeV2Mode && input.wasPressed('KeyH'))) && free && !input.weaponsBlocked && !input.vendBlock && !this.inTakedown && !busyHands) this.startCut();
     if (this.cutT >= 0) this.updateCut(dt);
-    if (this.meleeV2Mode) input.meleeBlock = this.cutT >= 0;
+    if (this.cutT >= 0 || this.meleeV2Mode) input.meleeBlock = this.cutT >= 0;
     this.endHitStop();
 
     // ---- The launcher (4) and Prototype V2 (7), and back off them to a gun (1-3), the Uzis (5) or the arms (6)
@@ -1618,7 +1597,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     p.aiming = aiming || launcherAim || v2Aim;
     p.update(dt, this.level.colliders);
     this.dropKick.applyCamera(p);
-    this.kickV2.place(p);
     this.kickV2.applyCamera(p);
     this.holdTakedown();
 

@@ -3,8 +3,8 @@ import type { FPSPlayer } from './FPSPlayer';
 import { HAND, RaviRig, RaviVisual, elbowToward, type Side } from './RaviVisual';
 
 /**
- * DropKickV2 — the range's second drop kick (toggled there), seen from
- * outside: the camera swings out to his side and you watch all of Ravi do
+ * DropKickV2 — Ravi's drop kick (Q), in every level (the range can swap it for
+ * the first one, on Z), seen from outside: the camera swings out to his side and you watch all of Ravi do
  * it. A dip, a jump, both knees tucked up to his chest at the top of it,
  * then both legs fired out straight together — fast — into the man in front
  * of him, who goes a good deal further than the first kick ever sent anyone.
@@ -79,6 +79,22 @@ function keys(): Key[] {
   ];
 }
 
+/** Where the outside view can be from: metres to his right, ahead of him, and up off the floor (higher: over the desks). */
+type Spot = [number, number, number];
+const SPOTS: Spot[] = [
+  [3.1, -0.9, 1.45],
+  [-3.1, -0.9, 1.45],
+  [2.5, -1, 2.15],
+  [-2.5, -1, 2.15],
+  [2.3, -2.1, 1.6],
+  [-2.3, -2.1, 1.6],
+  [1.4, -2.2, 2.2],
+  [-1.4, -2.2, 2.2],
+  [2.2, 1.6, 1.6],
+  [-2.2, 1.6, 1.6]
+];
+const from0 = (feet: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(feet.x, feet.y + 1.3, feet.z);
+
 const c01 = (x: number): number => Math.min(1, Math.max(0, x));
 const smooth = (x: number): number => x * x * (3 - 2 * x);
 const D2R = THREE.MathUtils.DEG2RAD;
@@ -113,6 +129,10 @@ export class DropKickV2 {
   onEvent: ((e: Ev) => void) | null = null;
   /** Keeps the outside camera off the walls (world point in, clamped out). */
   clampCam: ((p: THREE.Vector3) => void) | null = null;
+  /** How far it is from one point towards another before there's something in the way (the whole of it: nothing is). */
+  clear: ((from: THREE.Vector3, to: THREE.Vector3, people?: boolean) => number) | null = null;
+  /** Where the outside view's from this time: the side with the room for it. */
+  private spot: Spot | null = null;
 
   static readonly LAUNCH_T = 0.14;
   static readonly IMPACT_T = 0.48;
@@ -122,7 +142,11 @@ export class DropKickV2 {
   /** The hop itself, m/s. */
   private static readonly PUSH = 2.2;
 
-  constructor(scene: THREE.Scene) {
+  constructor(
+    scene: THREE.Scene,
+    /** The way he's facing, for a start that doesn't say. */
+    private readonly facing: () => number = () => 0
+  ) {
     scene.add(this.root);
     this.root.visible = false;
     RaviVisual.whenReady(() => {
@@ -135,15 +159,21 @@ export class DropKickV2 {
     });
   }
 
-  start(yaw: number): boolean {
+  start(yaw = this.facing()): boolean {
     if (this.active) return false;
     this.active = true;
     this.hit = false;
     this.t = 0;
     this.yaw = yaw;
     this.camSet = false;
+    this.spot = null;
     this.fired.clear();
     return true;
+  }
+
+  /** Turned to face the man he's kicking, on the way there. */
+  face(yaw: number): void {
+    this.yaw = yaw;
   }
 
   abort(): void {
@@ -248,6 +278,50 @@ export class DropKickV2 {
     }
   }
 
+  /**
+   * The spot for the outside view with the most room, his right shoulder for choice: from where he is, and where
+   * he'll land — on his back too, so there's no desk in front of him down there, and nobody stood in the way.
+   */
+  private roomiest(feet: THREE.Vector3, fwd: THREE.Vector3, right: THREE.Vector3): Spot {
+    if (!this.clear) return SPOTS[0];
+    let best = SPOTS[0];
+    let bestD = -Infinity;
+    for (const s of SPOTS) {
+      const full = Math.hypot(s[0], s[1], s[2] - 1.3);
+      let d = Infinity;
+      let seen = 0;
+      for (const on of [0, 1.1]) {
+        const from = feet.clone().addScaledVector(fwd, on);
+        from.y = feet.y + 1.3;
+        const to = from.clone().addScaledVector(right, s[0]).addScaledVector(fwd, s[1]);
+        to.y = feet.y + s[2];
+        d = Math.min(d, this.clear(from, to));
+        if (this.clear(from, to, true) >= full - 0.05) seen++;
+        from.y = feet.y + 0.35;
+        const low = from.distanceTo(to);
+        if (this.clear(from, to, true) >= low - 0.05) seen++;
+      }
+      // And the man he's kicking, and past him: the other side of the picture
+      const cam = feet.clone().addScaledVector(right, s[0]).addScaledVector(fwd, s[1] + 0.6);
+      cam.y = feet.y + s[2];
+      for (const [on, y] of [
+        [2, 1.1],
+        [3.4, 0.9]
+      ]) {
+        const at = feet.clone().addScaledVector(fwd, on);
+        at.y = feet.y + y;
+        if (this.clear(cam, at) >= cam.distanceTo(at) - 0.05) seen++;
+      }
+      if (d >= full - 0.05 && seen === 6) return s;
+      d += seen * 0.6;
+      if (d > bestD + 0.2) {
+        bestD = d;
+        best = s;
+      }
+    }
+    return best;
+  }
+
   /** Put his body where he is (at his feet) and pose it for now. */
   place(player: FPSPlayer): void {
     if (!this.active || !this.rig) {
@@ -326,20 +400,30 @@ export class DropKickV2 {
 
   /**
    * Out to his side: called after player.update() (which has put the camera
-   * at his eyes), it eases the camera out to a spot off his right shoulder,
+   * at his eyes), it eases the camera out to a spot off his right shoulder
+   * (or wherever there's room for it: his left, or behind him in a corridor),
    * a little behind, looking across him at the man he's kicking, and back
    * again at the end.
    */
   applyCamera(player: FPSPlayer): void {
+    this.place(player);
     if (!this.active) return;
     const w = this.outside;
     const cam = player.camera;
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const feet = player.position;
-    const want = feet.clone().addScaledVector(right, 3.1).addScaledVector(fwd, -0.9);
-    want.y = feet.y + 1.45;
+    const spot = (this.spot ??= this.roomiest(feet, fwd, right));
+    const want = feet.clone().addScaledVector(right, spot[0]).addScaledVector(fwd, spot[1]);
+    want.y = feet.y + spot[2];
     this.clampCam?.(want);
+    if (this.clear) {
+      const from = feet.clone().setY(feet.y + 1.3);
+      const way = want.clone().sub(from);
+      const full = way.length();
+      const d = this.clear(from, want);
+      if (d < full) want.copy(from).addScaledVector(way, Math.max(0.3, d - 0.25) / full);
+    }
     const look = feet.clone().addScaledVector(fwd, 1.1);
     look.y = feet.y + 0.85;
     if (!this.camSet) {
@@ -347,7 +431,9 @@ export class DropKickV2 {
       this.camLook.copy(look);
       this.camSet = true;
     }
-    this.camAt.lerp(want, 0.2);
+    // (in off a wall at once: easing in would go through it)
+    const near = want.distanceTo(from0(feet)) < this.camAt.distanceTo(from0(feet)) - 0.3;
+    this.camAt.lerp(want, near && this.clear ? 0.5 : 0.2);
     this.camLook.lerp(look, 0.2);
     const outQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(this.camAt, this.camLook, new THREE.Vector3(0, 1, 0)));
     const s = this.shake;

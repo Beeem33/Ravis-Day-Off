@@ -11,7 +11,7 @@
  *  - left edge, under the counter: three pills — WEAPONS, DRINKS, RANGE —
  *    each opening a tray beside it (every weapon slot and the quad-barrel;
  *    Frenzy, Amped and Deadbull; spawning, clearing, resetting, the help)
- *  - by the right thumb: GRENADE, MELEE, and ACID while the alien arms are up
+ *  - by the right thumb: GRENADE, and ACID while the alien arms are up
  *    (FIRE is the grabber, ACID the acid arm — held, not a toggle like AIM)
  */
 
@@ -55,7 +55,6 @@ const CSS = `
     display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.1;
     border-color: rgba(255,255,255,0.32); background: rgba(20,24,22,0.38); }
   .rt-nade { right: calc(254px + env(safe-area-inset-right)); bottom: 74px; }
-  .rt-melee { right: calc(176px + env(safe-area-inset-right)); bottom: 206px; }
   .rt-acid { right: calc(250px + env(safe-area-inset-right)); bottom: 142px; width: 62px; height: 62px; font-size: 11px;
     background: rgba(90,170,20,0.42); border-color: rgba(190,255,90,0.75); display: none; }
   .rt-acid.show { display: flex; }
@@ -111,8 +110,6 @@ export class RangeTouchControls {
     }
     const nade = this.el('div', 'rt-btn rt-nade', 'GRENADE', this.layer);
     this.tap(nade, () => this.press('KeyT'));
-    const melee = this.el('div', 'rt-btn rt-melee', 'MELEE', this.layer);
-    this.tap(melee, () => this.press('KeyH'));
     this.acidEl = this.el('div', 'rt-btn rt-acid', 'ACID', this.layer);
     this.hold(this.acidEl, (on) => (this.acid = on));
     root.appendChild(this.layer);

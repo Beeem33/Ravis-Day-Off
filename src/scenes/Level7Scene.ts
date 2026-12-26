@@ -13,7 +13,7 @@ import { FPSPlayer } from '../entities/FPSPlayer';
 import { Arsenal, loadoutFor, type Gun } from '../entities/Arsenal';
 import { EmoteViewmodel } from '../entities/EmoteViewmodel';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
-import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import type { DropKickV2 } from '../entities/DropKickV2';
 import { Enemy } from '../entities/Enemy';
 import { EnemyAI } from '../entities/EnemyAI';
 import { Brawl, CoverGunner, CoverShooter, GroundPound, StandGunner, coweringPose, type FightHooks } from '../entities/Skirmish';
@@ -192,7 +192,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
   private arsenal!: Arsenal;
   private emote!: EmoteViewmodel;
   private drink!: DrinkViewmodel;
-  private dropKick!: DropKickViewmodel;
+  private dropKick!: DropKickV2;
   private kickVictim: Enemy | null = null;
   private hud!: FPSHUD;
   private water!: WaterFx;
@@ -289,7 +289,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
       else if (e === 'toss') this.dropCan(this.drink.tossPose());
     };
     this.setupTakedown();
-    this.dropKick = new DropKickViewmodel(this.player.camera);
+    this.dropKick = this.makeDropKick();
     this.dropKick.onEvent = (e) => {
       if (e === 'launch') {
         audio.kickWhoosh();

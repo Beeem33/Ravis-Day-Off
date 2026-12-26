@@ -80,6 +80,8 @@ export class FPSPlayer {
    * back is seamless — no cut, no re-parenting.
    */
   cinematic = false;
+  /** Mid drop kick, in a level that knows nothing about it (CombatScene's): held still as for cinematic, by the kick. */
+  kicking = false;
 
   private height = STAND_HEIGHT;
   private bobPhase = 0;
@@ -261,7 +263,7 @@ export class FPSPlayer {
     // The aim's own small life (none in a cutscene: the scene has the camera then)
     this.sway.update(dt, this.aiming && !this.cinematic);
 
-    if (this.cinematic) {
+    if (this.cinematic || this.kicking) {
       // Drop any buffered look so control doesn't jerk on handover
       input.consumeMouseDelta();
       this.lastMouseDX = 0;

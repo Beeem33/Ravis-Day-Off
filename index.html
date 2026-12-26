@@ -114,6 +114,9 @@
 
     /* ---------- HUD ---------- */
     #hud { position: absolute; inset: 0; display: none; }
+    /* The drop kick, seen from outside him: nothing on the glass */
+    #hud { transition: opacity .2s; }
+    body.out-of-head #hud { opacity: 0 !important; }
     .crosshair {
       position: absolute; left: 50%; top: 50%; width: 0; height: 0;
     }

@@ -6,3 +6,5 @@ dist/
 sim/out/
 .shots/
 
+desktop/out/
+desktop/game/

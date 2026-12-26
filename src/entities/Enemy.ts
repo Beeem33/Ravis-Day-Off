@@ -4,7 +4,7 @@ import * as CANNON from 'cannon-es';
 import { BrokenMouth } from '../fx/BrokenMouth';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { woundCanvas } from '../fx/BulletHoleArt';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
 import { HitmanVisual, type HandGoal, type HitmanDrive, type PoseSnapshot } from './HitmanVisual';
 import { addLimbContacts } from './LimbContacts';
 import type { LevelGunman } from './LevelGunman';

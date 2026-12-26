@@ -1,0 +1,17 @@
+{
+  "name": "ravis-day-off-desktop",
+  "productName": "Ravi's Day Off",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Ravi's Day Off, to download",
+  "author": "Incompatible Studio",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2"
+  }
+}

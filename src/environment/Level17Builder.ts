@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
 import { pottedPlant } from './Foliage';
 import type { Collider, Waypoint } from './OfficeLevelBuilder';
 import { BreakableGlass } from './BreakableGlass';

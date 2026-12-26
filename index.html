@@ -4,10 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Ravi's Day Off</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Oswald:wght@300;400&display=swap" rel="stylesheet" />
+  <link rel="preload" href="./fonts/bebas-neue-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
   <style>
+    @font-face { font-family: 'Bebas Neue'; font-weight: 400; font-display: swap; src: url('./fonts/bebas-neue-latin-400-normal.woff2') format('woff2'); }
+    @font-face { font-family: 'Oswald'; font-weight: 300; font-display: swap; src: url('./fonts/oswald-latin-300-normal.woff2') format('woff2'); }
+    @font-face { font-family: 'Oswald'; font-weight: 400; font-display: swap; src: url('./fonts/oswald-latin-400-normal.woff2') format('woff2'); }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
     body { font-family: 'Consolas', 'Courier New', monospace; user-select: none; }

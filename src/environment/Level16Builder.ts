@@ -338,8 +338,37 @@ export function baseY(x: number, z: number): number {
   return h;
 }
 
+/**
+ * What the ground came to at each place the building of it asked about: the
+ * same quarter of a million places, asked several times over, and all again
+ * every time he dies. Only while building; anywhere he walks is worked out.
+ */
+const ASKED = 1 << 19;
+let asked: Float64Array | null = null;
+let asking = false;
+const bits = new Float64Array(2);
+const words = new Uint32Array(bits.buffer);
+
+/** The tracker's map: drawn once, only ever read. */
+let trackerMap: HTMLCanvasElement | null = null;
+
 /** The ground's height at (x, z). */
 export function groundY(x: number, z: number): number {
+  if (!asking) return groundAt(x, z);
+  asked ??= new Float64Array(ASKED * 3).fill(NaN);
+  bits[0] = x;
+  bits[1] = z;
+  let h = Math.imul(words[0] ^ Math.imul(words[1], 0x9e3779b1), 0x85ebca6b) ^ Math.imul(words[2] ^ Math.imul(words[3], 0xc2b2ae35), 0x27d4eb2f);
+  h = (h ^ (h >>> 15)) & (ASKED - 1);
+  const k = h * 3;
+  if (asked[k] !== x || asked[k + 1] !== z) {
+    asked[k] = x;
+    asked[k + 1] = z;
+    asked[k + 2] = groundAt(x, z);
+  }
+  return asked[k + 2];
+}
+function groundAt(x: number, z: number): number {
   if (inCave(x, z)) return CAVE_Y + fbm(x * 0.4, z * 0.4) * 0.06;
   let h = baseY(x, z);
   // The chasm, its pillars, and the ledge beyond it (the canyon's walls still rise either side)
@@ -700,6 +729,15 @@ export class Level16Builder {
   private arenaTrees: Level16Data['arenaTrees'] = [];
 
   build(): Level16Data {
+    asking = true;
+    try {
+      return this.buildAll();
+    } finally {
+      asking = false;
+    }
+  }
+
+  private buildAll(): Level16Data {
     const rt = rockTexture();
     this.rockMat = air(triplanar(new THREE.MeshStandardMaterial({ map: rt, bumpMap: rockBump(), bumpScale: 3.2, color: 0xc4bed0, roughness: 0.82 }), 0.22, 1.0), { moss: new THREE.Color(0x2f6a58) });
     this.faceMat = air(triplanar(new THREE.MeshStandardMaterial({ map: rt, bumpMap: this.rockMat.bumpMap, bumpScale: 3.2, vertexColors: true, roughness: 0.86 }), 0.16, 1.0), { moss: new THREE.Color(0x2c5e50) });
@@ -735,7 +773,7 @@ export class Level16Builder {
     this.buildBones();
     this.buildBigGrowth();
     this.buildAir();
-    const map = this.buildMap();
+    const map = (trackerMap ??= this.buildMap());
     // The ground glows round the water, the way the light in it would throw
     for (const p of PONDS) this.glows.push({ x: p.x, z: p.z, r: p.r * 3.1, color: 0x5cff3a, k: 0.95, veins: 12 }, { x: p.x, z: p.z, r: p.r * 1.7, color: 0x8cff4a, k: 0.6 });
     for (const p of [POOL_A, POOL_B])

@@ -117,11 +117,15 @@ export class OilSlicks {
       const v = y / H;
       const l = 0.17 + 0.075 * L(v);
       const r = 0.83 + 0.075 * R(v);
+      const near = drops.filter((d) => {
+        const dy = Math.abs(y - d.y);
+        return Math.min(dy, H - dy) <= d.r * 3;
+      });
       for (let x = 0; x < W; x++) {
         const u = x / W;
         const e = Math.min(u - l, r - u); // in from the edge
         let a = THREE.MathUtils.smoothstep(e, -0.012, 0.012);
-        for (const d of drops) {
+        for (const d of near) {
           let dy = Math.abs(y - d.y);
           if (dy > H / 2) dy = H - dy;
           if (dy > d.r * 3) continue;

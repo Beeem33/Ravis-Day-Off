@@ -110,9 +110,11 @@ const samples: Sample[] = [];
   }
 }
 // A grid of the samples by 4 m cell, for finding the nearest quickly
-const grid = new Map<string, number[]>();
+const grid = new Map<number, number[]>();
+const cell = (i: number, j: number): number => (i + 1000) * 4000 + j + 1000;
+const NONE: number[] = [];
 samples.forEach((s, i) => {
-  const k = `${Math.floor(s.p.x / 4)},${Math.floor(s.p.z / 4)}`;
+  const k = cell(Math.floor(s.p.x / 4), Math.floor(s.p.z / 4));
   let a = grid.get(k);
   if (!a) grid.set(k, (a = []));
   a.push(i);
@@ -127,7 +129,7 @@ function nearest(x: number, z: number): { s: Sample; d: number; i: number } {
   for (let r = 1; r <= 4 && best < 0; r++)
     for (let i = cx - r; i <= cx + r; i++)
       for (let j = cz - r; j <= cz + r; j++)
-        for (const k of grid.get(`${i},${j}`) ?? []) {
+        for (const k of grid.get(cell(i, j)) ?? NONE) {
           const s = samples[k];
           const d = (s.p.x - x) ** 2 + (s.p.z - z) ** 2;
           if (d < bd) {

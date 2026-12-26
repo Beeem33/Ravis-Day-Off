@@ -6,6 +6,9 @@ import { ACTIONS, Controls, FIXED, keyName } from '../core/Controls';
 import { BloodStyle } from '../fx/BloodStyle';
 import { SaveGame, SLOTS } from '../core/SaveGame';
 
+/** The downloaded game's own window (desktop/preload.cjs), if that's what this is in: that can be shut from here. */
+const desktop = (window as { raviDesktop?: { quit(): void } }).raviDesktop;
+
 type Panel = 'main' | 'new' | 'load' | 'audio' | 'controls' | 'colognes' | 'admin' | 'credits' | 'quit';
 
 /**
@@ -265,6 +268,9 @@ export class MenuUI {
           this.audio.uiBeep(true);
           BloodStyle.mode = btn.dataset.mode === 'mist' ? 'mist' : 'particles';
           this.renderPanel('admin');
+        } else if (act === 'quit' && desktop) {
+          this.audio.uiBeep(true);
+          desktop.quit();
         } else if (act === 'back') {
           this.audio.uiBeep();
           this.renderPanel('main');

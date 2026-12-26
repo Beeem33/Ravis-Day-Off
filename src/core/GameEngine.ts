@@ -8,6 +8,7 @@ import { EventBus, Events } from './EventBus';
 import { Colognes } from '../entities/Colognes';
 import { TOUCH } from './Touch';
 import { installLightLock } from '../fx/LightLock';
+import { sweepGpu } from '../fx/GpuSweep';
 import { installTargetTwin } from '../fx/TargetTwin';
 
 /**
@@ -122,6 +123,7 @@ export class GameEngine {
     this.renderer.toneMappingExposure = 1.05;
     this.domElement = this.renderer.domElement;
     container.appendChild(this.domElement);
+    this.domElement.addEventListener('webglcontextlost', () => this.lostCard());
 
     window.addEventListener('resize', () => {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -137,6 +139,8 @@ export class GameEngine {
   timeScale = 1;
   /** Called whenever a new scene is asked for (the pause menu closes). */
   onSceneChange: (() => void) | null = null;
+  /** Called when the graphics card's been taken away, just before the game starts itself again. */
+  onLost: (() => void) | null = null;
   /** Called once a new scene has been built and entered. */
   onSceneEntered: (() => void) | null = null;
 
@@ -213,6 +217,37 @@ export class GameEngine {
     });
   }
 
+  /**
+   * Windows took the graphics card back: a driver updating or starting itself
+   * again, or the PC waking up. Everything on it's gone, and the picture would
+   * stay black for good. So: say so, and start afresh. The run's saved at its
+   * last checkpoint, and CONTINUE is at the top of the menu. If it's only just
+   * happened it isn't going to stick, and it's left to the player.
+   */
+  private lostCard(): void {
+    this.renderer.setAnimationLoop(null);
+    window.clearTimeout(this.pendingTimer);
+    this.onLost?.();
+    const el = this.showLoading('');
+    const KEY = 'ravi.lostCard';
+    let last = 0;
+    try {
+      last = Number(sessionStorage.getItem(KEY)) || 0;
+      sessionStorage.setItem(KEY, String(Date.now()));
+    } catch {
+      /* no storage: as if it were the first time */
+    }
+    const again = Date.now() - last < 60000;
+    el.innerHTML = '<div class="ll-title">THE GRAPHICS CARD WAS RESET</div>' +
+      `<div class="ll-sub">${again ? 'CLOSE THE GAME AND OPEN IT AGAIN TO CARRY ON FROM YOUR LAST SAVE' : 'STARTING THE GAME AGAIN. YOUR LAST SAVE IS SAFE'}</div>`;
+    if (again) return;
+    window.setTimeout(() => {
+      // (nothing's being thrown away, so nobody needs asking whether they're sure)
+      window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true);
+      location.reload();
+    }, 3000);
+  }
+
   /** Swap in the scene that setScene queued, and start its warm-up. */
   private buildPending(): void {
     if (!this.pendingScene) return;
@@ -224,6 +259,7 @@ export class GameEngine {
       return;
     }
     this.scene?.exit();
+    sweepGpu(); // (all it had on the graphics card)
     // The crosshair's shape is the gun in hand's, and a new level says what that is: nothing
     // of the last one's (its shotgun, its Uzis) is left to show on a level that sets none
     delete document.body.dataset.gun;

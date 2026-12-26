@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
 import type { P3 } from './LabKit';
 import type { GK, GPrint } from './GalleryKit';
 

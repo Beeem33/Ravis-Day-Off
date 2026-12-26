@@ -856,6 +856,9 @@ export function suitModel(mats: THREE.MeshStandardMaterial[], M: SuitMats = suit
 
 // ------------------------------------------------------------------ pieces for the first-person arms
 
+/** The arm pieces' shapes, once they've been made. */
+const armShapes = new Map<string, THREE.BufferGeometry>();
+
 /**
  * The suit's arm as he sees it: each piece built along +Y from 0 to `len`,
  * for the scene to lay between his shoulder, elbow and wrist.
@@ -867,27 +870,40 @@ export function suitArmPieces(M: SuitMats): {
   finger(len: number, r0: number, r1: number, pad?: boolean): THREE.Group;
   elbow(): THREE.Group;
 } {
-  const mesh = (geo: THREE.BufferGeometry, m: THREE.Material): THREE.Mesh => new THREE.Mesh(geo, lined(geo, m));
+  // (each shape's worked out the first time it's wanted, and kept: a level started again only puts them on)
+  let piece = '';
+  let n = 0;
+  const begin = (...what: (string | number | boolean)[]): THREE.Group => {
+    piece = what.join();
+    n = 0;
+    return new THREE.Group();
+  };
+  const mesh = (make: () => THREE.BufferGeometry, m: THREE.Material): THREE.Mesh => {
+    const key = `${piece}#${n++}`;
+    let geo = armShapes.get(key);
+    if (!geo) armShapes.set(key, (geo = make()));
+    return new THREE.Mesh(geo, lined(geo, m));
+  };
   return {
     upper(len: number): THREE.Group {
-      const g = new THREE.Group();
+      const g = begin('upper', len);
       const p = new Path([[0, -0.03, 0, 0.066, 0.068, 2.2], [0, len * 0.35, 0, 0.064, 0.066, 2.2], [0, len * 0.8, 0, 0.056, 0.058, 2.2], [0, len + 0.03, 0, 0.052, 0.054, 2.2]]);
-      g.add(mesh(loft(p, { seg: 22, rows: 20, uv: [0.5, 0.5] }), M.under));
+      g.add(mesh(() => loft(p, { seg: 22, rows: 20, uv: [0.5, 0.5] }), M.under));
       const b = new Path([[0, 0, 0, 0.07, 0.07, 3.4], [0, len, 0, 0.058, 0.058, 3.4]]);
-      g.add(mesh(plate(b, { phi: 0, half: Math.PI, closed: true, a: len * 0.28, b: len * 0.74, top: 0.01, bevel: 0.007, nu: 36, nv: 14, groove: (x, y, W, H) => line(y - H * 0.5, 0.0025, 0.0045) + line(((x / W) * 4) % 1 - 0.5, 0.012, 0.004) * (y > H * 0.5 ? 1 : 0) }), M.gun));
+      g.add(mesh(() => plate(b, { phi: 0, half: Math.PI, closed: true, a: len * 0.28, b: len * 0.74, top: 0.01, bevel: 0.007, nu: 36, nv: 14, groove: (x, y, W, H) => line(y - H * 0.5, 0.0025, 0.0045) + line(((x / W) * 4) % 1 - 0.5, 0.012, 0.004) * (y > H * 0.5 ? 1 : 0) }), M.gun));
       return g;
     },
     fore(len: number): THREE.Group {
       // Its own +Z is the back of the forearm (the scene keeps it turned to the back of his hand)
-      const g = new THREE.Group();
+      const g = begin('fore', len);
       const p = new Path([[0, -0.02, 0, 0.05, 0.052, 2.2], [0, len * 0.3, 0, 0.055, 0.056, 2.3], [0, len * 0.7, 0, 0.047, 0.049, 2.3], [0, len + 0.02, 0, 0.038, 0.04, 2.2]]);
-      g.add(mesh(loft(p, { seg: 22, rows: 20, uv: [0.5, 0.5] }), M.under));
+      g.add(mesh(() => loft(p, { seg: 22, rows: 20, uv: [0.5, 0.5] }), M.under));
       // The bracer rides a squarer, fuller section than the sleeve: flat faces, not a tube
       const b = new Path([[0, 0, 0, 0.058, 0.057, 3.6], [0, len * 0.3, 0, 0.06, 0.058, 3.6], [0, len * 0.7, 0, 0.052, 0.05, 3.6], [0, len, 0, 0.044, 0.042, 3.4]]);
       // The top plate: over the back and both sides, corners cut, a spine down it, an inset panel, a cross seam
       g.add(
         mesh(
-          plate(b, {
+          () => plate(b, {
             phi: 0,
             half: 112 * D,
             a: len * 0.1,
@@ -908,18 +924,18 @@ export function suitArmPieces(M: SuitMats): {
         )
       );
       // A raised lip at the elbow end, a small strip of light set in the top, a status pip by the wrist
-      g.add(mesh(plate(b, { phi: 0, half: 84 * D, a: len * 0.06, b: len * 0.17, top: 0.026, bevel: 0.007, nu: 24, nv: 8, cut: cham(0.02, 0.02, 0.008, 0.008) }), M.trim));
-      g.add(mesh(plate(b, { phi: 0, half: 9 * D, a: len * 0.24, b: len * 0.4, top: 0.0165, bevel: 0.003, nu: 6, nv: 10 }), M.glow));
-      g.add(mesh(plate(b, { phi: 34 * D, half: 5 * D, a: len * 0.74, b: len * 0.79, top: 0.016, bevel: 0.003, nu: 6, nv: 6 }), M.glow));
+      g.add(mesh(() => plate(b, { phi: 0, half: 84 * D, a: len * 0.06, b: len * 0.17, top: 0.026, bevel: 0.007, nu: 24, nv: 8, cut: cham(0.02, 0.02, 0.008, 0.008) }), M.trim));
+      g.add(mesh(() => plate(b, { phi: 0, half: 9 * D, a: len * 0.24, b: len * 0.4, top: 0.0165, bevel: 0.003, nu: 6, nv: 10 }), M.glow));
+      g.add(mesh(() => plate(b, { phi: 34 * D, half: 5 * D, a: len * 0.74, b: len * 0.79, top: 0.016, bevel: 0.003, nu: 6, nv: 6 }), M.glow));
       // Underneath: gunmetal, ribbed, where the forearm bends against it
-      g.add(mesh(plate(b, { phi: Math.PI, half: 60 * D, a: len * 0.16, b: len * 0.86, top: 0.007, bevel: 0.006, nu: 18, nv: 26, cut: cham(0.02, 0.02, 0.012, 0.012), groove: (_x, y) => 0.0032 * (0.5 + 0.5 * Math.sin(y * 300)) }), M.gun));
+      g.add(mesh(() => plate(b, { phi: Math.PI, half: 60 * D, a: len * 0.16, b: len * 0.86, top: 0.007, bevel: 0.006, nu: 18, nv: 26, cut: cham(0.02, 0.02, 0.012, 0.012), groove: (_x, y) => 0.0032 * (0.5 + 0.5 * Math.sin(y * 300)) }), M.gun));
       // The clamp at the wrist
-      g.add(mesh(plate(b, { phi: 0, half: Math.PI, closed: true, a: len * 0.9, b: len * 1.0, top: 0.012, bevel: 0.006, nu: 28, nv: 8, groove: (_x, y, _W, H) => line(y - H * 0.5, 0.002, 0.004) }), M.gun));
+      g.add(mesh(() => plate(b, { phi: 0, half: Math.PI, closed: true, a: len * 0.9, b: len * 1.0, top: 0.012, bevel: 0.006, nu: 28, nv: 8, groove: (_x, y, _W, H) => line(y - H * 0.5, 0.002, 0.004) }), M.gun));
       return g;
     },
     /** One joint of a finger, `len` long down −Z from its knuckle, tapering `r0` to `r1`: round ends that overlap the next, a pad over its back (+Y). */
     finger(len: number, r0: number, r1: number, pad = true): THREE.Group {
-      const g = new THREE.Group();
+      const g = begin('finger', len, r0, r1);
       const p = new Path(
         domed(
           [
@@ -932,13 +948,13 @@ export function suitArmPieces(M: SuitMats): {
         ),
         V(0, 1, 0)
       );
-      g.add(mesh(loft(p, { seg: 14, rows: 16 }), M.rubber));
-      if (pad) g.add(mesh(plate(p, { phi: 90 * D, half: 64 * D, a: 0.3, b: 0.7, axis: 'v', top: 0.0026, bevel: 0.005, nu: 10, nv: 8 }), M.gun));
+      g.add(mesh(() => loft(p, { seg: 14, rows: 16 }), M.rubber));
+      if (pad) g.add(mesh(() => plate(p, { phi: 90 * D, half: 64 * D, a: 0.3, b: 0.7, axis: 'v', top: 0.0026, bevel: 0.005, nu: 10, nv: 8 }), M.gun));
       return g;
     },
     /** The glove's palm, in the hand's own frame: fingers toward −Z, the back of the hand +Y. */
     palm(): THREE.Group {
-      const g = new THREE.Group();
+      const g = begin('palm');
       const p = new Path(
         domed(
           [
@@ -952,19 +968,19 @@ export function suitArmPieces(M: SuitMats): {
         ),
         new THREE.Quaternion().setFromUnitVectors(Y, V(0, 0, -1))
       );
-      g.add(mesh(loft(p, { seg: 26, rows: 26 }), M.rubber));
+      g.add(mesh(() => loft(p, { seg: 26, rows: 26 }), M.rubber));
       // A plate on the back of the hand, a guard over the knuckles, the clamp at the wrist
-      g.add(mesh(plate(p, { phi: 0, half: 72 * D, a: -0.022, b: -0.082, axis: 'z', top: 0.007, bevel: 0.006, nu: 16, nv: 14, cut: cham(0.012, 0.012, 0.01, 0.01), groove: (x, _y, W) => line(x - W / 2, 0.002, 0.004) }), M.trim));
-      g.add(mesh(plate(p, { phi: 0, half: 80 * D, a: -0.086, b: -0.108, axis: 'z', top: 0.008, bevel: 0.005, nu: 16, nv: 6 }), M.armor));
-      g.add(mesh(plate(p, { phi: 0, half: Math.PI, closed: true, a: 0.012, b: -0.012, axis: 'z', top: 0.012, bevel: 0.006, nu: 26, nv: 6 }), M.gun));
+      g.add(mesh(() => plate(p, { phi: 0, half: 72 * D, a: -0.022, b: -0.082, axis: 'z', top: 0.007, bevel: 0.006, nu: 16, nv: 14, cut: cham(0.012, 0.012, 0.01, 0.01), groove: (x, _y, W) => line(x - W / 2, 0.002, 0.004) }), M.trim));
+      g.add(mesh(() => plate(p, { phi: 0, half: 80 * D, a: -0.086, b: -0.108, axis: 'z', top: 0.008, bevel: 0.005, nu: 16, nv: 6 }), M.armor));
+      g.add(mesh(() => plate(p, { phi: 0, half: Math.PI, closed: true, a: 0.012, b: -0.012, axis: 'z', top: 0.012, bevel: 0.006, nu: 26, nv: 6 }), M.gun));
       return g;
     },
     elbow(): THREE.Group {
-      const g = new THREE.Group();
+      const g = begin('elbow');
       // A ribbed rubber joint, a cap of plate over the point of it (its own +Z runs down the forearm)
       const p = new Path([[0, 0, -0.06, 0.048, 0.05, 2.2], [0, 0, -0.02, 0.058, 0.06, 2.2], [0, 0, 0.02, 0.058, 0.06, 2.2], [0, 0, 0.06, 0.048, 0.05, 2.2]], new THREE.Quaternion().setFromUnitVectors(Y, V(0, 0, 1)));
-      g.add(mesh(loft(p, { seg: 22, rows: 22, capStart: true, capEnd: true, ribs: (v) => 0.003 * Math.sin(v * 60) }), M.rubber));
-      g.add(mesh(plate(p, { phi: 0, half: 80 * D, a: -0.04, b: 0.04, axis: 'z', top: 0.016, bevel: 0.008, nu: 18, nv: 14, cut: cham(0.02, 0.02, 0.02, 0.02) }), M.trim));
+      g.add(mesh(() => loft(p, { seg: 22, rows: 22, capStart: true, capEnd: true, ribs: (v) => 0.003 * Math.sin(v * 60) }), M.rubber));
+      g.add(mesh(() => plate(p, { phi: 0, half: 80 * D, a: -0.04, b: 0.04, axis: 'z', top: 0.016, bevel: 0.008, nu: 18, nv: 14, cut: cham(0.02, 0.02, 0.02, 0.02) }), M.trim));
       return g;
     }
   };

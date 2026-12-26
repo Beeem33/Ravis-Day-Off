@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FirstPersonArms, grip } from './RaviVisual';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
 
 /**
  * TrackerTablet — the survey drone's tracker. Held up in both hands while M

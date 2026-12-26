@@ -182,6 +182,21 @@ export function installLightLock(renderer: THREE.WebGLRenderer): void {
     }
     many = all.length;
   };
+  // One written by hand is known by its number, and three gives out a new number once the last material
+  // with it is thrown away: kept or not, it would be built again. So the first of each to go isn't
+  // counted as gone.
+  const written = new Set<string>();
+  const dispose = THREE.Material.prototype.dispose;
+  THREE.ShaderMaterial.prototype.dispose = function (this: Omit<THREE.ShaderMaterial, 'isShaderMaterial'> & { isShaderMaterial: boolean }): void {
+    const code = this.vertexShader + this.fragmentShader;
+    const first = !written.has(code) && written.size < MOST;
+    if (first) {
+      written.add(code);
+      this.isShaderMaterial = false;
+    }
+    dispose.call(this);
+    if (first) this.isShaderMaterial = true;
+  };
   const render = renderer.render.bind(renderer);
   const compile = renderer.compile.bind(renderer);
   renderer.render = (scene: THREE.Object3D, camera: THREE.Camera): void => {

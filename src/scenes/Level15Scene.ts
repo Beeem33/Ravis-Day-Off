@@ -10,6 +10,8 @@ import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { FPSHUD } from '../ui/FPSHUD';
+import { HelmetVisor } from '../ui/HelmetVisor';
+import type { HelmetBreath } from '../core/AudioManager';
 import { smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
 import { RobotArm } from '../entities/RobotArm';
 import { suitMaterials, suitArmPieces, type SuitMats } from '../entities/FieldSuit';
@@ -273,7 +275,13 @@ export class Level15Scene extends CombatScene<Level15Data> {
   private ui!: HTMLElement;
   private fadeEl!: HTMLElement;
   private whiteEl!: HTMLElement;
-  private helmetEl!: HTMLElement;
+  /** The suit's helmet, once it's on: the one he looks out of in Level 16. */
+  private visor!: HelmetVisor;
+  private breath: HelmetBreath | null = null;
+  private helmetOn(): void {
+    this.visor.fade(true, 1);
+    this.breath ??= this.ctx.audio.helmetBreath();
+  }
   private letterbox!: HTMLElement;
   private unsubs: (() => void)[] = [];
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
@@ -344,6 +352,8 @@ export class Level15Scene extends CombatScene<Level15Data> {
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
     this.hud.setCounter(null);
     this.buildUI();
+    this.visor = new HelmetVisor(this.ctx.uiRoot, [['O₂  ██████████  100%', 'SUIT PRESSURE  NOMINAL'], ['EXT  21 °C', 'ATMOS  EARTH']]);
+    this.visor.fade(false, 0);
     document.addEventListener('keydown', this.keyHandler);
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -380,6 +390,8 @@ export class Level15Scene extends CombatScene<Level15Data> {
     this.hum?.stop();
     this.rumble?.stop();
     this.klaxon?.stop();
+    this.visor?.dispose();
+    this.breath?.stop();
     this.ctx.engine.renderer.toneMappingExposure = this.exposure0;
     this.hud.destroy();
     this.flashPool.dispose();
@@ -390,11 +402,6 @@ export class Level15Scene extends CombatScene<Level15Data> {
     const el = document.createElement('div');
     el.id = 'intro-ui';
     el.innerHTML = `
-      <div class="l15-helmet" style="position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 1s;
-        background:radial-gradient(ellipse 78% 72% at 50% 50%, rgba(0,0,0,0) 68%, rgba(170,205,225,0.10) 78%, rgba(30,40,48,0.55) 90%, rgba(4,6,8,0.92) 100%)">
-        <div style="position:absolute;left:6%;top:4%;width:38%;height:30%;border-radius:50%;
-          background:radial-gradient(ellipse at 40% 40%, rgba(255,255,255,0.07), rgba(255,255,255,0) 70%);transform:rotate(-18deg)"></div>
-      </div>
       <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
       <div class="l15-white" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none"></div>
@@ -402,7 +409,6 @@ export class Level15Scene extends CombatScene<Level15Data> {
     `;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
-    this.helmetEl = el.querySelector('.l15-helmet')!;
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.whiteEl = el.querySelector('.l15-white')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
@@ -515,7 +521,7 @@ export class Level15Scene extends CombatScene<Level15Data> {
     if (at(2.4)) audio.pocket();
     if (at(2.85)) audio.helmetKnock();
     if (at(3.05)) audio.clink();
-    if (at(3.1)) this.helmetEl.style.opacity = '1';
+    if (at(3.1)) this.helmetOn();
     if (at(3.3)) {
       this.fadeEl.style.transition = 'opacity 0.6s';
       this.fadeEl.style.opacity = '0';
@@ -730,7 +736,9 @@ export class Level15Scene extends CombatScene<Level15Data> {
     this.fadeEl.style.transition = 'none';
     this.fadeEl.style.opacity = '1';
     this.whiteEl.style.opacity = '0';
-    this.helmetEl.style.opacity = '0';
+    this.visor.fade(false, 0);
+    this.breath?.stop();
+    this.breath = null;
     this.ctx.engine.renderer.toneMappingExposure = this.exposure0;
     this.later(1.0, () => this.ctx.bus.emit(Events.Level15Complete));
   }
@@ -865,6 +873,10 @@ export class Level15Scene extends CombatScene<Level15Data> {
       r.agitation = this.phase === 'warp' ? clamp01(this.warpT / 6) : this.stage * 0.08;
       r.update(dt);
     }
+    if (this.breath) {
+      this.breath.update(dt, this.phase === 'warp' ? 0.7 : p.sprinting ? 0.4 : 0);
+      this.visor.update(dt, this.breath.mist, p.lastMouseDX, p.lastMouseDY, p.bob.phase * Math.min(1, p.bob.amount * 1.5));
+    }
     this.particles.update(dt);
     this.flashPool.update(dt);
     this.world.step(1 / 60, dt, 3);
@@ -901,7 +913,7 @@ export class Level15Scene extends CombatScene<Level15Data> {
       const L = this.level;
       L.suit.model.visible = false;
       L.suit.light.intensity = 3;
-      this.helmetEl.style.opacity = '1';
+      this.helmetOn();
       this.fadeEl.style.transition = 'opacity 0.3s';
       this.fadeEl.style.opacity = '0';
       this.arms.visible = false;

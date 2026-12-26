@@ -50,11 +50,51 @@ export class InputManager {
   onUserUnlock: (() => void) | null = null;
   /** The game itself asked for the release (a cutscene, a death screen): not the player. */
   private codeExit = false;
+  /** In a level and not paused, mouse captured or not (a cutscene): set by main. */
+  inPlay: () => boolean = () => false;
+
+  /** Someone's playing: the browser's shortcuts (zoom, print, find, save, reload...) are off. */
+  private get guarding(): boolean {
+    return this.pointerLocked || this.inPlay();
+  }
+
+  /** Never touched: Esc (the pause) and the volume keys. */
+  private static passes(e: KeyboardEvent): boolean {
+    return e.code === 'Escape' || /Volume/.test(e.code) || /Volume/.test(e.key);
+  }
+
+  /**
+   * While he's playing no key, wheel or mouse button does anything in the
+   * browser: only stopped from doing its own thing there, never from
+   * reaching the game. Seen first (capture), and every repeat of a key held
+   * down, not just the first press.
+   */
+  private guardBrowser(): void {
+    const stopKey = (e: KeyboardEvent): void => {
+      if (this.guarding && !InputManager.passes(e)) e.preventDefault();
+    };
+    window.addEventListener('keydown', stopKey, true);
+    window.addEventListener('keyup', stopKey, true); // (Alt let go of opens the browser's menu)
+    // The wheel zooms the page with Ctrl held (crouching), and a trackpad's pinch comes as the same
+    // thing: not anywhere in the game, playing or not
+    window.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey || this.guarding) e.preventDefault();
+    }, { passive: false, capture: true });
+    // The middle button's autoscroll, the side buttons' back and forward
+    const stopButton = (e: MouseEvent): void => {
+      if (e.button !== 0 && e.button !== 2 && this.guarding) e.preventDefault();
+    };
+    for (const type of ['mousedown', 'mouseup', 'auxclick'] as const) window.addEventListener(type, stopButton, true);
+    window.addEventListener('dragstart', (e) => {
+      if (this.guarding) e.preventDefault();
+    });
+  }
 
   constructor(private element: HTMLElement) {
     // Dev convenience (?nolock): pretend the pointer is locked so gameplay
     // input can be tested where the browser refuses pointer capture.
     if (new URLSearchParams(location.search).has('nolock')) this.pointerLocked = true;
+    this.guardBrowser();
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       // Through the player's bindings: a rebound key comes out as the key the game expects
@@ -62,14 +102,6 @@ export class InputManager {
       if (code) {
         this.keysDown.add(code);
         this.keysPressed.add(code);
-      }
-      // Keep browser shortcuts from stealing game keys while locked: crouching
-      // on Ctrl while pressing D / S / R / A etc. would otherwise bookmark,
-      // save, reload or select-all. Ctrl+W / Ctrl+T / Ctrl+N only reach the page
-      // at all under the keyboard lock (fullscreen: see requestPointerLock); out
-      // of it, a level puts up the leave-page prompt for them.
-      if (this.pointerLocked && (e.ctrlKey || e.altKey || e.metaKey || ['Space', 'Tab', 'F1', 'F3', 'F5'].includes(e.code))) {
-        e.preventDefault();
       }
     });
     window.addEventListener('keyup', (e) => this.keysDown.delete(Controls.translate(e.code)));
@@ -147,19 +179,31 @@ export class InputManager {
   }
 
   /**
-   * Fullscreen, and the keys the browser would otherwise keep for itself
-   * held for the game: W (so Ctrl+W, crouch-walking, is a crouch-walk and
-   * not the tab closing), T, N and Tab. Only possible in fullscreen, and only
-   * where the browser has the Keyboard Lock API (Chrome, Edge); Esc is left
-   * alone, so it still lets go of the mouse (the pause) and leaves fullscreen.
+   * Fullscreen, and the keys the browser and Windows would otherwise keep
+   * for themselves held for the game: Ctrl+W (crouch-walking) closing the
+   * tab, Ctrl+T, Ctrl+N, Alt+F4, Alt+Tab, the Windows key. Only possible in
+   * fullscreen, and only where the browser has the Keyboard Lock API (Chrome,
+   * Edge). Left out: Esc, so it still lets go of the mouse (the pause) and
+   * leaves fullscreen, and gives every key back; and the volume keys, with
+   * F10 and F11, which they share a key with on a laptop.
    */
   private toFullscreen = false;
+  private static readonly HELD_KEYS = [
+    ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((c) => `Key${c}`),
+    ...'0123456789'.split('').flatMap((d) => [`Digit${d}`, `Numpad${d}`]),
+    ...['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F12'],
+    ...['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight', 'ContextMenu'],
+    ...['Tab', 'Space', 'Enter', 'Backspace', 'Delete', 'Insert', 'Home', 'End', 'PageUp', 'PageDown'],
+    ...['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Minus', 'Equal', 'Backquote', 'Backslash', 'BracketLeft', 'BracketRight'],
+    ...['Semicolon', 'Quote', 'Comma', 'Period', 'Slash', 'NumpadAdd', 'NumpadSubtract', 'NumpadEnter']
+  ];
 
   private holdKeys(): void {
     const kb = (navigator as { keyboard?: { lock?: (codes?: string[]) => Promise<void> } }).keyboard;
     if (!kb?.lock || new URLSearchParams(location.search).has('nofs')) return;
     const lock = (): void => {
-      kb.lock!(['KeyW', 'KeyT', 'KeyN', 'Tab']).catch(() => {});
+      // (one it doesn't know refuses the lot: then the ones that matter most)
+      kb.lock!(InputManager.HELD_KEYS).catch(() => kb.lock!(['KeyW', 'KeyT', 'KeyN', 'Tab']).catch(() => {}));
     };
     if (document.fullscreenElement) {
       lock();

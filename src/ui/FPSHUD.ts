@@ -109,7 +109,7 @@ export class FPSHUD {
     const regenPct = health < this.maxHealth ? ((health + regenProgress) / this.maxHealth) * 100 : pct;
     this.healthFill.style.width = `${pct}%`;
     this.healthRegen.style.width = `${regenPct}%`;
-    this.healthNum.textContent = `${health} / ${this.maxHealth}`;
+    this.healthNum.textContent = `${Math.max(health > 0 ? 0.1 : 0, Math.round(health * 10) / 10)} / ${this.maxHealth}`;
     this.healthBar.classList.toggle('critical', health > 0 && health <= 2);
   }
 

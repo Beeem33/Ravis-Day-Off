@@ -425,6 +425,7 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
     const s = engine.currentScene;
     return !!s && !(s instanceof MainMenuScene) && !engine.loading;
   };
+  input.inPlay = () => inLevel() && !paused;
   const setPaused = (on: boolean): void => {
     if (on === paused) return;
     paused = on;

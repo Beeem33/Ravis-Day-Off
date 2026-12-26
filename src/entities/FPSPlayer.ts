@@ -279,7 +279,7 @@ export class FPSPlayer {
       this.regenTimer += dt;
       if (this.regenTimer >= REGEN_SECONDS) {
         this.regenTimer -= REGEN_SECONDS;
-        this.health++;
+        this.health = Math.min(MAX_HEALTH, this.health + 1);
       }
     } else {
       this.regenTimer = 0;
@@ -711,9 +711,10 @@ export class FPSPlayer {
   damagePerHit = 1;
 
   /** Take a hit from `killerName` (fired from `from`, if known); dies once health runs out. */
-  hit(killerName: string, from?: THREE.Vector3): void {
+  /** `k`: how much of a hit it is (a small thing's bite, less than one). */
+  hit(killerName: string, from?: THREE.Vector3, k = 1): void {
     if (!this.alive) return;
-    this.health = Math.max(0, this.health - this.damagePerHit);
+    this.health = Math.max(0, Math.round((this.health - this.damagePerHit * k) * 100) / 100);
     this.bus.emit(Events.PlayerDamaged, { health: this.health, maxHealth: this.maxHealth });
     if (this.health <= 0) this.kill(killerName, from);
   }

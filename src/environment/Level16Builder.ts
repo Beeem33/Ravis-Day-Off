@@ -189,7 +189,15 @@ export function inPassage(x: number, z: number): boolean {
 export function inLake(x: number, z: number): boolean {
   const inA = x > POOL_A.x0 && x < POOL_A.x1 && z > POOL_A.z0 - 0.5 && z < POOL_A.z1;
   const inB = x > POOL_B.x0 && x < POOL_B.x1 && z > POOL_B.z0 && z < POOL_B.z1 + 0.5;
-  return inA || inB || inPassage(x, z);
+  return inA || inB || inPassage(x, z) || (nearPool(x, z, SHORE) && groundY(x, z) < WATER_Y);
+}
+
+/** How far out from a pool its bottom goes on rising: he's still in the water most of the way. */
+const SHORE = 4.5;
+/** Within `r` of either pool, on the sides that aren't the massif's. */
+function nearPool(x: number, z: number, r: number): boolean {
+  const a = x > POOL_A.x0 - r && x < POOL_A.x1 + r && z > POOL_A.z0 && z < POOL_A.z1 + r;
+  return a || (x > POOL_B.x0 - r && x < POOL_B.x1 + r && z > POOL_B.z0 - r && z < POOL_B.z1);
 }
 
 /** Just inside the cave's mouth. */
@@ -343,10 +351,12 @@ export function groundY(x: number, z: number): number {
     if (!wall) return CHASM.floor + fbm(x * 0.1, z * 0.1) * 3;
     return h;
   }
-  const lakeEdge = (x0: number, x1: number, z0: number, z1: number, ramp: number): number => {
+  // (a beach he can walk up: an even slope but for its top and foot, never as steep as he can't stand on)
+  const lakeEdge = (x0: number, x1: number, z0: number, z1: number): number => {
     const dx = Math.max(x0 - x, 0, x - x1);
     const dz = Math.max(z0 - z, 0, z - z1);
-    return 1 - smoothstep(0, ramp, Math.hypot(dx, dz));
+    const d = Math.min(1, Math.hypot(dx, dz) / SHORE);
+    return 1 - (0.8 * d + 0.2 * smoothstep(0, 1, d));
   };
   // A bank round the lake, above the water, so the water stops where the pools do
   const rectD = (x0: number, x1: number, z0: number, z1: number): number => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
@@ -355,7 +365,7 @@ export function groundY(x: number, z: number): number {
     const s = smoothstep(7, 11, dPool);
     h = Math.max(h, (WATER_Y + 0.45) * (1 - s) + h * s);
   }
-  const k = Math.max(lakeEdge(POOL_A.x0, POOL_A.x1, POOL_A.z0 - 2, POOL_A.z1, 4), lakeEdge(POOL_B.x0, POOL_B.x1, POOL_B.z0, POOL_B.z1 + 2, 4.5));
+  const k = Math.max(lakeEdge(POOL_A.x0, POOL_A.x1, POOL_A.z0 - 2, POOL_A.z1), lakeEdge(POOL_B.x0, POOL_B.x1, POOL_B.z0, POOL_B.z1 + 2));
   const under = z < MASSIF.z1 && z > MASSIF.z0 && Math.abs(x) < 30 ? 1 : 0;
   const kk = Math.max(k, under);
   h = h + (LAKE_BED + fbm(x * 0.2, z * 0.2) * 0.25 - h) * kk;
@@ -958,11 +968,11 @@ export class Level16Builder {
     });
     // The lake: pool A, pool B
     for (const p of [POOL_A, POOL_B]) {
-      const w = p.x1 - p.x0 + 8;
-      const d = p.z1 - p.z0 + 8;
+      const w = p.x1 - p.x0 + 10;
+      const d = p.z1 - p.z0 + 9;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
       m.rotation.x = -Math.PI / 2;
-      m.position.set((p.x0 + p.x1) / 2, WATER_Y, (p.z0 + p.z1) / 2);
+      m.position.set((p.x0 + p.x1) / 2, WATER_Y, (p.z0 + p.z1) / 2 + (p === POOL_A ? 0.5 : -0.5));
       m.renderOrder = 2;
       this.group.add(m);
       for (let k = 0; k < 6; k++) this.bubbleSpots.push({ x: p.x0 + Math.random() * (p.x1 - p.x0), z: p.z0 + Math.random() * (p.z1 - p.z0), y: WATER_Y, r: 1.2 });
@@ -1257,6 +1267,8 @@ export class Level16Builder {
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const put = (x: number, z: number, s: number, tilt = 0.25): void => {
+      // (none in the pools, nor on the beaches he comes out up: they had him walled in)
+      if (nearPool(x, z, SHORE + 3)) return;
       const y = groundY(x, z);
       q.setFromEuler(new THREE.Euler((Math.random() - 0.5) * tilt, Math.random() * 6.28, (Math.random() - 0.5) * tilt));
       m4.compose(new THREE.Vector3(x, y - 0.3 * s, z), q, new THREE.Vector3(s, s * (0.7 + Math.random() * 0.8), s));

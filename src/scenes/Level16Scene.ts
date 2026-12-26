@@ -51,6 +51,7 @@ import { PanicArms } from '../entities/PanicArms';
 import { pistolProp, shotgunProp, rifleProp } from '../entities/RaviRagdoll';
 import type { RaviRig } from '../entities/RaviVisual';
 import { dressSuitBody } from '../entities/SuitDress';
+import type { HelmetBreath } from '../core/AudioManager';
 import { HelmetVisor } from '../ui/HelmetVisor';
 import { AcidBubbles } from '../fx/AcidBubbles';
 import { puddleMaterial } from '../fx/AcidPuddle';
@@ -251,6 +252,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private tablet!: TrackerTablet;
   /** Looking out through his helmet's visor. */
   private visor!: HelmetVisor;
+  private breath!: HelmetBreath;
   /** His arms doing the breaststroke in the lake. */
   private swimArms!: SwimArms;
   private bubbles!: AcidBubbles;
@@ -698,6 +700,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     // The HUD from the start: his health, and the prompts (it used to stay hidden until the boss fight's cutscene)
     this.hud.show();
     this.visor = new HelmetVisor(this.ctx.uiRoot);
+    this.breath = audio.helmetBreath();
+    audio.helmetGuns(true);
     this.swimArms = new SwimArms(this.player.camera);
     this.panic = new PanicArms(this.player.camera);
     this.bubbles = new AcidBubbles(this.scene, {
@@ -763,6 +767,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     RaviVisual.dressBody = null;
     this.eatFade?.remove();
     this.visor?.dispose();
+    this.breath?.stop();
+    this.ctx.audio.helmetGuns(false);
     this.swimArms?.dispose();
     this.panic?.dispose();
     this.eating?.scream?.stop();
@@ -962,7 +968,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.tablet.update(dt, wantTablet, pos, p.yaw, L.portal.at, p.bob);
     this.swimArms.update(dt, p.swimming && p.alive, p.velocity.length());
     this.panic.update(dt);
-    this.visor.update(dt, p.sprinting || p.swimming ? 1 : 0, p.lastMouseDX, p.lastMouseDY, p.bob.phase * Math.min(1, p.bob.amount * 1.5));
+    this.breath.update(dt, this.effort(), p.alive && !this.eating);
+    this.visor.update(dt, this.breath.mist, p.lastMouseDX, p.lastMouseDY, p.bob.phase * Math.min(1, p.bob.amount * 1.5));
     // Up out of the lake: water running down the visor
     if (this.wasSwimming && !p.swimming && p.alive) this.visor.splash();
     this.wasSwimming = p.swimming;
@@ -1054,6 +1061,20 @@ export class Level16Scene extends CombatScene<Level16Data> {
         }
       this.allCols = this.level.colliders.concat(this.nearCols);
     }
+  }
+
+  /** How hard he's breathing: fighting for his life, running or swimming, or just walking about. */
+  private effort(): number {
+    const p = this.player;
+    const by = (g: THREE.Object3D, r: number): boolean => g.position.distanceToSquared(p.position) < r * r;
+    const fight =
+      this.grabbed ||
+      !!this.heldBy ||
+      !!this.seizedBy ||
+      (this.bossAwake && this.boss.alive) ||
+      this.spiders.some((s) => s.alive) ||
+      this.hounds.some((h) => h.alive && h.state !== 'lurk' && by(h.group, 34));
+    return fight ? 1 : p.sprinting || p.swimming ? 0.45 : 0;
   }
 
   private keepInside(): void {
@@ -2012,7 +2033,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
         g.addScaledVector(s.vel, dt);
         if (s.state === 'leap' && !s.bit && p.alive && g.distanceTo(V(pp.x, pp.y + 0.7, pp.z)) < 1.0) {
           s.bit = true;
-          p.hit('A SPIDERLING', g.clone());
+          p.hit('A SPIDERLING', g.clone(), 0.7);
           this.ctx.audio.houndBite(0);
           this.shake = Math.max(this.shake, 0.3);
           this.drops.burst(p.camera.position.clone().addScaledVector(p.forwardDir(), 0.4), V(0, 0.3, 0), 6, 2, 0xa01010);
@@ -3462,7 +3483,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
         this.shake = Math.max(this.shake, 0.7);
         this.ctx.audio.stomp(this.player.position.distanceTo(g.position));
         this.particles.dust(g.position.clone(), 4);
-        this.ctx.audio.bigEngineDrive(5, 0);
       }
     } else {
       // Swung round and round it on the end of the tongue, trailing; the circle drawing in and out
@@ -3520,6 +3540,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.grabbed = true;
     this.presses = 0;
     this.gripT = 0;
+    // Hauled in hard; from close by, no harder than leaves him time to tear himself free
+    const far = Math.hypot(this.boss.at.x - this.player.position.x, this.boss.at.z - this.player.position.z) - 4.2;
+    this.gripPull = THREE.MathUtils.clamp(far / 2.1, 2.9, 5);
     this.bossTongue.state = 'hold';
     this.player.stunned = true;
     this.ctx.audio.houndBite(0);
@@ -3529,6 +3552,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   private gripT = 0;
+  /** How fast it's dragging him in, m/s. */
+  private gripPull = 4;
   private updateBossGrip(dt: number): void {
     if (!this.grabbed) return;
     const p = this.player;
@@ -3549,7 +3574,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     // (hauled, a heave at a time, not drawn along evenly: the same way in all, over a heave)
     const heave = Math.sin(this.gripT * 5.2) ** 2;
     this.gripT += dt;
-    pp.addScaledVector(to, 2.3 * (0.35 + 1.3 * heave) * dt);
+    pp.addScaledVector(to, this.gripPull * (0.35 + 1.3 * heave) * dt);
     b.kick[1] = Math.max(b.kick[1], heave * 0.5);
     p.velocity.set(0, Math.min(0, p.velocity.y), 0);
     p.boost.set(0, 0, 0);

@@ -174,6 +174,15 @@ const PUMP_LEVEL = 0.4;
 const CAN_LEVEL = 0.3;
 const CLICK_LEVEL = 0.18;
 
+/** His breath in the helmet: there to be heard when nothing else is, never over anything. */
+const BREATH_LEVEL = 0.3;
+
+export interface HelmetBreath {
+  update(dt: number, effort: number, breathing?: boolean): void;
+  readonly mist: number;
+  stop(): void;
+}
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -251,6 +260,35 @@ export class AudioManager {
     this.sfxVolume = v;
     if (this.ctx && !this.hushed) this.sfxBus.gain.value = v;
   }
+
+  /**
+   * Out where there's next to no air: a gun's heard through the helmet and up
+   * his arms, the crack of it gone, the thump left. Off, the guns go straight
+   * to the effects as they always have.
+   */
+  private spaceGuns: BiquadFilterNode | null = null;
+  helmetGuns(on: boolean): void {
+    const ctx = this.ctx;
+    if (!on || !ctx) {
+      // (what's still ringing out finishes as it was)
+      this.spaceGuns = null;
+      return;
+    }
+    if (this.spaceGuns) return;
+    const low = ctx.createBiquadFilter();
+    low.type = 'lowpass';
+    low.frequency.value = 1400;
+    low.Q.value = 0.5;
+    const body = ctx.createBiquadFilter();
+    body.type = 'lowshelf';
+    body.frequency.value = 170;
+    body.gain.value = 1.5;
+    const g = ctx.createGain();
+    g.gain.value = 0.8;
+    low.connect(body).connect(g).connect(this.sfxBus);
+    this.spaceGuns = low;
+  }
+  private static readonly GUNS = new Set(['pistol', 'ak', 'shotgun', 'others']);
 
   private hushed = false;
 
@@ -351,7 +389,7 @@ export class AudioManager {
       tail.connect(f);
       tail = f;
     }
-    tail.connect(g).connect(this.sfxBus);
+    tail.connect(g).connect(this.spaceGuns && o.group && AudioManager.GUNS.has(o.group) ? this.spaceGuns : this.sfxBus);
     src.start(t);
     if (o.length) {
       g.gain.setTargetAtTime(0, t + o.length * 0.5, o.length * 0.12);
@@ -437,6 +475,113 @@ export class AudioManager {
         out.gain.setTargetAtTime(0, now, fade / 4);
         src?.stop(now + fade * 2);
         window.setTimeout(() => out.disconnect(), fade * 2000 + 200);
+      }
+    };
+  }
+
+  /**
+   * Ravi breathing in his helmet, for as long as it's on: one recorded breath
+   * (freesound.org 141461, "breathe2.wav", REC242, CC BY 3.0, credited in the
+   * menu), slowed a little and cut into the breath in and the breath out, so
+   * that each is a different length and there's a different wait after it: no
+   * two the same. `effort` 0 is him walking about, 1 him fighting for his
+   * life: quicker, shallower, closer together and a touch louder.
+   */
+  helmetBreath(): HelmetBreath {
+    let effort = 0;
+    let wait = 0.6;
+    let next: 'in' | 'out' = 'in';
+    let level = 0;
+    let phase: 'in' | 'out' | null = null;
+    let at = 0;
+    let len = 1;
+    let out: GainNode | null = null;
+    let on = true;
+    let buf: AudioBuffer | null = null;
+    const url = 'audio/helmet-breath.mp3';
+    const load = (): void => void this.sample(url).then((b) => (b ? (buf = b) : this.samples.delete(url)));
+    load();
+    const rnd = (a: number, b: number): number => a + Math.random() * (b - a);
+    /** One cut of it, from `a` to `b` seconds in, faded at both ends; how long it lasts. */
+    const cut = (a: number, b: number, rate: number, gain: number, low: number, dest: AudioNode): number => {
+      const ctx = this.ctx!;
+      const t = ctx.currentTime + 0.01;
+      const d = (b - a) / rate;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = rate;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = low;
+      f.Q.value = 0.4;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(gain, t + d * 0.12);
+      g.gain.setValueAtTime(gain, t + d * 0.7);
+      g.gain.linearRampToValueAtTime(0, t + d);
+      src.connect(f).connect(g).connect(dest);
+      src.start(t, a, b - a + 0.05);
+      src.onended = () => g.disconnect();
+      return d;
+    };
+    return {
+      /** Every frame. `breathing` false (dead, screaming): quiet, until it's true again. */
+      update: (dt: number, want: number, breathing = true): void => {
+        // (his breath comes quicker soon after it starts, and takes a good while to settle)
+        effort += (Math.min(1, Math.max(0, want)) - effort) * (1 - Math.exp(-dt / (want > effort ? 1.6 : 6)));
+        at += dt;
+        const ctx = this.ctx;
+        if (breathing !== on) {
+          on = breathing;
+          if (ctx && out) out.gain.setTargetAtTime(on ? 1 : 0, ctx.currentTime, on ? 0.3 : 0.06);
+          wait = Math.max(wait, 0.4);
+        }
+        // What the glass sees of it: the breath out
+        const u = phase === 'out' ? Math.min(1, at / len) : 1;
+        level += ((phase === 'out' && u < 1 ? Math.sin(Math.min(1, u * 1.5) * Math.PI * 0.5) : 0) - level) * Math.min(1, dt * (phase === 'out' && u < 1 ? 5 : 0.9 + effort));
+        wait -= dt;
+        if (wait > 0 || !on || !ctx || !buf) return;
+        if (!out) {
+          // Close, inside a small hard shell: a little boxy, nothing sharp in it
+          out = ctx.createGain();
+          const box = ctx.createBiquadFilter();
+          box.type = 'peaking';
+          box.frequency.value = 620;
+          box.Q.value = 0.9;
+          box.gain.value = 4;
+          out.connect(box).connect(this.sfxBus);
+        }
+        const e = effort;
+        const loud = BREATH_LEVEL * (1 + 0.35 * e) * rnd(0.82, 1.12);
+        phase = next;
+        at = 0;
+        if (next === 'in') {
+          len = cut(0.03, 0.88, rnd(0.76, 0.9) + 0.3 * e, loud, 3400, out);
+          wait = len * 0.94 + rnd(0.08, 0.4) * (1 - 0.85 * e);
+          next = 'out';
+        } else {
+          // (the recording's own breath out is barely there: brought up, with the deeper half of the other under it)
+          const r = rnd(0.72, 0.86) + 0.28 * e;
+          len = cut(0.86, 1.76, r, loud * 3.4, 2200, out);
+          cut(0.05, 0.8, r * rnd(0.8, 0.9), loud * 0.55, 850, out);
+          wait = len * 0.95 + rnd(0.5, 1.7) * (1 - e) + rnd(0.03, 0.18);
+          // Now and then, at rest, a longer one
+          if (e < 0.25 && Math.random() < 0.15) wait += rnd(0.5, 1.2);
+          next = 'in';
+        }
+      },
+      /** How much of his breath is on the glass, 0..1. */
+      get mist() {
+        return level;
+      },
+      stop: (): void => {
+        on = false;
+        const o = out;
+        out = null;
+        buf = null;
+        if (!o || !this.ctx) return;
+        o.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+        window.setTimeout(() => o.disconnect(), 600);
       }
     };
   }

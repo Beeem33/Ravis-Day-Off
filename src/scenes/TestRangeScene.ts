@@ -635,7 +635,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `<b>TESTING RANGE</b>\n<span class="rh-body">` +
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
-        `MOVES: the dummies' animations, all or one at a time (${this.gunmen.move})\nShoot near them: they fire back, some run for cover\n` +
+        `MOVES: the dummies' animations, all or one at a time (${this.gunmen.move})\nShoot near them: they fire back, some run for cover\nHit the arm off the gun: it hangs, he shoots one-handed\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
         `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
@@ -648,7 +648,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>TESTING RANGE</b>   [I] hide\n` +
       `<span class="rh-body">` +
       `<b>N</b>  dummy at crosshair\n<b>B</b>  row of 5 at crosshair\n<b>K</b>  clear the range\n` +
-      `<b>M</b>  their moves: all, or one at a time (now: ${this.gunmen.move})\n   shoot at them: they fire back, some run for cover\n` +
+      `<b>M</b>  their moves: all, or one at a time (now: ${this.gunmen.move})\n   shoot at them: they fire back, some run for cover\n   the arm off the gun hit: it hangs, he shoots one-handed\n` +
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
       `<b>1-3</b> pistol · shotgun V2 (and the quad, L) · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
@@ -811,6 +811,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   ): void {
     if (!enemy.alive) return;
     this.hp.delete(enemy);
+    // (an arm shot dead earlier has had its bleeding: this wound's the one that matters now)
+    if (!this.deaths.has(enemy)) this.blood.forget(enemy);
     const { audio, bus } = this.ctx;
     // Already dying on his feet (a slow death, or going down off the knife): this finishes him where he is
     if (this.deaths.has(enemy) || this.reacts.has(enemy)) {
@@ -880,6 +882,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       this.v2Shot.push({ e, part, point: point.clone(), alive: true });
       return true;
     }
+    if (part === 'arm' && this.wingDummy(e, point, dir)) return true;
     const hp = this.hp.get(e);
     if (hp === undefined || this.reacts.has(e)) return false;
     const head = part === 'head';
@@ -891,6 +894,33 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.hp.set(e, left);
     if (left <= 0) return false;
     this.armourHitFx(e, point, dir, plated);
+    return true;
+  }
+
+  /**
+   * A round in the arm that isn't holding the gun: it hangs from there on, and he fights on one-handed
+   * (RangeGunmen.wing). False if it's the other arm, or he's past caring.
+   */
+  private wingDummy(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3): boolean {
+    const v = e.visual;
+    if (!v || this.blaster.owns(e) || this.deaths.has(e) || this.reacts.has(e) || e.hold || e.beingExecuted) return false;
+    const bone = v.boneNear(point);
+    if (!bone.name.endsWith('_L')) return false;
+    const again = this.gunmen.limp(e);
+    if (!this.gunmen.wing(e, dir)) return false;
+    const { audio, bus } = this.ctx;
+    audio.fleshHit();
+    bus.emit(Events.HitMarker, { lethal: false });
+    this.spatter(point, dir, false);
+    e.woundAlive(point, dir);
+    if (again) return true; // (the rest of the same burst: more of the same)
+    const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
+    audio.enemyScream(0.8 * near);
+    e.flinch(1);
+    e.setMood(0.18, 0.6, 0, 0.95);
+    // It bleeds a good while, down the arm and off the fingers, and slows
+    const inv = bone.getWorldQuaternion(new THREE.Quaternion()).invert();
+    this.blood.start(e, 'arm', bone, bone.worldToLocal(point.clone()), dir.clone().negate().applyQuaternion(inv), ['Hand_L'], 9);
     return true;
   }
 

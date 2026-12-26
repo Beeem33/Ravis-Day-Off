@@ -17,6 +17,8 @@ interface Bleeder {
   out: THREE.Vector3;
   t: number;
   flow: number;
+  /** Not one he'll die of: it slows to nothing over this long (s). */
+  ebb: number;
   /** The hands on it, by bone name, and the blood soaking into each (slot, or −1 while it's not there yet). */
   hands: string[];
   handSlots: number[];
@@ -60,7 +62,7 @@ export class RangeBlood {
   ) {}
 
   /** A wound he'll clutch and bleed from: on `box`, at `local`, `out` of him there (both in its frame). */
-  start(e: Enemy, kind: string, box: THREE.Object3D, local: THREE.Vector3, out: THREE.Vector3, hands: string[]): void {
+  start(e: Enemy, kind: string, box: THREE.Object3D, local: THREE.Vector3, out: THREE.Vector3, hands: string[], ebb = 0): void {
     const v = e.visual;
     if (!v || this.bleeding.has(e)) return;
     box.updateWorldMatrix(true, false);
@@ -73,6 +75,7 @@ export class RangeBlood {
       out: out.clone(),
       t: 0,
       flow: FLOW[kind] ?? 1,
+      ebb,
       hands,
       handSlots: hands.map(() => -1),
       slot: v.addBlood(at, 0.045),
@@ -91,6 +94,11 @@ export class RangeBlood {
     this.bleeding.clear();
   }
 
+  /** Done with this one's wound (a worse one's coming): what's on him stays. */
+  forget(e: Enemy): void {
+    this.bleeding.delete(e);
+  }
+
   update(dt: number): void {
     if (dt <= 0) return;
     for (const b of [...this.bleeding.values()]) {
@@ -100,7 +108,7 @@ export class RangeBlood {
         continue;
       }
       this.step(b, dt);
-      if (b.down > 9 && !b.falling.length) this.bleeding.delete(b.e);
+      if ((b.down > 9 || (b.ebb > 0 && b.t > b.ebb + 1)) && !b.falling.length) this.bleeding.delete(b.e);
     }
   }
 
@@ -129,7 +137,7 @@ export class RangeBlood {
     const rate = 1.55 - 0.35 * Math.min(1, t / 6);
     const phase = t * rate;
     const pump = Math.pow(Math.max(0, Math.sin(phase * Math.PI * 2)), 2);
-    const fading = down < 0 ? 1 - 0.35 * sm(t, 1, 6) : Math.max(0, 1 - down / 1.6) * 0.5;
+    const fading = b.ebb > 0 ? Math.max(0, 1 - t / b.ebb) ** 1.5 * 0.7 : down < 0 ? 1 - 0.35 * sm(t, 1, 6) : Math.max(0, 1 - down / 1.6) * 0.5;
 
     // ---- Drops off him: through his fingers and off the bottom of his hands, more on every beat
     const particles = this.o.particles();
@@ -162,7 +170,7 @@ export class RangeBlood {
     }
     // A spurt between his fingers on each pump: a short jet out of him that arcs over and falls
     const beat = Math.floor(phase + 0.25);
-    if (beat !== b.beat && down < 0 && t > 0.15) {
+    if (beat !== b.beat && down < 0 && t > 0.15 && fading > 0.05) {
       b.beat = beat;
       if (Math.random() < 0.75) {
         const k = 0.6 + 0.4 * fading;

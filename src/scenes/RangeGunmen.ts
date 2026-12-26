@@ -18,8 +18,12 @@ import { GunmanAnim, type GunmanEvent } from '../entities/GunmanAnim';
  * rest run for the closest cover, get down on a knee behind it and lean out
  * to fire (the second clip he filmed). When it's been quiet a while they get
  * back up.
+ *
+ * Shot in the support arm (the hand off the gun's other side) one of them
+ * doesn't go down: the arm hangs, and he fights on one-handed (the third clip)
+ * with a gun that never runs dry, since he's no hand left to reload it.
  */
-export const MOVES = ['ALL', 'IDLE', 'FORWARD', 'BACK', 'SIDEWAYS', 'SHOOT', 'RELOAD', 'COVER'] as const;
+export const MOVES = ['ALL', 'IDLE', 'FORWARD', 'BACK', 'SIDEWAYS', 'SHOOT', 'RELOAD', 'COVER', 'ARM HIT'] as const;
 export type Move = (typeof MOVES)[number];
 
 /** Steps, m/s: ahead, back, across. */
@@ -67,6 +71,8 @@ interface Man {
   path: THREE.Vector3[];
   /** Out of cover's shelter this long. */
   bare: number;
+  /** His arm's only hanging for the look at it (M on ARM HIT). */
+  shown: boolean;
 }
 
 export interface RangeGunmenHost {
@@ -91,7 +97,7 @@ export class RangeGunmen {
     const anim = new GunmanAnim(e);
     anim.onEvent = (ev) => this.sound(e, ev);
     anim.onMagFlung = (pose) => this.host.dropMag(pose);
-    this.men.set(e, { anim, home: e.position.clone(), doing: 'stand', until: this.t + 0.6 + Math.random() * 2.5, shots: 0, rounds: 3 + Math.floor(Math.random() * (MAG - 2)), wait: 0, alert: 0, going: null, slot: null, path: [], bare: 0 });
+    this.men.set(e, { anim, home: e.position.clone(), doing: 'stand', until: this.t + 0.6 + Math.random() * 2.5, shots: 0, rounds: 3 + Math.floor(Math.random() * (MAG - 2)), wait: 0, alert: 0, going: null, slot: null, path: [], bare: 0, shown: false });
   }
 
   forget(e: Enemy): void {
@@ -106,13 +112,47 @@ export class RangeGunmen {
       m.until = this.t + 0.4 + Math.random() * 1.5;
       m.wait = 0.3;
       m.anim.move.set(0, 0);
+      if (m.shown) {
+        m.shown = false;
+        m.anim.heal();
+        m.rounds = MAG;
+      }
       this.up(m);
     }
+  }
+
+  /**
+   * A round in his support arm. True if that's all it does to him: the arm's
+   * gone dead, and he fights on without it. (One in it again, once he's over
+   * the first, is a round in the arm like any other.)
+   */
+  wing(e: Enemy, dir: THREE.Vector3): boolean {
+    const m = this.men.get(e);
+    if (!m || !m.anim.active) return false;
+    if (m.anim.limp && !m.shown) return m.anim.reeling;
+    if (m.shown) m.anim.heal();
+    m.shown = false;
+    m.anim.wing(dir);
+    m.rounds = Infinity;
+    m.shots = 0;
+    if (!m.going) {
+      // On his feet: he takes it, then he shoots back
+      m.doing = 'shoot';
+      m.shots = 3 + Math.floor(Math.random() * 4);
+      m.wait = 0;
+    } else if (m.going === 'down') m.until = this.t + 1.4 + Math.random();
+    return true;
   }
 
   /** On his knee behind something, or nearly. */
   down(e: Enemy): boolean {
     return !!this.men.get(e)?.anim.down;
+  }
+
+  /** His support arm's been shot already. */
+  limp(e: Enemy): boolean {
+    const m = this.men.get(e);
+    return !!m && m.anim.limp && !m.shown;
   }
 
   /** What he should be facing, and how quickly he turns to it. */
@@ -252,7 +292,7 @@ export class RangeGunmen {
     const a = m.anim;
     if (m.going === 'about') {
       a.move.set(0, 0);
-      if (this.t < m.until || a.reloading) return;
+      if (this.t < m.until || a.reloading || a.reeling) return;
       m.going = 'run';
     }
     const last = m.path.length === 1;
@@ -354,6 +394,8 @@ export class RangeGunmen {
     m.wait -= dt;
     const eye = this.host.player();
     m.anim.pitch = Math.atan2(1.45 - (m.anim.down ? 0.95 : 1.42), Math.max(1.5, Math.hypot(eye.x - e.position.x, eye.z - e.position.z)));
+    // Taking a round in the arm on his feet: nothing else till he's got the gun back up
+    if (m.anim.reeling && !m.going) return void m.anim.move.set(0, 0);
     if (m.going === 'down') this.hide(e, m, dt);
     else if (m.going) this.run(e, m, dt);
     else if (this.move === 'ALL') this.live(e, m, dt);
@@ -379,9 +421,29 @@ export class RangeGunmen {
         if (m.wait <= 0 && a.steady) this.shoot(e, m, 0.5 + Math.random() * 0.2);
         break;
       case 'RELOAD':
-        if (m.wait <= 0 && !a.reloading) {
+        if (m.wait <= 0 && !a.reloading && !a.limp) {
           a.reload();
           m.wait = GunmanAnim.RELOAD_TIME + 0.9;
+        }
+        break;
+      case 'ARM HIT':
+        // Hit, up again one-handed, a few rounds; made good, and hit again
+        if (m.anim.limp && !m.shown) {
+          if (m.wait <= 0 && a.steady) this.shoot(e, m, 0.7 + Math.random() * 0.3);
+        } else if (!m.shown) {
+          if (this.t < m.until) break;
+          m.shown = true;
+          m.shots = 4;
+          a.wing(new THREE.Vector3());
+        } else if (m.shots > 0) {
+          if (m.wait <= 0 && a.steady) {
+            m.shots--;
+            this.shoot(e, m, 0.65 + Math.random() * 0.25);
+          }
+        } else if (a.steady && m.wait <= 0) {
+          m.shown = false;
+          a.heal();
+          m.until = this.t + 1.2;
         }
         break;
       case 'COVER': {

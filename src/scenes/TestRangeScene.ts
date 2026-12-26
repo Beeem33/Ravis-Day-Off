@@ -635,7 +635,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `<b>TESTING RANGE</b>\n<span class="rh-body">` +
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
-        `MOVES: the dummies' animations, all or one at a time (${this.gunmen.move})\nShoot near them: they fire back, some run for cover\nHit the arm off the gun: it hangs, he shoots one-handed\n` +
+        `MOVES: the dummies' animations, all or one at a time (${this.gunmen.move})\nShoot near them: they fire back, some run for cover\nHit the arm off the gun: it hangs, he shoots one-handed\nNear misses: they try to dodge\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
         `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
@@ -648,7 +648,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>TESTING RANGE</b>   [I] hide\n` +
       `<span class="rh-body">` +
       `<b>N</b>  dummy at crosshair\n<b>B</b>  row of 5 at crosshair\n<b>K</b>  clear the range\n` +
-      `<b>M</b>  their moves: all, or one at a time (now: ${this.gunmen.move})\n   shoot at them: they fire back, some run for cover\n   the arm off the gun hit: it hangs, he shoots one-handed\n` +
+      `<b>M</b>  their moves: all, or one at a time (now: ${this.gunmen.move})\n   shoot at them: they fire back, some run for cover\n   the arm off the gun hit: it hangs, he shoots one-handed\n   a near miss: they try to dodge\n` +
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
       `<b>1-3</b> pistol · shotgun V2 (and the quad, L) · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +

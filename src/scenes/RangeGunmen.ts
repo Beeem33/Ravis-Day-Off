@@ -19,11 +19,14 @@ import { GunmanAnim, type GunmanEvent } from '../entities/GunmanAnim';
  * to fire (the second clip he filmed). When it's been quiet a while they get
  * back up.
  *
+ * The ones a round only just misses try to get out of the way of it, as often
+ * as not, whichever way it didn't come by (the fourth clip).
+ *
  * Shot in the support arm (the hand off the gun's other side) one of them
  * doesn't go down: the arm hangs, and he fights on one-handed (the third clip)
  * with a gun that never runs dry, since he's no hand left to reload it.
  */
-export const MOVES = ['ALL', 'IDLE', 'FORWARD', 'BACK', 'SIDEWAYS', 'SHOOT', 'RELOAD', 'COVER', 'ARM HIT'] as const;
+export const MOVES = ['ALL', 'IDLE', 'FORWARD', 'BACK', 'SIDEWAYS', 'SHOOT', 'RELOAD', 'COVER', 'ARM HIT', 'DODGE'] as const;
 export type Move = (typeof MOVES)[number];
 
 /** Steps, m/s: ahead, back, across. */
@@ -40,6 +43,8 @@ const RUN_CHANCE = 0.5;
 const RUN_SHARE = 0.65;
 /** A round passing this close is one fired at him. */
 const EARSHOT = 2.3;
+/** Closer than this and he may throw himself out of the way of it: the closer, the likelier. */
+const CLOSE = 1.5;
 const RUN_SPEED = 3.4;
 /** How far he'll go for it. */
 const FAR = 16;
@@ -73,6 +78,8 @@ interface Man {
   bare: number;
   /** His arm's only hanging for the look at it (M on ARM HIT). */
   shown: boolean;
+  /** Not to dodge again before then: nobody does it to every round. */
+  spry: number;
 }
 
 export interface RangeGunmenHost {
@@ -97,7 +104,7 @@ export class RangeGunmen {
     const anim = new GunmanAnim(e);
     anim.onEvent = (ev) => this.sound(e, ev);
     anim.onMagFlung = (pose) => this.host.dropMag(pose);
-    this.men.set(e, { anim, home: e.position.clone(), doing: 'stand', until: this.t + 0.6 + Math.random() * 2.5, shots: 0, rounds: 3 + Math.floor(Math.random() * (MAG - 2)), wait: 0, alert: 0, going: null, slot: null, path: [], bare: 0, shown: false });
+    this.men.set(e, { anim, home: e.position.clone(), doing: 'stand', until: this.t + 0.6 + Math.random() * 2.5, shots: 0, rounds: 3 + Math.floor(Math.random() * (MAG - 2)), wait: 0, alert: 0, going: null, slot: null, path: [], bare: 0, shown: false, spry: 0 });
   }
 
   forget(e: Enemy): void {
@@ -171,7 +178,36 @@ export class RangeGunmen {
       if (!e.alive || !m.anim.active) continue;
       const mid = new THREE.Vector3(e.position.x, m.anim.down ? 0.7 : 1.2, e.position.z);
       seg.closestPointToPoint(mid, true, near);
-      if (near.distanceTo(mid) < EARSHOT) this.alarm(e, m);
+      const miss = near.distanceTo(mid);
+      if (miss >= EARSHOT) continue;
+      this.alarm(e, m);
+      if (miss < CLOSE) this.flinch(e, m, near.sub(mid), miss);
+    }
+  }
+
+  /** A round's just gone by him, `off` to one side: out of the way, or not. */
+  private flinch(e: Enemy, m: Man, off: THREE.Vector3, miss: number): void {
+    if (m.going || this.t < m.spry || !m.anim.canDodge) return;
+    // (whether he does or he doesn't, that's him made up his mind for a moment)
+    m.spry = this.t + 0.35 + Math.random() * 0.5;
+    if (Math.random() > 0.8 - 0.45 * (miss / CLOSE)) return;
+    // Away from it, mostly; if it came down the middle, either
+    const right = off.x * Math.cos(e.yaw) - off.z * Math.sin(e.yaw);
+    let to: 1 | -1 = Math.abs(right) < 0.08 || Math.random() < 0.12 ? (Math.random() < 0.5 ? 1 : -1) : right > 0 ? 1 : -1;
+    const clear = (s: 1 | -1): boolean => !this.blocked(e, this.world(e, -s * (GunmanAnim.dodgeRoom(s) + 0.1), 0).add(e.position));
+    let room = clear(to);
+    if (!room && clear(to === 1 ? -1 : 1)) {
+      to = to === 1 ? -1 : 1;
+      room = true;
+    }
+    m.anim.move.set(0, 0);
+    m.anim.dodge(to, room);
+    m.spry = this.t + GunmanAnim.DODGE_TIME + 0.4 + Math.random() * 1.4;
+    // Then he's back at it
+    m.wait = Math.max(m.wait, GunmanAnim.DODGE_TIME + Math.random() * 0.25);
+    if (m.doing !== 'shoot') {
+      m.doing = 'shoot';
+      m.shots = 2 + Math.floor(Math.random() * 3);
     }
   }
 
@@ -292,7 +328,7 @@ export class RangeGunmen {
     const a = m.anim;
     if (m.going === 'about') {
       a.move.set(0, 0);
-      if (this.t < m.until || a.reloading || a.reeling) return;
+      if (this.t < m.until || a.reloading || a.reeling || a.dodging) return;
       m.going = 'run';
     }
     const last = m.path.length === 1;
@@ -394,6 +430,13 @@ export class RangeGunmen {
     m.wait -= dt;
     const eye = this.host.player();
     m.anim.pitch = Math.atan2(1.45 - (m.anim.down ? 0.95 : 1.42), Math.max(1.5, Math.hypot(eye.x - e.position.x, eye.z - e.position.z)));
+    // Throwing himself aside: carried along just as far as his feet take him, and nothing else till he's done
+    if (m.anim.slip) {
+      const to = this.world(e, m.anim.slip, 0).add(e.position);
+      e.position.copy(to);
+      if (to.distanceTo(m.home) > LEASH) m.home.add(this.world(e, m.anim.slip, 0));
+    }
+    if (m.anim.dodging && !m.going) return void m.anim.move.set(0, 0);
     // Taking a round in the arm on his feet: nothing else till he's got the gun back up
     if (m.anim.reeling && !m.going) return void m.anim.move.set(0, 0);
     if (m.going === 'down') this.hide(e, m, dt);
@@ -424,6 +467,14 @@ export class RangeGunmen {
         if (m.wait <= 0 && !a.reloading && !a.limp) {
           a.reload();
           m.wait = GunmanAnim.RELOAD_TIME + 0.9;
+        }
+        break;
+      case 'DODGE':
+        // One way, then the other
+        if (this.t >= m.until && a.canDodge) {
+          a.dodge(m.shots % 2 ? 1 : -1);
+          m.shots++;
+          m.until = this.t + GunmanAnim.DODGE_TIME + 0.7;
         }
         break;
       case 'ARM HIT':

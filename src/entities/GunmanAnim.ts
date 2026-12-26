@@ -32,6 +32,8 @@ import type { Enemy, EnemyRig } from './Enemy';
  *
  * And from a third (IMG_8219), his support arm shot: see WING_BODY.
  *
+ * And from a fourth (IMG_8220), throwing himself out of the way of a round: see DODGE.
+ *
  * It takes over a man's whole pose while `active`: nothing of it runs for an
  * enemy that has not been given one (Enemy.animator), and only the testing
  * range gives them out.
@@ -226,6 +228,48 @@ const WING_KICK = 0.52;
 /** Shoulder to the middle of the fist, hanging. */
 const HANG = 0.54;
 
+/**
+ * Out of the way of a round (the fourth clip, IMG_8220): the top half of him
+ * whips over sideways and down, the gun dropped in against his belly, before
+ * his feet have moved at all; then they catch him up — going left, the near
+ * foot flung out wide and the other after it; going right, deeper, the far
+ * foot coming through first — and the gun's straight back up, close at the
+ * chin and then out on the sights.
+ */
+interface DodgeKey {
+  t: number;
+  /** Over to that side, and down (radians). */
+  side: number;
+  bend: number;
+  /** The gun: how far down at his belly, and how far in at his chin. */
+  low: number;
+  close: number;
+  /** Round to his left (+) from his guard: chest and hips. */
+  yaw: number;
+  hips: number;
+}
+const dk = (t: number, side: number, bend: number, low: number, close: number, yaw: number, hips: number): DodgeKey => ({ t, side: side * DEG, bend: bend * DEG, low, close, yaw: yaw * DEG, hips: hips * DEG });
+interface Dodge {
+  keys: DodgeKey[];
+  /** Metres, and when each foot goes: [starts, takes]. */
+  far: number;
+  feet: { L: [number, number]; R: [number, number] };
+}
+const DODGE: Record<1 | -1, Dodge> = {
+  1: {
+    keys: [dk(0, 0, 0, 0, 0, 0, 0), dk(0.14, 10, 9, 0.45, 0, 8, 6), dk(0.32, 26, 24, 1, 0, 36, 26), dk(0.52, 26, 22, 1, 0, 44, 32), dk(0.74, 19, 4, 0.35, 0.8, 30, 24), dk(0.95, 9, 1, 0, 0.7, 16, 12), dk(1.2, 0, 0, 0, 0, 0, 0)],
+    far: 0.6,
+    feet: { L: [0.38, 0.32], R: [0.72, 0.33] }
+  },
+  [-1]: {
+    keys: [dk(0, 0, 0, 0, 0, 0, 0), dk(0.14, 19, 14, 0.5, 0, 0, -6), dk(0.32, 42, 28, 1, 0, -6, -14), dk(0.5, 37, 28, 1, 0, -6, -14), dk(0.7, 19, 12, 0.45, 0.5, -3, -8), dk(0.9, 7, 3, 0, 0.5, 0, 0), dk(1.2, 0, 0, 0, 0, 0, 0)],
+    far: 0.72,
+    feet: { L: [0.4, 0.3], R: [0.66, 0.32] }
+  }
+} as Record<1 | -1, Dodge>;
+const LOW_HOLD = gk(0, V(0.07, -0.27, -0.24), V(-0.4, -0.35, -0.85), V(0, 0.9, -0.3));
+const CLOSE_HOLD = V(0.07, 0.0, -0.3);
+
 export type GunmanEvent = 'slideBack' | 'magOut' | 'magIn' | 'slideHome';
 const RELOAD_EVENTS: [number, GunmanEvent][] = [
   [0.8, 'slideBack'],
@@ -245,6 +289,7 @@ function span<K extends { t: number }>(keys: K[], t: number): [K, K, number] {
 
 export class GunmanAnim {
   static readonly RELOAD_TIME = 3.95;
+  static readonly DODGE_TIME = 1.2;
   /** Off, he is left to whatever else poses him (a death, a grab, a throw). */
   active = true;
   /** Which way he steps, body frame, m/s: x to his right, z behind him. */
@@ -272,6 +317,13 @@ export class GunmanAnim {
   private readonly hang = V();
   private readonly hangV = V();
   private hung = false;
+  /** Throwing himself out of the way: how long since he started, which way (1 his left), how far, and how hard. */
+  private dodgeT = 99;
+  private dodgeTo: 1 | -1 = 1;
+  private dodgeFar = 0;
+  private dodgeK = 1;
+  /** How much further he's gone sideways this frame (m, + to his right), for whoever moves him. */
+  slip = 0;
   private side: 1 | -1 = 1;
   /** How far into each: the run, the kneel and the lean (0..1). */
   private runK = 0;
@@ -338,7 +390,7 @@ export class GunmanAnim {
   }
   /** Back on the sights and ready for another. */
   get steady(): boolean {
-    return !this.reloading && !this.reeling && this.shotT > this.kickTime * (this.kneel > 0.5 ? 0.7 : 0.9);
+    return !this.reloading && !this.reeling && !this.dodging && this.shotT > this.kickTime * (this.kneel > 0.5 ? 0.7 : 0.9);
   }
   private get kickTime(): number {
     return this.limp && this.kneel < 0.5 ? WING_KICK : KICK;
@@ -348,11 +400,34 @@ export class GunmanAnim {
     return this.limp && this.limpT < (this.reel > 0.5 ? WING_TIME : 0.6);
   }
 
+  /** Midway out of the way of something. */
+  get dodging(): boolean {
+    return this.dodgeT < GunmanAnim.DODGE_TIME;
+  }
+  /** Free to: on his feet, not running, nothing else happening to him. */
+  get canDodge(): boolean {
+    return this.active && !this.dodging && !this.reloading && !this.reeling && !this.cover && this.kneel < 0.05 && !this.running && this.runK < 0.05;
+  }
+  /** Sideways room he needs for it. */
+  static dodgeRoom(to: 1 | -1): number {
+    return DODGE[to].far;
+  }
+
+  /** Out of the way, to his left (1) or right (−1); on the spot — only the top half of him — if there's no `room`. */
+  dodge(to: 1 | -1, room = true): void {
+    if (!this.canDodge) return;
+    this.dodgeT = 0;
+    this.dodgeTo = to;
+    this.dodgeK = 0.85 + Math.random() * 0.25;
+    this.dodgeFar = room ? DODGE[to].far * (0.8 + Math.random() * 0.25) : 0;
+  }
+
   /** A round through his support arm. `dir`: the way it was going (world). */
   wing(dir: THREE.Vector3): void {
     if (this.limp) return;
     this.limp = true;
     this.limpT = 0;
+    this.dodgeT = 99;
     this.reel = this.kneel > 0.1 || this.runK > 0.4 ? 0 : 1;
     this.reloadT = -1;
     this.shotT = 9;
@@ -408,6 +483,8 @@ export class GunmanAnim {
     this.running = this.leaning = false;
     this.vel.set(0, 0);
     this.hung = false;
+    this.dodgeT = 99;
+    this.slip = 0;
     this.magG.visible = true;
     this.magG.position.set(0, 0, 0);
     this.magG.quaternion.identity();
@@ -434,6 +511,10 @@ export class GunmanAnim {
     this.t += dt;
     this.shotT += dt;
     this.limpT += dt;
+    const was = this.dodgeT;
+    this.dodgeT += dt;
+    const gone = (t: number): number => ease((t - 0.3) / 0.8);
+    this.slip = was < A.DODGE_TIME ? -this.dodgeTo * this.dodgeFar * (gone(this.dodgeT) - gone(was)) : 0;
 
     // ---- Which way, and how much of a walk it is
     this.vel.lerp(this.move, 1 - Math.exp(-dt * 7));
@@ -479,6 +560,36 @@ export class GunmanAnim {
     const hipYaw = mix(mix(mix(-20 * DEG, wing('hips'), hurt), 0, rn), sd * mix(TUCK_HIPS, 38 * DEG, pk), kn);
     pelvis.quaternion.setFromEuler(A._e.set(-0.05 - 0.05 * w - 0.12 * rn, hipYaw, Math.sin(this.phase * Math.PI * 2) * 0.025 * w, 'YXZ'));
 
+    // Out of the way of something: over, down, and his feet after him
+    const dg = this.dodging ? DODGE[this.dodgeTo] : null;
+    const [da, db, dkk] = dg ? span(dg.keys, this.dodgeT) : [DODGE[1].keys[0], DODGE[1].keys[0], 0];
+    const duck = (k: 'side' | 'bend' | 'low' | 'close' | 'yaw' | 'hips'): number => (dg ? mix(da[k], db[k], dkk) * (k === 'side' || k === 'bend' ? this.dodgeK : 1) : 0);
+    for (const i of [0, 1]) {
+      const f = this.feet[i];
+      f.x = f.up = 0;
+      if (!dg) continue;
+      const [from, takes] = i === 0 ? dg.feet.L : dg.feet.R;
+      const k = c01((this.dodgeT - from) / takes);
+      // Where it's been put, from under where he's got to
+      f.x = -this.dodgeTo * this.dodgeFar * (ease(k) - gone(this.dodgeT));
+      f.up = Math.sin(k * Math.PI) * 0.09 * (this.dodgeFar > 0 ? 1 : 0);
+    }
+    if (dg) {
+      pelvis.quaternion.premultiply(A._q.setFromEuler(A._e.set(0, duck('hips') * (this.limp ? 0.3 : 1), 0)));
+      pelvis.quaternion.multiply(A._q.setFromEuler(A._e.set(0, 0, this.dodgeTo * duck('side') * 0.25)));
+      pelvis.position.x += -this.dodgeTo * duck('side') * 0.1;
+      pelvis.position.y -= 0.05 * duck('low');
+      // Low enough for the foot that's furthest out to reach the floor
+      for (const i of [0, 1]) {
+        const L = this.legs[i];
+        const hip = L.hip.clone().applyQuaternion(pelvis.quaternion);
+        const stand = this.stand(i);
+        const out = Math.hypot(stand.x + this.feet[i].x - pelvis.position.x - hip.x, stand.z - pelvis.position.z - hip.z);
+        const far = (L.a + L.b) * 0.985;
+        pelvis.position.y = Math.min(pelvis.position.y, L.ankle + Math.sqrt(Math.max(0.09, far * far - out * out)) - hip.y);
+      }
+    }
+
     // Down on a knee: sat back on that heel, tucked; up off it and out over the front foot to lean out
     if (kn > 0) {
       const x = sd * mix(0.24, -0.15, pk);
@@ -496,9 +607,9 @@ export class GunmanAnim {
     const turned = sd * TUCK_YAW * kn * (1 - pk);
     const swing = Math.sin(this.phase * Math.PI * 2) * 0.16 * rn * w;
     const yaw = mix(mix(mix(key('yaw'), wing('yaw'), hurt), swing, rn), turned + (sd * 20 * DEG * pk + (key('yaw') - YAW) * 0.5), kn);
-    const bend = mix(mix(mix(10 * DEG, wing('bend'), hurt) + 7 * DEG * w, 34 * DEG, rn), mix(42 * DEG, 9 * DEG, pk), kn) + breathe * 0.006 - 5 * DEG * kick;
-    const tip = mix(-key('side'), sd * 31 * DEG * pk, kn);
-    rig.torso.quaternion.setFromEuler(A._e.set(-bend, yaw, tip, 'YXZ'));
+    const bend = duck('bend') + mix(mix(mix(10 * DEG, wing('bend'), hurt) + 7 * DEG * w, 34 * DEG, rn), mix(42 * DEG, 9 * DEG, pk), kn) + breathe * 0.006 - 5 * DEG * kick;
+    const tip = this.dodgeTo * duck('side') + mix(-key('side'), sd * 31 * DEG * pk, kn);
+    rig.torso.quaternion.setFromEuler(A._e.set(-bend, yaw + duck('yaw') * (this.limp ? 0.3 : 1), tip, 'YXZ'));
     rig.torso.position.set(0, 0.31, 0).applyQuaternion(rig.torso.quaternion).add(pelvis.position);
     const chest = V(0, 0.45, 0).applyQuaternion(rig.torso.quaternion).add(pelvis.position);
     chest.y += breathe * 0.003;
@@ -508,7 +619,7 @@ export class GunmanAnim {
       A._e.set(
         mix(mix(mix(-0.1, wing('dip'), hurt), -0.06, rn), mix(-0.68, -0.04, pk), kn) + key('dip') * (1 - 0.5 * kn) + 0.07 * kick,
         turned * 0.85 + mix(key('look') - 0.04, wing('look') * (1 - kn), hurt) * (1 - rn),
-        mix(-0.21 * nod * (1 - rn) * (1 - 1.5 * hurt), sd * 0.3 * pk, kn),
+        this.dodgeTo * duck('side') * 0.55 + mix(-0.21 * nod * (1 - rn) * (1 - 1.5 * hurt), sd * 0.3 * pk, kn),
         'YXZ'
       )
     );
@@ -530,6 +641,11 @@ export class GunmanAnim {
         at.x += Math.sin(this.t * 2.3) * 0.006;
         at.y += Math.sin(this.t * 3.1) * 0.007;
       }
+    }
+    if (dg) {
+      at.lerp(CLOSE_HOLD, duck('close'));
+      at.lerp(LOW_HOLD.p, duck('low'));
+      gq.slerp(LOW_HOLD.q, duck('low'));
     }
     if (rn > 0) {
       at.lerp(RUN_HOLD.p, rn);
@@ -714,6 +830,20 @@ export class GunmanAnim {
     L.curl = THREE.MathUtils.lerp(L.curl, 0.12, loose);
   }
 
+  /** Each foot's own, on top of the step: how far to the side of where it would be, and off the floor. */
+  private readonly feet = [{ x: 0, up: 0 }, { x: 0, up: 0 }];
+
+  /** Where a foot stands in his guard: two-handed, or side-on once his arm's gone. */
+  private stand(i: number): { x: number; z: number; yaw: number; f: number } {
+    const from = i === 0 ? FOOT_L : FOOT_R;
+    if (!this.limp) return { ...from, f: 0 };
+    const mix = THREE.MathUtils.lerp;
+    const to = i === 0 ? WING_L : WING_R;
+    const f = this.reel > 0.5 ? c01((this.limpT - to.from) / to.for) : 1;
+    const e = ease(f);
+    return { x: mix(from.x, to.x, e), z: mix(from.z, to.z, e), yaw: mix(from.yaw, to.yaw, e), f };
+  }
+
   /** How high his hips are with the outside knee on the floor, sat `x` across from it. */
   private kneelHeight(x: number, q: THREE.Quaternion): number {
     const L = this.legs[this.side > 0 ? 1 : 0];
@@ -733,16 +863,8 @@ export class GunmanAnim {
   private leg(i: number, rig: EnemyRig, w: number, rn: number, kn: number): void {
     const mix = THREE.MathUtils.lerp;
     const L = this.legs[i];
-    const from = i === 0 ? FOOT_L : FOOT_R;
-    let stand = from;
-    let shuffle = 0;
-    if (this.limp) {
-      const to = i === 0 ? WING_L : WING_R;
-      const f = this.reel > 0.5 ? c01((this.limpT - to.from) / to.for) : 1;
-      const e = ease(f);
-      stand = { x: mix(from.x, to.x, e), z: mix(from.z, to.z, e), yaw: mix(from.yaw, to.yaw, e) };
-      shuffle = Math.sin(f * Math.PI) * 0.07;
-    }
+    const stand = this.stand(i);
+    const shuffle = Math.sin(stand.f * Math.PI) * 0.07 + this.feet[i].up;
     const ph = (this.phase + (i === 0 ? 0 : 0.5)) % 1;
     const grounded = mix(GROUNDED, RUN.grounded, rn);
     const reach = mix(CYCLE, RUN.cycle, rn) * grounded;
@@ -758,7 +880,7 @@ export class GunmanAnim {
       flat = 1 - rn * w * Math.sin(Math.min(1, f * 1.15) * Math.PI) * 0.85;
     }
     const yaw = stand.yaw * (1 - rn);
-    const foot = V(mix(stand.x, i === 0 ? -RUN.x : RUN.x, rn) + this.vel.x * reach * k, L.ankle + up + shuffle * (1 - kn), mix(stand.z, RUN.z, rn) + this.vel.y * reach * k);
+    const foot = V(this.feet[i].x + mix(stand.x, i === 0 ? -RUN.x : RUN.x, rn) + this.vel.x * reach * k, L.ankle + up + shuffle * (1 - kn), mix(stand.z, RUN.z, rn) + this.vel.y * reach * k);
     const ahead = V(-Math.sin(yaw), 0, -Math.cos(yaw));
     if (kn > 0) {
       const sd = this.side;

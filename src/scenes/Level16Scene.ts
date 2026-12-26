@@ -123,6 +123,8 @@ const smooth = (x: number): number => {
 const SWIM_DEPTH = 1.25;
 /** Under his sprint (6.6), over his walk: he can get away, but not by strolling. */
 const HOUND_SPEED = 4.8;
+/** The big one's fight: "Dark Cinematic" by leberch (from the top once, then round on the bar). */
+const BOSS_SONG: [url: string, loopStart: number, loopEnd: number] = ['audio/dark-cinematic.mp3', 26.39, 118];
 /** The boss's acid pools, and the rings that warn of them: the same size. */
 const PUDDLE_R = 1.9;
 /** A hound on the grabber: how far its body stands off what it's swung into. */
@@ -758,6 +760,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     document.addEventListener('click', this.clickHandler);
     this.underLoop = audio.underwaterLoop();
     audio.startTrackMusic('audio/dark-amb.mp3', 0, 0, 0.5, 4);
+    if (this.part === 1) audio.readyTrackMusic(...BOSS_SONG);
 
     this.player.camera.fov = 74;
     this.player.camera.updateProjectionMatrix();
@@ -782,7 +785,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.eating?.scream?.stop();
     this.bubbles?.dispose();
     this.ctx.audio.stopTrackMusic(0.8);
-    this.ctx.audio.stopBossMusic(0.5);
     this.underLoop?.stop();
     for (const u of this.unsubs) u();
     document.removeEventListener('keydown', this.keyHandler);
@@ -1417,6 +1419,17 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.later(0.4, () => this.ctx.audio.houndScreech(this.player.position.distanceTo(V(pk.at[0].x, 0, pk.at[0].z)) * 0.6));
   }
 
+  /** Its feet coming down at a gallop: heard, and what they kick up. */
+  private houndStep(h: Hound): void {
+    if (!h.strode) return;
+    const g = h.group.position;
+    const big = h.group.scale.x;
+    const d = g.distanceTo(this.player.camera.position);
+    this.ctx.audio.houndStride(d, big > 1.3 ? 1.3 : 0.8);
+    if (d > 40) return;
+    this.drops.burst(g.clone().add(V(0, 0.08, 0)), V(-Math.sin(h.yaw) * 0.8, 0.9, -Math.cos(h.yaw) * 0.8), big > 1.3 ? 9 : 5, 2.2 * big, 0x4a4660);
+  }
+
   private updateHounds(dt: number): void {
     const p = this.player;
     const pp = p.position;
@@ -1509,6 +1522,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
         this.updateCrawler(h, dt);
         continue;
       }
+      if (this.intro) {
+        // (the first sight of them: updateIntro moves them)
+        h.animate(dt, this.t);
+        this.houndStep(h);
+        continue;
+      }
       const dx = pp.x - g.x;
       const dz = pp.z - g.z;
       const dist = Math.hypot(dx, dz);
@@ -1526,6 +1545,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
           h.stateT = 0;
           h.bit = false;
           h.airV = 3.6;
+          this.ctx.audio.houndScreech(dist, 'snarl');
           h.vel.set(Math.sin(h.yaw), 0, Math.cos(h.yaw)).multiplyScalar(9);
         }
         h.growlT -= dt;
@@ -1533,7 +1553,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
           h.growlT = 6 + Math.random() * 6;
           if (this.t - this.lastGrowl > 2.5) {
             this.lastGrowl = this.t;
-            this.ctx.audio.houndScreech(dist);
+            this.ctx.audio.houndScreech(dist, dist > 9 ? 'bark' : 'growl');
           }
         }
       } else if (h.state === 'lunge') {
@@ -1618,6 +1638,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
         }
       }
       h.animate(dt, this.t);
+      this.houndStep(h);
       if (this.part === 1 && h.alive && inChasm(g.x, g.z) && gy < 0) this.hurtHound(h, 99, g.clone().add(V(0, 0.6, 0)), V(0, -1, 0));
     }
   }
@@ -1915,6 +1936,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (!acid) this.ctx.bus.emit(Events.HitMarker, { lethal: h.hp <= 0 });
     if (h.hp > 0) {
       if (!acid) h.speed *= 0.4;
+      if (!(h instanceof Crawler)) this.ctx.audio.houndYelp(point.distanceTo(this.player.position));
       return;
     }
     if (acid) this.ctx.bus.emit(Events.HitMarker, { lethal: true });
@@ -3893,8 +3915,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.checkpoint = Math.max(this.checkpoint, 4);
     this.ctx.audio.giantRoar(1, this.player.position.distanceTo(this.boss.at));
     this.shake = 0.8;
-    this.ctx.audio.stopTrackMusic(1.5);
-    this.ctx.audio.startBossMusic();
+    this.ctx.audio.startTrackMusic(...BOSS_SONG, 0.8, 0.4);
     this.setObjective('KILL IT');
     this.move = 'idle';
     this.moveT = -0.5;
@@ -3928,7 +3949,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.ctx.audio.giantRoar(1.2, this.player.position.distanceTo(b.at));
     this.later(0.9, () => this.ctx.audio.giantFall());
     this.later(1.1, () => (this.shake = Math.max(this.shake, 0.9)));
-    this.ctx.audio.stopBossMusic(3);
+    this.ctx.audio.stopTrackMusic(3);
     this.later(1.2, () => this.layCorpse());
     this.later(2.5, () => {
       this.setObjective('TAKE ITS CANNONS');
@@ -5313,18 +5334,39 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const mid = new THREE.Vector3();
     for (const m of I.pack) mid.add(m.h.group.position);
     mid.divideScalar(I.pack.length).add(V(0, 0.6, 0));
-    look.lerp(mid, smooth((t - 5.2) / 0.8) * 0.6);
+    // They break: down among them for it, running ahead of the big one, low, as they come over the ground at
+    // the lens; then his own eyes again, the lot of them pouring down on him
+    const chase = t > 5.75 && t < 7.7;
+    if (t >= 7.7) look.lerp(mid, 0.45);
     const qLook = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(cam.position, look, V(0, 1, 0)));
     cam.quaternion.copy(I.q0).slerp(qLook, smooth(t / 1.2));
+    if (chase) {
+      const k = (t - 5.75) / 1.95;
+      const ag = a.group.position;
+      const f = V(Math.sin(a.yaw), 0, Math.cos(a.yaw));
+      const s = V(f.z, 0, -f.x);
+      cam.position.copy(ag).addScaledVector(f, 6.4 - 2.6 * smooth(k)).addScaledVector(s, 2.6 - 1.5 * k);
+      cam.position.y = Math.max(W.groundY(cam.position.x, cam.position.z) + 0.55, ag.y + 0.35);
+      const jolt = 0.018;
+      cam.position.x += Math.sin(this.t * 41) * jolt;
+      cam.position.y += Math.sin(this.t * 53) * jolt;
+      const aim = ag.clone().addScaledVector(f, 0.6).add(V(0, 1.15, 0)).lerp(mid, 0.12);
+      cam.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(cam.position, aim, V(0, 1, 0)));
+      cam.rotateZ(Math.sin(this.t * 2.3) * 0.03);
+    }
     // Zoom in on it; out again, wide, as they come
-    const fov = 74 - 58 * smooth((t - 1.0) / 1.8) + 30 * smooth((t - 5.2) / 0.8) + 28 * smooth((t - 6.9) / 0.5);
+    const fov = chase ? 66 : t >= 7.7 ? 50 + 24 * smooth((t - 7.9) / 0.9) : 74 - 58 * smooth((t - 1.0) / 1.8) + 10 * smooth((t - 3.2) / 1.2);
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
     }
-    // It stands there; its mouth working, the head lifting
+    // It stands there; then its head goes back, and it howls, and the others come up to it
+    const at = (s: number): boolean => t > s && t - dt <= s;
     a.speed = 0;
-    if (t > 2.0 && t - dt <= 2.0) this.ctx.audio.houndScreech(6);
+    a.howl = smooth((t - 2.0) / 0.6) * (1 - smooth((t - 4.1) / 0.45));
+    if (at(0.9)) this.ctx.audio.houndScreech(16, 'growl');
+    if (at(2.15)) this.ctx.audio.houndHowl(9);
+    if (at(4.5)) this.ctx.audio.houndScreech(12, 'growl');
     if (t > 2.6 && t - dt <= 2.6) this.lightning(1);
     // The others up over the crest behind it
     const pp = p.position;
@@ -5367,7 +5409,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       }
       h.yaw = Math.atan2(dx, dz);
       h.group.rotation.y = h.yaw;
-      const go = d > 7;
+      const go = d > 5.5;
       if (go) {
         g.x += dx * sp * dt;
         g.z += dz * sp * dt;
@@ -5377,25 +5419,40 @@ export class Level16Scene extends CombatScene<Level16Data> {
     };
     I.pack.forEach((m, i) => {
       if (t > 5.4) {
-        charge(m.h, 3.2 + (i % 2) * 0.3, (i - 1.5) * 3.2);
+        // Off the mark hard, one after another, the outside ones quickest
+        m.h.howl = 0;
+        const go = smooth((t - 5.4 - (i % 3) * 0.09) / 0.55);
+        charge(m.h, go * (6.6 + (i % 2) * 0.5), (t > 7.7 ? [-2.6, 5.2, -5.4, 2.7][i % 4] * 0.7 : (i - 1.5) * 3.4) + Math.sin(t * 2.2 + i * 2) * 0.5);
         return;
       }
       const k = smooth((t - m.at) / 1.2);
       const g = m.h.group.position;
       g.lerpVectors(m.from, m.to, k);
       g.y = W.groundY(g.x, g.z);
-      m.h.speed = k > 0 && k < 1 ? 3 : 0;
-      if (k > 0.5 && t - dt < m.at + 0.6 && t >= m.at + 0.6 && i % 4 === 0) this.ctx.audio.houndScreech(14 + i);
+      m.h.speed = k > 0 && k < 1 ? 6 * 4 * k * (1 - k) + 0.6 : 0;
+      if (at(m.at + 0.5)) this.ctx.audio.houndScreech(14 + i, i % 2 ? 'bark' : 'snarl');
     });
     if (t > 5.3 && t - dt <= 5.3) {
-      a.state = 'lunge';
-      this.ctx.audio.houndScreech(2);
-      this.later(0.25, () => this.ctx.audio.houndScreech(8));
-      this.later(0.5, () => this.ctx.audio.houndScreech(12));
+      this.ctx.audio.houndScreech(2, 'snarl');
+      this.later(0.3, () => this.ctx.audio.houndScreech(6, 'bark'));
+      this.later(1.1, () => this.ctx.audio.houndScreech(5, 'bark'));
+      this.later(1.7, () => this.ctx.audio.houndScreech(3, 'snarl'));
+      this.later(2.6, () => this.ctx.audio.houndScreech(9, 'bark'));
       this.shake = Math.max(this.shake, 0.6);
     }
-    if (t > 5.4) charge(a, 3.5, 0);
-    if (t > 7.3) this.endIntro();
+    if (at(7.7)) {
+      this.lightning(0.8);
+      // (they've covered the ground between while he wasn't looking through his own eyes: out past the pond now,
+      // spread across the valley and nearly on him)
+      [a, ...I.pack.map((m) => m.h)].forEach((h, i) => {
+        const back = 17 + [0, 1.6, 2.6, 3.4, 1.2][i % 5];
+        const lane = [0, -2.6, 5.2, -5.4, 2.7][i % 5];
+        h.group.position.set(pp.x + (ax / al) * back + sx * lane, 0, pp.z + (az / al) * back + sz * lane);
+        h.speed = 7.5;
+      });
+    }
+    if (t > 5.4) charge(a, 7.2 * smooth((t - 5.4) / 0.5), 0);
+    if (t > 9.0) this.endIntro();
   }
 
   private endIntro(): void {
@@ -5409,9 +5466,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
     for (const h of [I.alpha, ...I.pack.map((m) => m.h)]) {
       h.state = 'run';
       h.stateT = 0;
+      h.howl = 0;
     }
     const p = this.player;
     const cam = p.camera;
+    cam.position.copy(p.position).add(V(0, 1.63, 0));
     const e = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ');
     p.yaw = e.y;
     p.pitch = e.x;

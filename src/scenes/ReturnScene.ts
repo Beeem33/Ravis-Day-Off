@@ -30,6 +30,7 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { QtePrompt } from '../ui/QtePrompt';
 import { DialogueBox, type DialogueLine } from '../ui/DialogueBox';
 import { SlowMo } from '../core/SlowMo';
+import { InvasionSong } from '../core/InvasionSong';
 import { CameraFX } from '../core/CameraFX';
 import { Controls, keyName } from '../core/Controls';
 import { flatTopMullet } from './OfficePhotos';
@@ -344,6 +345,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.worry = audio.worriedCrowd();
     this.rumble = audio.rumbleLoop();
     this.rumble.set(0.05);
+    InvasionSong.start(audio);
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -362,6 +364,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.worry?.stop();
     this.rumble?.stop();
     this.ctx.audio.hushSfx(false, 0.1);
+    this.ctx.audio.passTrackMusic();
     this.dialogue.destroy();
     this.hud.destroy();
     this.ui.remove();
@@ -1914,6 +1917,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
 
   private beginDown(): void {
     this.setStage('down');
+    InvasionSong.hold(this.ctx.audio);
     this.ctx.audio.effortGrunt?.();
   }
 
@@ -2078,6 +2082,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private beginRising(): void {
     this.hands.freeRight(false);
     this.setStage('rising');
+    InvasionSong.go(this.ctx.audio);
     this.ctx.audio.effortGrunt?.();
     this.ctx.audio.slideRack();
   }

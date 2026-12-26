@@ -130,6 +130,8 @@ export class GameEngine {
   timeScale = 1;
   /** Called whenever a new scene is asked for (the pause menu closes). */
   onSceneChange: (() => void) | null = null;
+  /** Called once a new scene has been built and entered. */
+  onSceneEntered: (() => void) | null = null;
 
   /** A level is loading or warming up under its card. */
   get loading(): boolean {
@@ -221,6 +223,7 @@ export class GameEngine {
     this.scene = this.pendingScene;
     this.pendingScene = null;
     this.scene.enter();
+    this.onSceneEntered?.();
     this.framesUntilReady = 2 + (this.scene.warmFrames ?? 0); // this frame, then the warm-up frame (and any the scene asks for)
     this.lastTime = performance.now(); // the build is not elapsed game time
   }

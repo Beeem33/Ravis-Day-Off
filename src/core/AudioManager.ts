@@ -183,6 +183,20 @@ export interface HelmetBreath {
   stop(): void;
 }
 
+/** A song that's on: its players, and where it goes round. */
+interface Track {
+  url: string;
+  out: GainNode;
+  buf: AudioBuffer | null;
+  src: AudioBufferSourceNode | null;
+  gain: GainNode | null;
+  loopStart: number;
+  loopEnd: number;
+  /** Kept to one stretch of itself (holdTrackMusic). */
+  hold: { from: number; to: number; back: number } | null;
+  holding: { src: AudioBufferSourceNode; gain: GainNode; at: number } | null;
+}
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -3497,7 +3511,9 @@ export class AudioManager {
   private echoIn: GainNode | null = null;
   private boss: { timer: number; out: GainNode } | null = null;
   /** A song on a seamless loop (the street's), and the decoded songs, kept. */
-  private track: { src: AudioBufferSourceNode | null; out: GainNode; url: string } | null = null;
+  private track: Track | null = null;
+  /** The song's been left playing by a level that ended, for the next to go on with (settleTrackMusic). */
+  private trackPassed = false;
   private tracks = new Map<string, Promise<AudioBuffer>>();
   private hallIR: AudioBuffer | null = null;
 
@@ -5338,38 +5354,140 @@ export class AudioManager {
     if (!this.ctx) return;
     const ctx = this.ctx;
     if (ctx.state === 'suspended') void ctx.resume();
-    if (this.track?.url === url) return;
+    if (this.track?.url === url) {
+      this.trackPassed = false;
+      return;
+    }
     this.stopTrackMusic(0.3);
     const out = ctx.createGain();
     out.gain.value = level;
     out.connect(this.musicBus);
-    const t: { src: AudioBufferSourceNode | null; out: GainNode; url: string } = { src: null, out, url };
+    const t: Track = { src: null, out, url, buf: null, gain: null, loopStart, loopEnd, hold: null, holding: null };
     this.track = t;
     const load = this.loadTrack(url, loopStart, loopEnd);
     load
       .then((buf) => {
         // Stopped (or another song started) while it was loading
         if (this.track !== t) return;
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.loop = true;
-        src.loopStart = loopStart;
-        src.loopEnd = loopEnd > 0 ? loopEnd : buf.duration;
-        src.connect(out);
+        t.buf = buf;
         if (fadeIn > 0) {
           // Straight up (an exponential ramp sat near silent for most of it)
           const now = ctx.currentTime;
           out.gain.setValueAtTime(0, now);
           out.gain.linearRampToValueAtTime(level, now + fadeIn);
         }
-        src.start(0, Math.min(startAt, Math.max(0, buf.duration - 0.05)));
-        t.src = src;
+        if (t.hold) this.playHold(t, 0.05);
+        else this.playTrack(t, Math.min(startAt, Math.max(0, buf.duration - 0.05)), 0);
       })
       .catch((err) => {
         // Forget the failed load, so the next time the song's wanted it's fetched again
         if (this.tracks.get(url) === load) this.tracks.delete(url);
         console.warn('[music] could not load', url, err);
       });
+  }
+
+  /** The song itself, from `at` seconds in, up over `fade`. */
+  private playTrack(t: Track, at: number, fade: number): void {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = t.buf;
+    src.loop = true;
+    src.loopStart = t.loopStart;
+    src.loopEnd = t.loopEnd > 0 ? t.loopEnd : t.buf!.duration;
+    const gain = ctx.createGain();
+    if (fade > 0) {
+      gain.gain.setValueAtTime(0, ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(1, ctx.currentTime + fade);
+    }
+    src.connect(gain).connect(t.out);
+    src.start(0, at);
+    t.src = src;
+    t.gain = gain;
+  }
+
+  /** Lets one of a song's players go, down over `fade` seconds. */
+  private dropPlayer(src: AudioBufferSourceNode | null, gain: GainNode | null, fade: number): void {
+    if (!src || !gain) return;
+    const now = this.ctx!.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.linearRampToValueAtTime(0, now + fade);
+    src.stop(now + fade + 0.05);
+    src.onended = () => gain.disconnect();
+  }
+
+  /**
+   * The song that's playing kept to one stretch of itself, `from` to `to`
+   * seconds, round and round, for as long as something's being waited for
+   * (unholdTrackMusic: it goes on from wherever it's got to). `back` is where
+   * it comes round to, a little after `from` if that's what's on the beat.
+   */
+  holdTrackMusic(from: number, to: number, back = from): void {
+    const t = this.track;
+    if (!t || !this.ctx || t.hold) return;
+    t.hold = { from, to, back };
+    if (t.buf) this.playHold(t, 0.5);
+  }
+
+  private playHold(t: Track, fade: number): void {
+    const ctx = this.ctx!;
+    const h = t.hold!;
+    const sr = t.buf!.sampleRate;
+    const n = Math.round((h.to - h.from) * sr);
+    const i0 = Math.round(h.from * sr);
+    const back = Math.round((h.back - h.from) * sr);
+    // (its own copy, its end run into what leads up to where it comes round to)
+    const cut = ctx.createBuffer(t.buf!.numberOfChannels, n, sr);
+    const F = Math.min(Math.round(0.2 * sr), Math.max(1, back));
+    for (let c = 0; c < cut.numberOfChannels; c++) {
+      const d = cut.getChannelData(c);
+      d.set(t.buf!.getChannelData(c).subarray(i0, i0 + n));
+      for (let i = 0; i < F && back >= F; i++) {
+        const w = (i + 0.5) / F;
+        d[n - F + i] = d[n - F + i] * Math.cos((w * Math.PI) / 2) + d[back - F + i] * Math.sin((w * Math.PI) / 2);
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = cut;
+    src.loop = true;
+    src.loopStart = back / sr;
+    src.loopEnd = n / sr;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(1, ctx.currentTime + fade);
+    src.connect(gain).connect(t.out);
+    src.start();
+    this.dropPlayer(t.src, t.gain, fade);
+    t.src = null;
+    t.gain = null;
+    t.holding = { src, gain, at: ctx.currentTime };
+  }
+
+  /** Out of holdTrackMusic: the song goes on. */
+  unholdTrackMusic(): void {
+    const t = this.track;
+    if (!t || !this.ctx || !t.hold) return;
+    const h = t.hold;
+    t.hold = null;
+    const p = t.holding;
+    t.holding = null;
+    if (!p) return;
+    const run = this.ctx.currentTime - p.at;
+    const once = h.to - h.from;
+    const at = run < once ? h.from + run : h.back + ((run - once) % (h.to - h.back));
+    this.playTrack(t, at, 0.25);
+    this.dropPlayer(p.src, p.gain, 0.25);
+  }
+
+  /** A level ending with its song still going, in case the next one goes on with it (settleTrackMusic). */
+  passTrackMusic(): void {
+    this.unholdTrackMusic();
+    this.trackPassed = !!this.track;
+  }
+
+  /** The next level's up: a song passed on to it that it didn't ask for goes. */
+  settleTrackMusic(): void {
+    if (this.trackPassed) this.stopTrackMusic(1.2);
   }
 
   /** A song fetched and ready ahead of time (the numbers it'll be started with), so it comes in right on its cue. */
@@ -5432,6 +5550,7 @@ export class AudioManager {
     const t = this.track;
     if (!t || !this.ctx) return;
     this.track = null;
+    this.trackPassed = false;
     const now = this.ctx.currentTime;
     const f = Math.max(0.03, fadeSeconds);
     t.out.gain.cancelScheduledValues(now);
@@ -5440,6 +5559,7 @@ export class AudioManager {
     window.setTimeout(() => {
       try {
         t.src?.stop();
+        t.holding?.src.stop();
       } catch {
         /* never started */
       }

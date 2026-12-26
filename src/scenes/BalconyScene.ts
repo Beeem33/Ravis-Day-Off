@@ -21,6 +21,7 @@ import { armWithAK } from '../entities/AkModel';
 import { FPSHUD } from '../ui/FPSHUD';
 import { QtePrompt } from '../ui/QtePrompt';
 import { SlowMo } from '../core/SlowMo';
+import { InvasionSong } from '../core/InvasionSong';
 import { CameraFX } from '../core/CameraFX';
 import { ecMug } from '../environment/Level13Props';
 import { gkit } from '../environment/GalleryKit';
@@ -249,6 +250,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.slow = new SlowMo(this.ctx.engine);
     this.klaxon = audio.klaxonLoop();
     this.klaxon.set(0.18);
+    InvasionSong.start(audio);
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -264,6 +266,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.slow.reset();
     this.klaxon?.stop();
     this.fallVoice?.stop();
+    this.ctx.audio.passTrackMusic();
     this.hud.destroy();
     this.ui.remove();
     this.prompt.destroy();
@@ -763,6 +766,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
 
   private beginKickQte(): void {
     this.setStage('kickQte');
+    InvasionSong.hold(this.ctx.audio);
     this.player.cinematic = true;
     this.slow.target = 0.05;
     this.slow.rate = 7;
@@ -786,6 +790,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
   private kickLands(): void {
     const e = this.lookout;
     if (!e.alive) return;
+    InvasionSong.go(this.ctx.audio);
     this.dropKick.hit = true;
     const { audio } = this.ctx;
     const chest = e.position.clone().add(V(0, 1.27, 0));

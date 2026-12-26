@@ -24,6 +24,7 @@ import { Vending } from '../core/Vending';
 import { OfficeHallwayBuilder, HALL, type HallwayData } from '../environment/OfficeHallwayBuilder';
 import { HallStaff } from './HallStaff';
 import { HallAmbush } from './HallAmbush';
+import { InvasionSong } from '../core/InvasionSong';
 
 /**
  * OfficeLevelScene — the playable shift. Owns the level, the player, all
@@ -327,7 +328,10 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, this.remaining, this.player.maxHealth);
     this.hud.show();
     this.caption = new Caption(this.ctx.uiRoot);
-    if (this.hall) this.peopleHall(this.hall);
+    if (this.hall) {
+      this.peopleHall(this.hall);
+      InvasionSong.start(audio);
+    }
     else this.wakeFloor();
 
     this.unsubs.push(
@@ -360,6 +364,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     this.caption.destroy();
     this.ambush?.dispose();
     this.pour?.stop();
+    this.ctx.audio.stopTrackMusic(0.6);
     this.banner?.remove();
     this.fadeEl?.remove();
     this.ctx.input.exitPointerLock();
@@ -532,6 +537,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
         this.pour?.stop();
         this.pour = null;
         audio.stairDoorBang();
+        audio.stopTrackMusic(3);
       }
     } else if (this.doorWant === 0 && this.doorK < 0.5) this.doorWant = 1;
   }

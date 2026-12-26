@@ -198,7 +198,22 @@ export function roomFor(x: number, y: number, z: number, r: number): boolean {
 
 /** Broken rock's normals: sharp wherever it turns by more than a little. */
 export function hard(g: THREE.BufferGeometry): THREE.BufferGeometry {
-  return mergeVertices(toCreasedNormals(g, 0.36), 1e-4);
+  // (each facet eased some way back to how the rock round it lies: a flake standing off a face in shadow
+  // doesn't catch the light all by itself)
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  const s = (g.getAttribute('normal') as THREE.BufferAttribute).clone();
+  g.setAttribute('lie', s);
+  const c = toCreasedNormals(g, 0.36);
+  const n = c.getAttribute('normal') as THREE.BufferAttribute;
+  const l = c.getAttribute('lie') as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  const w = new THREE.Vector3();
+  for (let i = 0; i < n.count; i++) {
+    v.fromBufferAttribute(n, i).lerp(w.fromBufferAttribute(l, i), 0.5).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+  c.deleteAttribute('lie');
+  return mergeVertices(c, 1e-4);
 }
 
 /** A sheet of rock: `rows` of points for each of `cols` along it, cut into lengths. */

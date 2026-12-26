@@ -692,6 +692,12 @@ export class Hound {
   state: 'lurk' | 'run' | 'lunge' | 'recover' | 'dead' = 'lurk';
   stateT = 0;
   private ph = Math.random() * 6;
+  /** Its fore feet came down this frame, at a run. */
+  strode = false;
+  /** Head thrown back, howling: 0..1. */
+  howl = 0;
+  private lastYaw = 0;
+  private bank = 0;
   speed = 0;
   yaw = 0;
   readonly vel = new THREE.Vector3();
@@ -800,17 +806,42 @@ export class Hound {
 
   animate(dt: number, t: number): void {
     if (this.ragdoll) return;
-    const run = Math.min(1, this.speed / 7);
-    this.ph += dt * (4 + this.speed * 1.8);
+    const pace = Math.abs(this.speed) / Math.sqrt(this.group.scale.x);
+    // Walking up to a couple of metres a second; from there it breaks into a gallop
+    const walk = smooth(pace / 0.9);
+    const gal = smooth((pace - 1.6) / 1.8);
+    const last = this.ph;
+    this.ph += dt * Math.PI * 2 * (0.25 + 0.55 * Math.min(pace, 2.5) + 0.17 * Math.max(0, pace - 2.5)) * (this.speed < 0 ? -1 : 1);
     const ph = this.ph;
+    const land = (v: number): number => Math.floor((v - 0.9) / (Math.PI * 2));
+    this.strode = this.alive && gal > 0.6 && this.state !== 'lunge' && land(ph) > land(last);
+    // In the air at him: fore legs flung out, hind legs trailing
+    const leap = this.alive && this.state === 'lunge' ? 1 : 0;
     for (const l of this.legs) {
-      const off = (l.front ? 0 : Math.PI) + (l.side > 0 ? 0.35 : 0);
-      const s = Math.sin(ph + off);
-      const c = Math.cos(ph + off);
       if (this.alive) {
-        l.hip.rotation.x = s * (0.15 + 0.75 * run) + (l.front ? 0 : 0.25);
-        l.knee.rotation.x = l.front ? -Math.max(0, c) * (0.3 + 0.9 * run) - 0.1 : 0.4 + Math.max(0, -c) * (0.4 + 0.6 * run);
-        l.paw.rotation.x = -l.hip.rotation.x - l.knee.rotation.x;
+        // The gallop: stretched out in the air at 0 (fore feet reaching, hind feet flung out behind), fore feet
+        // down and hauling the ground back; gathered at half way, the hind feet landing ahead of where they were,
+        // and driving it off again. One of each pair a little before the other
+        const g = ph - (l.side > 0 ? 0.62 : 0) * (l.front ? 1 : 0.6);
+        const cg = Math.cos(g);
+        const sg = Math.sin(g);
+        const big = 0.72 + 0.03 * Math.min(8, pace);
+        const gh = l.front ? -cg * big - 0.08 : cg * big * 1.05 - 0.02;
+        const gk = l.front ? -0.12 - Math.pow(Math.max(0, -sg), 1.2) * 1.75 : 0.3 + Math.pow(Math.max(0, sg), 1.2) * 1.45 - 0.18 * Math.max(0, cg);
+        const gp = l.front ? Math.max(0, -sg) * 1.0 : Math.max(0, sg) * 0.5 - Math.max(0, cg) * 0.7;
+        // The walk: each corner in turn
+        const w = ph + (l.front ? 0 : Math.PI * 0.5) + (l.side > 0 ? Math.PI : 0);
+        const wh = Math.sin(w) * 0.36 * walk + (l.front ? 0 : -0.12);
+        const wk = l.front ? -Math.max(0, -Math.cos(w)) * 0.7 * walk - 0.08 : 0.32 + Math.max(0, -Math.cos(w)) * 0.55 * walk;
+        const kick = Math.sin(t * 17 + l.side) * 0.12;
+        const h = THREE.MathUtils.lerp(wh + (gh - wh) * gal, l.front ? -1.25 + kick : 0.95 + kick, leap);
+        const k = THREE.MathUtils.lerp(wk + (gk - wk) * gal, l.front ? -0.35 : 0.25, leap);
+        // (eased, so nothing snaps as it goes from one to the other)
+        const e = gal > 0.95 && !leap ? 1 : Math.min(1, dt * 16);
+        l.hip.rotation.x += (h - l.hip.rotation.x) * e;
+        l.knee.rotation.x += (k - l.knee.rotation.x) * e;
+        const flat = -l.hip.rotation.x - l.knee.rotation.x;
+        l.paw.rotation.x = flat + (gp + Math.max(0, l.front ? -sg : sg) * 0.4) * gal * (1 - leap);
       } else {
         const k = smooth(this.deadT / 0.6);
         l.hip.rotation.x += ((l.front ? 0.9 : -0.5) - l.hip.rotation.x) * k * 0.2;
@@ -818,15 +849,29 @@ export class Hound {
       }
     }
     if (this.alive) {
-      this.body.rotation.x = Math.sin(ph * 2) * 0.06 * run;
-      this.body.position.y = 0.72 + Math.abs(Math.sin(ph)) * 0.08 * run;
-      this.neck.rotation.x = 0.15 * run + Math.sin(ph * 2 + 1) * 0.05 + (this.state === 'lunge' ? -0.25 : 0);
+      const s = Math.sin(ph);
+      const c = Math.cos(ph);
+      // Its whole back works: rocking fore and aft, long in the stretch, bunched as the hind legs come under
+      const rock = (0.17 * s - 0.03) * gal * (1 - leap) - 0.3 * leap;
+      const breath = Math.sin(t * 2.6 + this.legs.length) * 0.012 * (1 - gal);
+      this.body.rotation.x = rock + Math.sin(ph * 2) * 0.02 * walk - 0.16 * this.howl;
+      this.body.scale.set(1 - 0.03 * c * gal, 1 - 0.075 * c * gal + breath, 1 + 0.085 * c * gal + 0.07 * leap);
+      this.body.position.y = 0.71 + (0.03 + 0.075 * Math.cos(ph * 2 - 0.35)) * gal * (1 - leap) + Math.abs(s) * 0.02 * walk * (1 - gal) + breath;
+      // Leaning into its turns
+      const dy = Math.atan2(Math.sin(this.yaw - this.lastYaw), Math.cos(this.yaw - this.lastYaw)) / Math.max(dt, 1e-3);
+      this.bank += (THREE.MathUtils.clamp(-dy * 0.09, -0.3, 0.3) * gal - this.bank) * Math.min(1, dt * 8);
+      this.body.rotation.z = this.bank;
+      // The head held level on him however the body pitches; low and stretched out as it runs; thrown up to howl
+      this.neck.rotation.x = 0.1 * gal - rock * 0.85 - 0.1 * c * gal + Math.sin(t * 1.7 + this.lastYaw) * 0.05 * (1 - gal) - 0.2 * leap - 0.85 * this.howl;
+      this.neck.rotation.z = -this.bank * 0.7;
     }
+    this.lastYaw = this.yaw;
     this.tail.forEach((s, i) => {
-      s.rotation.y = Math.sin(t * 6 + i * 0.8) * (this.alive ? 0.25 : 0.05);
-      s.rotation.x = 0.12 + (this.alive ? -0.1 * run : 0.15);
+      // (it whips up and down behind it at a run; sways when it doesn't)
+      s.rotation.y = Math.sin(t * (3 + 3 * gal) + i * 0.8) * (this.alive ? 0.22 - 0.1 * gal : 0.05);
+      s.rotation.x = this.alive ? 0.12 - 0.14 * gal + Math.sin(ph - 0.7 - i * 0.75) * 0.17 * gal : 0.27;
     });
-    const gape = this.state === 'lunge' ? 1.35 : this.alive ? 1 + Math.sin(t * 9 + ph) * 0.08 : 0.85;
+    const gape = this.state === 'lunge' ? 1.35 : this.alive ? 1 + Math.sin(t * 3.1) * 0.04 + Math.max(0, Math.sin(ph)) * 0.16 * gal + 0.3 * this.howl : 0.85;
     this.jaw.scale.set(gape, gape, 1);
     if (this.held) {
       // Kicking in the air, twisting

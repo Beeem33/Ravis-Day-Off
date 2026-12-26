@@ -6,8 +6,8 @@ import type { CombatLevel } from '../scenes/CombatScene';
 import { makeCanvas } from './Level8Builder';
 import { suitModel } from '../entities/FieldSuit';
 import { AIR, AIR_TINT, TP_MAP, air, airOn, fold, foldNodes, oneOfEach, paintGlow, part, whole, type Glow } from './AlienAir';
-import { buildTree, fernGeometry, moundGeometry, tuftGeometry, bulbStalk, reedGeometry, giantMushroom, crystalCluster, shelf, rootStrand, leviathan, spores, beams } from './AlienFlora';
-import { canyonFaces, crag, hard, roomFor, rootLine, shelfClump, stone, wallSpot, type Probe } from './AlienCrag';
+import { buildTree, fernGeometry, moundGeometry, tuftGeometry, bulbStalk, reedGeometry, giantMushroom, crystalCluster, shelf, leviathan, spores, beams } from './AlienFlora';
+import { canyonFaces, crag, hard, roomFor, shelfClump, stone, wallSpot, type Probe } from './AlienCrag';
 import { GATE, buildGate, keycard, type AlienGate } from './AlienGate';
 
 /**
@@ -1806,10 +1806,9 @@ export class Level16Builder {
         set(new THREE.Vector3(x, groundY(x, z), z), new THREE.Vector3(Math.cos(a) * 0.6, 0.8, Math.sin(a) * 0.6), 0.5 + Math.random() * 0.6);
       }
     cl.forEach((g, v) => this.instanced(g, crystal, cs[v], 0, 105));
-    // ---- On the rock: shelves of fungus let into it, and roots come out of it and grown down it. Every plate and
-    // every root's put on the face where that one is, so there's nothing hanging off nothing
+    // ---- On the rock: shelves of fungus let into it. Every plate's put on the face where that one is, so
+    // there's nothing hanging off nothing
     const plates: Inst[][] = [[], [], [], [], []];
-    const strands = new Map<string, THREE.BufferGeometry[]>();
     const clump = (probe: Probe, s: number, z: number, low: boolean): void => {
       const c = this.hue(z);
       const l = shelfClump(probe, s);
@@ -1819,17 +1818,6 @@ export class Level16Builder {
         this.glows.push({ x: m[12] + m[8] * 1.6, z: m[14] + m[10] * 1.6, r: 5 * s, color: c, k: 0.6 });
       }
     };
-    const curtain = (probe: Probe, n: number, len: number, z: number): void => {
-      const c = this.hue(z);
-      for (let k = 0; k < n; k++) {
-        const pts = rootLine(probe, (k - (n - 1) / 2) * 0.32 + (Math.random() - 0.5) * 0.3, len * (0.4 + Math.random() * 0.6), Math.random);
-        if (!pts) continue;
-        const key = `${Math.floor(z / 34)},${pts[0].x < valleyX(z) ? 0 : 1}`;
-        let l = strands.get(key);
-        if (!l) strands.set(key, (l = []));
-        l.push(rootStrand(pts, 0.022 + Math.random() * 0.02, k % 3 === 0 ? c : null));
-      }
-    };
     for (const [z, out] of [[MASSIF.z1, 1], [MASSIF.z0, -1]] as const) {
       const at = (x: number, y: number): number => z + out * (0.6 + this.bulge(x, y, z));
       for (let k = 0; k < 44; k++) {
@@ -1837,8 +1825,7 @@ export class Level16Builder {
         const y = WATER_Y + 1.8 + Math.pow(Math.random(), 1.4) * 20;
         if (Math.abs(x) < 7.5 && y < CEIL_Y + 5.5) continue;
         const probe: Probe = (du, dv) => (y + dv < WATER_Y + 0.7 ? null : this.onFace(at, out, x + du, y + dv));
-        if (k % 3) clump(probe, 0.6 + Math.random() * 1.1, z, y < WATER_Y + 7);
-        else curtain(probe, 5 + Math.floor(Math.random() * 6), Math.min(6, y - WATER_Y - 1), z);
+        if (k % 4) clump(probe, 0.6 + Math.random() * 1.1, z, y < WATER_Y + 7);
       }
     }
     // The canyon's walls
@@ -1847,26 +1834,17 @@ export class Level16Builder {
         if (Math.random() < 0.35 || (z < MASSIF.z1 + 4 && z > MASSIF.z0 - 4) || DENS.some((d) => Math.abs(d.mouth.z - z) < 5)) continue;
         const up = 2.2 + Math.pow(Math.random(), 1.5) * 12;
         const probe: Probe = (du, dv) => (up + dv < 0.5 ? null : wallSpot(side, z + du, up + dv));
-        if (Math.random() < 0.6) clump(probe, 0.45 + Math.random() * 0.9, z, up < 6);
-        else curtain(probe, 3 + Math.floor(Math.random() * 6), Math.min(5, up - 0.8), z);
+        if (Math.random() < 0.75) clump(probe, 0.45 + Math.random() * 0.9, z, up < 6);
       }
     // The cliff across it
     for (let x = -30; x < 45; x += 3 + Math.random() * 5) {
       const zc = CLIFF_Z - fbm(x * 0.08, 3) * 1.2;
       if (outside(x, zc) > -1.5) continue;
       const top = groundY(x, zc - 1.6);
-      const bot = groundY(x, zc + 1.6);
-      if (Math.random() < 0.6) curtain((du, dv) => (top - 0.75 + dv < bot + 0.3 ? null : this.onFace((a, b) => this.cliffZ(a, b), 1, x + du, top - 0.75 + dv)), 5, 3.4, CLIFF_Z + 4);
-      else clump((du, dv) => this.onFace((a, b) => this.cliffZ(a, b), 1, x + du, top - 1.6 - Math.min(1.2, Math.abs(x) * 0.05) + dv), 0.4 + Math.random() * 0.4, CLIFF_Z + 4, true);
+      if (Math.random() < 0.6) clump((du, dv) => this.onFace((a, b) => this.cliffZ(a, b), 1, x + du, top - 1.6 - Math.min(1.2, Math.abs(x) * 0.05) + dv), 0.4 + Math.random() * 0.4, CLIFF_Z + 4, true);
     }
     const wall = air(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, side: THREE.DoubleSide }), { lum: true, own: true, back: 0.8 });
     plates.forEach((l, v) => l.length && this.instanced(shelf(v), wall, l, 0, 105));
-    for (const l of strands.values()) {
-      const m = new THREE.Mesh(whole(l), wall);
-      m.geometry.computeBoundingBox();
-      this.group.add(m);
-      this.chunks.push({ mesh: m, lo: 0, hi: 85, z0: m.geometry.boundingBox!.min.z, z1: m.geometry.boundingBox!.max.z });
-    }
   }
 
   /** In the air: specks adrift, the star's beams between the walls. */

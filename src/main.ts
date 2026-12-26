@@ -469,6 +469,7 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
     e.preventDefault();
     e.returnValue = '';
   });
+  engine.onSceneEntered = () => audio.settleTrackMusic();
   engine.onSceneChange = () => {
     setPaused(false);
     // A restart, or the menu: the death's grey, silence and song all go

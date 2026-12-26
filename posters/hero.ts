@@ -16,8 +16,48 @@ const blood = (g: paint.G): void => {
   paint.spatter(g, 0.1, 1.15, -1.7, 0.25, 0.9, 90, 0.005, 27);
 };
 
+/** His headset from the floor, in the frame of his head at rest: band over the top, a cup on each ear, the mic on its boom. */
+function headset(): THREE.Group {
+  const g = new THREE.Group();
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2a2f38, roughness: 0.42 }), pad = new THREE.MeshStandardMaterial({ color: 0xe8301c, roughness: 0.5 });
+  const cy = 1.612, cz = 0.0, rx = 0.093;
+  const pts = Array.from({ length: 41 }, (_, i) => { const a = Math.PI * (i / 40); return V(Math.cos(a) * rx, cy + Math.sin(a) * 0.128, cz - 0.004); });
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, 0.0085, 14), dark));
+  for (const sd of [-1, 1]) {
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.039, 0.024, 40), dark);
+    cup.rotation.z = (-sd * Math.PI) / 2;
+    cup.position.set(sd * (rx + 0.004), cy - 0.004, cz);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.006, 40), pad);
+    disc.rotation.z = Math.PI / 2;
+    disc.position.set(sd * (rx + 0.018), cy - 0.004, cz);
+    g.add(cup, disc);
+  }
+  const boom = new THREE.CatmullRomCurve3([V(0.1, 1.588, 0.012), V(0.106, 1.545, 0.05), V(0.084, 1.52, 0.1), V(0.046, 1.518, 0.128)]);
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(boom, 40, 0.0052, 12), dark));
+  const mic = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.018, 8, 18), dark);
+  mic.rotation.z = Math.PI / 2;
+  mic.position.set(0.04, 1.518, 0.129);
+  g.add(mic);
+  return g;
+}
+/** Hang something on his head, given where it sits on him at rest. */
+function wear(r: Ravi, o: THREE.Object3D): void {
+  const head = r.rig.bones.get('head')!;
+  const inv = new THREE.Matrix4();
+  let found = false;
+  r.root.traverse((q) => {
+    const m = q as THREE.SkinnedMesh;
+    if (found || !m.isSkinnedMesh) return;
+    const i = m.skeleton.bones.indexOf(head);
+    if (i < 0) return;
+    inv.copy(m.skeleton.boneInverses[i]).multiply(m.bindMatrix);
+    found = true;
+  });
+  inv.decompose(o.position, o.quaternion, o.scale);
+  head.add(o);
+}
 export interface Carry { at: THREE.Vector3; aim: THREE.Vector3; up: THREE.Vector3; elbow: THREE.Vector3; pose?: Partial<RaviPose> }
-export function hero(c: Carry | null, cigar = true, clean = false): Still {
+export function hero(c: Carry | null, cigar = true, clean = false, calls = false, lean?: number[]): Still {
   const r = new Ravi('menu');
   const q = new THREE.Quaternion();
   let right: RaviPose['r'] = { wrist: V(-0.27, 0.9, 0.05), along: V(-0.02, -1, 0.15), palm: V(1, 0, 0.1), elbow: V(-0.4, 0, -1) };
@@ -34,8 +74,9 @@ export function hero(c: Carry | null, cigar = true, clean = false): Still {
     legs: { l: { ankle: V(0.19, 0.078, 0.2), knee: V(0.22, 0, 1), turn: 12 }, r: { ankle: V(-0.17, 0.16, -0.24), knee: V(-0.2, 0, 1), turn: -12 } },
     r: right,
     l: { wrist: V(0.31, 0.92, 0.07), along: V(0.06, -1, 0.2), palm: V(-1, 0, 0.1), elbow: V(0.6, 0, -1), shape: kit.HAND.fist },
-    ...c?.pose
+    ...c?.pose, ...(lean ? { lean } : {})
   });
+  if (calls) wear(r, headset());
   let tip: THREE.Object3D | null = null;
   if (cigar) tip = r.smoke(V(0.014, 1.5465, 0.098), V(0.42, -0.1, 1));
   if (c) kit.withShotgun((g) => {

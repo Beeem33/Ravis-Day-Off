@@ -1404,6 +1404,11 @@ export class StreetScene implements GameScene {
 
   // ----------------------------------------------------------------- update
 
+  /** Skippable: the airport. (The other two are over before the button could be held long enough.) */
+  get cutscene(): boolean {
+    return this.phase === 'airport';
+  }
+
   update(dt: number, _time: number): void {
     dt = Math.min(dt, 0.05);
     this.backdrop.update(dt);

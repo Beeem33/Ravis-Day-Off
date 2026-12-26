@@ -1216,6 +1216,11 @@ export class PrologueScene extends CombatScene<PrologueData> {
 
   // ---------------------------------------------------------------- update
 
+  /** Skippable: trying his luck at the front desk. */
+  get cutscene(): boolean {
+    return this.flirt !== null;
+  }
+
   update(dt: number): void {
     const { input } = this.ctx;
     this.t += dt;

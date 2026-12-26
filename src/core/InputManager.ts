@@ -42,6 +42,10 @@ export class InputManager {
   set rightHeld(v: boolean) {
     this.rmb = v;
   }
+  /** The right button itself, whatever's holding the weapons off (skipping a cutscene). */
+  get rightDown(): boolean {
+    return this.rmb;
+  }
   pointerLocked = false;
 
   /** Optional hook fired when pointer lock is lost (e.g. user pressed Esc). */

@@ -214,7 +214,6 @@ export class Level8Scene extends CombatScene<Level8Data> {
   private objective!: HTMLElement;
   private fadeEl!: HTMLElement;
   private letterbox!: HTMLElement;
-  private skipEl!: HTMLElement;
   private titleEl!: HTMLElement;
   private unsubs: (() => void)[] = [];
   private clickHandler = (): void => this.onClick();
@@ -467,7 +466,6 @@ export class Level8Scene extends CombatScene<Level8Data> {
     el.id = 'intro-ui';
     el.innerHTML = `
       <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
-      <div class="intro-skip">[ SPACE ] SKIP</div>
       <div class="intro-objective"></div>
       <div class="l8-title" style="position:absolute;left:0;right:0;bottom:22vh;text-align:center;pointer-events:none;
         opacity:0;transition:opacity 0.9s, transform 3.5s ease-out;transform:translateY(8px)">
@@ -479,7 +477,6 @@ export class Level8Scene extends CombatScene<Level8Data> {
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
     this.letterbox = el.querySelector('.intro-letterbox')!;
-    this.skipEl = el.querySelector('.intro-skip')!;
     this.objective = el.querySelector('.intro-objective')!;
     this.titleEl = el.querySelector('.l8-title')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
@@ -978,7 +975,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
   }
 
   /**
-   * Straight to the fight — a Space press during the opening, or a retry
+   * Straight to the fight — the opening skipped, or a retry
    * after a death. The boss and his car long gone, the General at his mark
    * facing down the lot, Ravi where the lane opens out.
    */
@@ -1019,7 +1016,6 @@ export class Level8Scene extends CombatScene<Level8Data> {
     this.player.pitch = this.camPitch;
     this.player.crouching = false;
     this.letterbox.classList.add('open');
-    this.skipEl.classList.add('gone');
     this.titleEl.style.opacity = '0';
     this.hud.show();
     this.hud.setAmmo(...this.arsenal.ammoReadout());
@@ -1028,7 +1024,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
     this.level.gate.collider.disabled = false;
     this.setObjective(this.fightObjective);
     input.requestPointerLock();
-    // Anything Space or a click queued up during the cutscene is not a shot or a jump
+    // Anything a click queued up during the cutscene is not a shot or a jump
     input.consumeClick();
   }
 
@@ -1648,12 +1644,24 @@ export class Level8Scene extends CombatScene<Level8Data> {
     return this.player.alive && (this.phase === 'fight' || this.phase === 'won');
   }
 
-  private get cutscene(): boolean {
+  private get inCutscene(): boolean {
     return this.phase === 'opening' || this.phase === 'reveal' || this.phase === 'outro';
   }
 
   private addShake(k: number): void {
     this.shake = Math.min(1.8, Math.max(this.shake, k));
+  }
+
+  /** Skippable: the opening, till he goes for the car (that throw is the handover); and the drive out. */
+  get cutscene(): boolean {
+    return !this.dead && ((this.t > 0.5 && (this.phase === 'opening' || (this.phase === 'reveal' && !this.revealThrown))) || this.phase === 'outro');
+  }
+
+  /** The opening: straight to the fight. The drive out just plays through. */
+  skipCutscene(): boolean {
+    if (this.phase === 'outro') return false;
+    this.skipToFight();
+    return true;
   }
 
   update(dt: number, _time: number): void {
@@ -1688,7 +1696,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
 
     // ---- The guns: 1/2/3 and the stow. In a cutscene the one in hand sits
     // just out of shot (0.99, never hidden) and the other two are away
-    const hideGun = this.cutscene;
+    const hideGun = this.inCutscene;
     if (hideGun) {
       const held = this.arsenal.held;
       for (const v of this.arsenal.all) if (v !== held) v.stow = 1;
@@ -1723,12 +1731,12 @@ export class Level8Scene extends CombatScene<Level8Data> {
 
     // ---- The gun
     if (input.wasPressed('KeyT') && playable && input.pointerLocked && !this.arsenal.reloading) this.emote.toggle();
-    if (this.arsenal.reloading || !this.player.alive || this.cutscene) this.emote.cancel();
+    if (this.arsenal.reloading || !this.player.alive || this.inCutscene) this.emote.cancel();
     this.arsenal.hideSupportHand = this.emote.engaged;
     this.arsenal.updateViewmodels(dt, aiming);
     this.emote.update(dt, this.player);
     this.drink.update(dt, this.player);
-    const targetFov = this.cutscene ? this.camFov : 74 - this.arsenal.zoomFov;
+    const targetFov = this.inCutscene ? this.camFov : 74 - this.arsenal.zoomFov;
     if (Math.abs(this.player.camera.fov - targetFov) > 0.01) {
       this.player.camera.fov = targetFov;
       this.player.camera.updateProjectionMatrix();
@@ -1745,7 +1753,7 @@ export class Level8Scene extends CombatScene<Level8Data> {
     this.particles.update(dt);
     this.flashPool.update(dt);
     this.world.step(1 / 60, dt, 3);
-    this.cars.suspendCrush = this.cutscene;
+    this.cars.suspendCrush = this.inCutscene;
     this.cars.update(dt, this.player, this.player.camera);
     input.endFrame();
   }
@@ -1791,11 +1799,6 @@ export class Level8Scene extends CombatScene<Level8Data> {
       if (e.code === 'Escape') this.ctx.bus.emit(Events.ReturnToMenu);
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.ctx.bus.emit(Events.RestartLevel8);
       return;
-    }
-    // Skip the opening — but not once he has gone for the car: that throw is the handover
-    if (e.code === 'Space' && this.t > 0.5 && (this.phase === 'opening' || (this.phase === 'reveal' && !this.revealThrown))) {
-      e.preventDefault();
-      this.skipToFight();
     }
   }
 

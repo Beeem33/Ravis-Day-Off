@@ -449,6 +449,11 @@ export class Level6Scene extends CombatScene<Level6Data> {
     return this.player.alive && !this.over && (this.phase === 'fight' || this.phase === 'search');
   }
 
+  /** Skippable: coming round, the boss’s talk, the knife thrown in. (Not the rope or the punch: those are his.) */
+  get cutscene(): boolean {
+    return this.player.alive && (this.phase === 'wake' || this.phase === 'talk' || (this.phase === 'cut' && this.cutStage === 'peek'));
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     this.t += dt;

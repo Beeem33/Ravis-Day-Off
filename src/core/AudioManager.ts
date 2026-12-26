@@ -232,9 +232,9 @@ export class AudioManager {
     out.gain.value = AudioManager.muted() ? 0 : 1;
     this.master.connect(out).connect(this.ctx.destination);
 
-    this.sfxBus = this.ctx.createGain();
-    this.sfxBus.gain.value = this.sfxVolume;
-    this.sfxBus.connect(this.master);
+    this.sfxBus = this.sfxOut = this.ctx.createGain();
+    this.sfxOut.gain.value = this.sfxVolume;
+    this.sfxOut.connect(this.master);
 
     this.musicBus = this.ctx.createGain();
     this.musicBus.gain.value = this.musicVolume;
@@ -258,7 +258,7 @@ export class AudioManager {
   }
   setSfxVolume(v: number): void {
     this.sfxVolume = v;
-    if (this.ctx && !this.hushed) this.sfxBus.gain.value = v;
+    if (this.ctx && !this.hushed) this.sfxOut.gain.value = v;
   }
 
   /**
@@ -296,12 +296,50 @@ export class AudioManager {
   hushSfx(on: boolean, seconds = 0.4): void {
     if (!this.ctx || on === this.hushed) return;
     this.hushed = on;
-    const g = this.sfxBus.gain;
+    const g = this.sfxOut.gain;
     const now = this.ctx.currentTime;
     g.cancelScheduledValues(now);
     g.setValueAtTime(g.value, now);
     g.linearRampToValueAtTime(on ? 0 : this.sfxVolume, now + Math.max(0.02, seconds));
   }
+  /** The effects' volume. Everything plays into `sfxBus`, which is this but for while a cutscene's being skipped. */
+  private sfxOut!: GainNode;
+  private skipBus: GainNode | null = null;
+
+  /**
+   * A cutscene being skipped: silence, and everything it sets off from here
+   * into a bus of its own. A whole scene's bangs land in the same second or
+   * two, and none of them should be heard; but an engine or an alarm it
+   * starts up has to be there after it.
+   */
+  beginSkip(seconds: number): void {
+    if (!this.ctx || this.skipBus) return;
+    const now = this.ctx.currentTime;
+    const g = this.master.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0, now + seconds);
+    this.skipBus = this.ctx.createGain();
+    this.skipBus.gain.value = 0;
+    this.skipBus.connect(this.sfxOut);
+    this.sfxBus = this.skipBus;
+  }
+
+  /** Out the other side: sound again, and what the skipped part left running up under it once its one-offs have died away. */
+  endSkip(): void {
+    if (!this.ctx || !this.skipBus) return;
+    const now = this.ctx.currentTime;
+    const g = this.master.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(0, now);
+    g.linearRampToValueAtTime(this.masterVolume, now + 0.5);
+    const s = this.skipBus.gain;
+    s.setValueAtTime(0, now + 1.2);
+    s.linearRampToValueAtTime(1, now + 3);
+    this.sfxBus = this.sfxOut;
+    this.skipBus = null;
+  }
+
   setMusicVolume(v: number): void {
     this.musicVolume = v;
     if (this.ctx) this.musicBus.gain.value = v;

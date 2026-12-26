@@ -856,6 +856,11 @@ export class Level4Scene extends CombatScene<Level4Data> {
 
   // --------------------------------------------------------------- update
 
+  /** Skippable: Sanjay on the floor, and the shotgun off him. */
+  get cutscene(): boolean {
+    return this.player.cinematic && (this.phase === 'talk' || this.phase === 'handover' || this.phase === 'leaving');
+  }
+
   update(dt: number, _time: number): void {
     this.lampBudget.update(dt, this.player.camera.getWorldPosition(this.eye), () => true);
     const { input } = this.ctx;

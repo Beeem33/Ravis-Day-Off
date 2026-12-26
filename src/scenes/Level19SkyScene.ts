@@ -2788,6 +2788,11 @@ export class Level19SkyScene implements GameScene {
 
   // ================================================================ frame
 
+  /** Skippable: the airliner’s nose coming in, the canopy, the sea and the beach. */
+  get cutscene(): boolean {
+    return this.phase === 'pull' || this.phase === 'splash' || this.phase === 'black' || this.phase === 'beach' || (this.phase === 'plane' && (this.planeEv.stage === 'come' || this.planeEv.stage === 'smash'));
+  }
+
   update(dt: number, _time: number): void {
     this.time += dt;
     this.pt += dt;

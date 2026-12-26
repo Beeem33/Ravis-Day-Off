@@ -194,7 +194,6 @@ export class HQScene extends CombatScene<HQData> {
   private t = 0;
   private dead = false;
   private handedOff = false;
-  private skipping = false;
 
   // ---- Lights and weather
   private hemi!: THREE.HemisphereLight;
@@ -244,7 +243,6 @@ export class HQScene extends CombatScene<HQData> {
   private subs!: HTMLElement;
   private fadeEl!: HTMLElement;
   private letterbox!: HTMLElement;
-  private skipEl!: HTMLElement;
   private marker!: HTMLElement;
   private markerText!: HTMLElement;
   private lines: (Line & { at: number })[] = [];
@@ -641,7 +639,6 @@ export class HQScene extends CombatScene<HQData> {
         text-shadow:0 1px 3px rgba(0,0,0,0.95);max-width:42vw;opacity:0;transition:opacity .5s"></div>
       <div class="hq-subs" style="position:absolute;left:50%;bottom:15vh;transform:translateX(-50%);max-width:70vw;text-align:center;
         color:#f2f2ee;font-size:17px;letter-spacing:.5px;text-shadow:0 1px 4px #000,0 0 10px rgba(0,0,0,.9);opacity:0;transition:opacity .25s"></div>
-      <div class="intro-skip">[ ENTER ] SKIP</div>
       <div class="hq-marker" style="position:absolute;left:0;top:0;display:none;color:#ffd85e;font-size:12px;letter-spacing:2px;
         text-align:center;text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.8);pointer-events:none;white-space:nowrap">
         <span></span><div style="font-size:20px;line-height:1">▼</div></div>
@@ -656,7 +653,6 @@ export class HQScene extends CombatScene<HQData> {
     this.subs = el.querySelector('.hq-subs')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
     this.letterbox = el.querySelector('.intro-letterbox')!;
-    this.skipEl = el.querySelector('.intro-skip')!;
     this.marker = el.querySelector('.hq-marker')!;
     this.markerText = this.marker.querySelector('span')!;
     this.whiteout = el.querySelector('.hq-whiteout')!;
@@ -710,12 +706,12 @@ export class HQScene extends CombatScene<HQData> {
     this.waveQueue.length = 0;
   }
 
-  private get cutscene(): boolean {
+  private get inCutscene(): boolean {
     return this.phase === 'arrive' || this.phase === 'breach' || this.phase === 'ending';
   }
 
   private get playable(): boolean {
-    return this.player.alive && !this.cutscene;
+    return this.player.alive && !this.inCutscene;
   }
 
   // ------------------------------------------------------------- 1 arrival
@@ -793,7 +789,6 @@ export class HQScene extends CombatScene<HQData> {
     const L = this.level;
     const { audio } = this.ctx;
     if (t < T.control + 0.5) this.placeVan(Math.min(t, T.stop + 1));
-    this.skipEl.classList.toggle('gone', t > T.control - 1);
     if (t >= T.klaxon && t - this.dtLast < T.klaxon) {
       this.klaxon?.set(1);
       for (const tw of this.towers) tw.onEvent?.('servo', tw.gunWorld());
@@ -1086,7 +1081,6 @@ export class HQScene extends CombatScene<HQData> {
     this.cinema(false);
     this.camInit = false;
     this.fadeEl.style.opacity = '0';
-    this.skipEl.classList.add('gone');
     // Ravi on his feet where he got out, looking up the lot
     const s = L.starts[1];
     if (restart) {
@@ -1279,7 +1273,6 @@ export class HQScene extends CombatScene<HQData> {
       this.player.cinematic = false;
       this.cinema(false);
       this.fadeEl.style.opacity = '0';
-      this.skipEl.classList.add('gone');
       this.placeVan(T.stop + 2);
       this.seatDriver();
       this.van.setDoor(1);
@@ -1988,7 +1981,7 @@ export class HQScene extends CombatScene<HQData> {
     for (const a of this.agents) {
       const e = a.e;
       // Pressing in: every few seconds, those out of sight of him are told where he is now — as far as their line
-      if (e.alive && a.ai && !this.cutscene && this.player.alive) {
+      if (e.alive && a.ai && !this.inCutscene && this.player.alive) {
         a.push -= dt;
         if (a.push <= 0) {
           a.push = 3.5 + Math.random() * 2.5;
@@ -2212,7 +2205,7 @@ export class HQScene extends CombatScene<HQData> {
     if (cover) chance *= player.crouching ? 0.1 : 0.3;
     if (this.phase === 'hole') chance *= 0.35;
     chance = THREE.MathUtils.clamp(chance, 0.03, 0.85);
-    if (this.cutscene) chance = 0;
+    if (this.inCutscene) chance = 0;
     if (Math.random() < chance && player.alive) {
       const target = player.eyePosition().add(V((Math.random() - 0.5) * 0.2, -0.2 - Math.random() * 0.4, (Math.random() - 0.5) * 0.2));
       this.particles.tracer(muzzle, target, 0xffe0b0);
@@ -2232,7 +2225,7 @@ export class HQScene extends CombatScene<HQData> {
     const dir = target.sub(muzzle).normalize();
     const end = this.castBullet(muzzle, dir, enemy);
     this.particles.tracer(muzzle, end, 0xffe0b0);
-    if (player.alive && !this.cutscene) audio.bulletWhiz();
+    if (player.alive && !this.inCutscene) audio.bulletWhiz();
   }
 
   /** Where a ray first meets the level's boxes within `far`; the face's normal is left in tmpN. */
@@ -2301,7 +2294,7 @@ export class HQScene extends CombatScene<HQData> {
       tw.userData.next = 0.5 + Math.random() * 0.8;
       const gun = tw.gunWorld(HQScene.tmpB);
       chest.copy(p.position).setY(p.position.y + (p.crouching ? 0.75 : 1.25));
-      const seesRavi = p.alive && !this.cutscene && tw.canReach(chest) && this.clearLine(gun, chest);
+      const seesRavi = p.alive && !this.inCutscene && tw.canReach(chest) && this.clearLine(gun, chest);
       if (seesRavi && Math.random() < 0.7) {
         tw.target = { pos: chest.clone(), ravi: true };
         continue;
@@ -2320,7 +2313,7 @@ export class HQScene extends CombatScene<HQData> {
     audio.turretShot(from.distanceTo(p.camera.position));
     this.flashPool.flash(from, 18);
     this.particles.muzzleFlash(from, to.clone().sub(from).normalize());
-    if (tg.ravi && p.alive && !this.cutscene) {
+    if (tg.ravi && p.alive && !this.inCutscene) {
       const dir = to.clone().sub(from);
       const len = dir.length();
       dir.divideScalar(len);
@@ -2491,14 +2484,14 @@ export class HQScene extends CombatScene<HQData> {
       const c = this.crew[i];
       if (!c.alive || c.root.parent !== this.scene) continue;
       const d = Math.hypot(c.position.x - at.x, c.position.z - at.z);
-      if (d < kill && c !== this.sanjay && !this.cutscene) this.killCrew(i, at, kill, big);
+      if (d < kill && c !== this.sanjay && !this.inCutscene) this.killCrew(i, at, kill, big);
       else if (d < 7) this.crewAI[i].flinch();
     }
     // A rocket among the cars throws them: the nearest blow up, the rest flip (none onto Ravi)
     // Among the cars it throws them: the nearest blow up, the rest flip (none onto Ravi); a grenade's reach is shorter
     this.cars.rocketBlast(at, big ? 7.5 : 4.8, p.alive ? p.position : null);
     // Ravi, if he's too close
-    if (p.alive && !this.cutscene) {
+    if (p.alive && !this.inCutscene) {
       const d = Math.hypot(p.position.x - at.x, p.position.z - at.z);
       const hurt = big ? ROCKET_HURT : NADE_HURT;
       const by = !byRavi ? 'A BLAST' : kind === 'rocket' ? 'HIS OWN ROCKET' : 'HIS OWN GRENADE';
@@ -2581,6 +2574,11 @@ export class HQScene extends CombatScene<HQData> {
   private slowT = 0;
   private whiteout!: HTMLElement;
 
+  /** Skippable: the drive in, the wall going, and in through it at the end. */
+  get cutscene(): boolean {
+    return !this.dead && ((this.phase === 'arrive' && this.phaseT < T.control - 1) || this.phase === 'breach' || this.phase === 'ending');
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     if (this.slowT > 0) {
@@ -2620,7 +2618,7 @@ export class HQScene extends CombatScene<HQData> {
     }
 
     // ---- Ravi in control: the knife, the drink, the boot, a grenade, the launcher and the guns
-    const cut = this.cutscene;
+    const cut = this.inCutscene;
     const free = this.playable && input.pointerLocked;
     const tdTarget = this.stepTakedown(dt, this.agents.filter((a) => a.e.alive && !this.jetOf.has(a.e)).map((a) => a.e), !cut && this.player.alive && !this.arsenal.reloading && !this.drink.engaged && !this.dropKick.engaged && !this.nadeVm.busy && !this.launcherUp, (on) => this.hud.setTakedownHint(on));
     // F: the flashlight, when there's nobody in reach to grab (then F's the knife). Off in the cutscenes.
@@ -3032,11 +3030,6 @@ export class HQScene extends CombatScene<HQData> {
       if (e.code === 'Escape') this.ctx.bus.emit(Events.ReturnToMenu);
       else if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') && performance.now() - this.deadAt > DEATH_HOLD) this.restart();
       return;
-    }
-    // Skip the arrival: straight to the towers
-    if (e.code === 'Enter' && this.phase === 'arrive' && this.phaseT < T.control - 1 && !this.skipping) {
-      this.skipping = true;
-      this.ctx.bus.emit(Events.RestartHQ, { checkpoint: 1 });
     }
   }
 

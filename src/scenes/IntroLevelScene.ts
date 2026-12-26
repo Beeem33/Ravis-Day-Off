@@ -438,7 +438,6 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     el.id = 'intro-ui';
     el.innerHTML = `
       <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
-      <div class="intro-skip">[ SPACE ] SKIP</div>
       <div class="intro-objective"></div>
       <div class="intro-fade"></div>
     `;
@@ -472,7 +471,6 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     face.material = this.terms.material;
     // No bars, no skip: this isn't a cutscene, it's paperwork
     this.letterbox.classList.add('open');
-    this.ui.querySelector('.intro-skip')!.classList.add('gone');
     const hint = document.createElement('div');
     hint.className = 'intro-terms-hint';
     hint.innerHTML = TOUCH
@@ -535,7 +533,6 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.termsHint?.remove();
     this.termsHint = null;
     this.letterbox.classList.remove('open');
-    this.ui.querySelector('.intro-skip')!.classList.remove('gone');
     this.phase = 'cutscene';
     this.t = 0;
   }
@@ -1036,7 +1033,6 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.slow.rate = 7;
     this.ctx.audio.timeSlow();
     this.prompt.show('mouse', 'SHOOT', true);
-    this.ui.querySelector('.intro-skip')!.classList.add('gone');
   }
 
   /** The click: one round, through the glass and into him. */
@@ -1187,7 +1183,6 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.weapon.handClose = 1;
     this.player.cinematic = false;
     this.letterbox.classList.add('open');
-    this.ui.querySelector('.intro-skip')!.classList.add('gone');
     this.hud.show();
     if (this.agentDown) {
       this.setObjective('NOW GET OUT — THE DOOR AT THE END OF THE HALL');
@@ -1217,8 +1212,8 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.ctx.input.requestPointerLock();
   }
 
-  private skipCutscene(): void {
-    if (this.phase !== 'cutscene' || this.t >= T_LOOKGUN) return;
+  skipCutscene(): boolean {
+    if (this.phase !== 'cutscene' || this.t >= T_LOOKGUN) return true;
     const L = this.level;
     // Fast-forward the world into the state the cutscene would have left it:
     // the door down, him on the floor and the pistol out of reach, her shot,
@@ -1259,6 +1254,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.t = T_LOOKGUN;
     this.player.yaw = lookAngles(FLOOR_AT.clone().setY(FLOOR_EYE), this.agent.headWorld(new THREE.Vector3()))[0];
     this.player.pitch = 0.5;
+    return true;
   }
 
   // ---------------------------------------------------------------- input
@@ -1268,25 +1264,19 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
       if (this.qte === 'wait') this.qteFire();
       return;
     }
-    if (this.phase === 'cutscene') {
-      // The menu click that started the game is still propagating when this
-      // scene mounts; ignore anything in the first moment.
-      if (this.t > 0.5 && this.t < T_LOOKGUN) this.skipCutscene();
-      return;
-    }
     if (this.phase === 'dead') this.ctx.bus.emit(Events.RestartIntro);
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (this.phase === 'cutscene' && this.qte === 'off' && this.t < T_LOOKGUN && (e.code === 'Space' || e.code === 'Enter')) {
-      e.preventDefault();
-      this.skipCutscene();
-      return;
-    }
     if (e.code === 'Escape' && this.phase === 'dead') this.ctx.bus.emit(Events.ReturnToMenu);
   }
 
   // --------------------------------------------------------------- update
+
+  /** Skippable: all of it up to the shot, which is never skipped. */
+  get cutscene(): boolean {
+    return this.phase === 'cutscene' && this.qte === 'off' && this.t > 0.5 && this.t < T_LOOKGUN;
+  }
 
   update(dt: number, _time: number): void {
     const { input } = this.ctx;

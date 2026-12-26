@@ -2329,11 +2329,6 @@ export class Level20Scene implements GameScene {
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.retry();
       return;
     }
-    if (this.phase === 'intro' && (e.code === 'Space' || e.code === 'Enter') && this.t > 1) {
-      e.preventDefault();
-      this.startFight(true);
-      return;
-    }
   }
 
   // ================================================================ the finish
@@ -3709,6 +3704,18 @@ export class Level20Scene implements GameScene {
   }
 
   // ================================================================ frame
+
+  /** Skippable: the walk down to the ring; and, once the bat’s in his hands, the rest. */
+  get cutscene(): boolean {
+    return (this.phase === 'intro' && this.t > 1) || (this.phase === 'finish' && (this.fStep >= 5 || this.celebT >= 0 || this.homeT >= 0));
+  }
+
+  /** The walk down: straight to the bell. The end of it: straight home. */
+  skipCutscene(): boolean {
+    if (this.phase === 'intro') this.startFight(true);
+    else this.finishGame();
+    return true;
+  }
 
   update(dt: number): void {
     dt = Math.min(dt, 1 / 20);

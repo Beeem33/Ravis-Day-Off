@@ -591,6 +591,11 @@ export class WellScene implements GameScene {
 
   // ------------------------------------------------------------- the loop
 
+  /** Skippable: in through the gates; and the tap again, and him bolting. */
+  get cutscene(): boolean {
+    return this.phase === 'intro' || this.phase === 'replay' || this.phase === 'caught';
+  }
+
   update(dt: number): void {
     dt = Math.min(dt, 1 / 20);
     this.t += dt;

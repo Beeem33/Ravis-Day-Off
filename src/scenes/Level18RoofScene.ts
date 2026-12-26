@@ -1196,6 +1196,19 @@ export class Level18RoofScene extends CombatScene<RoofData> {
 
   // ================================================================ the frame
 
+  /** Skippable: the boss getting aboard. */
+  get cutscene(): boolean {
+    return this.phase === 'door' && this.phaseT > 0.5;
+  }
+
+  /** All of it already happened. */
+  skipCutscene(): boolean {
+    this.timers.length = 0;
+    this.dialogue.close();
+    this.skipOpening();
+    return true;
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     this.T += dt;
@@ -1283,11 +1296,6 @@ export class Level18RoofScene extends CombatScene<RoofData> {
   private onKey(e: KeyboardEvent): void {
     if (this.ctx.engine.paused) return;
     if (this.dialogue.isActive && (e.code === 'Space' || e.code === 'KeyE')) this.dialogue.advance();
-    // Enter skips the opening (on a retry nobody wants it again)
-    if (e.code === 'Enter' && this.phase === 'door' && this.phaseT > 0.5) {
-      this.timers.length = 0;
-      this.skipOpening();
-    }
     if ((e.code === 'Space' || e.code === 'Enter') && this.phase === 'gone' && this.phaseT > 2.6) this.ctx.bus.emit(Events.RestartLevel18b, { checkpoint: 1 });
   }
 

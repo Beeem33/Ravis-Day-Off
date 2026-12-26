@@ -1261,6 +1261,11 @@ export class Level19Scene extends CombatScene<Level19Data> {
 
   // ================================================================ update
 
+  /** Skippable: up out of the hold, and the boss at the far door. */
+  get cutscene(): boolean {
+    return this.phase === 'intro' || this.phase === 'reveal';
+  }
+
   update(dt: number, _time: number): void {
     const { input } = this.ctx;
     const p = this.player;

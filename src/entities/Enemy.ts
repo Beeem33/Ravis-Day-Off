@@ -3596,10 +3596,12 @@ export class Enemy {
 
     // Every limb's visual tracks its own physics body
     let speed = 0;
+    // (dropping down a shaft, he falls as fast as a man does: held to the cap he'd float down it)
+    const falling = (this.ragdollByName.get('torso')?.velocity.y ?? 0) < -6;
     for (const { body, container } of this.ragdoll) {
       // Cap limb speed: a huge impulse can tunnel a thin arm into a wall and jam it
       // (a hurled body gets its flight first)
-      const cap = this.hurlT > 0 ? this.hurlCap : 9;
+      const cap = this.hurlT > 0 ? this.hurlCap : falling ? 17 : 9;
       const v = body.velocity.length();
       if (v > cap) body.velocity.scale(cap / v, body.velocity);
       const bp = Enemy.between ? body.interpolatedPosition : body.position;
@@ -3619,7 +3621,40 @@ export class Enemy {
     // (summed over a dozen limbs: 0.6 is a few centimetres a second each — still, to the eye. A
     // jittering heap left awake for the full eleven seconds kept every joint in the solver, and
     // a firefight's worth of them was most of a frame)
-    if ((this.deadTimer > 2.5 && speed < 0.6) || this.deadTimer > 8) this.settle();
+    // (never while he's still on his way down: that left him lying on the air, partway)
+    if ((this.deadTimer > 2.5 && speed < 0.6) || (this.deadTimer > 8 && !falling) || this.deadTimer > 40) this.settle();
+  }
+
+  /**
+   * Moved as he lies, asleep, by `dy`: a corpse on a lift's deck goes with
+   * the deck. (Asleep, the physics won't carry him: he stays where he was.)
+   */
+  carryCorpse(dy: number): void {
+    const up = (body: CANNON.Body): void => {
+      body.position.y += dy;
+      body.previousPosition.y += dy;
+      body.interpolatedPosition.y += dy;
+      body.aabbNeedsUpdate = true;
+    };
+    for (const { body, container } of this.ragdoll) {
+      up(body);
+      container.position.y += dy;
+    }
+    if (this.gunBody) {
+      up(this.gunBody);
+      this.rifle.position.y += dy;
+    }
+    if (this.hitman) this.poseHitman(0);
+  }
+
+  /** Whatever he was lying on has gone: up out of his sleep, to fall. */
+  wakeCorpse(): void {
+    if (!this.ragdoll.length) return;
+    this.unpark();
+    for (const { body } of this.ragdoll) body.wakeUp();
+    this.gunBody?.wakeUp();
+    this.settled = false;
+    this.deadTimer = 0;
   }
 
   /**

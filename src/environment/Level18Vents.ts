@@ -285,7 +285,7 @@ function grilleModel(w: number, h: number, steel: THREE.Material, dark: THREE.Ma
  * inside ring of it, rivets round each, a little light of `c`'s colour caught
  * on the near ones, a cross of struts, nothing to be seen at the end of it.
  */
-function wellCanvas(c: [number, number, number]): HTMLCanvasElement {
+function wellCanvas(c: [number, number, number], sky?: [string, string]): HTMLCanvasElement {
   const [cn, g] = cv(512, 512);
   g.fillStyle = '#050607';
   g.fillRect(0, 0, 512, 512);
@@ -324,8 +324,20 @@ function wellCanvas(c: [number, number, number]): HTMLCanvasElement {
   g.beginPath();
   g.arc(256, 256, 256 * Math.pow(0.79, N), 0, Math.PI * 2);
   g.fill();
-  g.strokeStyle = rgb(0.16);
-  g.lineWidth = 7;
+  // the light at the far end of it, and what it does to the dirty air on the way
+  if (sky) {
+    const gl = g.createRadialGradient(256, 256, 10, 256, 256, 250);
+    gl.addColorStop(0, sky[0]);
+    gl.addColorStop(0.34, sky[1]);
+    gl.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = 'lighter';
+    g.fillStyle = gl;
+    g.fillRect(0, 0, 512, 512);
+    g.fillRect(0, 0, 512, 512);
+    g.globalCompositeOperation = 'source-over';
+  }
+  g.strokeStyle = sky ? '#0a0706' : rgb(0.16);
+  g.lineWidth = sky ? 11 : 7;
   for (const a of [0.6, 0.6 + Math.PI / 2]) {
     g.beginPath();
     g.moveTo(256 + Math.cos(a) * 118, 256 + Math.sin(a) * 118);
@@ -655,8 +667,8 @@ export function buildAnnex(K: AnnexKit): Annex {
     }
 
     // ---- Fans: three in at the bottom each side, three out at the top
-    const pale = new THREE.MeshBasicMaterial({ map: canvasTex(wellCanvas([70, 92, 106])), fog: false });
-    const hot = new THREE.MeshBasicMaterial({ map: canvasTex(wellCanvas([120, 62, 34])), fog: false });
+    const pale = new THREE.MeshBasicMaterial({ map: canvasTex(wellCanvas([84, 130, 150], ['rgba(170,240,255,0.95)', 'rgba(40,130,160,0.5)'])), fog: false });
+    const hot = new THREE.MeshBasicMaterial({ map: canvasTex(wellCanvas([190, 92, 44], ['rgba(255,226,170,1)', 'rgba(255,120,40,0.62)'])), fog: false });
     // (bright enough steel to be seen turning against the dark behind them)
     const blade = new THREE.MeshStandardMaterial({ color: 0x76828a, roughness: 0.5, metalness: 0.45, side: THREE.DoubleSide });
     const sharp = new THREE.MeshStandardMaterial({ color: 0x868a8c, roughness: 0.4, metalness: 0.5, side: THREE.DoubleSide });
@@ -713,7 +725,26 @@ export function buildAnnex(K: AnnexKit): Annex {
     K.place(warningSign(['DANGER', 'EXHAUST FANS'], 1.3, 0.8), 25.6, 114.6, z0 + 0.2, 0);
 
     // ---- Lamps: the way through it lit from the sides, the tops red when it's got him
-    for (const [x, ly, z, k, c] of [[14, 113.2, -21.4, 24, 0xcfe2f4], [21.4, 113, -21.4, 24, 0xcfe2f4], [27.3, 113.6, -14.5, 26, 0xcfe2f4], [23.4, 115, -7.6, 22, 0xcfe2f4], [16.8, 116.6, -7.6, 20, 0xd8ffe4], [20, 101, -18, 12, 0x9ab8d0], [20, 101, -11, 12, 0x9ab8d0], [20, 119.4, -18, 9, 0xffb48a], [18, 119.6, -11, 9, 0xffb48a]] as const) light(x, ly, z, k, 17, c);
+    for (const [x, ly, z, k, c] of [[14, 113.2, -21.4, 9, 0xbfd6ea], [21.4, 113, -21.4, 10, 0xbfd6ea], [27.3, 113.6, -14.5, 14, 0xbfd6ea], [23.4, 115, -7.6, 11, 0xbfd6ea], [16.8, 116.6, -7.6, 11, 0xd8ffe4], [20, 100.6, -18, 26, 0x4ab8e0], [20, 100.6, -11, 26, 0x4ab8e0], [15.6, 119.2, -18.2, 30, 0xff8a42], [24, 119.2, -17.6, 30, 0xff8a42], [18, 119.2, -11, 30, 0xff8a42]] as const) light(x, ly, z, k, 17, c);
+    // Bead lamps round each fan's rim, so its edge can be seen from right across the shaft; amber over, cold under
+    {
+      const amber = new THREE.MeshBasicMaterial({ color: 0xffa040, fog: false });
+      const cold = new THREE.MeshBasicMaterial({ color: 0x6ae0ff, fog: false });
+      const bead = new THREE.SphereGeometry(0.05, 8, 6);
+      const m4 = new THREE.Matrix4();
+      for (const top of [true, false]) {
+        const im = new THREE.InstancedMesh(bead, top ? amber : cold, 6 * 12);
+        let n = 0;
+        for (const z of [-18.35, -10.7])
+          for (const x of [15, 20, 25])
+            for (let k = 0; k < 12; k++) {
+              const a = (k / 12) * Math.PI * 2;
+              im.setMatrixAt(n++, m4.makeTranslation(x + Math.cos(a) * (R + 0.14), top ? AIR.topY - 0.44 : y0 + 1.64, z + Math.sin(a) * (R + 0.14)));
+            }
+        im.frustumCulled = false;
+        K.group.add(im);
+      }
+    }
     for (const [x, z] of [[15.6, -21.7], [22, -21.7], [22, -7.3], [17, -7.3]] as const) {
       const face = z < -14 ? 1 : -1;
       const m = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 12), alarmMat);

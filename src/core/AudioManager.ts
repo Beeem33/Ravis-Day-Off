@@ -7716,8 +7716,9 @@ export class AudioManager {
    * a deep rumble, a broad rush and a high hiss, each wobbling on its own
    * slow gusts so it never settles into a drone. set(k) 0..1 (k is roughly
    * how fast he is falling, as a share of flat out); stop() fades it.
+   * `gusts` how much it comes and goes: near none, it's a draught in a duct.
    */
-  windLoop(): { set(k: number): void; setRush(k: number): void; stop(): void } {
+  windLoop(gustiness = 1): { set(k: number): void; setRush(k: number): void; stop(): void } {
     const idle = { set: (): void => {}, setRush: (): void => {}, stop: (): void => {} };
     if (!this.ctx) return idle;
     const ctx = this.ctx;
@@ -7742,10 +7743,10 @@ export class AudioManager {
       const lfo = ctx.createOscillator();
       lfo.frequency.value = gustHz;
       const lg = ctx.createGain();
-      lg.gain.value = g * 0.35;
+      lg.gain.value = g * 0.35 * gustiness;
       lfo.connect(lg).connect(gn.gain);
       const lf = ctx.createGain();
-      lf.gain.value = f * 0.18;
+      lf.gain.value = f * 0.18 * gustiness;
       lfo.connect(lf).connect(flt.frequency);
       src.connect(flt).connect(gn).connect(out);
       src.start(ctx.currentTime, Math.random() * 1.5);

@@ -15,6 +15,7 @@ import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
+import { FanLight } from '../fx/FanLight';
 import { LightBudget, type Lamp } from '../fx/LightBudget';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { Enemy } from '../entities/Enemy';
@@ -309,6 +310,9 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private air = { on: false, h: 0, still: 0, at: new THREE.Vector3(), danger: 0, beep: 0, near: 0 };
   private gravity0 = 0;
   private streaks!: THREE.LineSegments;
+  private fanLight!: FanLight;
+  /** Where each of the dead lies once he's still: on a lift (which he then goes with), or not; and how often he's been let go of. */
+  private lying = new Map<Enemy, { on: LiftState | null; t: number; drops: number }>();
   private motes!: THREE.Points;
   private steamT = 0;
   /** The green arrow over what's next: a lift that'll take him, a door, a vent. */
@@ -465,7 +469,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
     document.addEventListener('click', this.clickHandler);
     document.addEventListener('keydown', this.keyHandler);
     input.requestPointerLock();
-    this.wind = audio.windLoop();
+    // (the draught off the fans and nothing else: rising and falling up the shaft, it sounded like surf)
+    this.wind = audio.windLoop(0.12);
     this.discoSound = audio.discoLoop();
     this.laserSound = audio.laserLoop();
     this.motor = audio.winchLoop();
@@ -1061,6 +1066,12 @@ export class Level18Scene extends CombatScene<Level18Data> {
       for (let i = 0; i < n; i++) seeds.push(A0.air.x0 + 0.3 + Math.random() * (A0.air.x1 - A0.air.x0 - 0.6), Math.random() * 24, A0.air.z0 + 0.3 + Math.random() * (A0.air.z1 - A0.air.z0 - 0.6), 0.3 + Math.random() * 1.1, 7 + Math.random() * 9);
       this.streaks.userData.seeds = seeds;
       this.scene.add(this.streaks);
+      const A = this.level.annex.air;
+      this.fanLight = new FanLight({
+        x0: A.x0, x1: A.x1, z0: A.z0, z1: A.z1, y0: 97, y1: 122, wallZ: A.wallZ, wallX: A.wallX,
+        hung: [18.35, 113.4], stood: [19.95, 114.2], topY: A.topY - 0.2, botY: 98.4, r: 2.45
+      });
+      this.scene.add(this.fanLight.group);
     }
     {
       const c = document.createElement('canvas');
@@ -1349,8 +1360,9 @@ export class Level18Scene extends CombatScene<Level18Data> {
     const show = a.near > 0.02;
     this.streaks.visible = show && at.x > 9;
     if (show) {
-      for (const [i, f] of S.intakes.entries()) f.rotation.y += dt * (5.2 + i * 0.3);
-      for (const [i, f] of S.exhausts.entries()) f.rotation.y -= dt * (19 + i);
+      // (big ones, and slow: you can follow a blade, and the shadow it throws; they pick up as he's carried up to them)
+      for (const [i, f] of S.intakes.entries()) f.rotation.y += dt * (2.2 + i * 0.17);
+      for (const [i, f] of S.exhausts.entries()) f.rotation.y -= dt * (2.9 + i * 0.21 + a.danger * 5);
       const flash = 0.5 + 0.5 * Math.sin(this.t * (6 + a.danger * 10));
       S.alarmMat.emissiveIntensity = 0.25 + a.danger * 5 * flash;
       for (const l of S.alarms) l.intensity = a.danger * 34 * flash;
@@ -1369,6 +1381,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       }
       pos.needsUpdate = true;
     }
+    this.fanLight.update(dt, S.exhausts, S.intakes, this.warmLeft > 0 ? 1 : a.near, a.danger);
   }
 
   /**
@@ -2315,9 +2328,10 @@ export class Level18Scene extends CombatScene<Level18Data> {
   }
 
   /**
-   * Shot on the rope: he hangs off it by the wrist, swinging on. Heavy in
-   * the air, so he turns and sways rather than flailing; and the rope's
-   * pull is held under what his joints take, so it can't tear him apart.
+   * Shot on the rope: he hangs off it by the wrist a moment, swinging on,
+   * and then his grip goes (letGo) and he drops. Heavy in the air, so he
+   * turns and sways rather than flailing; and the rope's pull is held under
+   * what his joints take, so it can't tear him apart.
    */
   private hang(sw: Swinger): void {
     const e = sw.g.e;
@@ -2340,9 +2354,31 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.world.addConstraint(c);
     sw.hang = { c, a };
     sw.phase = 'hang';
+    this.later(0.35 + Math.random() * 0.35, () => this.letGo(sw));
     // (still going the way the swing had him going, though dead weight doesn't carry it the way he was)
     const v = sw.w * sw.L * 0.45;
     e.launch(V(0, Math.sin(sw.th) * v, -Math.cos(sw.th) * v));
+  }
+
+  /** The dead hand comes off the rope: down he goes, and the rope swings on without him. */
+  private letGo(sw: Swinger): void {
+    if (!sw.hang || sw.phase !== 'hang') return;
+    this.world.removeConstraint(sw.hang.c);
+    this.world.removeBody(sw.hang.a);
+    sw.hang = null;
+    sw.phase = 'loose';
+    const e = sw.g.e;
+    this.pooled.delete(e);
+    const f = e.ragdollPart('foreR');
+    if (f) {
+      sw.th = Math.atan2(sw.anchor.z - f.position.z, sw.anchor.y - f.position.y);
+      sw.w = 0;
+    }
+    for (const b of e.ragdollParts().values()) {
+      b.linearDamping = 0.02;
+      b.angularDamping = 0.35;
+    }
+    e.wakeCorpse();
   }
 
   /** The hand of a body hung by the forearm: down the forearm from its middle. */
@@ -2969,7 +3005,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
     for (const g of this.guards) {
       const e = g.e;
       if (!e.alive) {
-        if (!e.settled) this.tick(e, dt);
+        this.tick(e, dt);
+        if (!this.melting.has(e)) this.layDead(e, dt);
         continue;
       }
       if (this.melting.has(e)) {
@@ -3041,6 +3078,47 @@ export class Level18Scene extends CombatScene<Level18Data> {
       }
     }
     this.updateRopes(dt);
+  }
+
+  /**
+   * The dead and the lifts. A body that's come to rest is asleep to the
+   * physics, and stays wherever that was: on a lift it's moved with the deck
+   * under it, and when that deck's cut loose, or whatever else he was lying
+   * on is gone, he's let go to fall. Nobody's left hanging in the shaft.
+   */
+  private layDead(e: Enemy, dt: number): void {
+    if (!e.ragdollParts().size) return;
+    let r = this.lying.get(e);
+    if (!e.settled) {
+      if (r) r.on = null;
+      // (down past the bottom of everything: gone)
+      if ((e.ragdollPart('torso')?.position.y ?? 0) < -12) {
+        this.lying.delete(e);
+        e.removeCorpse();
+      }
+      return;
+    }
+    const at = e.corpseBase();
+    if (!r) this.lying.set(e, (r = { on: null, t: 0, drops: 0 }));
+    if (r.on) {
+      const s = r.on;
+      if (s.mode === 'wreck' || s.mode === 'gone') {
+        r.on = null;
+        e.wakeCorpse();
+      } else if (s.dy) e.carryCorpse(s.dy);
+      return;
+    }
+    r.t -= dt;
+    if (r.t > 0) return;
+    r.t = 0.35;
+    at.y += 0.25;
+    r.on = this.standingOn(at, 0.25);
+    if (r.on || r.drops >= 4) return;
+    const chest = e.ragdollPart('torso')!.position;
+    const seat = e.ragdollPart('pelvis')!.position;
+    for (const b of [chest, seat]) if (this.surfaceBelow(V(b.x, b.y + 0.15, b.z), 0.85)) return;
+    r.drops++;
+    e.wakeCorpse();
   }
 
   /** The gunner on the north-east lift: the gun traversed onto him, bursts, the rounds off the gun's own muzzle. */
@@ -3328,7 +3406,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.motor?.set(ride * 0.8);
     this.motor?.setDistance(0);
     const blown = this.air.on ? 1 : this.air.near;
-    this.wind?.set(Math.max(THREE.MathUtils.clamp(p.position.y / CROWN_Y, 0, 1) * 0.6, blown * (this.air.on ? 1 : 0.7)));
+    this.wind?.set(blown * (this.air.on ? 0.8 : 0.45));
     this.wind?.setRush(this.air.on ? 0.45 + this.air.danger * 0.55 : 0);
     this.lamps.update(dt, p.camera.getWorldPosition(Level18Scene.tmp), () => true);
     this.hud.setHealth(p.health, p.regenProgress);

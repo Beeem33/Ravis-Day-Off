@@ -3257,33 +3257,45 @@ export class AudioManager {
   }
 
   /**
-   * A vent cover wrenched off and somebody heavy scrambling into the duct
-   * behind it: a clang, the cover landing, then hollow knocks moving away.
+   * A sheet of steel taking a blow: a boot, the floor, a wall. All of it dull:
+   * what a big thin panel does is boom and buzz, and any clear note up high
+   * in it sounds like dropped change. `size` 1 a vent's cover, 2 a door.
    */
-  ventRattle(distance: number): void {
+  private sheet(dest: AudioNode, at: number, size: number, gain: number): void {
+    const r = 0.92 + Math.random() * 0.16;
+    this.burst(dest, { at, D: 0.03, type: 'bandpass', f: 1300 * r, q: 0.7, gain: 0.5 * gain, attack: 0.001 });
+    this.partial(dest, { at, D: 0.1 + size * 0.07, type: 'sine', f: (190 / size) * r, f1: 78 / size, glide: 0.09, gain: 0.55 * gain, attack: 0.002 });
+    // (the panel's own voice: noise through a few low, loose resonances, never a tone)
+    for (const [f, q, g, D] of [[165, 5, 1.1, 0.2], [290, 6, 0.8, 0.15], [470, 6, 0.5, 0.11], [760, 4, 0.28, 0.07]] as const)
+      this.burst(dest, { at: at + 0.002, D: D * (0.7 + size * 0.45), type: 'bandpass', f: (f * r * 1.5) / (0.5 + size * 0.5), q, gain: g * gain, attack: 0.002 });
+    this.burst(dest, { at, D: 0.09 + size * 0.05, type: 'lowpass', f: 620, gain: 0.7 * gain });
+  }
+
+  /** A gangway of steel plates run back under its landing: a motor, and each plate knocking home. */
+  gangwayBack(): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 0, 0.7, 0.2);
+    this.burst(out, { D: 1.25, type: 'bandpass', f: 210, f1: 330, q: 5, gain: 0.8, attack: 0.12 });
+    this.partial(out, { D: 1.2, type: 'sawtooth', f: 48, f1: 66, gain: 0.12, attack: 0.1 });
+    this.sheet(out, 0, 1.8, 0.4);
+    for (const at of [0.45, 0.78, 1.1]) this.sheet(out, at, 1.8, 0.6);
+  }
+
+  /**
+   * A vent's cover knocked off or landing: the thin sheet buckling, and a
+   * scrape of it after. `crawl`: somebody heavy going off down the duct
+   * behind it, in hollow knocks.
+   */
+  ventRattle(distance: number, crawl = false): void {
     if (!this.ctx) return;
     const a = this.atten(distance, 20) * 0.8 + 0.2;
-    const ctx = this.ctx;
-    const t0 = ctx.currentTime;
-    const clang = (at: number, f: number, gain: number, len: number): void => {
-      const t = t0 + at;
-      for (const m of [1, 2.76, 5.4]) {
-        const o = ctx.createOscillator();
-        o.type = 'triangle';
-        o.frequency.value = f * m;
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime((gain * a) / m, t + 0.005);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-        o.connect(g).connect(this.sfxBus);
-        o.start(t);
-        o.stop(t + len + 0.02);
-      }
-    };
-    clang(0, 310, 0.3, 0.5);
-    clang(0.32, 240, 0.22, 0.35);
+    const out = this.place(this.ctx, 0, 0.62 * a, 0.12);
+    this.sheet(out, 0, 1, 1);
+    this.sheet(out, 0.075 + Math.random() * 0.03, 0.8, 0.35);
+    this.burst(out, { at: 0.03, D: 0.24, type: 'bandpass', f: 900, f1: 420, q: 0.9, gain: 0.22, attack: 0.03 });
+    if (!crawl) return;
     // Knees and elbows in sheet metal, going away
-    for (let i = 0; i < 6; i++) clang(0.7 + i * 0.26, 150 + Math.random() * 40, 0.16 * (1 - i / 7), 0.18);
+    for (let i = 0; i < 6; i++) this.sheet(out, 0.45 + i * 0.26 + Math.random() * 0.05, 1.4, 0.42 * (1 - i / 7));
   }
 
   /** The breaker going over: a heavy mechanical clack. */
@@ -5230,46 +5242,30 @@ export class AudioManager {
   }
 
   /**
-   * Stairwell B's fire door kicked open onto the lot. The push bar slammed
-   * down throws the latch with a hard steel clack; the leaf flies round on
-   * its hinges into the wall stop — a hollow steel slab, so it bangs and then
-   * rings, low and long — the latch, closer arm and bar rattle in their
-   * fixings, and it bounces back off the stop.
+   * A steel door kicked or thrown open. The latch gives with a hard dull
+   * crack; the leaf flies round on its hinges into the stop, a hollow slab,
+   * so it booms; the frame shudders, and it bounces back off the stop.
    */
   stairDoorBang(): void {
     if (!this.ctx) return;
-    const ctx = this.ctx;
-    const out = this.place(ctx, 0, 0.9, 0.3);
+    const out = this.place(this.ctx, 0, 0.9, 0.22);
     const r = Math.random;
-    // The push bar
-    this.burst(out, { D: 0.02, type: 'bandpass', f: 2300, q: 2, gain: 0.55, attack: 0.001 });
-    this.partial(out, { D: 0.05, type: 'square', f: 640, f1: 210, gain: 0.12 });
-    this.burst(out, { at: 0.005, D: 0.06, type: 'lowpass', f: 900, gain: 0.5 });
+    // The latch, and the frame round it
+    this.burst(out, { D: 0.035, type: 'bandpass', f: 1500, q: 0.8, gain: 0.6, attack: 0.001 });
+    this.burst(out, { at: 0.004, D: 0.09, type: 'lowpass', f: 800, gain: 0.7 });
+    this.partial(out, { D: 0.13, type: 'sine', f: 120, f1: 52, gain: 0.5, attack: 0.002 });
     // The leaf hitting the stop
     const hit = 0.13 + r() * 0.03;
-    this.burst(out, { at: hit, D: 0.04, type: 'highpass', f: 1500, gain: 0.45, attack: 0.001 });
-    this.partial(out, { at: hit, D: 0.34, type: 'sine', f: 105 + r() * 15, f1: 44, glide: 0.22, gain: 0.85 });
-    this.burst(out, { at: hit, D: 0.22, type: 'lowpass', f: 650, gain: 0.85 });
-    this.clang(out, hit + 0.002, 128 + r() * 30, 0.2, 1.3, DOOR_MODES);
-    this.clang(out, hit + 0.003, 410 + r() * 80, 0.06, 0.6, DOOR_MODES);
-    // Rattle: bouncing, so the gaps open out
-    let at = hit + 0.04;
-    for (let k = 0; k < 7; k++) {
-      this.burst(out, {
-        at,
-        D: 0.015,
-        type: 'bandpass',
-        f: 1600 + r() * 1600,
-        q: 3,
-        gain: 0.3 * (1 - k / 8),
-        attack: 0.001
-      });
-      this.partial(out, { at, D: 0.04, type: 'triangle', f: 1200 + r() * 1200, gain: 0.04 * (1 - k / 8), attack: 0.001 });
-      at += 0.03 + k * 0.012 + r() * 0.02;
+    this.partial(out, { at: hit, D: 0.38, type: 'sine', f: 98 + r() * 12, f1: 38, glide: 0.24, gain: 0.9 });
+    this.sheet(out, hit, 2, 1);
+    // The frame shuddering: dull knocks, the gaps opening out
+    let at = hit + 0.06;
+    for (let k = 0; k < 4; k++) {
+      this.burst(out, { at, D: 0.03, type: 'bandpass', f: 340 + r() * 160, q: 2, gain: 0.35 * (1 - k / 5), attack: 0.002 });
+      at += 0.045 + k * 0.02 + r() * 0.02;
     }
     // The bounce back off the stop
-    this.partial(out, { at: hit + 0.3, D: 0.15, type: 'sine', f: 80, f1: 45, gain: 0.25 });
-    this.burst(out, { at: hit + 0.3, D: 0.1, type: 'lowpass', f: 500, gain: 0.3 });
+    this.sheet(out, hit + 0.31, 2, 0.28);
   }
 
   // ------------------------------------------------------------- boss music

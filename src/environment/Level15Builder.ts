@@ -3,6 +3,7 @@ import type { Collider } from './OfficeLevelBuilder';
 import type { CombatLevel } from '../scenes/CombatScene';
 import { makeCanvas, tiling } from './Level8Builder';
 import { mergeStatic } from './mergeStatic';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { suitModel } from '../entities/FieldSuit';
 
 /**
@@ -28,8 +29,15 @@ export const DAIS = { top: 0.75, steps: [[7.2, 0.25], [6.6, 0.5], [6.0, 0.75]] a
 export const PYLON = { r: 5.2, h: 8.6 };
 export const RING_Y = DAIS.top + 8.9;
 export const PAD = { r: 1.45 };
-/** Where the pedestal stands on the pad (its front toward +z, where he stands). */
-export const PODIUM = new THREE.Vector3(0, DAIS.top, -0.95);
+/**
+ * The platform he stands on to work it: a disc held up in the middle of the
+ * gimbal rings, nothing touching it, so the rings can go right round him:
+ * over his head, past the rail, and under the deck, their feet dipping into
+ * a well in the dais. `y` its top; the rings' middle a little over that.
+ */
+export const DECK = { y: 2.35, c: 3.2, well: 2.45, bridge: [1.3, 3.25] as [number, number] };
+/** Where the pedestal stands on the platform (its front toward +z, where he stands). */
+export const PODIUM = new THREE.Vector3(0, DECK.y, -0.98);
 /** The passage he comes in by. */
 export const ENTRY = { x0: -1.7, x1: 1.7, z0: ROOM.r - 0.5, z1: 31.5, h: 3.2 };
 /** The suit's alcove: its angle round the room (0 the way in, −π/2 the west wall). */
@@ -61,6 +69,10 @@ export interface Level15Data extends CombatLevel {
   suitMats: THREE.MeshStandardMaterial[];
   podium: { buttons: { cap: THREE.Mesh; mat: THREE.MeshStandardMaterial; at: THREE.Vector3; rest: number }[]; screen: ScreenSurface; front: THREE.Vector3 };
   rings: THREE.Group[];
+  /** The way across to the platform: three plates that slide back under the landing, and the gate that shuts after them. */
+  bridge: { plates: THREE.Group[]; gate: THREE.Group; colliders: Collider[]; gateCollider: Collider };
+  /** The arrow of light over the next button to be pressed. */
+  marker: THREE.Group;
   pylonGlow: THREE.MeshStandardMaterial;
   cableGlow: THREE.MeshStandardMaterial;
   padMat: THREE.MeshStandardMaterial;
@@ -572,6 +584,21 @@ function padTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** A thing that moves as one, folded into a mesh per material (its own turn and place kept). */
+function mergeRing(g: THREE.Group): THREE.Group {
+  const by = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  g.updateMatrixWorld(true);
+  const inv = g.matrixWorld.clone().invert();
+  for (const o of [...g.children] as THREE.Mesh[]) {
+    const geo = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(inv.clone().multiply(o.matrixWorld));
+    const m = o.material as THREE.Material;
+    by.set(m, [...(by.get(m) ?? []), geo]);
+    g.remove(o);
+  }
+  for (const [m, list] of by) g.add(new THREE.Mesh(mergeGeometries(list), m));
+  return g;
+}
+
 // ================================================================ builder
 
 export class Level15Builder {
@@ -628,6 +655,7 @@ export class Level15Builder {
     this.buildPylons();
     const emitter = this.buildEmitter();
     const rings = this.buildRings();
+    const bridge = this.buildDeck();
     const podium = this.buildPodium();
     this.buildSigns();
     this.buildConsoles();
@@ -652,6 +680,8 @@ export class Level15Builder {
       suitMats: this.suitMats,
       podium,
       rings,
+      bridge,
+      marker: this.marker,
       pylonGlow: this.pylonGlow,
       cableGlow: this.cableGlow,
       padMat: dais.padMat,
@@ -858,9 +888,12 @@ export class Level15Builder {
 
   private buildDais(): { padMat: THREE.MeshStandardMaterial; beam: THREE.Mesh } {
     const M = this.M;
-    const deck = new THREE.MeshStandardMaterial({ color: 0x3a4248, roughness: 0.3, metalness: 0.75 });
+    const deck = new THREE.MeshStandardMaterial({ color: 0x3a4248, roughness: 0.3, metalness: 0.75, side: THREE.DoubleSide, flatShading: true });
     for (const [r, top] of DAIS.steps) {
-      this.cyl(r, r, 0.25, 0, top - 0.125, 0, deck, 96);
+      // (hollow in the middle: the well the rings turn down into)
+      this.props.add(
+        new THREE.Mesh(new THREE.LatheGeometry([[DECK.well, top - 0.25], [DECK.well, top], [r, top], [r, top - 0.25]].map(([x, y]) => new THREE.Vector2(x, y)), 96), deck)
+      );
       // A nosing of yellow round each step's edge, and a lit strip under it
       const nose = new THREE.Mesh(new THREE.TorusGeometry(r, 0.035, 6, 96), M.yellow);
       nose.rotation.x = Math.PI / 2;
@@ -879,22 +912,22 @@ export class Level15Builder {
       const grate = this.box(0.5, 0.01, 1.2, p.x, p.y, p.z, M.black);
       grate.rotation.y = a;
     }
-    // The pad: a disc set into the deck, glowing rings, a raised collar round it
+    // The platform's pad: glowing rings, a raised collar round it
     const padMat = new THREE.MeshStandardMaterial({ color: 0x0a1218, emissive: 0xffffff, emissiveMap: padTexture(), emissiveIntensity: 0.5, roughness: 0.25, metalness: 0.4 });
-    const pad = new THREE.Mesh(new THREE.CircleGeometry(PAD.r, 64), padMat);
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(PAD.r - 0.06, 64), padMat);
     pad.rotation.x = -Math.PI / 2;
-    pad.position.y = DAIS.top + 0.012;
+    pad.position.y = DECK.y + 0.006;
     this.group.add(pad);
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(PAD.r + 0.06, 0.06, 10, 64), M.steel);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.y = DAIS.top + 0.03;
-    this.props.add(collar);
-    // The beam: a column of light from the emitter down to the pad, dark until the warp
+    // The beam: a column of light from the emitter down to the platform, dark until the warp; and its foot, in the well
     const beamMat = new THREE.MeshBasicMaterial({ color: 0xcfeeff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.1, PAD.r, 11, 32, 1, true), beamMat);
-    beam.position.y = DAIS.top + 5.5;
+    beam.position.y = DECK.y + 5.5;
     beam.renderOrder = 8;
     this.group.add(beam);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 1.5, DECK.y - 0.4, 32, 1, true), beamMat);
+    foot.position.y = (DECK.y - 0.3) / 2;
+    foot.renderOrder = 8;
+    this.group.add(foot);
     // Railing round the top's edge, open at the front where the steps come up
     const railR = DAIS.steps[2][0] - 0.2;
     const gap = 0.32;
@@ -1037,99 +1070,310 @@ export class Level15Builder {
     return g;
   }
 
-  /** Three gimbal rings round the pad, tilted, still until the warp. */
+  /** Three gimbal rings round the platform, stood like hoops he walks in through, until the machine's started. */
   private buildRings(): THREE.Group[] {
     const M = this.M;
     const out: THREE.Group[] = [];
-    [2.6, 2.35, 2.1].forEach((r, i) => {
+    [2.9, 2.6, 2.32].forEach((r, i) => {
       const g = new THREE.Group();
-      g.position.set(0, DAIS.top + 2.9, 0);
+      g.position.set(0, DECK.c, 0);
       this.group.add(g);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.07 + i * 0.01, 10, 96), M.steel);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.07, 10, 96), M.steel);
       g.add(ring);
-      const inner = new THREE.Mesh(new THREE.TorusGeometry(r - 0.09, 0.025, 6, 96), this.pylonGlow);
+      const inner = new THREE.Mesh(new THREE.TorusGeometry(r - 0.075, 0.025, 6, 96), this.pylonGlow);
       g.add(inner);
-      // Nodes round it
+      // Nodes round it, a copper winding between each and the next
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
-        const n = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.22), M.dark);
+        const n = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.2, 0.22), M.dark);
         n.position.set(Math.cos(a) * r, Math.sin(a) * r, 0);
         n.rotation.z = a;
         g.add(n);
+        const w = new THREE.Mesh(new THREE.TorusGeometry(r, 0.09, 8, 10, 0.24), M.copper);
+        w.rotation.z = a + Math.PI / 8 - 0.12;
+        g.add(w);
       }
-      g.rotation.set([0.4, 1.2, -0.7][i], [0, 0.9, 1.8][i], [0.2, -0.3, 0.6][i]);
-      out.push(g);
+      g.rotation.set([0.3, -0.12, -0.34][i], [0.12, 0.42, -0.36][i], 0);
+      g.userData.rest = g.quaternion.clone();
+      out.push(mergeRing(g));
     });
-    // The outermost ring's pivots: arms out to two of the pylons
+    return out;
+  }
+
+  /**
+   * The platform inside the rings, the way up to it, and the well under it.
+   * Steps up from the dais to a landing just outside where the rings swing;
+   * three plates across from there, which slide back under the landing when
+   * the machine starts, so there's nothing left for a ring to hit.
+   */
+  private buildDeck(): Level15Data['bridge'] {
+    const M = this.M;
+    const Y = DECK.y;
+    const W = 0.62;
+    // ---- The platform: a deck, a fat rim lit under its lip, lifters hanging below
+    this.cyl(PAD.r, PAD.r, 0.1, 0, Y - 0.05, 0, M.panel, 64);
+    this.cyl(PAD.r - 0.05, PAD.r - 0.45, 0.2, 0, Y - 0.2, 0, M.dark, 64);
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(PAD.r, 0.05, 8, 64), M.yellow);
+    lip.rotation.x = Math.PI / 2;
+    lip.position.y = Y - 0.02;
+    this.props.add(lip);
+    for (const [r, y] of [[PAD.r - 0.02, Y - 0.12], [0.82, Y - 0.31], [0.4, Y - 0.32]]) {
+      const t = new THREE.Mesh(new THREE.TorusGeometry(r, 0.035, 8, 64), this.pylonGlow);
+      t.rotation.x = Math.PI / 2;
+      t.position.y = y;
+      this.props.add(t);
+    }
+    for (let i = 0; i < 4; i++) {
+      const p = polar((i / 4) * Math.PI * 2 + Math.PI / 4, 0.62, Y - 0.36);
+      this.cyl(0.13, 0.17, 0.14, p.x, p.y, p.z, M.steel, 14);
+      this.cyl(0.1, 0.1, 0.02, p.x, p.y - 0.08, p.z, M.blue, 14);
+    }
+    this.colliders.push(...this.discAt(PAD.r, Y - 0.3, Y));
+    // Its rail, all the way round but for the way in
+    const rr = PAD.r - 0.06;
+    for (let i = 0; i < 40; i++) {
+      const a0 = (i / 40) * Math.PI * 2;
+      const a1 = ((i + 1) / 40) * Math.PI * 2;
+      const am = (a0 + a1) / 2;
+      if (Math.abs(Math.atan2(Math.sin(am), Math.cos(am))) < 0.45) continue;
+      const p0 = polar(a0, rr, Y);
+      const p1 = polar(a1, rr, Y);
+      for (const [y, r] of [[0.5, 0.016], [0.98, 0.028]]) {
+        const rail = this.cyl(r, r, p0.distanceTo(p1) + 0.01, (p0.x + p1.x) / 2, Y + y, (p0.z + p1.z) / 2, y > 0.9 ? M.yellow : M.steel, 8);
+        rail.lookAt(p1.x, Y + y, p1.z);
+        rail.rotateX(Math.PI / 2);
+      }
+      if (i % 4 === 3) this.cyl(0.022, 0.022, 0.98, p0.x, Y + 0.49, p0.z, M.steel, 8);
+      this.lineCollider(p0, p1, 0.06, Y, Y + 1.05, 0.4);
+    }
+    // ---- The well: a lit coil in the bottom of it, a hazard lip, a rail to keep people off
+    this.cyl(DECK.well, DECK.well, 0.02, 0, 0.012, 0, M.black, 64);
+    for (const [r, m] of [[2.15, this.cableGlow], [1.5, this.pylonGlow], [0.8, this.pylonGlow]] as const) {
+      const t = new THREE.Mesh(new THREE.TorusGeometry(r, 0.05, 8, 72), m);
+      t.rotation.x = Math.PI / 2;
+      t.position.y = 0.03;
+      this.props.add(t);
+    }
+    for (let i = 0; i < 16; i++) {
+      const p = polar((i / 16) * Math.PI * 2, 1.15, 0.04);
+      this.box(0.14, 0.05, 0.5, p.x, p.y, p.z, M.copper).rotation.y = (i / 16) * Math.PI * 2;
+    }
+    const lipW = new THREE.Mesh(new THREE.TorusGeometry(DECK.well + 0.05, 0.05, 8, 72), M.yellow);
+    lipW.rotation.x = Math.PI / 2;
+    lipW.position.y = DAIS.top + 0.02;
+    this.props.add(lipW);
+    const gr = 3.32;
+    for (let i = 0; i < 48; i++) {
+      const a0 = (i / 48) * Math.PI * 2;
+      const a1 = ((i + 1) / 48) * Math.PI * 2;
+      const am = (a0 + a1) / 2;
+      if (Math.abs(Math.atan2(Math.sin(am), Math.cos(am))) < 0.2) continue;
+      const p0 = polar(a0, gr, DAIS.top);
+      const p1 = polar(a1, gr, DAIS.top);
+      for (const y of [0.45, 0.9]) {
+        const rail = this.cyl(0.022, 0.022, p0.distanceTo(p1) + 0.01, (p0.x + p1.x) / 2, DAIS.top + y, (p0.z + p1.z) / 2, M.steel, 6);
+        rail.lookAt(p1.x, DAIS.top + y, p1.z);
+        rail.rotateX(Math.PI / 2);
+      }
+      if (i % 3 === 0) this.cyl(0.028, 0.028, 0.9, p0.x, DAIS.top + 0.45, p0.z, M.yellow, 6);
+      this.lineCollider(p0, p1, 0.07, DAIS.top, DAIS.top + 1.2, 0.4);
+    }
+    // ---- The steps up, and the landing at the top of them
+    const z0 = DECK.bridge[1];
+    const zL = z0 + 0.8;
+    const n = 7;
+    const rise = (Y - DAIS.top) / (n + 1);
+    const go = 0.26;
+    for (let i = 0; i < n; i++) {
+      const top = DAIS.top + rise * (i + 1);
+      const z = zL + (n - i - 0.5) * go;
+      this.box(W * 2, 0.05, go + 0.02, 0, top - 0.025, z, M.panel);
+      this.box(W * 2, 0.03, 0.03, 0, top - 0.01, z + go / 2, M.yellow);
+      this.box(W * 2 - 0.1, 0.02, 0.02, 0, top - 0.07, z + go / 2 - 0.03, this.cableGlow);
+      this.collide(-W, DAIS.top - 0.2, z - go / 2, W, top, z + go / 2);
+    }
+    this.box(W * 2 + 0.16, 0.1, zL - z0, 0, Y - 0.05, (z0 + zL) / 2, M.panel);
+    this.box(W * 2 + 0.16, 0.02, 0.09, 0, Y + 0.004, z0 + 0.045, M.yellow);
+    this.collide(-W - 0.08, DAIS.top, z0, W + 0.08, Y, zL);
+    const footZ = zL + n * go;
     for (const s of [-1, 1]) {
-      const arm = this.box(PYLON.r - 3.15, 0.12, 0.12, s * (2.8 + (PYLON.r - 3.15) / 2), DAIS.top + 2.9, 0, M.dark);
-      arm.rotation.y = 0;
+      // A string down each side, posts under the landing, rails up the steps and round it
+      const len = Math.hypot(footZ - zL, Y - DAIS.top);
+      const tilt = Math.atan2(Y - DAIS.top, footZ - zL);
+      const str = this.box(0.05, 0.24, len, s * (W + 0.03), (Y + DAIS.top) / 2 - 0.08, (zL + footZ) / 2, M.dark);
+      str.rotation.x = tilt;
+      const hand = this.cyl(0.026, 0.026, len, s * (W + 0.03), (Y + DAIS.top) / 2 + 0.98, (zL + footZ) / 2, M.yellow, 8);
+      hand.rotation.x = tilt + Math.PI / 2;
+      for (const [z, y] of [[footZ - 0.05, DAIS.top], [(zL + footZ) / 2, (Y + DAIS.top) / 2], [zL, Y], [z0 + 0.03, Y]]) this.cyl(0.024, 0.024, 1.0, s * (W + 0.03), y + 0.49, z, M.steel, 8);
+      this.cyl(0.026, 0.026, zL - z0, s * (W + 0.03), Y + 0.98, (z0 + zL) / 2, M.yellow, 8).rotation.x = Math.PI / 2;
+      this.cyl(0.018, 0.018, zL - z0, s * (W + 0.03), Y + 0.5, (z0 + zL) / 2, M.steel, 8).rotation.x = Math.PI / 2;
+      for (const z of [z0 + 0.08, zL - 0.05]) this.box(0.09, Y - DAIS.top - 0.1, 0.09, s * (W - 0.02), (Y + DAIS.top) / 2 - 0.05, z, M.dark);
+      this.collide(s > 0 ? W : -W - 0.12, DAIS.top, z0, s > 0 ? W + 0.12 : -W, Y + 1.05, footZ);
+      // (a lamp on each post at the foot: this way)
+      this.box(0.07, 0.07, 0.07, s * (W + 0.03), DAIS.top + 1.04, footZ - 0.05, M.green);
+    }
+    // ---- Across: three plates, the furthest out sliding back through the other two
+    const len = (z0 - DECK.bridge[0]) / 3;
+    const plates: THREE.Group[] = [];
+    const deckM = M.steel;
+    for (let i = 0; i < 3; i++) {
+      const g = new THREE.Group();
+      g.position.set(0, Y, z0 - (i + 0.5) * len);
+      g.userData.z = g.position.z;
+      g.userData.slide = (i + 1) * len + 0.02;
+      this.group.add(g);
+      const w = W * 2 - 0.06 - i * 0.05;
+      const y = -0.03 - i * 0.022;
+      this.box(w, 0.02, len + 0.02, 0, y, 0, deckM, g);
+      for (let k = 0; k < 5; k++) this.box(w - 0.12, 0.004, 0.035, 0, y + 0.012, (k / 5 - 0.4) * len, M.black, g);
+      for (const s of [-1, 1]) {
+        this.box(0.05, 0.03, len, s * (w / 2 - 0.025), y + 0.02, 0, this.pylonGlow, g);
+        this.cyl(0.016, 0.016, len, s * (w / 2 - 0.02), 0.9 - i * 0.05, 0, M.steel, 8, g).rotation.x = Math.PI / 2;
+        this.cyl(0.014, 0.014, 0.9 - i * 0.05, s * (w / 2 - 0.02), (0.9 - i * 0.05) / 2, -len / 2 + 0.03, M.steel, 8, g);
+      }
+      plates.push(mergeRing(g));
+    }
+    const cs = [
+      this.collide(-W, Y - 0.3, DECK.bridge[0] - 0.2, W, Y, z0),
+      this.collide(-W - 0.12, Y, PAD.r - 0.05, -W + 0.04, Y + 1.05, z0),
+      this.collide(W - 0.04, Y, PAD.r - 0.05, W + 0.12, Y + 1.05, z0)
+    ];
+    // The gate in the platform's rail: down flat till the way across has gone, then up
+    const gate = new THREE.Group();
+    gate.position.set(0, Y, 1.27);
+    this.group.add(gate);
+    for (const y of [0.5, 0.98]) this.cyl(0.022, 0.022, 1.2, 0, y, 0, y > 0.9 ? M.red : M.steel, 8, gate).rotation.z = Math.PI / 2;
+    for (const x of [-0.5, 0, 0.5]) this.cyl(0.018, 0.018, 0.98, x, 0.49, 0, M.steel, 8, gate);
+    const gateM = mergeRing(gate);
+    gateM.visible = false;
+    const gateCollider = this.collide(-0.7, Y, 1.2, 0.7, Y + 1.05, 1.36);
+    gateCollider.disabled = true;
+    return { plates, gate: gateM, colliders: cs, gateCollider };
+  }
+
+  /** The same as discCollider, but a slab in the air. */
+  private discAt(r: number, y0: number, y1: number, slice = 0.25): Collider[] {
+    const out: Collider[] = [];
+    for (let z = -r; z < r - 0.01; z += slice) {
+      const zm = Math.min(Math.abs(z), Math.abs(z + slice));
+      const hx = Math.sqrt(Math.max(0, r * r - zm * zm));
+      out.push({ box: new THREE.Box3(V(-hx, y0, z), V(hx, y1, z + slice)) });
     }
     return out;
   }
 
-  /** The pedestal on the pad: a column, a sloped desk with three guarded buttons, a small screen. */
+  private marker = new THREE.Group();
+
+  /**
+   * The pedestal on the platform: a column, and a wide sloped desk with
+   * nothing on it but its screen and three big buttons in a row, each lit in
+   * its own colour in a bright collar, its number over it, and what it does
+   * under it. An arrow of light hangs over whichever is next.
+   */
   private buildPodium(): Level15Data['podium'] {
     const M = this.M;
     const g = new THREE.Group();
     g.position.copy(PODIUM);
     this.group.add(g);
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 1.2, 20), M.dark);
-    body.position.y = 0.6;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 1.06, 20), M.dark);
+    body.position.y = 0.53;
     g.add(body);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.03, 8, 24), this.pylonGlow);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.06;
-    g.add(ring);
+    for (const [y, r] of [[0.06, 0.27], [0.92, 0.225]]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.025, 8, 24), this.pylonGlow);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = y;
+      g.add(ring);
+    }
     const desk = new THREE.Group();
-    desk.position.set(0, 1.25, 0.12);
-    desk.rotation.x = 0.55;
+    desk.position.set(0, 1.12, 0.1);
+    desk.rotation.x = 0.6;
     g.add(desk);
-    desk.add(new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.08, 0.5), M.panel));
-    const face = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.01, 0.44), M.black);
-    face.position.y = 0.045;
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.09, 0.62), M.panel);
+    desk.add(slab);
+    const face = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.012, 0.56), M.black);
+    face.position.y = 0.046;
     desk.add(face);
+    // A lit edge round the desk, so it can be seen from the door
+    for (const [w, d, x, z] of [[1.14, 0.02, 0, 0.31], [1.14, 0.02, 0, -0.31], [0.02, 0.62, 0.565, 0], [0.02, 0.62, -0.565, 0]]) {
+      const e = new THREE.Mesh(new THREE.BoxGeometry(w, 0.025, d), this.pylonGlow);
+      e.position.set(x, 0.045, z);
+      desk.add(e);
+    }
     const screen = screenSurface(5, 256, 128);
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.17), new THREE.MeshBasicMaterial({ map: screen.tex, toneMapped: false }));
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.19), new THREE.MeshBasicMaterial({ map: screen.tex, toneMapped: false }));
     scr.rotation.x = -Math.PI / 2;
-    scr.position.set(0, 0.052, -0.13);
+    scr.position.set(0, 0.054, -0.17);
     desk.add(scr);
     const buttons: Level15Data['podium']['buttons'] = [];
-    const labelC = makeCanvas(256, 64);
+    // What's printed round them: a coloured plate to each, its number, its name
+    const labelC = makeCanvas(1024, 320);
     const lg = labelC.getContext('2d')!;
-    lg.fillStyle = '#111';
-    lg.fillRect(0, 0, 256, 64);
-    lg.fillStyle = '#e8e8e8';
-    lg.font = 'bold 34px Arial';
+    lg.fillStyle = '#0c0e10';
+    lg.fillRect(0, 0, 1024, 320);
     lg.textAlign = 'center';
-    ['I', 'II', 'III'].forEach((s, i) => lg.fillText(s, 42 + i * 86, 46));
+    (
+      [
+        ['1', 'FIELD', '#ff4a32'],
+        ['2', 'SPIN', '#ffb428'],
+        ['3', 'WARP', '#3cff78']
+      ] as const
+    ).forEach(([num, name, c], i) => {
+      const x = 172 + i * 340;
+      lg.strokeStyle = c;
+      lg.lineWidth = 8;
+      lg.strokeRect(x - 156, 8, 312, 304);
+      lg.fillStyle = c;
+      lg.font = 'bold 64px Arial';
+      lg.fillText(num, x - 118, 68);
+      lg.fillRect(x - 152, 252, 304, 56);
+      lg.fillStyle = '#0a0a0a';
+      lg.font = 'bold 46px Arial';
+      lg.fillText(name, x, 297);
+    });
     const lt = new THREE.CanvasTexture(labelC);
     lt.colorSpace = THREE.SRGBColorSpace;
-    const label = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.07), new THREE.MeshBasicMaterial({ map: lt }));
+    lt.anisotropy = 8;
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(1.03, 0.322), new THREE.MeshBasicMaterial({ map: lt }));
     label.rotation.x = -Math.PI / 2;
-    label.position.set(0, 0.052, 0.19);
+    label.position.set(0, 0.054, 0.11);
     desk.add(label);
     for (let i = 0; i < 3; i++) {
-      const x = (i - 1) * 0.24;
-      const z = 0.06;
-      // A guard ring, the cap (mushroom), its lit rim
-      const guard = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.015, 6, 20), M.yellow);
-      guard.rotation.x = Math.PI / 2;
-      guard.position.set(x, 0.065, z);
-      desk.add(guard);
-      const mat = new THREE.MeshStandardMaterial({ color: [0x7a1010, 0x7a5a10, 0x107a2a][i], emissive: [0xff3020, 0xffb020, 0x30ff60][i], emissiveIntensity: 0.15, roughness: 0.3 });
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.045, 20), mat);
-      cap.position.set(x, 0.075, z);
+      const x = (i - 1) * 0.342;
+      const z = 0.095;
+      const mat = new THREE.MeshStandardMaterial({ color: [0x7a0a06, 0x7a4a04, 0x066a22][i], emissive: [0xff1808, 0xff9000, 0x10ff48][i], emissiveIntensity: 0.12, roughness: 0.42 });
+      // A steel well, a collar lit in its colour, the cap: a big domed mushroom
+      const well = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.03, 32), M.steel);
+      well.position.set(x, 0.066, z);
+      desk.add(well);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.013, 8, 36), mat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.set(x, 0.085, z);
+      desk.add(collar);
+      const cap = new THREE.Mesh(
+        new THREE.LatheGeometry([[0, 0.034], [0.03, 0.032], [0.056, 0.024], [0.074, 0.01], [0.08, -0.006], [0.078, -0.02], [0.0, -0.02]].map(([a, b]) => new THREE.Vector2(a, b)).reverse(), 32),
+        mat
+      );
+      cap.position.set(x, 0.112, z);
       desk.add(cap);
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 12), M.steel);
-      stem.position.set(x, 0.05, z);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 16), M.steel);
+      stem.position.set(x, 0.08, z);
       desk.add(stem);
       g.updateMatrixWorld(true);
-      buttons.push({ cap, mat, at: cap.getWorldPosition(new THREE.Vector3()), rest: 0.075 });
+      buttons.push({ cap, mat, at: cap.localToWorld(V(0, 0.03, 0)), rest: 0.112 });
     }
-    this.collide(PODIUM.x - 0.35, 0, PODIUM.z - 0.35, PODIUM.x + 0.35, DAIS.top + 1.35, PODIUM.z + 0.3);
+    // The arrow over the next one: a solid of light, pointing down at it, a ring round its foot
+    const arrow = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, toneMapped: false, fog: false });
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.085, 4), arrow);
+    tip.rotation.x = Math.PI;
+    tip.position.y = 0.045;
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.03), arrow);
+    tail.position.y = 0.125;
+    this.marker.add(tip, tail);
+    this.marker.userData.mat = arrow;
+    this.group.add(this.marker);
+    this.collide(PODIUM.x - 0.56, DECK.y, PODIUM.z - 0.3, PODIUM.x + 0.56, DECK.y + 1.3, PODIUM.z + 0.36);
     this.screens.push(screen);
-    return { buttons, screen, front: V(PODIUM.x, DAIS.top, PODIUM.z + 0.68) };
+    return { buttons, screen, front: V(PODIUM.x, DECK.y, PODIUM.z + 0.75) };
   }
 
   // ------------------------------------------------------------- signs
@@ -1750,7 +1994,7 @@ export class Level15Builder {
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-    s.position.set(0, DAIS.top + 2.9, 0);
+    s.position.set(0, DECK.c, 0);
     s.scale.setScalar(9);
     s.renderOrder = 7;
     this.group.add(s);
@@ -1761,7 +2005,7 @@ export class Level15Builder {
 
   private buildLights(): Level15Data['lights'] {
     const center = new THREE.PointLight(0xbfe6ff, 26, 26, 1.35);
-    center.position.set(0, DAIS.top + 3.4, 0);
+    center.position.set(0, DECK.y + 2.7, 0);
     this.group.add(center);
     const ring: THREE.PointLight[] = [];
     for (let i = 0; i < 4; i++) {

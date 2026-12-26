@@ -3,7 +3,7 @@ import * as CANNON from 'cannon-es';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { Level15Builder, type Level15Data, PAD, PODIUM, DAIS } from '../environment/Level15Builder';
+import { Level15Builder, type Level15Data, PAD, DAIS, DECK } from '../environment/Level15Builder';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
@@ -238,6 +238,13 @@ const EXAMINE: [number, HandKey, HandKey, number][] = [
 
 // ================================================================ scene
 
+const WHITE = new THREE.Color(0xffffff);
+const TILT = new THREE.Quaternion();
+const LEAN = new THREE.Euler();
+
+/** How loud the room's song is (the user wants it low). */
+const SONG_LEVEL = 0.2;
+
 interface PropBody {
   mesh: THREE.Object3D;
   body: CANNON.Body;
@@ -269,6 +276,8 @@ export class Level15Scene extends CombatScene<Level15Data> {
   private ledT = 0;
   private screenI = 0;
   private ringSpeed = [0, 0, 0];
+  /** How far the way across to the platform has slid back (0 across, 1 gone). */
+  private bridgeK = 0;
   private robots: RobotArm[] = [];
   private from = { yaw: 0, pitch: 0, pos: new THREE.Vector3() };
 
@@ -362,6 +371,8 @@ export class Level15Scene extends CombatScene<Level15Data> {
       })
     );
     this.hum = audio.portalHum();
+    // The room's song, low: under the machine, not over it
+    audio.startTrackMusic('audio/portal-room.mp3', 0, 0, SONG_LEVEL, 6);
     this.rumble = audio.rumbleLoop();
     this.rumble.set(0);
     // Two service arms on the deck, tending the rings and the pylons
@@ -390,6 +401,7 @@ export class Level15Scene extends CombatScene<Level15Data> {
     this.hum?.stop();
     this.rumble?.stop();
     this.klaxon?.stop();
+    this.ctx.audio.stopTrackMusic(0.8);
     this.visor?.dispose();
     this.breath?.stop();
     this.ctx.engine.renderer.toneMappingExposure = this.exposure0;
@@ -573,9 +585,9 @@ export class Level15Scene extends CombatScene<Level15Data> {
         return;
       }
     }
-    // The pedestal: stood on the pad in front of it
-    const onPad = Math.hypot(pos.x, pos.z) < PAD.r + 0.2 && pos.y > DAIS.top - 0.1;
-    const near = onPad && Math.hypot(pos.x - L.podium.front.x, pos.z - L.podium.front.z) < 0.85;
+    // The pedestal: stood on the platform in front of it
+    const onPad = Math.hypot(pos.x, pos.z) < PAD.r + 0.1 && pos.y > DECK.y - 0.1;
+    const near = onPad && Math.hypot(pos.x - L.podium.front.x, pos.z - L.podium.front.z) < 0.9;
     if (near && this.pressT < 0 && this.stage < 3) {
       this.padPromptOn = true;
       if (this.ctx.input.wasPressed('KeyE')) {
@@ -594,10 +606,16 @@ export class Level15Scene extends CombatScene<Level15Data> {
     if (this.pressT >= 0) {
       this.pressT += dt;
       const b = L.podium.buttons[this.pressI];
+      // (his eyes go to it with his hand)
+      const eye = yawPitchTo(p.camera.getWorldPosition(new THREE.Vector3()), b.at);
+      const turn = Math.min(1, dt * 9) * (this.pressT < 0.5 ? 1 : 0);
+      p.yaw += wrapAngle(eye.yaw - p.yaw) * turn;
+      p.pitch += (Math.max(-1.0, eye.pitch + 0.12) - p.pitch) * turn;
       const cam = p.camera;
       cam.updateMatrixWorld(true);
       const target = cam.worldToLocal(b.at.clone());
-      const f = target.clone().sub(V(0.18, -0.25, 0)).normalize();
+      // (down on to it over the desk's near edge, not up through it)
+      const f = V(-0.12, -0.42, -0.9).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
       const contact = target.clone().addScaledVector(f, -0.155);
       const before = contact.clone().addScaledVector(f, -0.07);
       const press = hk([0, 0, 0], [0, 0, -1], [0, -1, 0], 0.9, 0.05);
@@ -612,7 +630,7 @@ export class Level15Scene extends CombatScene<Level15Data> {
       this.arms.visible = true;
       this.arms.pose('r', key);
       this.arms.pose('l', REST_L);
-      b.cap.position.y = b.rest - 0.018 * smooth((t - 0.34) / 0.06) * (1 - smooth((t - 0.5) / 0.1));
+      b.cap.position.y = b.rest - 0.024 * smooth((t - 0.34) / 0.06) * (1 - smooth((t - 0.5) / 0.1));
       if (t >= 0.4 && t - dt < 0.4) this.pressed(this.pressI);
       if (t > 0.9) {
         this.pressT = -1;
@@ -623,8 +641,17 @@ export class Level15Scene extends CombatScene<Level15Data> {
     }
     // The buttons' lights: the next one blinking, the pressed ones lit
     L.podium.buttons.forEach((b, i) => {
-      b.mat.emissiveIntensity = i < this.stage ? 2.4 : i === this.stage && this.suited ? 0.8 + 0.8 * Math.max(0, Math.sin(this.t * 6)) : 0.15;
+      b.mat.emissiveIntensity = i < this.stage ? 0.95 : i === this.stage && this.suited ? 0.35 + 0.75 * Math.max(0, Math.sin(this.t * 6)) : 0.12;
     });
+    // And the arrow over it, bobbing
+    const next = this.phase === 'play' && this.suited && this.pressT < 0 ? L.podium.buttons[this.stage] : null;
+    L.marker.visible = !!next;
+    if (next) {
+      L.marker.position.copy(next.at);
+      L.marker.position.y += 0.07 + 0.025 * Math.sin(this.t * 5);
+      L.marker.rotation.y = this.t * 1.6;
+      (L.marker.userData.mat as THREE.MeshBasicMaterial).color.copy(next.mat.emissive).lerp(WHITE, 0.35);
+    }
     this.denyT = Math.max(0, this.denyT - dt);
   }
 
@@ -634,6 +661,15 @@ export class Level15Scene extends CombatScene<Level15Data> {
     audio.breakerThrow();
     audio.uiBeep(true);
     this.stage = i + 1;
+    if (i === 0) {
+      // The way across goes, and the gate comes up behind him: nothing in the rings' way
+      const B = this.level.bridge;
+      for (const c of B.colliders) c.disabled = true;
+      B.gateCollider.disabled = false;
+      audio.gangwayBack();
+      const p = this.player.position;
+      p.z = Math.min(p.z, 0.75);
+    }
     this.shake = Math.max(this.shake, 0.25 + i * 0.15);
     if (this.stage === 1) audio.powerUp();
     if (this.stage === 2) {
@@ -726,6 +762,7 @@ export class Level15Scene extends CombatScene<Level15Data> {
     this.phase = 'end';
     this.phaseT = 0;
     // It stops: silence, black
+    this.ctx.audio.stopTrackMusic(0.05);
     this.hum?.stop();
     this.hum = null;
     this.rumble?.stop();
@@ -751,8 +788,20 @@ export class Level15Scene extends CombatScene<Level15Data> {
     const k = this.phase === 'warp' ? 0.6 + 0.4 * clamp01(this.warpT / 10) : this.stage * 0.2;
     const w = this.phase === 'warp' ? clamp01(this.warpT / 10.5) : 0;
     // The gimbal rings: still, then turning, then a blur
-    const want = this.phase === 'warp' ? [1.2 + 9 * w * w, 1.6 + 11 * w * w, 2.2 + 14 * w * w] : this.stage === 0 ? [0.05, 0.07, 0.09] : this.stage === 1 ? [0.25, 0.35, 0.5] : [0.6, 0.85, 1.1];
+    const want = this.phase === 'warp' ? [1.2 + 9 * w * w, 1.6 + 11 * w * w, 2.2 + 14 * w * w] : this.stage === 1 ? [0.25, 0.35, 0.5] : [0.6, 0.85, 1.1];
+    // The way across first: plate after plate back under the landing; the rings wait for it
+    const B = L.bridge;
+    if (this.stage > 0) this.bridgeK = Math.min(1, this.bridgeK + dt / 1.1);
+    for (const pl of B.plates) pl.position.z = (pl.userData.z as number) + (pl.userData.slide as number) * smooth(this.bridgeK);
+    B.gate.visible = this.bridgeK > 0.05;
+    B.gate.scale.y = Math.max(0.02, smooth((this.bridgeK - 0.05) * 2));
     L.rings.forEach((r, i) => {
+      if (this.bridgeK < 1) {
+        // Stood open, each stirring a little in its field
+        const w1 = Math.sin(this.t * (0.5 + i * 0.13) + i * 2) * 0.045;
+        r.quaternion.copy(r.userData.rest as THREE.Quaternion).multiply(TILT.setFromEuler(LEAN.set(w1, w1 * 0.7, this.t * 0.06 * (i % 2 ? -1 : 1))));
+        return;
+      }
       this.ringSpeed[i] += (want[i] - this.ringSpeed[i]) * Math.min(1, dt * 0.8);
       const s = this.ringSpeed[i] * dt;
       if (i === 0) r.rotateX(s);
@@ -774,7 +823,7 @@ export class Level15Scene extends CombatScene<Level15Data> {
     halo.opacity = 0.32 + 0.1 * Math.sin(this.t * 1.3) + 0.25 * k + 0.4 * w;
     L.halo.scale.setScalar(9 + 1.5 * Math.sin(this.t * 0.9) + 6 * w);
     const beam = L.beam.material as THREE.MeshBasicMaterial;
-    beam.opacity = this.phase === 'warp' ? Math.max(0.08, clamp01((this.warpT - 1.5) / 6)) * (0.7 + 0.3 * Math.sin(this.t * 40)) : 0.07 + 0.03 * pulse + 0.05 * this.stage;
+    beam.opacity = this.phase === 'warp' ? Math.max(0.08, clamp01((this.warpT - 1.5) / 6)) * (0.7 + 0.3 * Math.sin(this.t * 40)) : 0.02 + 0.012 * pulse + 0.02 * this.stage;
     L.lights.center.intensity = 26 + 10 * this.stage + 4 * pulse + (this.phase === 'warp' ? 160 * w * w : 0);
     L.lights.center.color.setRGB(0.75 + 0.25 * w, 0.9 + 0.1 * w, 1);
     // The room lights flicker in the warp
@@ -925,4 +974,3 @@ export class Level15Scene extends CombatScene<Level15Data> {
   }
 }
 
-void PODIUM;

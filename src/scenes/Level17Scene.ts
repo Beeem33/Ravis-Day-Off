@@ -1204,7 +1204,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
       if (k >= 1) {
         if (kd.kind === 'door') this.doorDown(kd);
         else {
-          this.ctx.audio.magStrike();
           this.ctx.audio.ventRattle(kd.at.distanceTo(this.player.position));
         }
       }
@@ -3690,7 +3689,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (kd.kind === 'door') audio.stairDoorBang();
     else {
       audio.ventRattle(0);
-      audio.magStrike();
     }
     this.shake = Math.max(this.shake, kd.kind === 'door' ? 0.6 : 0.35);
     // B-7's door going in: the song, on the boot

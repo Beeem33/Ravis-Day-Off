@@ -1489,7 +1489,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     const L = this.level;
     L.ventCover.position.copy(L.ventCoverOff.pos);
     L.ventCover.rotation.copy(L.ventCoverOff.rot);
-    if (sound) this.ctx.audio.ventRattle(this.player.position.distanceTo(L.ventMouth));
+    if (sound) this.ctx.audio.ventRattle(this.player.position.distanceTo(L.ventMouth), true);
   }
 
   // ------------------------------------------------------------------ fight

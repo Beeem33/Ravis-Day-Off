@@ -239,6 +239,7 @@ export class Level20Scene implements GameScene {
   private unsubs: (() => void)[] = [];
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
   private clickHandler = (): void => {
+    if (this.phase === 'dead') return this.retry();
     if (this.phase === 'fight' && !this.ctx.input.pointerLocked) this.ctx.input.requestPointerLock();
   };
   private warmed = false;
@@ -2241,13 +2242,17 @@ export class Level20Scene implements GameScene {
     this.drops.visible = true;
   }
 
+  /** Back to the start of the fight: a click or a key, once he's been down a moment. */
+  private retry(): void {
+    if (this.handedOff || performance.now() - this.deadAt <= 1500) return;
+    this.handedOff = true;
+    this.ctx.bus.emit(Events.RestartLevel20, { checkpoint: 1 });
+  }
+
   private onKey(e: KeyboardEvent): void {
     if (this.phase === 'dead') {
       if (e.code === 'Escape') this.ctx.bus.emit(Events.ReturnToMenu);
-      else if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') && performance.now() - this.deadAt > 1500 && !this.handedOff) {
-        this.handedOff = true;
-        this.ctx.bus.emit(Events.RestartLevel20, { checkpoint: 1 });
-      }
+      else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.retry();
       return;
     }
     if (this.phase === 'intro' && (e.code === 'Space' || e.code === 'Enter') && this.t > 1) {

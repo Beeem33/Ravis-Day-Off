@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { withShotgun } from './GunModels';
 import type { FPSPlayer } from './FPSPlayer';
-import { FirstPersonArms, grip } from './RaviVisual';
+import { FirstPersonArms, grip, reframe } from './RaviVisual';
+import { handShell, ShellReload, type ShellReloadGun } from './ShellReload';
+import { gunWorks } from './GunWorks';
 import { quadShotgunModel } from './QuadShotgun';
 
 /**
@@ -87,33 +89,26 @@ export class ShotgunViewmodel {
 
   // ---- Shell-by-shell reload
   private supportHand!: THREE.Mesh;
-  private loadingShell!: THREE.Mesh;
-  private handHome = new THREE.Vector3(-0.01, -0.055, -0.16); // on the forend
+  private load!: ShellReload;
+  /** Its bolt and shell lifter (the quad-barrel's are its own). */
+  private works: ((slide: number, lift: number) => void) | null = null;
   /** Ravi's own arms, laid onto the box hands each frame. */
   private arms!: FirstPersonArms;
-  reloading = false;
-  private reloadT = 0;
-  private shellsToLoad = 0;
-  private shellsDone = 0;
-  static readonly SHELL_TIME = 0.55;
+  static readonly SHELL_TIME = 0.53;
   onReloadEvent: ((e: 'shellIn' | 'done') => void) | null = null;
+
+  get reloading(): boolean {
+    return this.load.reloading;
+  }
 
   /** Begin loading `count` shells. Returns false if already reloading. */
   startReload(count: number): boolean {
-    if (this.reloading || count <= 0) return false;
-    this.reloading = true;
-    this.reloadT = 0;
-    this.shellsToLoad = count;
-    this.shellsDone = 0;
-    return true;
+    return this.load.start(count);
   }
 
   /** Stop after the shell currently being seated (classic pump-gun interrupt). */
   cancelReload(): void {
-    if (!this.reloading) return;
-    // Finish the shell already in hand and stop: pin the target now, so it
-    // doesn't creep up one shell at a time as each one goes in
-    this.shellsToLoad = Math.min(this.shellsToLoad, this.shellsDone + 1);
+    this.load.cancel();
   }
 
   constructor(camera: THREE.PerspectiveCamera) {
@@ -164,21 +159,11 @@ export class ShotgunViewmodel {
     this.pump.add(this.supportHand);
     mkForearm(this.supportHand, new THREE.Vector3(-0.18, -0.22, 0.3));
     // A fresh shell held in the left hand during reloads
-    this.loadingShell = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0105, 0.0105, 0.06, 10),
-      new THREE.MeshStandardMaterial({ color: 0xb32222, roughness: 0.6 })
-    );
-    const brass = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0115, 0.0115, 0.014, 10),
-      new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.35 })
-    );
-    brass.position.y = -0.033;
-    this.loadingShell.add(brass);
-    this.loadingShell.visible = false;
-    this.supportHand.add(this.loadingShell);
     // Ravi's real arms ride the two box hands; the boxes stop drawing once his model is in
     this.arms = new FirstPersonArms(this.root, camera).set('r', gripHand, GRIP_R).set('l', this.supportHand, GRIP_L);
     this.arms.replaces(skin, sleeve);
+    this.load = new ShellReload(ShotgunViewmodel.loading(this.gun, handShell()));
+    this.load.onEvent = (e) => this.onReloadEvent?.(e);
 
     // Muzzle anchor + flash, on the modelled barrel's bore
     this.muzzle.position.set(0, 0.042, -0.509);
@@ -225,6 +210,7 @@ export class ShotgunViewmodel {
         const part = scene.getObjectByName(name);
         if (part) this.forend.attach(part);
       }
+      if (!this.quad) this.works = gunWorks(scene);
     });
   }
 
@@ -315,6 +301,7 @@ export class ShotgunViewmodel {
     const q = quadShotgunModel();
     this.quad = q.group;
     this.quadGauge = q.setPressure;
+    this.works = q.works;
     this.model.visible = false;
     this.gun.add(q.group);
     q.pump.removeFromParent();
@@ -411,89 +398,32 @@ export class ShotgunViewmodel {
   }
 
   /**
-   * Drives the shell-by-shell reload. The gun rolls up and to the left so
-   * the loading port under the receiver faces the left hand; the hand
-   * cycles: drop to grab a shell, ride up to the port, thumb it in.
-   * Returns [rotX, rotY, rotZ, posX, posY, posZ] offsets for the gun root.
+   * How it's loaded: rolled up and to the left, so the port under the
+   * receiver (the quad-barrel's: see QuadShotgun) faces his left hand.
    */
-  private updateReload(dt: number): [number, number, number, number, number, number] {
-    if (!this.reloading) {
-      this.supportHand.position.set(0, -0.008, 0.01);
-      this.loadingShell.visible = false;
-      return [0, 0, 0, 0, 0, 0];
-    }
-    this.reloadT += dt;
-    const ease = (x: number) => x * x * (3 - 2 * x);
-    const c01 = (x: number) => Math.min(1, Math.max(0, x));
-    const S = ShotgunViewmodel.SHELL_TIME;
-
-    const idx = Math.floor(this.reloadT / S);
-    const totalWanted = this.shellsToLoad;
-    // A shell counts on a thin slice of its cycle; a frame longer than that
-    // slice (anything under ~70fps) could step clean over it, and a shell
-    // never counted meant the tube never filled and the reload never ended.
-    // Any shell whose cycle has gone by is in, whether or not a frame landed
-    // on its moment.
-    while (this.shellsDone < Math.min(idx, totalWanted)) {
-      this.shellsDone++;
-      this.loadingShell.visible = false;
-      this.loadingShell.scale.setScalar(1);
-      this.onReloadEvent?.('shellIn');
-    }
-    if (idx >= totalWanted && this.shellsDone >= totalWanted) {
-      // Ease back out over the last 0.2s
-      const outK = ease(c01((this.reloadT - totalWanted * S) / 0.2));
-      this.supportHand.position.set(0, -0.008, 0.01);
-      this.loadingShell.visible = false;
-      const inBlend = 1 - outK;
-      if (outK >= 1) {
-        this.reloading = false;
-        this.onReloadEvent?.('done');
-      }
-      return [0.35 * inBlend, 0.12 * inBlend, -0.55 * inBlend, 0.04 * inBlend, 0.02 * inBlend, 0.1 * inBlend];
-    }
-
-    // Pose held for the whole reload: rolled left, port toward the camera-left
-    const inBlend = ease(c01(this.reloadT / 0.18));
-    const rot: [number, number, number] = [0.35 * inBlend, 0.12 * inBlend, -0.55 * inBlend];
-    const pos: [number, number, number] = [0.04 * inBlend, 0.02 * inBlend, 0.1 * inBlend];
-
-    // Per-shell hand cycle, in pump-local space (hand is a child of the pump)
-    const k = c01((this.reloadT - idx * S) / S);
-    const below = new THREE.Vector3(-0.12, -0.3, 0.14); // down off-screen grabbing a shell
-    const atPort = new THREE.Vector3(-0.015, -0.075, 0.24); // under the receiver's port
-    if (k < 0.35) {
-      // Coming up with a fresh shell
-      const j = ease(k / 0.35);
-      this.supportHand.position.lerpVectors(below, atPort, j);
-      this.loadingShell.visible = true;
-      this.loadingShell.position.set(0, 0.01, 0.05);
-      this.loadingShell.rotation.set(Math.PI / 2 - 0.3, 0, 0);
-    } else if (k < 0.6) {
-      // Thumbing it into the tube
-      const j = ease((k - 0.35) / 0.25);
-      this.supportHand.position.copy(atPort).add(new THREE.Vector3(0, 0.015 * j, -0.02 * j));
-      this.loadingShell.position.set(0, 0.01, 0.05 - 0.05 * j);
-      this.loadingShell.scale.setScalar(1 - 0.6 * j);
-      if (j > 0.9 && this.shellsDone === idx) {
-        this.shellsDone++;
-        this.loadingShell.visible = false;
-        this.loadingShell.scale.setScalar(1);
-        this.onReloadEvent?.('shellIn');
-      }
-    } else {
-      // Hand drops away for the next shell (or to wrap up)
-      const j = ease((k - 0.6) / 0.4);
-      this.supportHand.position.lerpVectors(atPort, below, j);
-      this.loadingShell.visible = false;
-    }
-    return [...rot, ...pos];
+  private static loading(gun: THREE.Object3D, shell: THREE.Object3D): ShellReloadGun {
+    return {
+      gun,
+      shell,
+      shellTime: ShotgunViewmodel.SHELL_TIME,
+      lead: 0.18,
+      tail: 0.38,
+      rot: [0.44, 0.38, -1.1],
+      pos: [-0.1, 0.17, -0.04],
+      pocket: { p: [0.07, -0.41, 0.11], nose: [0.3, 0.62, -0.72] },
+      rise: { p: [-0.01, -0.155, 0.09], nose: [0.32, 0.5, -0.8] },
+      enter: { p: [-0.004, -0.062, 0.062], nose: [0.14, 0.34, -0.93] },
+      mid: { p: [0, -0.044, 0.02], nose: [0, 0.08, -1] },
+      seat: { p: [0, -0.04, -0.066], nose: [0, 0, -1] },
+      push: { p: [0.004, -0.056, 0.02], nose: [0.08, 0.16, -0.98] },
+      away: { p: [-0.05, -0.12, 0.05], nose: [0.3, 0.3, -0.9] }
+    };
   }
 
   update(dt: number, player: FPSPlayer, mouseDX: number, mouseDY: number, aiming: boolean): void {
     this.supportHand.visible = !this.hideSupportHand;
     const sprinting = player.sprinting && player.currentSpeed > 4.5;
-    const [rlX, rlY, rlZ, rlPosX, rlPosY, rlPosZ] = this.updateReload(dt);
+    const [rlX, rlY, rlZ, rlPosX, rlPosY, rlPosZ] = this.load.update(dt, () => reframe(GRIP_L, this.gun.matrixWorld.clone().invert().multiply(this.supportHand.matrixWorld)));
     const [pumpSlide, pumpPitch] = this.updatePump(dt);
     this.aimBlend += ((aiming && !sprinting && !this.reloading ? 1 : 0) - this.aimBlend) * Math.min(1, dt * 12);
     this.sprintBlend += ((sprinting ? 1 : 0) - this.sprintBlend) * Math.min(1, dt * 8);
@@ -549,6 +479,8 @@ export class ShotgunViewmodel {
       this.root.rotation.x -= s * 1.1;
     }
     this.root.visible = this.stow < 0.995;
+    this.works?.(pumpSlide, this.load.lifter);
+    if (!this.load.arm(this.arms, this.hideSupportHand)) this.arms.set('l', this.supportHand, GRIP_L);
     this.arms.update();
 
     if (this.flashTimer > 0) {

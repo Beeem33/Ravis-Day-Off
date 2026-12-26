@@ -405,7 +405,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
           this.paperHit(end);
           return end;
         },
-        addDebris: (m, b) => this.addDebris(m, b),
+        addDebris: (m, b, life) => this.addDebris(m, b, life),
         dropMagazine: (p) => this.dropMagazine(p)
       },
       // (the quad-barrel didn't make it through the receiver; the shotgun did)

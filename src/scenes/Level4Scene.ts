@@ -250,7 +250,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
         world: this.world,
         particles: this.particles,
         castBullet: (o, d) => this.castBullet(o, d, null),
-        addDebris: (m, b) => this.addDebris(m, b),
+        addDebris: (m, b, life) => this.addDebris(m, b, life),
         dropMagazine: (p) => this.dropMagazine(p)
       },
       loadoutFor('level4'),

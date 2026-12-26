@@ -41,6 +41,28 @@ export function seaHeight(x: number, z: number, t: number): number {
 
 const f = (v: number): string => v.toFixed(5);
 
+/** How many places at once the sea remembers something having gone through it. */
+const HOLES = 12;
+const HOLES_GLSL = /* glsl */ `
+  uniform vec4 uHoles[${HOLES}]; // where (xz), when, how hard
+  uniform float uHoled;          // any at all
+  // The top of the sea where something's come up through it or gone in: heaped up, then rings running out
+  float holeRise(vec2 p, float t) {
+    if (uHoled < 0.5) return 0.0;
+    float h = 0.0;
+    for (int i = 0; i < ${HOLES}; i++) {
+      vec4 o = uHoles[i];
+      float a = t - o.z;
+      if (o.w <= 0.0 || a < 0.0 || a > 3.0) continue;
+      float d = distance(p, o.xy);
+      if (d > 6.0) continue;
+      float r = d - 0.25 - 1.7 * a;
+      h += o.w * (0.075 * exp(-1.3 * a) * cos(6.5 * r) * exp(-2.6 * r * r) + 0.07 * smoothstep(0.0, 0.07, a) * exp(-5.0 * a) * exp(-3.2 * d * d));
+    }
+    return h;
+  }
+`;
+
 const SWELL_GLSL = /* glsl */ `
   // Height in x, slope in yz. fp: metres to a pixel (or a gap in the mesh); what's finer than that is left out
   vec3 swell(vec2 p, float t, float fp) {
@@ -245,6 +267,9 @@ export class SunsetSea {
   private envRT: THREE.WebGLRenderTarget | null = null;
   private pmrem: THREE.PMREMGenerator | null = null;
 
+  private readonly holes = Array.from({ length: HOLES }, () => new THREE.Vector4(0, 0, -99, 0));
+  private hole = 0;
+
   constructor(fine: boolean) {
     const domeVert = /* glsl */ `
       varying vec3 vDir;
@@ -321,6 +346,8 @@ export class SunsetSea {
         uPano: { value: this.pano.texture },
         uVan: { value: new THREE.Vector4(0, 0, 0, -1) },
         uWay: { value: 1 },
+        uHoles: { value: this.holes },
+        uHoled: { value: 0 },
         uGrid: { value: new THREE.Vector2(26 / rings, (Math.PI * 2) / segs) },
         uFar: { value: 0 }
       },
@@ -330,12 +357,14 @@ export class SunsetSea {
         varying vec3 vWorld;
         varying vec2 vRest;
         ${SWELL_GLSL}
+        ${HOLES_GLSL}
         void main() {
           vec4 w = modelMatrix * vec4(position, 1.0);
           vRest = w.xz;
           float r = length(position.xz);
           float gap = max(uGrid.x + r * 0.012, r * uGrid.y);
           w.y += swell(w.xz, uTime, gap).x + wakeRise(w.xz) * (1.0 - smoothstep(0.7, 2.4, gap));
+          w.y += holeRise(w.xz, uTime) * (1.0 - smoothstep(0.25, 0.7, gap));
           // (kept out of the van: pushed down under its floor)
           vec2 q = abs(vanFrame(w.xz));
           w.y -= 1.1 * (1.0 - smoothstep(4.0, 4.5, q.x)) * (1.0 - smoothstep(1.15, 1.45, q.y)) * step(0.001, uWay);
@@ -351,6 +380,7 @@ export class SunsetSea {
         ${SKY_GLSL}
         ${SEA_GLSL}
         ${SWELL_GLSL}
+        ${HOLES_GLSL}
         ${EQUIRECT}
         void main() {
           vec2 p = vRest;
@@ -365,6 +395,10 @@ export class SunsetSea {
           float e = max(0.12, fp);
           float w0 = wakeRise(p);
           vec2 wg = vec2(wakeRise(p + vec2(e, 0.0)) - w0, wakeRise(p + vec2(0.0, e)) - w0) / e;
+          if (uHoled > 0.5) {
+            float h0 = holeRise(p, uTime);
+            wg += vec2(holeRise(p + vec2(e, 0.0), uTime) - h0, holeRise(p + vec2(0.0, e), uTime) - h0) / e;
+          }
 
           // ---- white water
           vec2 q = vanFrame(p);
@@ -386,6 +420,22 @@ export class SunsetSea {
             float hull = smoothstep(2.35, 1.6, abs(q.y) + pow(max(q.x - 3.0, 0.0), 2.0) * 0.42 + (lace - 0.5) * 0.7) * smoothstep(5.9, 4.7, abs(q.x));
             foam += hull * (0.45 + 0.5 * net);
             foam *= uWay;
+          }
+          if (uHoled > 0.5) {
+            // Boiling white where it went through, spreading and going to lace as the air comes up out of it
+            for (int i = 0; i < ${HOLES}; i++) {
+              vec4 o = uHoles[i];
+              float a = uTime - o.z;
+              if (o.w <= 0.0 || a < 0.0 || a > 5.0) continue;
+              float R = sqrt(o.w) * (0.42 + 1.15 * (1.0 - exp(-1.9 * a)));
+              float d = distance(p, o.xy) / R + (lace - 0.5) * 1.15;
+              float old = 1.0 - exp(-1.1 * a);
+              float in1 = 1.0 - smoothstep(0.45, 1.0, d);
+              foam += in1 * mix(0.35 + 0.5 * net, net * 0.7, old) * exp(-0.55 * a) * min(1.0, o.w * 1.6);
+              // (and the edge of it, riding out)
+              float rim = d - 0.95;
+              foam += exp(-rim * rim * 26.0) * (0.3 + 0.7 * net) * 0.7 * exp(-1.7 * a) * min(1.0, o.w);
+            }
           }
           float cap = smoothstep(0.50, 0.68, w.fold + (lace - 0.5) * 0.35 + (patchy - 0.5) * 0.45) * (1.0 - smoothstep(0.8, 5.0, fp));
           foam = clamp(foam + cap * 0.55, 0.0, 1.0);
@@ -457,6 +507,19 @@ export class SunsetSea {
   setVan(x: number, z: number, dx: number, dz: number, way: number): void {
     (this.sea.uniforms.uVan.value as THREE.Vector4).set(x, z, dx, dz);
     this.sea.uniforms.uWay.value = way;
+  }
+
+  /** Something's gone through the top of it here, `time` as given to update; 1 is a big thing going hard. */
+  breach(x: number, z: number, time: number, force: number): void {
+    this.holes[this.hole].set(x, z, time, force);
+    this.hole = (this.hole + 1) % HOLES;
+    this.sea.uniforms.uHoled.value = 1;
+  }
+
+  /** As if nothing ever had. */
+  settle(): void {
+    for (const h of this.holes) h.w = 0;
+    this.sea.uniforms.uHoled.value = 0;
   }
 
   update(time: number, cam: THREE.Camera): void {

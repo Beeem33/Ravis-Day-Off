@@ -1320,13 +1320,13 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
 
   /**
    * Hand a mesh over to physics and let it clatter about — spent magazines,
-   * ejected shells. Cleaned up once it settles out of interest or falls out
-   * of the world.
+   * ejected shells. Cleaned up once it settles out of interest (`life`
+   * seconds) or falls out of the world.
    */
-  protected addDebris(mesh: THREE.Object3D, body: CANNON.Body): void {
+  protected addDebris(mesh: THREE.Object3D, body: CANNON.Body, life = CombatScene.DEBRIS_LIFETIME): void {
     this.scene.add(mesh);
     this.world.addBody(body);
-    this.debris.push({ mesh, body, life: CombatScene.DEBRIS_LIFETIME });
+    this.debris.push({ mesh, body, life });
   }
 
   /** The ejected magazine becomes a real object: it flies, clatters, and lies where it lands. */

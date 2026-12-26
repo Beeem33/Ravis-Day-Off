@@ -927,11 +927,14 @@ const FACE_CAMERA = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,
  * a shoulder at `shoulder` with a natural elbow, bent toward `pole`. Any
  * space, as long as all three share it.
  */
-export function elbowToward(wrist: THREE.Vector3, shoulder: THREE.Vector3, pole: THREE.Vector3): THREE.Vector3 {
+export function elbowToward(wrist: THREE.Vector3, shoulder: THREE.Vector3, pole: THREE.Vector3, soft = false): THREE.Vector3 {
   const a = RaviRig.len('upperarm_r', 'lowerarm_r');
   const b = RaviRig.len('lowerarm_r', 'hand_r');
   const w = shoulder.clone().sub(wrist);
-  const d = THREE.MathUtils.clamp(w.length(), 0.05, (a + b) * 0.999);
+  let d = THREE.MathUtils.clamp(w.length(), 0.05, (a + b) * 0.999);
+  // (soft: never quite straight. An arm snapping straight throws its elbow; his shoulder goes with it instead)
+  const near = (a + b) * 0.86;
+  if (soft && w.length() > near) d = near + (a + b) * 0.1 * (1 - Math.exp(-(w.length() - near) / ((a + b) * 0.1)));
   w.normalize();
   const ang = Math.acos(THREE.MathUtils.clamp((b * b + d * d - a * a) / (2 * b * d), -1, 1));
   const n = pole.clone().addScaledVector(w, -pole.dot(w)).normalize();
@@ -1045,6 +1048,19 @@ export class FirstPersonArms extends FirstPersonLimbs {
   shoulder(side: Side, p: THREE.Vector3 | null, world = false): this {
     this.shoulderAt[side] = p ? { p: p.clone(), world } : null;
     return this;
+  }
+
+  /**
+   * Which way his forearm leaves a wrist at `wrist` (in `frame`'s own space)
+   * with his shoulder where it is and his elbow hanging toward `pole`
+   * (camera space): the way a real arm would get there.
+   */
+  forearm(side: Side, frame: THREE.Object3D, wrist: THREE.Vector3, pole: THREE.Vector3): THREE.Vector3 {
+    frame.updateWorldMatrix(true, false);
+    const inv = frame.matrixWorld.clone().invert();
+    const p = pole.clone();
+    if (this.camera) p.transformDirection(this.camera.matrixWorld);
+    return elbowToward(wrist, this.shoulderWorld(side).applyMatrix4(inv), p.transformDirection(inv), true);
   }
 
   private shoulderWorld(side: Side): THREE.Vector3 {

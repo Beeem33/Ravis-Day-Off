@@ -21,13 +21,15 @@ export interface Look {
   /** 0 black .. 1. */
   fade: number;
   exposure: number;
+  /** The lens's own discs of light, back through the middle from the sun: 0 none. */
+  ghosts: number;
 }
 
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
 export class FilmPost {
   readonly camera = new THREE.PerspectiveCamera(30, FILM_ASPECT, 0.05, 12000);
-  readonly look: Look = { focus: 10, blur: 0, rays: 1, fade: 1, exposure: 1 };
+  readonly look: Look = { focus: 10, blur: 0, rays: 1, fade: 1, exposure: 1, ghosts: 1 };
   private readonly sceneRT: THREE.WebGLRenderTarget;
   private readonly dofRT: THREE.WebGLRenderTarget;
   private readonly raysRT: THREE.WebGLRenderTarget;
@@ -124,13 +126,14 @@ export class FilmPost {
         uRays: { value: 0 },
         uFade: { value: 1 },
         uExposure: { value: 1 },
+        uGhosts: { value: 1 },
         uTime: { value: 0 }
       },
       /* glsl */ `
         varying vec2 vUv;
         uniform sampler2D tMap, tRays, tDepth;
         uniform vec2 uSun;
-        uniform float uRays, uFade, uExposure, uTime;
+        uniform float uRays, uFade, uExposure, uGhosts, uTime;
         void main() {
           vec2 q = vUv - 0.5;
           // The colours part a hair toward the edges
@@ -154,7 +157,7 @@ export class FilmPost {
             float f = i == 0 ? 0.55 : i == 1 ? 1.35 : 1.7;
             float r = i == 0 ? 0.035 : i == 1 ? 0.075 : 0.022;
             vec2 g = (vUv - mix(uSun, vec2(1.0) - uSun, f * 0.6)) * vec2(${FILM_ASPECT.toFixed(2)}, 1.0);
-            col += vis * smoothstep(r, r * 0.8, length(g)) * (i == 1 ? vec3(0.10, 0.16, 0.20) : vec3(0.30, 0.14, 0.05)) * 0.10;
+            col += uGhosts * vis * smoothstep(r, r * 0.8, length(g)) * (i == 1 ? vec3(0.10, 0.16, 0.20) : vec3(0.30, 0.14, 0.05)) * 0.10;
           }
           col *= uExposure;
           // Warm up top, a little teal kept in the darks
@@ -236,6 +239,7 @@ export class FilmPost {
     u.uRays.value = rays;
     u.uFade.value = this.look.fade;
     u.uExposure.value = this.look.exposure;
+    u.uGhosts.value = this.look.ghosts;
     u.uTime.value = time;
     renderer.setRenderTarget(null);
     renderer.clear();

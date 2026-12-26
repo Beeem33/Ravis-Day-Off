@@ -7,6 +7,7 @@ import { crewVan, type VanRig } from '../environment/VanProps';
 import { SunsetSea, mainland, seaHeight } from '../environment/Level21Sea';
 import { boatKit, Dolphins, Gulls, Motes, ROOF_Y, type BoatKit } from '../environment/Level21Props';
 import { DolphinRider, type Ride } from '../entities/DolphinRider';
+import { WaterBurst } from '../fx/WaterBurst';
 import { islandMesh } from '../environment/Level19Sky';
 import { RaviVisual } from '../entities/RaviVisual';
 import { RaviSmoker, puffCurve } from '../entities/RaviSmoker';
@@ -69,6 +70,8 @@ interface Shot {
   sun: number;
   dusk: number;
   exposure?: number;
+  /** No discs of light off the lens (where they'd come down on somebody's back). */
+  plain?: boolean;
   /** His head: degrees to his left, degrees up. */
   gaze?: [number, number];
   island?: boolean;
@@ -169,7 +172,7 @@ const SHOTS: Shot[] = [
   },
   // It all drops away: over his shoulder, going home
   {
-    from: 48 + RIDE, yaw: 0, sun: 3.9, dusk: 0.36, exposure: 0.66, gulls: true, gaze: [0, 3],
+    from: 48 + RIDE, yaw: 0, sun: 3.9, dusk: 0.36, exposure: 0.66, plain: true, gulls: true, gaze: [0, 3],
     view: (_s, k) => ({ eye: R(-0.85 + k * 0.5, 1.12 - k * 0.06, -3.1 + k * 0.55), look: R(0.1, 0.86, 3), fov: 28, ride: 0.55, focus: 2.9 - k * 0.5, blur: 0.22, shake: 0.3 })
   },
   // And there it is
@@ -217,6 +220,8 @@ export class Level21Scene implements GameScene {
   private readonly fill = new THREE.HemisphereLight(0x8a93c8, 0x3a2620, 0.35);
   private ravi: RaviSmoker | null = null;
   private rider: DolphinRider | null = null;
+  /** What Nikhil's dolphin throws up. */
+  private readonly water = new WaterBurst(TOUCH ? 0.4 : 1);
   private readonly crew: { e: Enemy; pose: () => NonNullable<Enemy['pose']>; ph: number }[] = [];
 
   /** The song's time, and the cut it's in. */
@@ -244,7 +249,7 @@ export class Level21Scene implements GameScene {
 
   constructor(private readonly ctx: GameContext) {
     const s = this.scene;
-    s.add(this.sea.group, this.van.group, this.city.mesh, this.gulls.mesh, this.dolphins.group, this.spray.points, this.frame, this.sun, this.sun.target, this.fill);
+    s.add(this.sea.group, this.van.group, this.city.mesh, this.gulls.mesh, this.dolphins.group, this.spray.points, this.water.group, this.frame, this.sun, this.sun.target, this.fill);
     this.frame.add(this.smoke.points);
     this.island = islandMesh({ x: 60, z: 620, r: 235, h: 120, seed: 1.3 }, true);
     s.add(this.island);
@@ -302,6 +307,7 @@ export class Level21Scene implements GameScene {
     this.ui.remove();
     this.post.dispose();
     this.sea.dispose();
+    this.water.dispose();
   }
 
   // ================================================================ building
@@ -582,6 +588,7 @@ export class Level21Scene implements GameScene {
     const L = this.post.look;
     L.focus = v.focus ?? 10;
     L.blur = v.blur ?? 0;
+    L.ghosts = shot.plain ? 0 : 1;
     L.exposure = (shot.exposure ?? 1) * (last ? 1 - 0.1 * smooth((s - 20) / 15) : 1);
     L.fade = smooth(film / 3.2) * (1 - smooth((film - DARK + 4) / 4));
 
@@ -610,6 +617,11 @@ export class Level21Scene implements GameScene {
       );
     }
 
+    if (cut) {
+      this.water.clear();
+      this.sea.settle();
+    }
+    this.water.group.visible = !!shot.rider;
     if (this.rider) {
       this.rider.group.visible = !!shot.rider;
       if (shot.rider) {
@@ -620,7 +632,8 @@ export class Level21Scene implements GameScene {
             o.y = seaHeight(o.x, o.z, wt);
             return o;
           },
-          (p, n) => this.splash(p, dir, n, 1.5)
+          this.water,
+          (x, z, force) => this.sea.breach(x, z, wt, force)
         );
       }
     }
@@ -656,6 +669,7 @@ export class Level21Scene implements GameScene {
     const shade = new THREE.Color().setRGB(0.24, 0.20, 0.27).multiplyScalar(1 - 0.72 * dusk);
     this.spray.light(this.sea.sun, lit, shade, this.post.height || 800);
     this.smoke.light(this.sea.sun, lit, shade, this.post.height || 800);
+    if (shot.rider) this.water.update(dt, dir.clone().multiplyScalar(SPEED), this.sea.sun, lit, shade, this.post.height || 800);
   }
 
   /** Off the bow each side, and up behind the engines; `ago` seconds back along its way. */
@@ -683,12 +697,12 @@ export class Level21Scene implements GameScene {
     }
   }
 
-  private splash(p: THREE.Vector3, dir: THREE.Vector3, n: number, big = 1): void {
+  private splash(p: THREE.Vector3, dir: THREE.Vector3, n: number): void {
     const r = Math.random;
     for (let i = 0; i < n; i++) {
       const a = r() * Math.PI * 2;
-      const o = (0.4 + r() * 1.5) * big;
-      this.spray.add(p.x + Math.cos(a) * 0.25 * big, p.y + 0.05, p.z + Math.sin(a) * 0.25 * big, dir.x * 5 + Math.cos(a) * o, (1 + r() * 3.4) * big, dir.z * 5 + Math.sin(a) * o, r() < 0.3 ? 0.3 : 0.03 + r() * 0.06, r() < 0.3 ? 0.1 : 0.7, 0.6 + r() * 0.5);
+      const o = 0.4 + r() * 1.5;
+      this.spray.add(p.x + Math.cos(a) * 0.25, p.y + 0.05, p.z + Math.sin(a) * 0.25, dir.x * 5 + Math.cos(a) * o, 1 + r() * 3.4, dir.z * 5 + Math.sin(a) * o, r() < 0.3 ? 0.3 : 0.03 + r() * 0.06, r() < 0.3 ? 0.1 : 0.7, 0.6 + r() * 0.5);
     }
   }
 

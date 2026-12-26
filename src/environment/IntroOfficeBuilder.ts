@@ -202,7 +202,7 @@ export class IntroOfficeBuilder {
         new THREE.Vector3(-5, 0.995, Z0 + 0.72 - 0.4 + 0.16)
       ),
       // At her desk on the floor, her back to the closet
-      coworkerSpawn: { pos: new THREE.Vector3(4.15, 0, 1.35), yaw: Math.PI },
+      coworkerSpawn: { pos: new THREE.Vector3(4.15, 0, 1.52), yaw: Math.PI },
       /** Where she waits, a step behind Ravi, while he goes for the closet door. */
       coworkerStandPos: new THREE.Vector3(3.05, 0, -0.5),
       // In the closet, waiting on the word, facing the door
@@ -788,7 +788,8 @@ export class IntroOfficeBuilder {
     top.position.set(4.0, 0, dz);
     top.rotation.y = Math.PI;
     const keys = keyboardSet();
-    keys.position.set(4.0, 0.72, dz - 0.26);
+    // (at the front of it, square to the chair: where the hands on it are)
+    keys.position.set(4.15, 0.72, dz - 0.305);
     keys.rotation.y = -0.03;
     const pc = towerCase();
     pc.position.set(4.84, 0, dz);
@@ -815,7 +816,7 @@ export class IntroOfficeBuilder {
     // Her chair, rolled back — she stood up when they came through the door
     const chair = officeChair(0.46, new THREE.MeshLambertMaterial({ color: 0x3a3340 }));
     this.coworkerChair = chair;
-    chair.position.set(4.15, 0, dz - 0.95);
+    chair.position.set(4.15, 0, dz - 0.78);
     chair.rotation.y = Math.PI; // squared up to the desk — she is sitting in it
     this.group.add(chair);
 

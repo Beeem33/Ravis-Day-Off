@@ -59,6 +59,8 @@ const PELLETS = 8;
 // AK-47: full auto at ~600 rpm, 30-round magazine
 const RIFLE_COOLDOWN = 0.1;
 export const RIFLE_MAG = 30;
+/** How long a spent case lies about, s. */
+export const CASE_LIFE = 5;
 
 
 /** What the arsenal needs from the scene it is in. */
@@ -70,7 +72,8 @@ export interface ArsenalHost {
   particles: ParticleManager;
   /** The scene's ballistics: returns where the round stopped. */
   castBullet(origin: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3;
-  addDebris(mesh: THREE.Object3D, body: CANNON.Body): void;
+  /** `life`: seconds till it's cleared away, if the scene's own isn't soon enough. */
+  addDebris(mesh: THREE.Object3D, body: CANNON.Body, life?: number): void;
   dropMagazine(pose: { position: THREE.Vector3; quaternion: THREE.Quaternion; direction: THREE.Vector3 }): void;
 }
 
@@ -769,11 +772,7 @@ export class Arsenal {
   /** The pump flicks the spent hull out the port; it becomes a real object. */
   private dropShell(from: { ejectedShellPose(): { position: THREE.Vector3; direction: THREE.Vector3 } }): void {
     const { position, direction } = from.ejectedShellPose();
-    const hull = new THREE.Group();
-    hull.add(new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.05, 8), Arsenal.hullMat()));
-    const brass = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.0115, 0.013, 8), Arsenal.brassMat());
-    brass.position.y = -0.028;
-    hull.add(brass);
+    const hull = Arsenal.spentHull();
     hull.position.copy(position);
     const body = new CANNON.Body({
       mass: 0.04,
@@ -785,16 +784,20 @@ export class Arsenal {
     const v = direction.clone().multiplyScalar(1.8 + Math.random() * 0.8).add(this.host.player.velocity);
     body.velocity.set(v.x, v.y, v.z);
     body.angularVelocity.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18);
-    this.host.addDebris(hull, body);
+    this.host.addDebris(hull, body, CASE_LIFE);
   }
 
-  private static hull: THREE.Material | null = null;
-  private static brass: THREE.Material | null = null;
-  private static hullMat(): THREE.Material {
-    return (Arsenal.hull ??= new THREE.MeshStandardMaterial({ color: 0xb32222, roughness: 0.6 }));
-  }
-  private static brassMat(): THREE.Material {
-    return (Arsenal.brass ??= new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.35 }));
+  private static hull: THREE.Group | null = null;
+  /** A spent hull: every one of them the same two shapes. */
+  static spentHull(): THREE.Group {
+    if (!Arsenal.hull) {
+      const g = (Arsenal.hull = new THREE.Group());
+      g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.05, 8), new THREE.MeshStandardMaterial({ color: 0xb32222, roughness: 0.6 })));
+      const brass = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.0115, 0.013, 8), new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.35 }));
+      brass.position.y = -0.028;
+      g.add(brass);
+    }
+    return Arsenal.hull.clone(true);
   }
 
   /**

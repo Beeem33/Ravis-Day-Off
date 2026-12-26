@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { withAK } from './AkModel';
 import type { FPSPlayer } from './FPSPlayer';
-import { FirstPersonArms, grip, mixGrip, reframe, type Grip } from './RaviVisual';
+import { FirstPersonArms, grip, mixShape, reframe, type Grip } from './RaviVisual';
+import { along, clamp01, ease, gripAlong, gripKey, knock, type Key } from './HandTrack';
 
 /**
  * RifleViewmodel — the AK-47, loaded from models/ak47.glb and parented to
@@ -13,7 +14,12 @@ import { FirstPersonArms, grip, mixGrip, reframe, type Grip } from './RaviVisual
  *   2. the fresh mag's spine knocks the release and flicks the empty mag
  *      out FORWARD (it becomes a real object in the level)
  *   3. the fresh mag hooks its front lug and rocks back into the well
- *   4. the left hand comes over the top and racks the charging handle
+ *   4. the left hand goes up to the charging handle, hauls it back and lets
+ *      it fly
+ *
+ * The left hand's on one unbroken line through all of it (HandTrack): on the
+ * magazine it goes where the magazine goes, on the handle where the handle
+ * does, and his elbow's wherever his shoulder leaves it.
  *
  * The butt-cheek keychain on the receiver is a real pendulum: it is driven
  * by the world-space acceleration of its hinge, so it swings with head bob,
@@ -45,19 +51,36 @@ const GRIP_L = grip([-0.054, 0.008, 0.037], [0.8, 0, -0.6], [0, 1, 0], [-0.18, -
 /**
  * The left hand through the reload. Round the fresh magazine, in the
  * magazine's own frame (glb units: X forward, Y up to the lug, Z right):
- * palm flat on its left side, fingers round the front edge, thumb up toward
- * the lug. Then on the charging handle, in gun-local metres: flat along the
- * gun's left flank behind the knob, fingers hooked round its front, thumb
- * over the top, so the pull draws it straight back.
+ * from behind it, the palm along the left of it, fingers round the front
+ * edge, thumb up its spine. Then on the charging handle, in gun-local
+ * metres: the hand flat along the gun's left flank behind the knob, the
+ * first two fingers hooked round the front of it.
  */
-const GRIP_MAG = grip([-0.096, -0.042, -0.035], [1, -0.3, 0], [0, 0, 1], [-0.6, -0.6, -0.5], {
-  fingers: [[80, 70, 30], [82, 70, 30], [84, 72, 32], [86, 74, 34]],
-  thumb: [0.1, 0.1, 0.1]
+const GRIP_MAG = grip([-0.082, -0.088, -0.036], [1, -0.18, 0.05], [0.05, 0.1, 1], [-0.6, -0.6, -0.5], {
+  fingers: [[58, 62, 30], [62, 64, 32], [66, 68, 34], [70, 70, 36]],
+  thumb: [0.15, 0.2, 0.1]
 });
-const GRIP_RACK = grip([-0.048, -0.004, 0.09], [0, 0.1, -1], [1, 0, 0], [-0.5, -0.4, 0.75], {
-  fingers: [[55, 70, 35], [60, 70, 35], [70, 70, 35], [75, 70, 35]],
-  thumb: [0.2, 0.1, 0.1]
+/** The same, let go of: the fingers off it, the hand about to go. */
+const GRIP_MAG_OPEN = { fingers: [[22, 26, 14], [24, 28, 14], [27, 30, 15], [30, 33, 16]], thumb: [0.0, 0.1, 0.1] } as Grip['shape'];
+/** Swinging it at the other one: his fingers out straight along the side of it, past the magazine it's hitting. */
+const GRIP_MAG_FLAT = { fingers: [[6, 8, 4], [6, 8, 4], [8, 9, 5], [10, 10, 6]], thumb: [0.15, 0.2, 0.1] } as Grip['shape'];
+const GRIP_RACK = grip([-0.066, 0.006, 0.082], [0.12, 0.12, -1], [1, 0.05, 0.12], [-0.5, -0.4, 0.75], {
+  fingers: [[34, 88, 42], [36, 90, 44], [44, 88, 44], [52, 86, 44]],
+  thumb: [0.15, 0.1, 0.1]
 });
+/** Which way his elbow hangs (camera space): down, and out from his side. */
+const ELBOW = new THREE.Vector3(-0.55, -1, 0.15);
+
+/** The reload, second by second. */
+const T_GRAB = 0.36; // his hand on the fresh magazine, down out of sight
+const T_HIT = 0.7; // its spine on the release
+const T_HOOK = 1.1; // its lug in the front of the well
+const T_LATCH = 1.34; // rocked home
+const T_LET = 1.44; // let go of
+const T_HANDLE = 1.74; // got the charging handle
+const T_BACK = 1.95; // hauled all the way back, and let go
+const BOLT_REST = 0.03;
+const BOLT_STROKE = 0.105;
 
 export class RifleViewmodel {
   readonly root = new THREE.Group();
@@ -72,6 +95,8 @@ export class RifleViewmodel {
   private magPivot: THREE.Object3D | null = null;
   private boltPivot: THREE.Object3D | null = null;
   private charmPivot: THREE.Object3D | null = null;
+  /** The magazine release, on its pin: pushed forward by what hits it, and by a magazine going past it. */
+  private releasePivot: THREE.Object3D | null = null;
   /** A second magazine, carried by the left hand during the reload. */
   private handMag: THREE.Group | null = null;
   private magTemplate: THREE.Group | null = null;
@@ -122,11 +147,13 @@ export class RifleViewmodel {
   // strike overshoot and mag tilt all drift so no two reloads land the same
   private rSpeed = 1;
   private rWob = 1;
-  private rMiss = 0;
   private rTilt = 0;
   private rP1 = 0;
   private rP2 = 0;
-  private rP3 = 0;
+  /** The left hand's grip this frame of the reload, in the gun's own space. */
+  private reloadGrip: Grip | null = null;
+  /** Carries the left hand through it: the gun's own space, shown when the hand is. */
+  private handFrame = new THREE.Object3D();
   /** The animated mag's measured world velocity, for a seamless physics handoff. */
   private magVel = new THREE.Vector3();
   private magSpin = 0;
@@ -179,6 +206,7 @@ export class RifleViewmodel {
     // Ravi's real arms ride the two box hands; the boxes stop drawing once his model is in
     this.arms = new FirstPersonArms(this.root, camera).set('r', gripHand, GRIP_R).set('l', this.supportHand, GRIP_L);
     this.arms.replaces(skin, sleeve);
+    this.gun.add(this.handFrame);
 
     // Muzzle flash sprite + light
     const flashTex = RifleViewmodel.makeFlashTexture();
@@ -218,10 +246,17 @@ export class RifleViewmodel {
         this.magTemplate = new THREE.Group();
         for (const child of this.magPivot.children) this.magTemplate.add(child.clone(true));
         this.handMag = this.magTemplate.clone(true);
-        this.handMag.rotation.y = Math.PI / 2;
         this.handMag.scale.setScalar(SCALE);
         this.handMag.visible = false;
-        this.supportHand.add(this.handMag);
+        this.gun.add(this.handMag);
+      }
+      const paddle = scene.getObjectByName('MagRelease');
+      if (paddle?.parent) {
+        const pin = (this.releasePivot = new THREE.Group());
+        pin.position.set(0.058, -0.005, 0);
+        paddle.parent.add(pin);
+        paddle.position.sub(pin.position);
+        pin.add(paddle);
       }
       this.loaded = true;
     });
@@ -327,11 +362,9 @@ export class RifleViewmodel {
     // Roll this reload's imperfections
     this.rSpeed = 0.94 + Math.random() * 0.14;
     this.rWob = 0.6 + Math.random() * 0.9;
-    this.rMiss = Math.random();
     this.rTilt = (Math.random() - 0.5) * 0.14;
     this.rP1 = Math.random() * Math.PI * 2;
     this.rP2 = Math.random() * Math.PI * 2;
-    this.rP3 = Math.random() * Math.PI * 2;
     this.magVel.set(0, 0, 0);
     this.magSpin = 0;
     this.magTracked = false;
@@ -357,17 +390,56 @@ export class RifleViewmodel {
     this.charm.vSide += (Math.random() - 0.5) * 5;
   }
 
+  /** Where the fresh magazine is while it's in his hand (its lug, and how it's turned), gun-local. */
+  private magAlong(t: number): { p: THREE.Vector3; q: THREE.Quaternion } {
+    // [lug x, y, z (glb metres), tilt (its foot forward), roll, yaw]
+    const key = (at: number, x: number, y: number, z: number, tilt: number, roll: number, yaw: number, stop = false): Key => ({ t: at, v: [x, y, z, tilt, roll, yaw], stop });
+    const w = this.rTilt;
+    const v = along(
+      [
+        key(T_GRAB, -0.1, -0.7, -0.4, 0.9, -0.5, 0.5, true),
+        key(0.56, -0.035, -0.15, -0.095, 0.62 + w, -0.12, 0.12),
+        key(T_HIT, 0.022, -0.042, -0.02, 0.44 + w * 0.5, 0, 0),
+        key(0.79, 0.105, -0.062, -0.03, 0.34, 0.06, 0),
+        key(0.94, 0.135, -0.085, -0.04, 0.42, 0.05, 0.03),
+        key(T_HOOK, 0.109, 0, 0, 0.5, 0, 0, true),
+        key(T_LET + 1, 0.109, 0, 0, 0.5, 0, 0, true)
+      ],
+      t
+    );
+    // Rocked back about its lug: gently on to the catch, then through it
+    const rock = clamp01((t - T_HOOK) / (T_LATCH - T_HOOK));
+    v[3] *= 1 - rock * rock * (0.6 + 0.4 * rock);
+    // (nobody's hands are servo motors: it's never quite still till it's in something)
+    const free = ease((t - 0.45) / 0.15) * (1 - ease((t - 0.95) / 0.12)) * this.rWob;
+    v[0] += Math.sin(t * 9.7 + this.rP1) * 0.0035 * free;
+    v[1] += Math.sin(t * 8.1 + this.rP2) * 0.0035 * free;
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(v[4], Math.PI / 2 + v[5], 0, 'YXZ'));
+    q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), v[3]));
+    return { p: gl(v[0], v[1], v[2]), q };
+  }
+
+  /** How far back the bolt is, 0..1: hauled, then let fly, and the last of the spring in it. */
+  private boltAt(t: number): number {
+    if (t < T_BACK) return ease((t - T_HANDLE - 0.02) / (T_BACK - T_HANDLE - 0.02));
+    const u = (t - T_BACK) / 0.055;
+    if (u < 1) return 1 - u * u;
+    return 0.05 * Math.abs(Math.sin((u - 1) * 2.2)) * Math.exp(-(u - 1) * 1.6);
+  }
+
   /**
    * Drives the reload. Returns [rotX, rotY, rotZ, posX, posY, posZ] offsets
-   * for the gun root; mutates the model's pivots and the left hand directly.
+   * for the gun root; mutates the model's pivots and works out the left hand.
    */
   private updateReload(dt: number): [number, number, number, number, number, number] {
     const mag = this.magPivot;
     const bolt = this.boltPivot;
+    this.supportHand.position.copy(this.handHome);
+    this.supportHand.rotation.set(0, 0, 0);
     if (!this.reloading) {
-      this.supportHand.position.copy(this.handHome);
-      this.supportHand.rotation.set(0, 0, 0);
+      this.reloadGrip = null;
       if (this.handMag) this.handMag.visible = false;
+      if (this.releasePivot) this.releasePivot.rotation.z = 0;
       if (mag) {
         mag.visible = true;
         mag.rotation.set(0, 0, 0);
@@ -378,157 +450,129 @@ export class RifleViewmodel {
     // Cadence drifts a little per reload — some are hurried, some lazy
     this.reloadT += dt * this.rSpeed;
     const t = this.reloadT;
-    const ease = (x: number) => x * x * (3 - 2 * x);
-    const c01 = (x: number) => Math.min(1, Math.max(0, x));
     const T = RifleViewmodel.RELOAD_TIME;
 
-    // Bring the rifle in and cant it so the mag well faces the camera, hold
-    // that for the mag swap, then roll the other way to expose the charging
-    // handle for the rack, then back to the ready.
-    const inBlend = ease(c01(t / 0.3)) * (1 - ease(c01((t - (T - 0.32)) / 0.32)));
-    const rackBlend = ease(c01((t - 1.46) / 0.24)) * (1 - ease(c01((t - 2.12) / 0.25)));
-    // Camera sits off the rifle's left flank, so: lift the gun into frame,
-    // pull it toward the centre, muzzle up a touch, and roll the top AWAY so
-    // the underside / mag well (and later the charging handle) face the eye.
-    const posX = -0.12 * inBlend;
-    const posY = 0.11 * inBlend;
-    const posZ = 0.04 * inBlend;
-    let rotX = 0.3 * inBlend - 0.08 * rackBlend;
-    const rotY = 0.2 * inBlend + 0.1 * rackBlend;
-    let rotZ = -0.6 * inBlend + 0.25 * rackBlend;
+    // ---- the rifle: in and canted, the magazine well to the eye; turned the
+    // other way to show the charging handle; and back out to the ready
+    const g = along(
+      [
+        { t: 0, v: [0, 0, 0, 0, 0, 0] },
+        { t: 0.34, v: [0.3, 0.2, -0.6, -0.12, 0.11, 0.04] },
+        { t: T_HIT, v: [0.31, 0.21, -0.63, -0.122, 0.112, 0.04] },
+        { t: T_LATCH, v: [0.3, 0.2, -0.58, -0.12, 0.112, 0.04] },
+        { t: T_HANDLE, v: [0.2, 0.27, -0.3, -0.115, 0.105, 0.035] },
+        { t: T_BACK + 0.04, v: [0.19, 0.28, -0.27, -0.11, 0.1, 0.045] },
+        { t: T, v: [0, 0, 0, 0, 0, 0] }
+      ],
+      t
+    ) as [number, number, number, number, number, number];
+    // What's done to it: struck, the magazine going home, the handle dragged on, the bolt running in
+    const struck = knock(t, T_HIT, 6, 14);
+    const home = knock(t, T_LATCH - 0.02, 7, 16);
+    const shut = knock(t, T_BACK + 0.05, 8, 17);
+    const pull = this.boltAt(t);
+    g[0] += -0.05 * struck + 0.045 * home + 0.05 * pull * (t < T_BACK ? 1 : 0.4) - 0.05 * shut;
+    g[1] += 0.02 * struck;
+    g[2] += 0.03 * struck - 0.02 * home + 0.015 * shut;
+    g[4] += 0.006 * home;
+    g[5] += 0.012 * pull - 0.012 * struck - 0.008 * shut;
+    const held = ease(t / 0.3) * (1 - ease((t - T + 0.4) / 0.4)) * this.rWob;
+    g[0] += 0.007 * held * Math.sin(t * 6.1 + this.rP2);
+    g[2] += 0.009 * held * Math.sin(t * 4.7 + this.rP1);
 
-    const offscreen = new THREE.Vector3(-0.28, -0.46, 0.06);
-    const windUp = gl(0.09, -0.29, -0.02); // cocked below and BEHIND the well, ready to swing
-    const strikeAt = gl(0.145, -0.185, -0.015); // mag spine on the release paddle
-    // Follow-through past the well, chasing the old mag out — overshoots more
-    // on a sloppy rep
-    const strikeThrough = gl(0.24 + 0.05 * this.rMiss, -0.21, -0.015);
-    const seatFrom = gl(0.17, -0.19, -0.01); // lug hooked, mag still tilted forward
-    const seatAt = gl(0.11, -0.17, 0); // rocked back and latched
-    const overTop = gl(0.03, 0.09, -0.06); // hand travelling over the receiver
-    const onHandle = gl(0.03, 0.055, -0.045); // fingers on the charging handle
-    const tImp = 0.7; // schedule time the fresh mag cracks the paddle
-    const handMagLocal = (rot: number) => {
-      // The lug rides 7 cm above the palm; tilt is about the mag's own lug
-      if (!this.handMag) return;
-      this.handMag.position.set(0, 0.07, 0);
-      this.handMag.rotation.set(0, Math.PI / 2, 0);
-      this.handMag.rotateZ(rot);
-    };
-    /**
-     * Quadratic Bézier from `a` to `c` that passes exactly through `b` at
-     * u = 0.5 — one continuous arc for the swing, so there is no corner
-     * where a straight approach used to meet a straight follow-through.
-     */
-    const arc = (out: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, u: number) => {
-      const iu = 1 - u;
-      const w0 = iu * iu;
-      const w1 = 2 * iu * u;
-      const w2 = u * u;
-      out.set(
-        w0 * a.x + w1 * (2 * b.x - 0.5 * a.x - 0.5 * c.x) + w2 * c.x,
-        w0 * a.y + w1 * (2 * b.y - 0.5 * a.y - 0.5 * c.y) + w2 * c.y,
-        w0 * a.z + w1 * (2 * b.z - 0.5 * a.z - 0.5 * c.z) + w2 * c.z
-      );
-    };
+    // ---- its parts
+    if (bolt) bolt.position.x = BOLT_REST - BOLT_STROKE * pull;
+    if (this.releasePivot) {
+      // Batted forward by the fresh one, and pushed aside by it as it rocks home
+      const by = Math.exp(-(((t - T_HIT - 0.012) / 0.03) ** 2)) + 0.75 * ease((t - T_LATCH + 0.09) / 0.07) * (t < T_LATCH ? 1 : Math.exp(-(t - T_LATCH) * 60));
+      this.releasePivot.rotation.z = 0.5 * by;
+    }
 
-    if (t < 0.34) {
-      // Hand lets go of the handguard and drops out of frame for a mag
-      const k = ease(c01(t / 0.34));
-      this.supportHand.position.lerpVectors(this.handHome, offscreen, k);
-      this.supportHand.rotation.set(0.3 * k, 0, 0);
-      if (this.handMag) this.handMag.visible = false;
-      if (k > 0.5) this.reloadEvent('grab');
-    } else if (t < 0.6) {
-      // Up it comes with a fresh mag, winding up low and behind the well
-      const k = ease(c01((t - 0.34) / 0.26));
-      if (this.handMag) this.handMag.visible = true;
-      this.supportHand.position.lerpVectors(offscreen, windUp, k);
-      this.supportHand.rotation.set(0.25, 0, 0.1);
-      handMagLocal(0.6 + this.rTilt);
-    } else if (t < 0.8) {
-      // The flick: the fresh mag swings forward THROUGH the paddle on one
-      // continuous arc, batting the old mag out ahead of the gun and
-      // following it through. Cosine easing puts peak speed exactly at
-      // contact and bleeds it off after, so the swing carries rather than
-      // snapping between poses.
-      const k = c01((t - 0.6) / 0.2);
-      const u = 0.5 * (1 - Math.cos(Math.PI * k));
-      arc(this.supportHand.position, windUp, strikeAt, strikeThrough, u);
-      this.supportHand.rotation.set(0.25 - 0.2 * u, 0, 0.1);
-      handMagLocal(0.6 - 0.22 * u + this.rTilt * (1 - u));
-      if (t >= tImp) {
-        this.reloadEvent('strike');
-        this.reloadEvent('magOut');
-      }
-    } else if (t < 1.1) {
-      // Follow-through spent; draw back to hook the lug
-      const k = ease(c01((t - 0.8) / 0.3));
-      this.supportHand.position.lerpVectors(strikeThrough, seatFrom, k);
-      this.supportHand.rotation.set(0.05 + 0.1 * k, 0, 0.1);
-      handMagLocal(0.38 + 0.07 * k);
-    } else if (t < 1.46) {
-      // Hook the front lug and rock the mag back into the well
-      const k = ease(c01((t - 1.1) / 0.36));
-      this.supportHand.position.lerpVectors(seatFrom, seatAt, k);
-      this.supportHand.rotation.set(0.15 * (1 - k), 0, 0.1 * (1 - k));
-      handMagLocal(0.45 * (1 - k));
-      if (k > 0.985) {
-        if (this.handMag) this.handMag.visible = false;
-        if (mag) {
-          mag.visible = true;
-          mag.rotation.set(0, 0, 0);
-          mag.position.set(0.109, 0, 0);
-        }
-        this.reloadEvent('magIn');
-      }
-      // Latching jolt
-      rotX += -0.06 * Math.sin(c01((k - 0.84) / 0.16) * Math.PI);
-    } else if (t < 1.76) {
-      // Left hand sweeps up and over the receiver to the charging handle —
-      // one arc through the top of the travel, not two lerps meeting at a
-      // dead stop
-      const k = ease(c01((t - 1.46) / 0.3));
-      arc(this.supportHand.position, seatAt, overTop, onHandle, k);
-      this.supportHand.rotation.set(-0.5 * k, 0, 0.9 * k);
-    } else if (t < 2.12) {
-      // Rack: haul the bolt back (slow), let it fly forward (fast)
-      const k = c01((t - 1.76) / 0.36);
-      const pull = k < 0.62 ? ease(k / 0.62) : 1 - ease(((k - 0.62) / 0.38) ** 0.55);
-      if (bolt) bolt.position.set(0.03 - 0.105 * pull, bolt.position.y, bolt.position.z);
-      this.supportHand.position.copy(onHandle).add(new THREE.Vector3(0, 0, 0.105 * SCALE * pull));
-      this.supportHand.rotation.set(-0.5, 0, 0.9);
-      if (k > 0.58) this.reloadEvent('rackBack');
-      if (k > 0.75) this.reloadEvent('rack');
-      rotX += 0.05 * Math.sin(k * Math.PI);
+    // ---- the magazine in his hand, and his hand
+    const frame = this.gun;
+    const at = this.magAlong(t);
+    const m = this.handMag;
+    if (m) {
+      m.visible = t >= T_GRAB && !this.reloadFired.has('magIn');
+      m.position.copy(at.p);
+      m.quaternion.copy(at.q);
+    }
+    const onMag = (when: number): Grip => {
+      const a = this.magAlong(when);
+      const flat = ease((when - 0.52) / 0.12) * (1 - ease((when - T_HIT - 0.06) / 0.16));
+      const held = flat > 0 ? { ...GRIP_MAG, shape: mixShape(GRIP_MAG.shape, GRIP_MAG_FLAT, flat) } : GRIP_MAG;
+      return reframe(held, new THREE.Matrix4().compose(a.p, a.q, new THREE.Vector3(SCALE, SCALE, SCALE)));
+    };
+    let handHome = reframe(GRIP_L, new THREE.Matrix4().makeTranslation(this.handHome));
+    const rest = this.leftRest;
+    if (rest) {
+      // One-handed, the hand comes off the wheel for the magazine and goes back to it after the rack
+      frame.updateWorldMatrix(true, false);
+      rest.anchor.updateWorldMatrix(true, false);
+      handHome = reframe(rest.grip, frame.matrixWorld.clone().invert().multiply(rest.anchor.matrixWorld));
+    }
+    const off = (g0: Grip, d: THREE.Vector3, shape = g0.shape): Grip => ({ ...g0, wrist: g0.wrist.clone().add(d), shape });
+    const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+    let hand: Grip;
+    if (t < T_GRAB) {
+      const grab = onMag(T_GRAB);
+      hand = gripAlong([gripKey(0, handHome), gripKey(0.11, off(handHome, V(-0.022, -0.03, 0.004), GRIP_MAG_OPEN)), gripKey(T_GRAB, grab)], t);
+    } else if (t < T_LATCH) hand = onMag(t);
+    else if (t < T_BACK) {
+      // Off it once it's in, his fingers opening, and up to the handle
+      const seated = off(onMag(T_LATCH), V(-0.012, -0.004, 0.004), GRIP_MAG_OPEN);
+      const reach = off(GRIP_RACK, V(-0.03, -0.006, 0.0), GRIP_MAG_OPEN);
+      hand = gripAlong([gripKey(T_LATCH, onMag(T_LATCH)), gripKey(T_LET, seated), gripKey(T_HANDLE - 0.11, reach), gripKey(T_HANDLE, GRIP_RACK)], t);
+      hand.wrist.z += BOLT_STROKE * SCALE * pull;
     } else {
-      // Hand back to the handguard, done
-      const k = ease(c01((t - 2.12) / 0.23));
-      if (bolt) bolt.position.set(0.03, bolt.position.y, bolt.position.z);
-      this.supportHand.position.lerpVectors(onHandle, this.handHome, k);
-      this.supportHand.rotation.set(-0.5 * (1 - k), 0, 0.9 * (1 - k));
-      if (t >= T) {
-        this.reloading = false;
-        this.reloadEvent('done');
+      // Off the end of it: his hand goes on back a touch as it's snatched out of his fingers, and round to the handguard
+      const end = off(GRIP_RACK, V(0, 0, BOLT_STROKE * SCALE));
+      hand = gripAlong(
+        [gripKey(T_BACK, end), gripKey(T_BACK + 0.08, off(end, V(-0.022, -0.006, 0.014), GRIP_MAG_OPEN)), gripKey(T - 0.13, off(handHome, V(-0.035, -0.03, 0.02), GRIP_MAG_OPEN)), gripKey(T, handHome)],
+        t
+      );
+    }
+    this.reloadGrip = hand;
+
+    // ---- what happens when
+    if (t >= T_GRAB * 0.5) this.reloadEvent('grab');
+    if (t >= T_HIT) {
+      this.reloadEvent('strike');
+      this.reloadEvent('magOut');
+    }
+    if (t >= T_LATCH && !this.reloadFired.has('magIn')) {
+      if (m) m.visible = false;
+      if (mag) {
+        mag.visible = true;
+        mag.rotation.set(0, 0, 0);
+        mag.position.set(0.109, 0, 0);
       }
+      this.reloadEvent('magIn');
+    }
+    if (t >= T_HANDLE + 0.1) this.reloadEvent('rackBack');
+    if (t >= T_BACK + 0.04) this.reloadEvent('rack');
+    if (t >= T) {
+      if (bolt) bolt.position.x = BOLT_REST;
+      this.reloading = false;
+      this.reloadEvent('done');
     }
 
     // The old mag's exit is driven off the moment of impact, not the hand:
     // batted forward, tumbling, gravity taking over — then the level's
     // physics copy takes it from there
     if (mag && this.reloadFired.has('magOut') && !this.reloadFired.has('magIn')) {
-      const dI = t - tImp;
+      const dI = t - T_HIT;
       if (dI < 0.085) {
         // Knocked clear rather than dropped: the fresh mag's spine drives it
         // out along the well and away to the gun's right, tumbling. It is
         // handed to the level's physics the moment it is clear of the well,
         // carrying that speed, so the arc and the landing are real.
-        const travel = dI * ease(c01(dI / 0.04));
+        const travel = dI * ease(dI / 0.04);
         this.magSpin = 11 * this.rSpeed;
         mag.rotation.set(0, 0, Math.min(1.4, 11 * travel));
         mag.position.set(
           0.109 + 3.4 * travel, // driven forward along the magwell
-          -2.2 * travel * travel, // barely dropping yet — it was hit, not released
+          -2.2 * travel * travel - 0.5 * travel, // barely dropping yet — it was hit, not released
           1.5 * travel // and out, clear of the gun
         );
       } else if (mag.visible) {
@@ -536,25 +580,7 @@ export class RifleViewmodel {
         mag.visible = false;
       }
     }
-    // The whack shivers through the whole rifle
-    if (t >= tImp && t < tImp + 0.2) {
-      const j = c01((t - tImp) / 0.2);
-      const shiver = Math.sin(j * Math.PI) ** 1.4;
-      rotX += -0.07 * shiver;
-      rotZ += 0.035 * shiver;
-    }
-
-    // Nobody's hands are servo motors: a low tremor rides the support hand
-    // the whole way through, heavier on some reloads than others
-    const wob = 0.0045 * this.rWob * inBlend;
-    this.supportHand.position.x += Math.sin(t * 10.7 + this.rP1) * wob;
-    this.supportHand.position.y += Math.sin(t * 8.3 + this.rP2) * wob;
-    this.supportHand.position.z += Math.sin(t * 13.9 + this.rP3) * wob * 0.7;
-    // …and the rifle itself drifts under the working hand
-    rotX += 0.012 * this.rWob * inBlend * Math.sin(t * 9.1 + this.rP2);
-    rotZ += 0.016 * this.rWob * inBlend * Math.sin(t * 6.7 + this.rP1);
-
-    return [rotX, rotY, rotZ, posX, posY, posZ];
+    return g;
   }
 
   /**
@@ -619,36 +645,15 @@ export class RifleViewmodel {
     pivot.rotation.set(c.side, 0, c.swing);
   }
 
-  /**
-   * Where the left hand's grip is, in the support hand's frame: on the
-   * handguard, then round the fresh mag it carries in, then on the charging
-   * handle for the rack, easing across between them as it travels.
-   */
-  private leftGrip(): Grip {
-    if (!this.reloading) return GRIP_L;
+  /** His left hand through the reload, his forearm where his shoulder and his elbow put it. */
+  private reloadArm(): void {
+    const g = this.reloadGrip!;
     const t = this.reloadT;
-    // One-handed, the hand comes off the wheel for the mag and goes back to it after the rack
-    let home = GRIP_L;
-    const rest = this.leftRest;
-    if (rest) {
-      this.supportHand.updateWorldMatrix(true, false);
-      rest.anchor.updateWorldMatrix(true, false);
-      home = reframe(rest.grip, this.supportHand.matrixWorld.clone().invert().multiply(rest.anchor.matrixWorld));
-    }
-    const ease = (x: number) => x * x * (3 - 2 * x);
-    const c01 = (x: number) => Math.min(1, Math.max(0, x));
-    this.supportHand.updateMatrix();
-    let onMag = GRIP_L;
-    if (this.handMag) {
-      this.handMag.updateMatrix();
-      onMag = reframe(GRIP_MAG, this.handMag.matrix);
-    }
-    const onHandle = reframe(GRIP_RACK, this.supportHand.matrix.clone().invert());
-    if (t < 0.34) return mixGrip(home, onMag, ease(c01((t - 0.1) / 0.24)));
-    if (t < 1.46) return onMag;
-    if (t < 1.76) return mixGrip(onMag, onHandle, ease(c01((t - 1.46) / 0.3)));
-    if (t < 2.12) return onHandle;
-    return mixGrip(onHandle, home, ease(c01((t - 2.12) / 0.23)));
+    // (off the handguard, and on to it again, it's the way he holds it there)
+    const k = ease(t / 0.22) * (1 - ease((t - RifleViewmodel.RELOAD_TIME + 0.24) / 0.24));
+    g.toward.lerp(this.arms.forearm('l', this.handFrame, g.wrist, ELBOW), k).normalize();
+    this.handFrame.visible = !this.hideSupportHand;
+    this.arms.set('l', this.handFrame, g);
   }
 
   update(dt: number, player: FPSPlayer, mouseDX: number, mouseDY: number, aiming: boolean): void {
@@ -718,9 +723,10 @@ export class RifleViewmodel {
     }
     this.root.visible = this.stow < 0.995;
     const rest = this.leftRest;
-    if (rest && !this.reloading) this.arms.set('l', rest.anchor, rest.grip);
-    else this.arms.set('l', this.supportHand, this.leftGrip());
     this.arms.shoulder('l', rest ? rest.shoulder : null, true);
+    if (this.reloading && this.reloadGrip) this.reloadArm();
+    else if (rest) this.arms.set('l', rest.anchor, rest.grip);
+    else this.arms.set('l', this.supportHand, GRIP_L);
     this.arms.update();
 
     this.updateCharm(dt);

@@ -503,7 +503,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
         world: this.world,
         particles: this.particles,
         castBullet: (o, d) => this.castBullet(o, d, null),
-        addDebris: (m, b) => this.addDebris(m, b),
+        addDebris: (m, b, life) => this.addDebris(m, b, life),
         dropMagazine: (p) => this.dropMagazine(p)
       },
       // (the quad-barrel was destroyed coming through the receiver in Level 17; the shotgun came through)

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Enemy } from './Enemy';
 import type { HitmanVisual } from './HitmanVisual';
 import { dolphin } from '../environment/Level21Props';
+import type { WaterBurst } from '../fx/WaterBurst';
 
 /**
  * Nikhil, who isn't in the van: up out of the sea on the back of a dolphin,
@@ -33,8 +34,13 @@ export class DolphinRider {
   private readonly fish: THREE.Mesh;
   private readonly bend: { value: number };
   private readonly man: Enemy;
-  private inAir = false;
-  private owed = 0;
+  /** How wet it is, since it was last under. */
+  private wet = 0;
+  /** Till the sea's marked again; and where it went in, and since when (for what comes back up). */
+  private mark = 0;
+  private gone = -1;
+  private readonly goneAt = new THREE.Vector3();
+  private readonly was: THREE.Vector3[] = [];
   private lean = 0;
   private pitch = 0;
 
@@ -98,11 +104,127 @@ export class DolphinRider {
     return low;
   }
 
-  /** `place` and `splash` as for Dolphins, but `splash` is told how much. */
+  /** Down the length of it and up the man: points on them (its frame, metres), how wide they are there. */
+  private body(): { p: THREE.Vector3; w: number; man: boolean }[] {
+    const out: { p: THREE.Vector3; w: number; man: boolean }[] = [];
+    for (let i = 0; i <= 12; i++) {
+      const z = -1.18 + (2.28 * i) / 12;
+      const w = z < -0.9 ? 0.05 : 0.2 * Math.sqrt(Math.max(0.03, 1 - Math.pow((z + 0.15) / 1.15, 2)));
+      out.push({ p: V(0, -this.bend.value * z * z, z).multiplyScalar(BIG), w: w * BIG, man: false });
+    }
+    // (his feet, his knees, his hips, his chest, his head)
+    for (const [x, y, w] of [[0.3, 0.05, 0.12], [-0.3, 0.05, 0.12], [0.24, 0.4, 0.14], [-0.24, 0.4, 0.14], [0, 0.75, 0.22], [0, 1.1, 0.24], [0, 1.45, 0.14]]) out.push({ p: V(x, SEAT.y + y, SEAT.z), w, man: true });
+    return out;
+  }
+
+  /**
+   * The water it moves: thrown up all the way along it as it goes through the top of the sea, off
+   * it in strings while it's in the air, and up again after it out of the hole it leaves.
+   */
+  private throwWater(dt: number, sea: number, heading: number, water: WaterBurst, breach: (x: number, z: number, force: number) => void): void {
+    const r = Math.random;
+    const fwd = V(-Math.sin(heading), 0, -Math.cos(heading));
+    const right = V(-fwd.z, 0, fwd.x);
+    this.group.updateMatrixWorld(true);
+    const pts = this.body();
+    const at = pts.map((b) => b.p.clone().applyMatrix4(this.group.matrixWorld));
+    const fresh = this.was.length !== at.length || dt <= 0;
+    const vel = at.map((p, i) => (fresh ? V(0, 0, 0) : p.clone().sub(this.was[i]).divideScalar(dt)));
+    at.forEach((p, i) => (this.was[i] ??= V(0, 0, 0)).copy(p));
+    if (fresh) return;
+    this.mark -= dt;
+    let through = false;
+    let under = 0;
+    for (let i = 0; i < pts.length; i++) if (at[i].y < sea) under++;
+    const side = (): number => (r() < 0.5 ? -1 : 1);
+
+    const cross = (p: THREE.Vector3, v: THREE.Vector3, w: number): void => {
+      through = true;
+      const hard = THREE.MathUtils.clamp((Math.abs(v.y) - 0.6) / 5.5, 0, 1);
+      const out = v.y > 0;
+      const ahead = Math.max(0, v.dot(fwd));
+      const start = (q: THREE.Vector3, s: number): THREE.Vector3 => q.copy(p).setY(sea - 0.03).addScaledVector(right, s * w * (0.7 + 0.5 * r())).addScaledVector(fwd, (r() - 0.5) * 0.7);
+      if (out) {
+        // Dragged up with it, and falling away either side
+        const go = (q: THREE.Vector3, o: THREE.Vector3): void => {
+          const s = side();
+          start(q, s);
+          const up = r();
+          o.copy(fwd).multiplyScalar(ahead * (0.45 + 0.4 * up)).addScaledVector(right, s * (0.3 + 1.9 * r())).setY(0.5 + v.y * (0.12 + 0.72 * up * up) + r());
+        };
+        water.sheet(dt * (30 + 230 * hard), go, sea, [0.13, 0.4], 0.6);
+        water.drop(dt * (260 + 6500 * hard), go, sea, [0.0022, 0.013]);
+      } else {
+        // Pushed out from under it: up and away to the sides, the most of it, curling over
+        const go = (q: THREE.Vector3, o: THREE.Vector3): void => {
+          const s = side();
+          start(q, s);
+          const a = 0.5 + 0.75 * r();
+          const k = (1.4 + 4.0 * Math.pow(r(), 1.8)) * (0.35 + 0.75 * hard);
+          o.copy(fwd).multiplyScalar(ahead * (0.3 + 0.45 * r())).addScaledVector(right, s * Math.cos(a) * k * 0.8).setY(Math.sin(a) * k * 1.15 + 0.4);
+        };
+        water.sheet(dt * (30 + 280 * hard), go, sea, [0.15, 0.46], 0.62);
+        water.drop(dt * (260 + 9500 * hard), go, sea, [0.0022, 0.014]);
+      }
+      if (this.mark <= 0) {
+        this.mark = 0.09;
+        breach(p.x, p.z, 0.22 + 0.85 * hard);
+      }
+    };
+    // Where the top of the sea cuts it: along the fish, and up through the man
+    for (let i = 1; i <= 12; i++) {
+      const a = at[i - 1].y - sea;
+      const b = at[i].y - sea;
+      if (a * b >= 0) continue;
+      const u = a / (a - b);
+      cross(at[i - 1].clone().lerp(at[i], u), vel[i - 1].clone().lerp(vel[i], u), THREE.MathUtils.lerp(pts[i - 1].w, pts[i].w, u));
+    }
+    for (let i = 17; i < pts.length; i++) if ((at[i - 1].y - sea) * (at[i].y - sea) < 0) cross(at[i], vel[i], pts[i].w);
+
+    // Pouring off whatever's out of the water, less and less
+    if (under > pts.length * 0.6) this.wet = 1;
+    else this.wet *= Math.exp(-dt * 1.5);
+    if (this.wet > 0.04) {
+      const high = at.map((p, i) => i).filter((i) => at[i].y > sea + 0.15);
+      if (high.length) {
+        const off = (q: THREE.Vector3, o: THREE.Vector3): void => {
+          // (the tail's the last out: the most of it's from there, and from his feet)
+          const i = high[Math.min(high.length - 1, Math.floor(high.length * Math.pow(r(), 0.75)))];
+          q.copy(at[i]).addScaledVector(right, (r() - 0.5) * 2 * pts[i].w).addScaledVector(fwd, (r() - 0.5) * 0.24);
+          q.y -= pts[i].w * (0.4 + 0.6 * r());
+          o.copy(vel[i]).multiplyScalar(0.9 + 0.08 * r()).add(V((r() - 0.5) * 0.7, (r() - 0.6) * 0.7, (r() - 0.5) * 0.7));
+        };
+        water.drop(dt * 2200 * this.wet, off, sea, [0.002, 0.009]);
+        water.sheet(dt * 70 * this.wet * this.wet, off, sea, [0.06, 0.2], 0.42);
+      }
+    }
+
+    // And after it's gone in: the hole shuts, and what was in it goes straight up
+    const all = under === pts.length;
+    if (through && vel[6].y < -1.5) {
+      this.gone = 0;
+      this.goneAt.copy(at[8]).setY(sea);
+    } else if (this.gone >= 0) {
+      this.gone += dt;
+      this.goneAt.addScaledVector(fwd, 5 * dt);
+      const u = (this.gone - 0.05) / 0.2;
+      if (u > 0 && u < 1 && all) {
+        const up = (q: THREE.Vector3, o: THREE.Vector3): void => {
+          q.copy(this.goneAt).add(V((r() - 0.5) * 0.36, 0, (r() - 0.5) * 0.36));
+          const k = r();
+          o.copy(fwd).multiplyScalar(4.4 + r() * 1.6).add(V((r() - 0.5) * 1.5, 1.2 + 4.4 * k * (1 - 0.5 * u), (r() - 0.5) * 1.5));
+        };
+        water.sheet(dt * 170, up, sea, [0.12, 0.34], 0.7);
+        water.drop(dt * 5000, up, sea, [0.0022, 0.013]);
+      } else if (u >= 1) this.gone = -1;
+    }
+  }
+
+  /** `place` as for Dolphins; `breach` is told where it goes through the top of the sea, and how hard. */
   update(
     s: number, dt: number, cut: boolean, heading: number, r: Ride,
     place: (side: number, ahead: number, out: THREE.Vector3) => THREE.Vector3,
-    splash: (p: THREE.Vector3, n: number) => void
+    water: WaterBurst, breach: (x: number, z: number, force: number) => void
   ): void {
     const g = this.group;
     const y = this.height(s, r);
@@ -118,15 +240,12 @@ export class DolphinRider {
     this.bend.value = 0.03 + (air ? 0.09 : 0) + 0.035 * Math.sin(s * 9);
 
     // Water off it: out, in, and along
-    const at = g.position.clone().setY(sea);
-    if (!cut && air !== this.inAir) splash(at, air ? 150 : 210);
-    this.inAir = air;
-    if (!air && y > -0.7) {
-      this.owed += dt * 80;
-      const n = Math.floor(this.owed);
-      this.owed -= n;
-      if (n) splash(at, n);
+    if (cut) {
+      this.was.length = 0;
+      this.gone = -1;
+      this.wet = 1;
     }
+    this.throwWater(cut ? 0 : dt, sea, heading, water, breach);
 
     // Him: thrown back as it climbs, over its neck as it drops; his cap round and round
     const e = this.man;

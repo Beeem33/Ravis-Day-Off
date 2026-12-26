@@ -20,6 +20,9 @@ const CIGAR_LIPS: HandShape = { fingers: [[14, 24, 14], [17, 27, 16], [52, 62, 3
 /** His other hand flat on the roof behind him. */
 const PROP_HAND: HandShape = { ...HAND.open, spread: 9 };
 
+/** The back of his shirt between the belt and the collar, and out to the sleeves (model space, m). */
+const BACK = { low: 1.0, high: 1.47, wide: 0.2 };
+
 export interface SmokerState {
   /** 0 the hand on his knee .. 1 the cigar in his mouth. */
   puff: number;
@@ -52,6 +55,7 @@ export class RaviSmoker {
       m.castShadow = m.receiveShadow = true;
       m.frustumCulled = false;
     }
+    this.pressShirt();
     this.blowClothes();
     this.growHair();
 
@@ -75,6 +79,73 @@ export class RaviSmoker {
     this.cigar.add(roll, band, band2, ash, coal);
     this.cigar.traverse((o) => (o.castShadow = true));
     rig.root.add(this.cigar);
+  }
+
+  /**
+   * The back of his shirt's cut with a round ridge in it, the shape of his ribs; with the light
+   * this low along it, that's a circle on his back. His own copy, eased flat there and nowhere else.
+   */
+  private pressShirt(): void {
+    const m = this.rig.meshes.find((o) => (o.material as THREE.Material).name === 'G_Shirt');
+    if (!m) return;
+    const g = (m.geometry = m.geometry.clone());
+    const P = g.attributes.position as THREE.BufferAttribute;
+    const N = g.attributes.normal as THREE.BufferAttribute;
+    const bind = (m as THREE.SkinnedMesh).bindMatrix;
+    // Corners at the same place are one point of the cloth
+    const id = new Map<string, number>();
+    const of: number[] = [];
+    const p: THREE.Vector3[] = [];
+    const n: THREE.Vector3[] = [];
+    for (let i = 0; i < P.count; i++) {
+      const v = new THREE.Vector3().fromBufferAttribute(P, i);
+      const key = `${Math.round(v.x * 5e4)},${Math.round(v.y * 5e4)},${Math.round(v.z * 5e4)}`;
+      let k = id.get(key);
+      if (k === undefined) {
+        id.set(key, (k = p.length));
+        p.push(v);
+        n.push(new THREE.Vector3());
+      }
+      n[k].add(new THREE.Vector3().fromBufferAttribute(N, i));
+      of.push(k);
+    }
+    n.forEach((v) => v.normalize());
+    const near = p.map(() => new Set<number>());
+    const ix = g.index!;
+    for (let i = 0; i < ix.count; i += 3)
+      for (let j = 0; j < 3; j++) {
+        const a = of[ix.getX(i + j)];
+        const b = of[ix.getX(i + ((j + 1) % 3))];
+        near[a].add(b).delete(a);
+        near[b].add(a).delete(b);
+      }
+    // How much each gives: all of it across his back, none by the collar, the belt and the sleeves
+    const S = THREE.MathUtils.smoothstep;
+    const give = p.map((v, k) => {
+      const w = v.clone().applyMatrix4(bind);
+      const back = n[k].clone().transformDirection(bind);
+      return S(-back.z, 0.0, 0.35) * S(w.y, BACK.low, BACK.low + 0.06) * (1 - S(w.y, BACK.high - 0.05, BACK.high)) * (1 - S(Math.abs(w.x), BACK.wide - 0.04, BACK.wide));
+    });
+    const ease = (of3: THREE.Vector3[], times: number): THREE.Vector3[] => {
+      let now = of3;
+      for (let t = 0; t < times; t++)
+        now = now.map((v, k) => {
+          if (!give[k] || !near[k].size) return v;
+          const mid = new THREE.Vector3();
+          for (const o of near[k]) mid.add(now[o]);
+          return v.clone().lerp(mid.divideScalar(near[k].size), give[k] * 0.6);
+        });
+      return now;
+    };
+    const p2 = ease(p, 24);
+    const n2 = ease(n, 60);
+    for (let i = 0; i < P.count; i++) {
+      const k = of[i];
+      if (!give[k]) continue;
+      P.setXYZ(i, p2[k].x, p2[k].y, p2[k].z);
+      const v = n2[k].clone().normalize();
+      N.setXYZ(i, v.x, v.y, v.z);
+    }
   }
 
   /** His own copies of what the wind gets into. */

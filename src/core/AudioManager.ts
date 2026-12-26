@@ -166,8 +166,10 @@ const AK_LEVEL = 1;
 const AK_FAR_LEVEL = 0.52;
 const PISTOL_LEVEL = 0.5;
 const PISTOL_FAR_LEVEL = 0.3;
-const SHOTGUN_LEVEL = 0.65;
-const SHOTGUN_V2_LEVEL = 0.95;
+const SHOTGUN_LEVEL = 0.58;
+const SHOTGUN_V2_LEVEL = 0.86;
+/** Played this much slower than it was recorded: a bigger bore. */
+const SHOTGUN_RATE = 0.76;
 const PUMP_LEVEL = 0.4;
 const CAN_LEVEL = 0.3;
 const CLICK_LEVEL = 0.18;
@@ -321,7 +323,7 @@ export class AudioManager {
    * quickly under the new one, so a gun firing faster than its recording
    * rings out sounds like one gun firing, not a pile of echoes.
    */
-  private rec(name: string, gain: number, o: { rate?: number; lowpass?: number; group?: string; voices?: number; cut?: number; length?: number } = {}): boolean {
+  private rec(name: string, gain: number, o: { rate?: number; lowpass?: number; /** Lift under 150 Hz, dB. */ bass?: number; group?: string; voices?: number; cut?: number; length?: number } = {}): boolean {
     const ctx = this.ctx;
     const buf = this.recordings.get(name);
     if (!ctx || !buf) return false;
@@ -338,6 +340,14 @@ export class AudioManager {
       f.frequency.value = o.lowpass;
       f.Q.value = 0.5;
       src.connect(f);
+      tail = f;
+    }
+    if (o.bass) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowshelf';
+      f.frequency.value = 150;
+      f.gain.value = o.bass;
+      tail.connect(f);
       tail = f;
     }
     tail.connect(g).connect(this.sfxBus);
@@ -1058,7 +1068,7 @@ export class AudioManager {
   /** `power` 2: V2, which hits like two of them. */
   shotgunBlast(power = 1): void {
     if (!this.ctx) return;
-    if (this.rec('shotgun', power > 1 ? SHOTGUN_V2_LEVEL : SHOTGUN_LEVEL, { rate: 0.985 + Math.random() * 0.03, group: 'shotgun', cut: 0.09 })) return;
+    if (this.rec('shotgun', power > 1 ? SHOTGUN_V2_LEVEL : SHOTGUN_LEVEL, { rate: SHOTGUN_RATE * (0.985 + Math.random() * 0.03), bass: 4.5, lowpass: 9000, group: 'shotgun', cut: 0.09 })) return;
     if (power > 1) this.shotgunSynth();
     this.shotgunSynth();
   }

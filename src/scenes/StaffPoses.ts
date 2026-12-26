@@ -84,23 +84,24 @@ export function mixPose(a: Pose, b: Pose, k: number): Pose {
  * Somebody sat typing, in their body's frame: leant in a little, wrists just
  * over the keyboard at the front of the desk, palms down, the fingers going;
  * now and then the right hand off to the mouse beside it. `where` is which
- * kind of desk (the call floor's, reception's raised work surface, Priya's).
+ * kind of desk (the call floor's, reception's raised work surface, or the one in the
+ * office at the end, its mouse a little further off).
  */
-export function typingPose(t: number, ph: number, where: 'desk' | 'reception' | 'priya'): NonNullable<Enemy['pose']> {
-  const hy = where === 'reception' ? 0.825 : where === 'priya' ? 0.98 : 0.795;
-  const hz = where === 'reception' ? -0.4 : where === 'priya' ? -0.44 : -0.47;
+export function typingPose(t: number, ph: number, where: 'desk' | 'reception' | 'office'): NonNullable<Enemy['pose']> {
+  const hy = where === 'reception' ? 0.825 : 0.795;
+  const hz = where === 'reception' ? -0.4 : -0.47;
   const tapR = Math.max(0, Math.sin(t * 15 + ph)) * 0.012;
   const tapL = Math.max(0, Math.sin(t * 13 + ph * 1.7 + 1)) * 0.012;
   const mouse = Math.sin(t * 0.4 + ph) > 0.6;
   return {
-    handR: mouse ? V(0.3, hy - 0.005, hz + 0.02) : V(0.12, hy + tapR, hz),
+    handR: mouse ? (where === 'office' ? V(0.35, 0.768, -0.44) : V(0.3, hy - 0.005, hz + 0.02)) : V(0.12, hy + tapR, hz),
     handL: V(-0.12, hy + tapL, hz),
     palmR: V(0, -1, 0),
     thumbR: V(-1, 0, 0),
     palmL: V(0, -1, 0),
     thumbL: V(1, 0, 0),
     curl: 0.3,
-    shift: V(0, 0, where === 'priya' ? -0.04 : -0.09)
+    shift: V(0, 0, -0.09)
   };
 }
 

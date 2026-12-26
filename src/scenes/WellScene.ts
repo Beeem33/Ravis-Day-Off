@@ -11,6 +11,7 @@ import { WheelGrip, WHEEL_TURN, wheelInModel } from '../entities/WheelGrip';
 import { ParticleManager } from '../fx/ParticleManager';
 import { buildWell, frame, makeFrame, prof, H, R, RF, V_MIN, V_TOP, VF, type Well } from '../environment/WellBuilder';
 import { smooth, clamp01, wrapAngle } from './cutscene';
+import { Enemy } from '../entities/Enemy';
 
 /**
  * WellScene — Level 9, part two: out of the parking lot after the boss, and
@@ -24,8 +25,12 @@ import { smooth, clamp01, wrapAngle } from './cutscene';
  *     it's going fast enough (the wall pushes back on the tyres as hard as
  *     the car's swinging round; below about thirty it can't hold the weight
  *     and he slides down it). Racers everywhere at every height to get round,
- *     and the boss ahead, keeping his distance.
- *  3. Caught (a cutscene): the boss bolts — down off the wall, round the
+ *     and the boss ahead, keeping his distance, and throwing his car up or
+ *     down the wall whenever Ravi gets in behind him.
+ *  3. The tap again (a replay, three seconds), through Ravi's windscreen: up
+ *     to the boss's bumper, into it, and the boss out of his window looking
+ *     back at who that was.
+ *  4. Caught (a cutscene): the boss bolts — down off the wall, round the
  *     floor and out through his gate, Ravi right on his bumper the whole way
  *     (along the line the boss takes, half a second behind him), through the
  *     tunnel after him and out — on to the street.
@@ -39,7 +44,7 @@ import { smooth, clamp01, wrapAngle } from './cutscene';
  * wall); what's left over, it slides.
  */
 
-type Phase = 'intro' | 'chase' | 'caught' | 'failed' | 'done';
+type Phase = 'intro' | 'chase' | 'replay' | 'caught' | 'failed' | 'done';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
@@ -51,6 +56,11 @@ const BRAKE = 13;
 const WHEELBASE = 2.6;
 /** On his tail out of the drum: how far behind the boss he follows his line (s). */
 const TRAIL_LAG = 0.42;
+/** The replay of the tap: when he hits him, when the boss is out of his window and when he's back in it, and the end of it (s). */
+const RP = { hit: 0.95, out: 1.12, look: 1.55, back: 2.45, end: 3 } as const;
+/** Bumper to bumper, middle to middle (m), and as close as they can be side by side. */
+const TOUCH_L = 4.7;
+const TOUCH_W = 2.05;
 const SONG = 'audio/big-dawgs.mp3';
 /** Where the tunnel brings a car out onto the floor (θ, v). */
 const IN_TH = 0.55;
@@ -146,6 +156,14 @@ export class WellScene implements GameScene {
   private caughtTh = 0;
   private autoSpeed = 0;
   private camAcross = 0;
+  /** Throwing his car out of Ravi's way: where to on the wall, for how much longer, and how long till he can again. */
+  private dodge = { v: 0, t: 0, cd: 2 };
+  /** The tap, played again: how far in, how high on the wall, how far to one side Ravi was. */
+  private replay = { t: 0, th: 0, v: 0, off: 0, speed: 0 };
+  /** The boss himself, at his wheel: only seen when his window's down. */
+  private bossMan!: Enemy;
+  private bossWindow: { attr: THREE.BufferAttribute; tops: { i: number; x: number; y: number }[]; sillX: number; sillY: number } | null = null;
+  private replayEl!: HTMLElement;
 
   // ---- sound
   private engine: { setSpeed(mps: number, throttle: number): void; setGain(g: number): void; stop(): void } | null = null;
@@ -169,6 +187,7 @@ export class WellScene implements GameScene {
   private static readonly F = makeFrame();
   private static readonly F2 = makeFrame();
   private static readonly UP = new THREE.Vector3(0, 1, 0);
+  private static readonly OUT = new THREE.Vector3(0, 0, 1);
   private static readonly m4 = new THREE.Matrix4();
   private static readonly tA = new THREE.Vector3();
   private static readonly tB = new THREE.Vector3();
@@ -213,6 +232,7 @@ export class WellScene implements GameScene {
     this.bossRig = bossCar();
     this.bossRig.headlights.emissiveIntensity = 2;
     this.scene.add(this.bossRig.group);
+    this.buildBossMan();
     this.boss = { g: this.bossRig.group, th: IN_TH, v: IN_V, vv: 0, speed: 16, base: 8, amp: 2.4, w: 0.33, ph: 0, cruise: 26, rad: 2.6, bike: false, wheels: [], wheelR: 0.33, steer: [], oth: 0, ov: 0 };
     this.bossRig.group.visible = false;
     this.buildRace();
@@ -280,6 +300,65 @@ export class WellScene implements GameScene {
       this.driverRig = r;
       this.wheelGrip = new WheelGrip(r, { ...wheelInModel(rig.seat, 0), radius: WHEEL_RIM });
     });
+  }
+
+  /** The boss in his seat, and his window: one piece of the car's glass with the rest, so its corners are found by where they are. */
+  private buildBossMan(): void {
+    const e = (this.bossMan = new Enemy(new THREE.Vector3(), 0, 7, { name: 'THE BOSS', boss: true }));
+    e.root.rotation.order = 'YXZ';
+    e.setSitting(true, true);
+    e.setFurious();
+    e.freeHands = true;
+    e.root.visible = false;
+    this.bossRig.body.add(e.root);
+    const panes: THREE.Mesh[] = [];
+    this.bossRig.body.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.userData.surface === 'glass') panes.push(m);
+    });
+    const g = panes.sort((a, b) => b.geometry.attributes.position.count - a.geometry.attributes.position.count)[0];
+    if (!g) return;
+    g.geometry = g.geometry.clone();
+    const attr = g.geometry.attributes.position as THREE.BufferAttribute;
+    const win: number[] = [];
+    for (let i = 0; i < attr.count; i++) if (attr.getX(i) < -0.6 && attr.getZ(i) > -0.62 && attr.getZ(i) < 0.36) win.push(i);
+    if (!win.length) return;
+    const sillY = Math.min(...win.map((i) => attr.getY(i)));
+    const sillX = Math.min(...win.map((i) => attr.getX(i)));
+    this.bossWindow = { attr, sillX, sillY, tops: win.filter((i) => attr.getY(i) > sillY + 0.15).map((i) => ({ i, x: attr.getX(i), y: attr.getY(i) })) };
+  }
+
+  /** His window down (1) or up (0). */
+  private setBossWindow(k: number): void {
+    const w = this.bossWindow;
+    if (!w) return;
+    for (const t of w.tops) w.attr.setXY(t.i, THREE.MathUtils.lerp(t.x, w.sillX, k), THREE.MathUtils.lerp(t.y, w.sillY, k));
+    w.attr.needsUpdate = true;
+  }
+
+  /**
+   * The boss at his wheel, `k` of the way out of his window and round to look
+   * back over his shoulder; `jolt` thrown back in his seat by the bump.
+   */
+  private poseBossMan(k: number, jolt: number, dt: number): void {
+    const e = this.bossMan;
+    const seat = this.bossRig.seat;
+    const axle = this.bossRig.body.position.y;
+    e.position.set(seat.hip.x - 0.2 * k, seat.hip.y - axle - 0.5 + 0.16 * k, seat.hip.z - 0.02 - 0.12 * k);
+    e.yaw = 0;
+    const t = this.replay.t;
+    e.pose = {
+      // (off the wheel, and his right fist up at whoever that was)
+      handR: V(0.12, 1.02, -0.42).lerp(V(0.36, 1.42 + 0.05 * Math.sin(t * 21), -0.34), k),
+      handL: V(-0.2, 1.02, -0.42).lerp(V(-0.24, 0.92, -0.34), k),
+      lean: 0.06 + 0.22 * jolt - 0.1 * k,
+      twist: 0.25 * k,
+      head: new THREE.Euler(0.02 * k + 0.35 * jolt, (0.62 + 0.05 * Math.sin(t * 7)) * k, 0.12 * k)
+    };
+    e.poseCurl = 1;
+    e.update(dt);
+    // (up on one hip and round in his seat, leaning out over the door)
+    e.root.quaternion.setFromAxisAngle(WellScene.OUT, 0.62 * k).multiply(WellScene.qB.setFromAxisAngle(WellScene.UP, 2.55 * k));
   }
 
   /** The race: four cars and four bikes, round and round at every height, and what they're doing up there. */
@@ -414,6 +493,9 @@ export class WellScene implements GameScene {
         .wl-bars:before, .wl-bars:after { content:''; position:absolute; left:0; right:0; height:11vh; background:#000; transition:transform .6s; }
         .wl-bars:before { top:0; } .wl-bars:after { bottom:0; }
         .wl-bars.off:before { transform:translateY(-100%); } .wl-bars.off:after { transform:translateY(100%); }
+        .wl-replay { position:absolute; left:4vw; top:calc(11vh + 16px); font-size:17px; letter-spacing:6px; font-weight:bold; opacity:0; }
+        .wl-replay:before { content:''; display:inline-block; width:11px; height:11px; margin-right:12px; border-radius:50%; background:#ff3b2a; }
+        .wl-replay.on { opacity:1; }
         .wl-hud { transition:opacity .5s; }
         .wl-hud.off { opacity:0; }
       </style>
@@ -428,6 +510,7 @@ export class WellScene implements GameScene {
         <div class="wl-obj"></div>
         <div class="wl-warn">TOO SLOW — YOU'RE SLIDING OFF</div>
         <div class="wl-fail"><b>WRECKED</b><span>CLICK OR PRESS R TO TRY AGAIN</span></div>
+        <div class="wl-replay">REPLAY</div>
         <div class="wl-fade"></div>
       </div>`;
     this.ctx.uiRoot.appendChild(el);
@@ -441,6 +524,7 @@ export class WellScene implements GameScene {
     this.failEl = q('.wl-fail');
     this.fadeEl = q('.wl-fade');
     this.barsEl = q('.wl-bars');
+    this.replayEl = q('.wl-replay');
     this.measure();
   }
 
@@ -513,13 +597,17 @@ export class WellScene implements GameScene {
     this.particles.update(dt);
     this.hitCd = Math.max(0, this.hitCd - dt);
     this.shake = Math.max(0, this.shake - dt * 2);
-    for (const r of this.racers) this.runRacer(r, dt);
+    const slow = this.phase === 'replay' ? this.replaySlow() : 1;
+    for (const r of this.racers) this.runRacer(r, dt * slow);
     switch (this.phase) {
       case 'intro':
         this.updateIntro(dt);
         break;
       case 'chase':
         this.updateChase(dt);
+        break;
+      case 'replay':
+        this.updateReplay(dt);
         break;
       case 'caught':
         this.updateCaught(dt);
@@ -630,15 +718,118 @@ export class WellScene implements GameScene {
   }
 
   /**
-   * Got him — a tap on his bumper, and he bolts: down off the wall, round the
-   * floor and out of his gate. Ravi's car goes with him, along the line he
-   * takes, half a second behind; seen from over the rail as they come down,
-   * then from Ravi's seat, through the tunnel after him. And on.
+   * Got him — a tap on his bumper. First, that again, through Ravi's
+   * windscreen (updateReplay); then he bolts (bolt).
+   * (The mouse is kept hold of all the way through: let go of, the game takes
+   * it for him pausing, and puts the menu up.)
    */
   private catchBoss(): void {
+    const b = this.boss;
+    this.phase = 'replay';
+    this.scripted = true;
+    this.replay = {
+      t: 0,
+      th: b.th,
+      v: THREE.MathUtils.clamp(b.v, VF + 2.4, V_TOP - 2.4),
+      off: THREE.MathUtils.clamp(this.v - b.v, -0.7, 0.7),
+      speed: THREE.MathUtils.clamp(b.speed, 24, 30)
+    };
+    this.oth = this.ov = b.oth = b.ov = 0;
+    this.trail.length = 0;
+    this.headYaw = this.headPitch = 0;
+    this.shake = 0;
+    // (nobody between the two of them, or on top of them: anyone who was is round the other side)
+    for (const r of this.racers) {
+      const along = wrapAngle(r.th - b.th) * R;
+      if (along > -26 && along < 18) r.th = wrapAngle(r.th + Math.PI);
+    }
+    this.bossMan.root.visible = true;
+    this.setBossWindow(1);
+    this.setObjective('');
+    this.replayEl.classList.add('on');
+    this.warnEl.style.opacity = '0';
+    this.barsEl.classList.remove('off');
+    (this.ui.querySelector('.wl-hud') as HTMLElement).classList.add('off');
+    this.updateReplay(0);
+  }
+
+  /** How fast the replay's running: slowed right down for the hit and the look. */
+  private replaySlow(): number {
+    const t = this.replay.t;
+    return 1 - 0.62 * smooth(clamp01((t - RP.hit + 0.22) / 0.2)) * (1 - smooth(clamp01((t - RP.back + 0.1) / 0.45)));
+  }
+
+  /** The tap again: Ravi up behind him, into his bumper, the boss's car thrown forward and wriggling, and the boss out of his window looking back. */
+  private updateReplay(dt: number): void {
+    const p = this.replay;
+    const b = this.boss;
+    const was = p.t;
+    p.t += dt;
+    const t = p.t;
+    const slow = this.replaySlow();
+    p.th = wrapAngle(p.th + ((p.speed * slow) / R) * dt);
+    // How far apart they are, middle to middle: closing, touching, the boss knocked on ahead, and then away
+    const since = Math.max(0, t - RP.hit);
+    const gap =
+      t < RP.hit
+        ? TOUCH_L - 0.12 + 4.6 * Math.pow(1 - t / RP.hit, 1.25)
+        : TOUCH_L - 0.12 + 1.5 * (1 - Math.exp(-since * 3.2)) + 2.6 * smooth(clamp01((t - RP.back) / 0.6));
+    const hit = Math.exp(-since * 2.6) * (since > 0 ? 1 : 0);
+    // The boss: his back end kicked out, and caught
+    const wag = 0.15 * Math.sin(since * 8.5) * hit;
+    const lead = 0.55 * smooth(clamp01((t - 0.3) / 0.6));
+    b.th = wrapAngle(p.th + (gap - TOUCH_L) * lead / R);
+    b.v = p.v + 0.25 * Math.sin(since * 4) * hit;
+    b.speed = p.speed;
+    b.vv = 0;
+    this.place(b.g, b.th, b.v, wag);
+    this.bossRig.body.rotation.z = -wag * 0.35;
+    this.bossRig.body.rotation.x = 0.045 * Math.sin(since * 13) * hit;
+    this.bossRig.brakelights.emissiveIntensity = since > 0 && t < RP.look ? 2.6 : 0.25;
+    this.spinWheels(this.bossRig, p.speed * slow, dt);
+    // Ravi, straight up behind him
+    this.th = wrapAngle(b.th - gap / R);
+    this.v = p.v + p.off * (1 - 0.75 * smooth(clamp01(t / RP.hit))) - 0.1 * hit;
+    this.psi = -0.03 * hit * Math.sin(since * 9);
+    this.vt = p.speed;
+    this.vw = 0;
+    this.place(this.rig.group, this.th, this.v, this.psi);
+    this.steerNow += (0.25 * Math.sin(since * 6) * hit - this.steerNow) * Math.min(1, dt * 8);
+    this.throttleNow += ((t < RP.hit ? 1 : 0.2) - this.throttleNow) * Math.min(1, dt * 8);
+    this.autoSpeed = p.speed * slow;
+    // The bang
+    if (was < RP.hit && t >= RP.hit) {
+      const { audio } = this.ctx;
+      audio.carCrash(0, false);
+      audio.tyreSqueal(1.1, 4);
+      this.shake = 1.1;
+      const at = this.bossRig.group.localToWorld(WellScene.tA.set(0, 0.5, 2.6));
+      this.particles.sparks(at, WellScene.tB.set(0, 1, 0).applyQuaternion(b.g.quaternion), 34);
+    }
+    // The boss: thrown back in his seat, then out of the window and round
+    const out = smooth(clamp01((t - RP.out) / (RP.look - RP.out))) * (1 - smooth(clamp01((t - RP.back) / 0.4)));
+    this.poseBossMan(out, Math.sin(clamp01(since / 0.32) * Math.PI) * (since > 0 ? 1 : 0), dt);
+    // Cut in, and cut out
+    this.fadeEl.style.opacity = String(Math.max(1 - clamp01(t / 0.12), clamp01((t - RP.end + 0.1) / 0.1)));
+    if (t >= RP.end) this.bolt();
+  }
+
+  /**
+   * And he bolts: down off the wall, round the floor and out of his gate.
+   * Ravi's car goes with him, along the line he takes, half a second behind;
+   * seen from over the rail as they come down, then from Ravi's seat, through
+   * the tunnel after him. And on.
+   */
+  private bolt(): void {
     this.phase = 'caught';
     this.caughtT = 0;
-    this.scripted = true;
+    this.fadeEl.style.opacity = '0';
+    this.replayEl.classList.remove('on');
+    this.bossMan.root.visible = false;
+    this.setBossWindow(0);
+    this.bossRig.body.rotation.set(0, 0, 0);
+    this.bossRig.brakelights.emissiveIntensity = 0.25;
+    this.shake = 0;
     this.autoSpeed = Math.max(18, Math.hypot(this.vt, this.vw));
     this.camAcross = wrapAngle(this.boss.th + Math.PI);
     this.place(this.rig.group, this.th + this.oth, Math.min(V_TOP, this.v + this.ov), this.psi);
@@ -656,13 +847,7 @@ export class WellScene implements GameScene {
     this.caughtFrom.q.setFromAxisAngle(up, -this.caughtTh).multiply(me.quaternion).multiply(WellScene.qB.clone().invert());
     this.boss.speed = Math.max(this.boss.speed, 26);
     this.setObjective('GOT HIM — HE\'S BOLTING FOR THE GATE');
-    this.ctx.audio.carCrash(0, false);
-    this.ctx.audio.tyreSqueal(1.2, 4);
-    this.shake = Math.max(this.shake, 0.9);
-    this.warnEl.style.opacity = '0';
-    this.barsEl.classList.remove('off');
-    (this.ui.querySelector('.wl-hud') as HTMLElement).classList.add('off');
-    if (document.pointerLockElement) document.exitPointerLock();
+    this.ctx.audio.tyreSqueal(1.2, 8);
   }
 
   /** The boss's line, `ago` seconds back: where he was and how he sat. */
@@ -744,7 +929,7 @@ export class WellScene implements GameScene {
     this.setObjective('');
     this.ctx.audio.carCrash(0, true);
     this.shake = 1.5;
-    if (document.pointerLockElement) document.exitPointerLock();
+    this.ctx.input.exitPointerLock();
   }
 
   /**
@@ -840,10 +1025,12 @@ export class WellScene implements GameScene {
       const d = Math.hypot(du, dv);
       const min = o.rad + 1.3;
       // (the boss: bumper to bumper, or door to door)
-      if (o === this.boss ? (du / 5) ** 2 + (dv / 2.4) ** 2 >= 1 : d >= min) continue;
+      // (and it's got to be Ravi who's caught him up: the boss coming round into the back of Ravi is only a shove)
+      const caught = o === this.boss && du > 0 && this.phase === 'chase';
+      if (caught ? (du / TOUCH_L) ** 2 + (dv / TOUCH_W) ** 2 >= 1 : d >= min) continue;
       if (d < 1e-4) continue;
       // The boss: touched — that's him caught
-      if (o === this.boss && this.phase === 'chase') {
+      if (caught) {
         this.catchBoss();
         return;
       }
@@ -881,7 +1068,16 @@ export class WellScene implements GameScene {
     const T = this.t + r.ph * 10;
     let target = THREE.MathUtils.clamp(r.base + r.amp * Math.sin(T * r.w), VF + 1.2, V_TOP - 0.4);
     // The boss bolting for his gate: everyone up out of the bottom of the wall, out of his way
-    if (this.phase === 'caught') target = Math.max(target, V_TOP - 3.2 + (r.ph % 1) * 2.6);
+    if (this.phase === 'caught' || this.phase === 'replay') target = Math.max(target, V_TOP - 3.2 + (r.ph % 1) * 2.6);
+    // The boss coming up behind: they know whose race it is, and get up or down out of his lane
+    if (this.phase === 'chase' && !this.scripted) {
+      const back = wrapAngle(r.th - this.boss.th) * R;
+      const room = r.bike ? 2.9 : 3.5;
+      if (back > -2 && back < 34 && Math.abs(r.v - this.boss.v) < room) {
+        const up = r.v > this.boss.v ? this.boss.v + room < V_TOP - 0.4 : this.boss.v - room < VF + 1.2;
+        target = this.boss.v + (up ? room : -room);
+      }
+    }
     // Nobody rides through anybody: whoever's alongside, he keeps his own bit of wall, over or under them
     for (const o of this.racers) {
       if (o === r) continue;
@@ -902,6 +1098,8 @@ export class WellScene implements GameScene {
     if (b && b.g.visible && !this.bossGone && !this.bossOut) {
       const ahead = wrapAngle(b.th - r.th) * prof(r.v).r;
       if (ahead > 0 && ahead < 14 && Math.abs(b.v - r.v) < (r.bike ? 2.4 : 2.9)) cruise = Math.min(cruise, b.speed - 0.5);
+      // (and him on their bumper: they get a move on while they're getting out of his way)
+      else if (this.phase === 'chase' && ahead < 0 && ahead > -16 && Math.abs(b.v - r.v) < (r.bike ? 2.8 : 3.4)) cruise = Math.max(cruise, b.speed + 1);
     }
     r.speed += (cruise - r.speed) * Math.min(1, dt * (cruise < r.cruise ? 2.5 : 0.8));
     r.v += r.vv * dt;
@@ -922,9 +1120,10 @@ export class WellScene implements GameScene {
   }
 
   /**
-   * The boss: ahead of him by a good twenty metres if he can help it — faster
+   * The boss: ahead of him by a good quarter of a lap if he can help it — faster
    * when Ravi's closing, easing off when he's dropped back — weaving up and
-   * down, round whoever's in his way. Then, at the end, down off the wall and
+   * down, round whoever's in his way, and away up or down the wall when Ravi
+   * gets in behind him. Then, at the end, down off the wall and
    * out of the gate.
    */
   private runBoss(dt: number): void {
@@ -951,8 +1150,10 @@ export class WellScene implements GameScene {
     const r = prof(b.v).r;
     // How far ahead of him (metres round)
     const lead = this.scripted ? 30 : wrapAngle(b.th - this.th) * r;
-    // (never quite as quick as a Civic flat out: he can be caught, by someone who keeps his foot down)
-    let want = leaving ? 27 : 24 + THREE.MathUtils.clamp((22 - lead) * 0.4, -6, 7);
+    // (never quite as quick as a Civic flat out: he can be caught, by someone who keeps his foot down
+    // and stays on his line; and the longer it goes on, the less he's got left)
+    const tired = clamp01((this.chaseT - 25) / 50);
+    let want = leaving ? 27 : 25 + THREE.MathUtils.clamp((32 - lead) * 0.32, -5, 7.2 - 2.4 * tired);
     if (b.v < VF) want = Math.max(want, 17);
     // Leaving: down off the wall when the gate's the right way ahead to come down onto the
     // floor just short of it (about a third of a lap); till then he holds his height
@@ -960,6 +1161,33 @@ export class WellScene implements GameScene {
     const goDown = leaving && (b.v < VF || toGate < 3.3);
     // Up and down (or down to the gate); round anyone in his way, never through them
     let target = leaving ? (goDown ? IN_V - 0.5 : b.v) : THREE.MathUtils.clamp(b.base + b.amp * Math.sin(this.t * b.w), VF + 1.6, V_TOP - 0.6);
+    // Ravi in behind him, on his line: out from in front of him, up the wall or down it, whichever there's room for
+    const dg = this.dodge;
+    dg.t = Math.max(0, dg.t - dt);
+    dg.cd = Math.max(0, dg.cd - dt);
+    if (this.phase === 'chase' && !this.scripted) {
+      if (dg.cd <= 0 && lead > 0 && lead < 15 && Math.abs(this.v - b.v) < 2.4) {
+        const far = 3.4 + Math.random() * 1.8;
+        const up = this.v < b.v ? 1 : -1;
+        // (room on the wall for it, and nobody else in it)
+        const fits = (s: number): boolean => {
+          const to = b.v + s * far;
+          if (to > V_TOP - 0.6 || to < VF + 1.6) return false;
+          return !this.racers.some((o) => {
+            const ahead = wrapAngle(o.th - b.th) * r;
+            return ahead > -6 && ahead < 22 && (o.v - b.v) * s > 0 && Math.abs(o.v - b.v) < far + 2.6;
+          });
+        };
+        const side = fits(up) ? up : fits(-up) ? -up : 0;
+        if (side) {
+          dg.v = b.v + side * far;
+          dg.t = 1.3 + Math.random() * 0.5;
+          dg.cd = dg.t + 1.0 + Math.random() * 0.8 + 1.0 * tired;
+          this.ctx.audio.tyreSqueal(0.6, Math.max(3, lead));
+        }
+      }
+      if (dg.t > 0) target = THREE.MathUtils.clamp(dg.v, VF + 1.6, V_TOP - 0.6);
+    }
     const LO = leaving ? V_MIN : VF + 1.2;
     const HI = V_TOP - 0.4;
     // Anyone alongside or close ahead fences him into the lane he's in; anyone
@@ -969,7 +1197,9 @@ export class WellScene implements GameScene {
     const lanes: [number, number][] = [];
     let blocker: Runner | null = null;
     let avoiding = false;
-    for (const o of this.racers) {
+    // (Ravi too, when it's Ravi he's coming up on)
+    const inWay: Runner[] = !leaving && !this.scripted && lead < 0 ? [...this.racers, { ...b, th: this.th, v: this.v, speed: this.vt, bike: false }] : this.racers;
+    for (const o of inWay) {
       // (bolting, he goes where he likes; they're climbing out of his way, and keepClear has the rest)
       if (leaving) break;
       if (o.v < VF - 0.5 && b.v >= VF) continue;
@@ -1004,8 +1234,9 @@ export class WellScene implements GameScene {
       if (blocker && Math.abs(blocker.v - b.v) < (blocker.bike ? 2.0 : 2.6)) want = Math.min(want, blocker.speed - 1);
     }
     b.speed += (want - b.speed) * Math.min(1, dt * (blocker ? 2.4 : 1.2));
-    const gain = avoiding ? 2.2 : leaving ? 1.6 : 1.2;
-    b.vv += ((target - b.v) * gain - b.vv) * Math.min(1, dt * (avoiding ? 3 : 2));
+    const quick = avoiding || dg.t > 0;
+    const gain = quick ? 2.2 : leaving ? 1.6 : 1.2;
+    b.vv += ((target - b.v) * gain - b.vv) * Math.min(1, dt * (quick ? 3 : 2));
     b.v += b.vv * dt;
     b.v = THREE.MathUtils.clamp(b.v, V_MIN, V_TOP);
     b.th = wrapAngle(b.th + (b.speed / prof(b.v).r) * dt);
@@ -1105,7 +1336,7 @@ export class WellScene implements GameScene {
     }
     rig.group.updateMatrixWorld(true);
     const speed = Math.hypot(this.vt, this.vw);
-    const vf = this.phase === 'caught' ? this.autoSpeed : this.scripted ? 13 : this.vt * Math.cos(this.psi) + this.vw * Math.sin(this.psi);
+    const vf = this.phase === 'caught' || this.phase === 'replay' ? this.autoSpeed : this.scripted ? 13 : this.vt * Math.cos(this.psi) + this.vw * Math.sin(this.psi);
     this.spinWheels(rig, vf, dt);
     rig.steer.l.rotation.y = rig.steer.r.rotation.y = -this.steerNow * 0.45;
     const a = -this.steerNow * WHEEL_TURN;
@@ -1143,9 +1374,26 @@ export class WellScene implements GameScene {
       this.applyShake();
       return;
     }
+    // The tap again: through the windscreen, over the bonnet, at the boss
+    if (this.phase === 'replay') {
+      const rig = this.rig;
+      this.driverRig?.bones.get('head')?.scale.setScalar(0.001);
+      const rt = this.replay.t;
+      const k = smooth(clamp01((rt - RP.hit - 0.05) / 0.6)) * (1 - 0.75 * smooth(clamp01((rt - RP.back) / 0.45)));
+      cam.position.copy(rig.body.localToWorld(WellScene.tA.set(-0.06, 1.2 - rig.body.position.y, -0.42)));
+      const up = WellScene.tB.set(0, 1, 0).applyQuaternion(rig.group.quaternion);
+      // (his bumper first, then him)
+      const at = this.bossRig.body.localToWorld(WellScene.tC.set(-0.86 * k, 0.32 + 0.46 * k, 1.2 - 1.0 * k));
+      cam.up.copy(up);
+      cam.lookAt(at);
+      this.setFov(58 - 34 * k);
+      this.applyShake();
+      cam.up.set(0, 1, 0);
+      return;
+    }
     // Caught: from over the rail by his gate, the two of them coming down off the wall and round to it —
     // then from Ravi's seat, on his tail into the tunnel
-    if (this.phase === 'caught' && this.caughtT > 0.55 && !(this.bossOut && this.bossOut.s > 7) && !this.bossGone) {
+    if (this.phase === 'caught' && !(this.bossOut && this.bossOut.s > 7) && !this.bossGone) {
       // (over the rail across the drum from where he caught him: the whole of it in front of the camera)
       const a = this.camAcross;
       cam.position.set(Math.sin(a) * (R - 2.6), H + 2.4, Math.cos(a) * (R - 2.6));

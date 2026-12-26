@@ -80,6 +80,8 @@ export interface QuadShotgun {
   muzzle: THREE.Object3D;
   /** The pressure gauge on its left side: 0..3 cells (the one charge, in thirds), the one filling shown part full. */
   setPressure(p: number, flash?: number): void;
+  /** Its moving parts: the pump 0..1 of the way back (the charging stub goes with it), the loading gate 0..1 pushed in. */
+  works(slide: number, gate: number): void;
 }
 
 export function quadShotgunModel(): QuadShotgun {
@@ -168,8 +170,39 @@ export function quadShotgunModel(): QuadShotgun {
     box(B.dark, 0.003, 0.008, 0.024, s * 0.0405, 0.042, -0.062);
   }
   // A charging stub on the right, the ejection port above it
-  box(B.dark, 0.016, 0.01, 0.012, 0.042, 0.052, 0.09);
+  // (the stub on its own: it rides back with the pump, in a slot)
+  const stub = new THREE.Group();
+  group.add(stub);
+  {
+    const s = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.01, 0.012), M.dark);
+    s.position.set(0.042, 0.052, 0.09);
+    s.frustumCulled = false;
+    stub.add(s);
+  }
   box(B.dark, 0.003, 0.022, 0.05, 0.034, 0.03, 0.04);
+
+  // ---- The loading port under the receiver: a channel running forward into
+  // the magazine, a raised lip down each side of it, and a sprung gate over it
+  box(B.bore, 0.027, 0.002, 0.098, 0, -0.0367, 0.029);
+  for (const s of [-1, 1]) box(B.dark, 0.005, 0.005, 0.1, s * 0.0162, -0.0385, 0.03);
+  box(B.dark, 0.0374, 0.005, 0.006, 0, -0.0385, 0.081);
+  {
+    const mouth = new THREE.CircleGeometry(0.0135, 20);
+    mouth.translate(0, -0.0415, -0.0197);
+    B.bore.push(mouth);
+    const rim = new THREE.TorusGeometry(0.0142, 0.0014, 6, 20);
+    rim.translate(0, -0.0415, -0.0198);
+    B.dark.push(rim);
+  }
+  const gate = new THREE.Group();
+  gate.position.set(0, -0.0385, 0.077);
+  group.add(gate);
+  {
+    const g = new THREE.Mesh(new THREE.BoxGeometry(0.0235, 0.0022, 0.088), M.steel);
+    g.position.set(0, 0, -0.045);
+    g.frustumCulled = false;
+    gate.add(g);
+  }
 
   // ---- Trigger housing, guard and trigger
   box(B.steel, 0.04, 0.03, 0.09, 0, -0.05, 0.17);
@@ -465,5 +498,9 @@ export function quadShotgunModel(): QuadShotgun {
   const muzzle = new THREE.Object3D();
   muzzle.position.set(0, (BY0 + BY1) / 2, -0.525);
   group.add(muzzle);
-  return { group, pump, muzzle, setPressure };
+  const works = (slide: number, push: number): void => {
+    stub.position.z = 0.05 * slide;
+    gate.rotation.x = 0.2 * push;
+  };
+  return { group, pump, muzzle, setPressure, works };
 }

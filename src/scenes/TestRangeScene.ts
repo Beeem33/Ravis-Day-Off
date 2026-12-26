@@ -10,7 +10,7 @@ import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { FPSPlayer } from '../entities/FPSPlayer';
-import { Arsenal } from '../entities/Arsenal';
+import { Arsenal, CASE_LIFE } from '../entities/Arsenal';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { DropKickViewmodel } from '../entities/DropKickViewmodel';
 import { DropKickV2 } from '../entities/DropKickV2';
@@ -342,7 +342,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         world: this.world,
         particles: this.particles,
         castBullet: (o, d) => this.castBullet(o, d, null),
-        addDebris: (m, b) => this.addDebris(m, b),
+        addDebris: (m, b, life) => this.addDebris(m, b, life),
         dropMagazine: (p) => this.dropMagazine(p)
       },
       ['pistol', 'shotgun', 'rifle'],
@@ -1072,14 +1072,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   /** The spent hull out of the port, as the pump gun throws its own. */
   private dropV2Shell(): void {
     const { position, direction } = this.v2.ejectedShellPose();
-    const hull = new THREE.Group();
-    hull.add(new THREE.Mesh(new THREE.CylinderGeometry(0.0105, 0.0105, 0.05, 8), new THREE.MeshStandardMaterial({ color: 0xb32222, roughness: 0.6 })));
-    const brass = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0115, 0.0115, 0.013, 8),
-      new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.8, roughness: 0.35 })
-    );
-    brass.position.y = -0.028;
-    hull.add(brass);
+    const hull = Arsenal.spentHull();
     hull.position.copy(position);
     const body = new CANNON.Body({
       mass: 0.04,
@@ -1092,7 +1085,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     const sp = 2.6 + Math.random() * 0.8;
     body.velocity.set(direction.x * sp, direction.y * sp, direction.z * sp);
     body.angularVelocity.set((Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20);
-    this.addDebris(hull, body);
+    this.addDebris(hull, body, CASE_LIFE);
   }
 
   private v2Reload(): void {

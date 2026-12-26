@@ -737,7 +737,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
       switch (p.job) {
         case 'type':
         case 'priya': {
-          e.pose = this.withAct(p, dt, look, typingPose(t, ph, p.job === 'priya' ? 'priya' : 'desk'));
+          e.pose = this.withAct(p, dt, look, typingPose(t, ph, p.job === 'priya' ? 'office' : 'desk'));
           p.clatter -= dt;
           if (p.clatter <= 0) {
             p.clatter = 0.6 + Math.random() * 2.2;

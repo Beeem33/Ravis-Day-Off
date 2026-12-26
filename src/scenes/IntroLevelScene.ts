@@ -949,7 +949,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     const chair = L.coworkerChair;
     const closet = new THREE.Vector3(3.2, 1.3, -3);
     if (t < T_HEAR) {
-      c.pose = typingPose(t, 1.7, 'desk');
+      c.pose = typingPose(t, 1.7, 'office');
       return;
     }
     c.speaking = (t > T_HEAR && t < T_HEAR + 0.9) || (t > T_DRAW1 && t < T_DRAW1 + 0.65) || (t > T_HANDLE0 && t < T_HANDLE0 + 0.4);

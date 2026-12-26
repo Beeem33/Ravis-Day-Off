@@ -57,8 +57,8 @@ function wear(r: Ravi, o: THREE.Object3D): void {
   head.add(o);
 }
 export interface Carry { at: THREE.Vector3; aim: THREE.Vector3; up: THREE.Vector3; elbow: THREE.Vector3; pose?: Partial<RaviPose> }
-export function hero(c: Carry | null, cigar = true, clean = false, calls = false, lean?: number[]): Still {
-  const r = new Ravi('menu');
+export function hero(c: Carry | null, cigar = true, clean = false, calls = false, lean?: number[], dress: 'menu' | 'work' = 'menu'): Still {
+  const r = new Ravi(dress);
   const q = new THREE.Quaternion();
   let right: RaviPose['r'] = { wrist: V(-0.27, 0.9, 0.05), along: V(-0.02, -1, 0.15), palm: V(1, 0, 0.1), elbow: V(-0.4, 0, -1) };
   if (c) {
@@ -71,7 +71,7 @@ export function hero(c: Carry | null, cigar = true, clean = false, calls = false
   }
   r.pose({
     lean: [0, 1, 2, 1, 0, -2], twist: [0, 2, 3, 3, -3, -5], roll: [0, 0, 1, 1, 0, 0],
-    legs: { l: { ankle: V(0.19, 0.078, 0.2), knee: V(0.22, 0, 1), turn: 12 }, r: { ankle: V(-0.17, 0.16, -0.24), knee: V(-0.2, 0, 1), turn: -12 } },
+    legs: { l: { ankle: V(0.19, 0.078, 0.2), knee: V(0.22, 0, 1), turn: 12 }, r: { ankle: V(-0.17, dress === 'work' ? 0.078 : 0.16, -0.24), knee: V(-0.2, 0, 1), turn: -12 } },
     r: right,
     l: { wrist: V(0.31, 0.92, 0.07), along: V(0.06, -1, 0.2), palm: V(-1, 0, 0.1), elbow: V(0.6, 0, -1), shape: kit.HAND.fist },
     ...c?.pose, ...(lean ? { lean } : {})

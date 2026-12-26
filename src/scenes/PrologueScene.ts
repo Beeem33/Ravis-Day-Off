@@ -298,6 +298,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
 
   private staff(at: THREE.Vector3, yaw: number, seed: number, name = 'STAFF'): Enemy {
     const e = new Enemy(at.clone(), yaw, seed, { name, civilian: true });
+    e.naturalArms = true;
     const shirts = [0x2f4a6b, 0xe8e6df, 0x6b2f3a, 0x3b5a3a, 0x5b5f66, 0x8a6a4a, 0x1f2a44, 0xb8c4d0, 0x4a3b5e];
     e.restyleCrew({ cap: false, shirt: shirts[seed % shirts.length], glasses: seed % 4 === 1 });
     e.hideWeapon();
@@ -336,6 +337,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
   private buildPeople(): void {
     // Maheer: the haircut
     this.maheer = new Enemy(V(84.6, 0, 1.4), -Math.PI / 2, 877, { name: 'MAHEER', civilian: true });
+    this.maheer.naturalArms = true;
     this.maheer.restyleCrew({ cap: false, shirt: 0x1f1f24, glasses: false });
     this.maheer.setHair('Buzz');
     this.maheer.wear(flatTopMullet());
@@ -379,6 +381,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
     {
       const cw = this.intro.coworkerSpawn;
       const e = new Enemy(cw.pos.clone(), cw.yaw, 0, { name: 'PRIYA', civilian: true });
+      e.naturalArms = true;
       e.setSitting(true, true);
       this.scene.add(e.root);
       this.people.push({ e, job: 'priya', phase: 2, clatter: 1, idle: 0, looking: false });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { CombatScene } from './CombatScene';
@@ -14,7 +15,10 @@ import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { LightBudget } from '../fx/LightBudget';
+import { BlastDebris } from '../fx/BlastDebris';
 import { FPSPlayer } from '../entities/FPSPlayer';
+import { FloorPlanner } from '../entities/FloorPlanner';
+import { DoorKickViewmodel } from '../entities/DoorKickViewmodel';
 import { WeaponViewmodel } from '../entities/WeaponViewmodel';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { FloorHandsViewmodel } from '../entities/FloorHandsViewmodel';
@@ -51,16 +55,11 @@ const RUBBLE_X0 = 56.3;
 const RUBBLE_X1 = 64.8;
 /** Facing east, down the corridor. */
 const EAST = -Math.PI / 2;
-/** The shutter's middle when it lies flat on its face: half its thickness off the floor. */
-/**
- * How deep the round dents the shutter, and how it lies with the dent: on
- * the bulge under it and its bottom bar, the far end propped up off the
- * floor (tan TILT = depth / the dent's 1.25 m from the bottom edge), its
- * middle that much higher.
- */
-const DENT_DEPTH = 0.2;
-const SHUTTER_TILT = Math.atan(DENT_DEPTH / 1.25);
-const SHUTTER_DENT_Y = 0.06 * Math.cos(SHUTTER_TILT) + 1.35 * Math.sin(SHUTTER_TILT) + 0.005;
+/** How far the round punches the shutter in, toward him; and how high its middle is lying flat, that side up. */
+const DENT_DEPTH = 0.34;
+const SHUTTER_LIE_Y = 0.075;
+/** The hole it leaves in the middle of that. */
+const HOLE_R = 0.24;
 
 type Stage =
   | 'floor' | 'corridor' | 'lift' | 'spotted' | 'missile' | 'flight' | 'lying' | 'down' | 'drinkQte' | 'drinking' | 'rising'
@@ -79,6 +78,21 @@ interface Staffer {
   worryT?: number;
   partner?: Staffer;
   pairKey?: number;
+  /**
+   * What they do about it. up: on their feet and talking it over. half: half
+   * out of the chair, hands on the desk, looking over the screens, and back
+   * down. stay: rooted to the chair. under: up, and down behind the desk.
+   * bolt: sits there till it sinks in, then runs for it.
+   */
+  react?: 'up' | 'half' | 'stay' | 'under' | 'bolt';
+  /** How long they look round for first, how long they take getting up, and how far up they are (0 sat .. 1 stood). */
+  lookFor?: number;
+  riseIn?: number;
+  up?: number;
+  chairAt?: THREE.Vector3;
+  chairYaw?: number;
+  chairTurn?: number;
+  scraped?: boolean;
   /** The one of a pair who speaks first. */
   first?: boolean;
   spoke?: number;
@@ -153,6 +167,11 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private warned = false;
   private boomAt = -1;
   private room: { set(k: number): void; stop(): void } | null = null;
+  /** All of them talking at once, low and worried. */
+  private worry: { set(k: number): void; stop(): void } | null = null;
+  private nextWord = 0;
+  private wreckage!: BlastDebris;
+  private doorKick!: DoorKickViewmodel;
   private officeDoor: THREE.Group | null = null;
   private officeDoorOpen = 1;
   private floorLamps: THREE.PointLight[] = [];
@@ -218,7 +237,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
 
   // The fire door and the stairs
   private barges = 0;
-  private bargeT = -1;
   private doorAng = 0;
   private doorVel = 0;
   private doorTarget = 0;
@@ -299,6 +317,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
       else if (e === 'done') this.beginRising();
     };
     this.hands = new FloorHandsViewmodel(this.player.camera, this.scene);
+    this.doorKick = new DoorKickViewmodel(this.player.camera, true);
+    this.doorKick.onImpact = () => this.kickLands();
+    this.wreckage = new BlastDebris(this.scene, new THREE.Box3(V(44, 0, -1.47), V(74, 2.97, 1.47)));
     this.barHands = new WorldHandsViewmodel(this.player.camera, this.scene);
 
     this.particles = new ParticleManager(this.scene, { smoke: 700 });
@@ -320,6 +341,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
     this.room = audio.officeRoom();
     this.room.set(0.8);
+    this.worry = audio.worriedCrowd();
     this.rumble = audio.rumbleLoop();
     this.rumble.set(0.05);
 
@@ -337,6 +359,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     for (const u of this.unsubs) u();
     this.slow.reset();
     this.room?.stop();
+    this.worry?.stop();
     this.rumble?.stop();
     this.ctx.audio.hushSfx(false, 0.1);
     this.dialogue.destroy();
@@ -410,6 +433,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     e.restyleCrew({ cap: false, shirt: shirts[seed % shirts.length], glasses: seed % 4 === 1 });
     e.hideWeapon();
     e.setCalm();
+    e.naturalArms = true;
     this.scene.add(e.root);
     for (const p of e.parts) this.level.shootables.push(p);
     this.people.push(e);
@@ -495,9 +519,21 @@ export class ReturnScene extends CombatScene<PrologueData> {
     audio.enemyScream(0.4);
     CameraFX.kick('pistol');
     this.room?.set(0.25);
+    const floor = new FloorPlanner(
+      this.colliders.map((c) => c.box).filter((b) => b.min.y < 1 && b.max.y > 0.25 && b.max.x > 14 && b.min.x < 44),
+      { x0: 14.3, x1: 43.7, z0: -9.7, z1: 9.7 },
+      0
+    );
+    // (dealt out, not rolled for: some of each, and never the same way round twice)
+    const deal: NonNullable<Staffer['react']>[] = [];
+    while (deal.length < this.staff.length) {
+      const hand: typeof deal = ['up', 'up', 'half', 'stay', 'under', 'up', 'bolt', 'stay', 'up'];
+      while (hand.length) deal.push(hand.splice(Math.floor(Math.random() * hand.length), 1)[0]);
+    }
     for (const s of this.staff) {
       s.e.setScared();
-      s.e.flinch(0.8);
+      // (the bang goes through all of them, but not all of them jump)
+      this.later(Math.random() * 0.35, () => s.e.flinch(0.35 + Math.random() * 0.55));
       if (s.mode === 'gone') continue;
       s.e.setHeadLook(null);
       // The lead takes Kavya out the side door Ravi came in by, to find another way out; the rest
@@ -512,7 +548,13 @@ export class ReturnScene extends CombatScene<PrologueData> {
         s.mode = 'worry';
         s.worryT = 0;
         s.spoke = 0;
-        s.delay = 0.15 + Math.random() * 0.8;
+        s.react = s.sat ? deal.pop() : 'up';
+        s.delay = 0.1 + Math.random() * Math.random() * 1.6;
+        // Some are out of the chair at once; most take a while, and one or two a good while
+        s.lookFor = s.react === 'under' ? 0.3 + Math.random() * 1.4 : 0.7 + Math.random() * Math.random() * 7.5;
+        s.riseIn = 0.75 + Math.random() * 0.9;
+        s.up = s.sat ? 0 : 1;
+        if (s.react === 'bolt') s.route = [...floor.route(s.e.position.clone().add(V(Math.sin(s.e.yaw), 0, Math.cos(s.e.yaw)).multiplyScalar(0.5)), V(16.2, 0, 0.2)), V(14.9, 0, -0.1), V(12.6, 0, -0.1), V(9.5, 0, -0.4)];
       }
     }
     // Pair them up with whoever's nearest, so they've somebody to turn to
@@ -616,6 +658,14 @@ export class ReturnScene extends CombatScene<PrologueData> {
         s.sat = false;
         e.setSitting(false);
         s.delay = 0.35;
+        const c = s.seat?.chair;
+        if (c) {
+          // (shoved back out from under them)
+          c.position.x += Math.sin(e.yaw) * 0.6;
+          c.position.z += Math.cos(e.yaw) * 0.6;
+          c.rotation.y += 0.9 * Math.sin(s.phase * 5);
+          this.ctx.audio.chairScrape(d);
+        }
         continue;
       }
       e.pose = null;
@@ -636,6 +686,11 @@ export class ReturnScene extends CombatScene<PrologueData> {
       } else e.position.addScaledVector(to.normalize(), step);
       e.faceToward(goal, dt, 10);
     }
+    // The noise of them: it swells as it goes round the room, and falls away behind him down the corridor
+    if (this.warned) {
+      const on = this.staff.filter((s) => s.mode === 'worry' && (s.worryT ?? 0) > s.lookFor!).length;
+      this.worry?.set(Math.min(1, 0.25 + on / 12) * (1 - THREE.MathUtils.smoothstep(this.player.position.x, 41, 56) * 0.94) * (this.blastT >= 0 ? 0 : 1));
+    }
     // The office door swings for whoever's going through it, and shuts behind him to start with
     const want = this.staff.some((s) => s.mode === 'flee' && s.delay <= 0 && s.e.position.x < 17) ? 1 : 0;
     const k = this.t < 0.5 ? 1 : want;
@@ -650,37 +705,98 @@ export class ReturnScene extends CombatScene<PrologueData> {
    * nods, both glancing off toward the front now and then.
    */
   private updateWorry(s: Staffer, dt: number, d: number): void {
+    const R = s.react!;
     const e = s.e;
     const w = (s.worryT = (s.worryT ?? 0) + dt);
     const ph = s.phase;
     const p = s.partner;
     const pHead = p ? p.e.position.clone().setY(1.55) : null;
     const front = V(70, 1.6, 0);
-    if (w < 1.5) {
+    const look = s.lookFor!;
+    if (w < look) {
       // Still sat, hands up off the desk, looking round: the way it came from, the people either side
-      const k = Math.floor(w / 0.5 + ph) % 3;
+      const k = Math.floor(w / (0.55 + (ph % 1) * 0.7) + ph) % 3;
       const fwd = V(-Math.sin(e.yaw), 0, -Math.cos(e.yaw));
       const side = V(-fwd.z, 0, fwd.x).multiplyScalar(Math.sin(ph) > 0 ? 1 : -1);
       const at = k === 0 ? front : k === 1 && pHead ? pHead : e.position.clone().addScaledVector(side, 3).setY(1.4);
       e.setHeadLook(at);
-      e.pose = s.sat ? { handR: V(0.2, 0.95, -0.3), handL: V(-0.2, 0.95, -0.3), curl: 0.35 } : { handR: V(0.2, 0.98, -0.18), handL: V(-0.2, 0.98, -0.18), curl: 0.3 };
+      const how = Math.floor(ph * 3) % 4;
+      e.pose = !s.sat
+        ? { handR: V(0.2, 0.98, -0.18), handL: V(-0.2, 0.98, -0.18), curl: 0.3 }
+        : how === 0
+          ? { handR: V(0.2, 0.95, -0.3), handL: V(-0.2, 0.95, -0.3), curl: 0.35 }
+          : how === 1 // the headset pulled off one ear, to hear
+            ? { handR: V(0.14, 1.2, -0.02), palmR: V(-1, 0, 0), thumbR: V(0, 0.3, -1), handL: V(-0.18, 0.8, -0.42), curl: 0.45 }
+            : how === 2 // gone still, both hands flat on the desk
+              ? { handR: V(0.17, 0.795, -0.42), handL: V(-0.17, 0.795, -0.42), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.2, shift: V(0, 0.01, 0.03) }
+              : { handR: V(0.05, 1.13, -0.13), palmR: V(-0.2, 0.2, 1), thumbR: V(-0.5, 1, 0), handL: V(-0.16, 0.8, -0.4), curl: 0.4 }; // a hand to the mouth
+      return;
+    }
+    if (R === 'bolt' && w > look + 0.2) {
+      // It's sunk in: up and off
+      s.mode = 'flee';
+      s.leg = 0;
+      s.delay = 0;
+      e.speaking = false;
+      e.setHeadLook(null);
+      return;
+    }
+    // Up, each at their own speed, or part way and down again, or not at all: the chair rolls back as they come up out of it
+    const v = w - look;
+    const half = 0.42 * THREE.MathUtils.smoothstep(v, 0, s.riseIn!) * (1 - THREE.MathUtils.smoothstep(v, s.riseIn! + 1.6 + (ph % 1) * 2, s.riseIn! * 2 + 1.9 + (ph % 1) * 2));
+    const want = R === 'stay' ? 0 : R === 'half' ? half : THREE.MathUtils.smoothstep(v, 0, s.riseIn!);
+    if (s.seat && (s.sat || s.up! < 1)) {
+      s.up = want;
+      s.sat = want < 0.999;
+      e.setSitAmount(1 - want);
+      const c = s.seat.chair;
+      if (c && R !== 'stay') {
+        s.chairAt ??= c.position.clone();
+        s.chairYaw ??= c.rotation.y;
+        s.chairTurn ??= (Math.random() - 0.5) * 1.1;
+        const back = R === 'half' ? want * 0.5 : want * (0.45 + (ph % 1) * 0.3);
+        c.position.set(s.chairAt.x + Math.sin(s.seat.yaw) * back, s.chairAt.y, s.chairAt.z + Math.cos(s.seat.yaw) * back);
+        c.rotation.y = s.chairYaw + s.chairTurn * want;
+        if (want > 0.12 && !s.scraped) {
+          s.scraped = true;
+          this.ctx.audio.chairScrape(d);
+        }
+      }
+      if (s.sat && R !== 'stay' && R !== 'half') {
+        // Pushing up off the desk
+        e.setHeadLook(Math.sin(ph) > 0 && pHead ? pHead : front);
+        e.pose = { handR: V(0.24, 0.8, -0.38), handL: V(-0.24, 0.8, -0.38), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.2, lean: -0.3 * Math.sin(want * Math.PI) };
+        return;
+      }
+    }
+    if (R === 'half' && want > 0.04) {
+      // Neither up nor down, looking over the top of the screens for whatever it was
+      e.setHeadLook(front);
+      e.pose = { handR: V(0.26, 0.8, -0.4), handL: V(-0.26, 0.8, -0.4), palmR: V(0, -1, 0), thumbR: V(-1, 0, 0), palmL: V(0, -1, 0), thumbL: V(1, 0, 0), curl: 0.2 };
+      return;
+    }
+    if (R === 'under') {
+      // Down behind the desk with their hands over their head
+      const k = THREE.MathUtils.smoothstep(v, s.riseIn!, s.riseIn! + 0.55);
+      e.setHeadLook(null);
+      e.setKneeling(k > 0);
+      e.pose = null;
       return;
     }
     if (s.sat) {
-      // Up: the chair rolls back out of the way as they stand
-      s.sat = false;
-      e.setSitting(false);
-      if (s.seat?.chair) {
-        const c = s.seat.chair;
-        c.position.x += Math.sin(e.yaw) * 0.55;
-        c.position.z += Math.cos(e.yaw) * 0.55;
-        c.rotation.y += (Math.random() - 0.5) * 0.8;
-      }
-      if (d < 14) this.ctx.audio.chairScrape();
-    }
-    if (pHead) e.faceToward(p!.e.position, dt, 2.2);
+      // Still in the chair: swung round in it toward whoever they're talking to, as far as it goes
+      const yaw0 = s.seat!.yaw;
+      let turn = p ? Math.atan2(-(p.e.position.x - e.position.x), -(p.e.position.z - e.position.z)) - yaw0 : 0;
+      while (turn > Math.PI) turn -= Math.PI * 2;
+      while (turn < -Math.PI) turn += Math.PI * 2;
+      const to = yaw0 + THREE.MathUtils.clamp(turn, -0.8, 0.8);
+      e.yaw += (to - e.yaw) * Math.min(1, dt * 1.6);
+      e.root.rotation.y = e.yaw;
+      if (s.seat!.chair) s.seat!.chair.rotation.y += (to - s.seat!.chair.rotation.y) * Math.min(1, dt * 1.6);
+    } else if (pHead) e.faceToward(p!.e.position, dt, 1.4 + (ph % 1) * 1.4);
     // Taking turns: one of each pair talks while the other listens
-    const turn = Math.floor((w + (s.pairKey ?? 0) * 1.7) / 2.6);
+    const long = 2 + ((s.pairKey ?? 0) * 0.77) % 2.1;
+    const turn = Math.floor((w + (s.pairKey ?? 0) * 1.7) / long);
     const talking = !p || p.partner !== s || (turn + (s.first ? 0 : 1)) % 2 === 0;
     e.speaking = talking;
     const glance = Math.sin(w * 0.7 + ph * 2) > 0.85;
@@ -689,18 +805,22 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const g2 = Math.sin(w * 2.3 + ph * 1.3);
     if (talking) {
       // Hands going: palms up, what do we do; one to the chest
-      e.pose = (Math.floor(w / 2.6 + ph) % 2 === 0)
+      e.pose = s.sat
+        ? { handR: V(0.2 + 0.05 * g, 1.0 + 0.06 * g2, -0.32), handL: V(-0.16, 0.8, -0.4), curl: 0.2 }
+        : (Math.floor(w / long + ph) % 2 === 0)
         ? { handR: V(0.24 + 0.05 * g, 1.08 + 0.06 * g2, -0.3), handL: V(-0.24 - 0.04 * g2, 1.04 + 0.05 * g, -0.28), curl: 0.15, palmR: V(0, 1, 0), thumbR: V(1, 0, 0), palmL: V(0, 1, 0), thumbL: V(-1, 0, 0) }
         : { handR: V(0.22 + 0.06 * g, 1.12 + 0.05 * g2, -0.32), handL: V(-0.05, 1.28, -0.14), curl: 0.25 };
-      s.spoke = (s.spoke ?? 0) - dt;
-      if (s.spoke <= 0) {
-        s.spoke = 1.1 + Math.random() * 1.4;
-        if (d < 16) this.ctx.audio.murmur(d, (Math.floor(ph * 10) % 2) === 0);
+      // One voice at a time picked out of the lot of them, somebody near; the rest is the room (worriedCrowd)
+      if (d < 7 && this.t > this.nextWord) {
+        this.nextWord = this.t + 2.4 + Math.random() * 3.2;
+        this.ctx.audio.murmur(d + 3, (Math.floor(ph * 10) % 2) === 0);
       }
     } else {
       // Listening: arms folded or a hand to the mouth, nodding
       const nod = Math.sin(w * 4.2 + ph) * 0.08;
-      e.pose = (Math.floor(ph * 7) % 2 === 0)
+      e.pose = s.sat
+        ? { handR: V(0.05, 1.13, -0.13), palmR: V(-0.2, 0.2, 1), thumbR: V(-0.5, 1, 0), handL: V(-0.16, 0.8, -0.4), curl: 0.4, head: new THREE.Euler(nod * 0.6, 0, 0) }
+        : (Math.floor(ph * 7) % 2 === 0)
         ? { handR: V(0.07, 1.12, -0.2), handL: V(-0.07, 1.1, -0.2), curl: 0.5, head: new THREE.Euler(nod, 0, 0) }
         : { handR: V(0.04, 1.42, -0.12), handL: V(-0.08, 1.12, -0.2), curl: 0.45, head: new THREE.Euler(nod * 0.6, 0, 0) };
     }
@@ -831,6 +951,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.player.aiming = aiming;
     this.player.update(dt, this.colliders);
     this.applyBody();
+    this.doorKick.update(this.realDt);
+    this.doorKick.applyCamera(this.player);
     const stowed = this.stage === 'lift' || this.stage === 'spotted' || this.stage === 'missile' || this.stage === 'flight' || this.stage === 'lying' || this.stage === 'down' || this.stage === 'drinkQte' || this.stage === 'drinking' || (this.stage === 'rising' && this.stageT < 0.5) || this.stage === 'barge';
     this.weapon.stow = stowed ? Math.min(1, this.weapon.stow + this.realDt * 6) : Math.max(0, this.weapon.stow - this.realDt * 4);
     this.weapon.update(dt, this.player, this.player.lastMouseDX, this.player.lastMouseDY, aiming);
@@ -923,7 +1045,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
         if (this.stageT >= 0.9) {
           this.hands.visible = false;
           this.setStage('free');
-          this.setObjective('THE STAIRS — BREAK THE FIRE DOOR DOWN');
+          this.setObjective('THE STAIRS — KICK THE FIRE DOOR DOWN');
         }
         break;
       case 'free':
@@ -1343,8 +1465,11 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const at = IMPACT.clone();
     if (this.missile) this.scene.remove(this.missile);
     this.missile = null;
-    // In a corridor, against the steel: it goes off this side of it and comes down the corridor at him
-    this.particles.blast(at.clone().add(V(-0.3, 0, 0)), V(-1, 0, 0), 3, 0, 2.95);
+    // Against the far side of the steel: through the middle of it, round every edge of it, and down the corridor at him
+    this.particles.blast(at.clone().add(V(0.7, 0.1, 0)), V(-1, 0, 0), 3.2, 0, 2.95);
+    for (const [y, z] of [[2.75, 0], [2.6, -1.3], [2.6, 1.3], [1.4, -1.42], [1.4, 1.42], [0.2, -0.8], [0.2, 0.8]]) this.particles.fireRoll(V(SHUTTER_X - 0.1, y, z), V(-1, 0, 0), 0.7, 0);
+    this.particles.sparks(V(SHUTTER_X - 0.2, at.y, at.z), V(-1, 0.25, 0), 26, 0);
+    this.wreckage.burst(V(SHUTTER_X - 0.25, 1.35, 0), V(-1, 0.12, 0), 12);
     audio.explosion(0);
     audio.glassShatter(2);
     audio.wallCollapse();
@@ -1352,11 +1477,19 @@ export class ReturnScene extends CombatScene<PrologueData> {
     CameraFX.kick('shotgun');
     // (the round's own light, turned into the flash)
     this.flash = this.fxLights[0];
-    this.flash.color.setHex(0xffa060);
-    this.flash.intensity = 60;
-    this.flash.distance = 22;
-    this.flash.decay = 1.4;
-    this.flash.position.copy(at).add(V(-3, -0.6, 0));
+    this.flash.color.setHex(0xffc890);
+    this.flash.intensity = 95;
+    this.flash.distance = 30;
+    this.flash.decay = 1.25;
+    this.flash.position.copy(at).add(V(-1.6, 0.3, 0));
+    // And the fire's own light, that comes down the corridor with it
+    const glow = this.fxLights[1];
+    glow.color.setHex(0xff7a2c);
+    glow.intensity = 34;
+    glow.distance = 15;
+    glow.decay = 1.5;
+    glow.position.copy(at).add(V(-0.8, 0.5, 0));
+    this.fireGlow = 1;
     // The corridor blackened where the shutter was
     this.scorch(V(61.6, 0.01, 0), 3.2, 'floor');
     this.scorch(V(61.8, 1.5, -1.48), 2.4, 'north');
@@ -1404,11 +1537,12 @@ export class ReturnScene extends CombatScene<PrologueData> {
   }
 
   /**
-   * The blast went off on his side of the shutter, right in the middle of
-   * it: the steel's punched in there, a deep round dent in its face (bulging
-   * out the far side), the slats crumpled round it and blackened. Done to the
-   * curtain itself, finer-cut so it can bend: the dent goes with it down the
-   * corridor, and it lands on its face with this side up, dent and all.
+   * The round came from the lobby and hit the far side of the shutter, right
+   * in the middle: the steel's punched through toward him, a deep bulge out
+   * of its face on his side with a ragged hole in the top of it, the edges
+   * peeled back his way, the slats crumpled round it and blackened. Done to
+   * the curtain itself, finer-cut so it can bend: it goes with it down the
+   * corridor, and lands with this side up, hole and all.
    */
   private dentShutter(): void {
     const curtain = this.curtain;
@@ -1430,14 +1564,33 @@ export class ReturnScene extends CombatScene<PrologueData> {
       // A round-bottomed crater, a crumpled rim of ridges round it, nothing past that
       const bowl = Math.exp(-(r * r) / (2 * R * R * 0.45));
       const ridge = Math.sin(Math.atan2(y - hit.y, z - hit.z) * 7 + r * 9) * 0.03 * Math.exp(-((r - R) * (r - R)) / 0.05);
-      // Pushed away from his side (+x): both faces, so the steel keeps its thickness
-      pos.setX(i, pos.getX(i) + DEPTH * bowl + ridge);
+      // Pushed out toward his side (−x), the way it was going: both faces, so the steel keeps its thickness
+      pos.setX(i, pos.getX(i) - DEPTH * bowl + ridge);
       // Sooted where it went off, worst in the middle
       const v = 1 - THREE.MathUtils.clamp(Math.exp(-(r * r) / (2 * 0.55 * 0.55)) * 1.1, 0, 0.88);
       col.setXYZ(i, v, v * 0.97, v * 0.94);
     }
     pos.needsUpdate = true;
     col.needsUpdate = true;
+    // The hole: whatever of it was inside a ragged ring, gone
+    const idx = geo.getIndex()!;
+    const kept: number[] = [];
+    const inHole = (i: number): boolean => {
+      const y = pos.getY(i) - hit.y;
+      const z = pos.getZ(i) - hit.z;
+      const a = Math.atan2(y, z);
+      return Math.hypot(y, z) < HOLE_R * (1 + 0.2 * Math.sin(a * 5) + 0.12 * Math.sin(a * 11 + 1));
+    };
+    for (let i = 0; i < idx.count; i += 3) {
+      const t = [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)];
+      if (!t.every(inHole)) kept.push(...t);
+    }
+    geo.setIndex(kept);
+    geo.clearGroups();
+    if (this.petals) {
+      this.petals.position.copy(curtain.position).add(V(hit.x - DEPTH * 0.86, hit.y, hit.z));
+      this.petals.scale.setScalar(1);
+    }
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
   }
@@ -1449,6 +1602,10 @@ export class ReturnScene extends CombatScene<PrologueData> {
    * blast would cost a stall right then.
    */
   private curtain: THREE.Mesh | null = null;
+  /** The steel peeled back round the hole: nothing till there's a hole. */
+  private petals: THREE.Mesh | null = null;
+  /** How bright the fire coming down the corridor is, 0..1. */
+  private fireGlow = 0;
   private prepShutter(): void {
     for (const c of this.level.shutter.children) {
       const g = (c as THREE.Mesh).geometry as THREE.BoxGeometry | undefined;
@@ -1464,6 +1621,26 @@ export class ReturnScene extends CombatScene<PrologueData> {
     curtain.geometry = geo;
     old.dispose();
     (curtain.material as THREE.MeshStandardMaterial).vertexColors = true;
+    // Eleven torn tongues of it, curling out toward him (−x), charred
+    const tongues: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2 + (i % 3) * 0.12;
+      const len = 0.17 + ((i * 7) % 5) * 0.035;
+      const g = new THREE.BoxGeometry(0.012, len, 0.13, 1, 5, 2);
+      const p = g.getAttribute('position') as THREE.BufferAttribute;
+      for (let k = 0; k < p.count; k++) {
+        const u = p.getY(k) / len + 0.5; // 0 at the rim .. 1 at the tip
+        p.setXYZ(k, p.getX(k) - Math.sin(u * 1.5) * len * 0.75, -HOLE_R * 0.95 + (1 - Math.cos(u * 1.5)) * -len * 0.55 + u * 0.05, p.getZ(k) * (1 - u * 0.9));
+      }
+      g.rotateX(a);
+      g.computeVertexNormals();
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(0.16), 3));
+      tongues.push(g);
+    }
+    this.petals = new THREE.Mesh(mergeGeometries(tongues)!, curtain.material);
+    this.petals.scale.setScalar(1e-4);
+    this.petals.frustumCulled = false;
+    this.level.shutter.add(this.petals);
   }
 
   private scorch(at: THREE.Vector3, size: number, face: 'floor' | 'north' | 'south'): void {
@@ -1502,7 +1679,11 @@ export class ReturnScene extends CombatScene<PrologueData> {
     // The fire chasing him up the corridor, falling behind
     if (this.front > 0) {
       this.front -= this.realDt * 9;
-      if (Math.random() < 0.45) this.particles.fireRoll(V(this.front + 0.6, 1.5, (Math.random() - 0.5) * 1.6), V(-1, 0, 0), 1.05, 0);
+      // Filling the corridor: low and hot, higher up rolling along under the ceiling, black smoke in among it
+      if (Math.random() < 0.8) this.particles.fireRoll(V(this.front + 0.5, 0.5 + Math.random() * 1.1, (Math.random() - 0.5) * 1.8), V(-1, 0, 0), 1.15, 0);
+      if (Math.random() < 0.6) this.particles.fireRoll(V(this.front + 1.0, 2.35, (Math.random() - 0.5) * 1.8), V(-1, -0.1, 0), 1.35, 0);
+      if (Math.random() < 0.35) this.particles.smokeColumn(V(this.front + 1.4, 1.8, (Math.random() - 0.5) * 2), 1.5, 0.5);
+      if (Math.random() < 0.12) this.particles.sparks(V(this.front + 0.6, 1.2, (Math.random() - 0.5) * 2), V(-1, 0.4, 0), 5, 0);
       this.front = Math.max(this.front, p.position.x + 2.2);
       if (u > 0.75) this.front = -1;
     }
@@ -1703,9 +1884,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
     if (t < FALL) {
       const u = t / FALL;
       // Out of the frame and down: most of its run in the first part, the drop accelerating
-      s.position.set(SHUTTER_X - (SHUTTER_X - HIT_X) * (1 - Math.pow(1 - u, 1.8)), 1.35 + 0.3 * u - (1.65 - SHUTTER_DENT_Y) * u * u, 0.15 * u);
-      // Over backwards onto its face (top toward the blast), buckling as it goes; landing on the dent's bulge
-      s.rotation.set(Math.sin(u * 11) * 0.1 * (1 - u), 0.18 * u, -(Math.PI / 2) * Math.pow(u, 1.3) + SHUTTER_TILT * Math.pow(u, 4));
+      s.position.set(SHUTTER_X - (SHUTTER_X - HIT_X) * (1 - Math.pow(1 - u, 1.8)), 1.35 + 0.3 * u - (1.65 - SHUTTER_LIE_Y) * u * u, 0.15 * u);
+      // Over backwards, top toward the blast, buckling as it goes; landing with his side of it up
+      s.rotation.set(Math.sin(u * 11) * 0.1 * (1 - u), 0.18 * u, -(Math.PI / 2) * Math.pow(u, 1.3));
       return;
     }
     if (!this.shutterDown) {
@@ -1718,8 +1899,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const v = Math.min(1, (t - FALL) / SKID);
     const e = 1 - Math.pow(1 - v, 2);
     // A last little bounce off its edge, then down dead flat
-    s.position.set(HIT_X + (LIE_X - HIT_X) * e, SHUTTER_DENT_Y + 0.1 * Math.sin(v * Math.PI) * (1 - v), 0.15 + 0.1 * e);
-    s.rotation.set(0.03 * (1 - v), 0.18 + 0.1 * e, -(Math.PI / 2) + SHUTTER_TILT - 0.05 * Math.sin(v * Math.PI) * (1 - v));
+    s.position.set(HIT_X + (LIE_X - HIT_X) * e, SHUTTER_LIE_Y + 0.1 * Math.sin(v * Math.PI) * (1 - v), 0.15 + 0.1 * e);
+    s.rotation.set(0.03 * (1 - v), 0.18 + 0.1 * e, -(Math.PI / 2) - 0.05 * Math.sin(v * Math.PI) * (1 - v));
     if (v >= 1) this.shutterFlying = false;
   }
 
@@ -1800,12 +1981,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
       drop -= breathe * k;
       // Leaning out after the can
       fwdBy = 0.16 * k + (this.reach > 0 ? Math.sin(Math.min(1, this.reach) * Math.PI * 0.5) * 0.12 : 0);
-    } else if (s === 'barge') {
-      const u = this.stageT;
-      const hit = u < 0.16 ? u / 0.16 : Math.max(0, 1 - (u - 0.16) / 0.3);
-      fwdBy = hit * 0.38;
-      roll = -hit * 0.2;
-      drop = hit * 0.12;
     } else return;
     cam.position.y -= drop;
     const fwd = V(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
@@ -1911,18 +2086,18 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const p = this.player.position;
     const d = this.doorFront;
     const near = Math.abs(p.x - d.x) < 1.0 && p.z < d.z + 0.9 && this.doorTarget === 0;
-    if (near && !this.prompt.showing) this.prompt.show(keyName(Controls.key('interact')), this.barges === 0 ? 'BREAK THE DOOR DOWN' : 'AGAIN');
+    if (near && !this.prompt.showing) this.prompt.show(keyName(Controls.key('interact')), this.barges === 0 ? 'KICK THE DOOR DOWN' : 'KICK IT AGAIN');
     else if (!near && this.prompt.showing) this.prompt.hide();
     if (near && this.ctx.input.wasPressed('KeyE')) this.barge();
   }
 
-  /** Shoulder into it. */
+  /** A boot flat into it. */
   private barge(): void {
     this.prompt.hit();
     this.setStage('barge');
-    this.bargeT = 0;
     this.barges++;
     this.player.aiming = false;
+    this.doorKick.start();
     this.ctx.audio.effortGrunt?.(1);
   }
 
@@ -1933,10 +2108,21 @@ export class ReturnScene extends CombatScene<PrologueData> {
     while (dy > Math.PI) dy -= Math.PI * 2;
     while (dy < -Math.PI) dy += Math.PI * 2;
     p.yaw += dy * Math.min(1, this.realDt * 10);
-    p.pitch += (-0.05 - p.pitch) * Math.min(1, this.realDt * 8);
-    if (this.bargeT >= 0 && this.stageT >= 0.16) {
-      this.bargeT = -1;
+    p.pitch += (-0.12 - p.pitch) * Math.min(1, this.realDt * 8);
+    // A leg's length off it, in the middle of it
+    const at = V(this.doorFront.x - 0.05, p.position.y, this.doorFront.z + 0.72);
+    p.position.lerp(at, Math.min(1, this.realDt * 9));
+    if (!this.doorKick.engaged) {
+      this.setStage(this.doorTarget > 0 ? 'climb' : 'free');
+      if (this.doorTarget > 0) this.setObjective('UP THE STAIRS');
+      else this.prompt.hide();
+    }
+  }
+
+  /** The boot on the steel. */
+  private kickLands(): void {
       const { audio } = this.ctx;
+      audio.kickImpact();
       CameraFX.kick('shotgun');
       const frame = V(this.doorFront.x, 2.15, -1.55);
       if (this.barges === 1) {
@@ -1955,12 +2141,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
         this.particles.dust(frame, 0.9, 1);
         this.particles.dust(V(this.doorFront.x, 0.3, -2.2), 1.2, 0.8);
       }
-    }
-    if (this.stageT >= 0.55) {
-      this.setStage(this.doorTarget > 0 ? 'climb' : 'free');
-      if (this.doorTarget > 0) this.setObjective('UP THE STAIRS');
-      else this.prompt.hide();
-    }
   }
 
   /** A sprung leaf: it rattles back shut after the first hit, swings wide and bangs off the wall after the second. */
@@ -2020,6 +2200,14 @@ export class ReturnScene extends CombatScene<PrologueData> {
       if (Math.random() < dt * 1.2) this.particles.smokeColumn(f.at.clone().setY(f.at.y + 0.8), 1, 0.6);
       f.light.intensity = 3.5 * (0.8 + 0.25 * Math.sin(this.t * 13 + f.at.x) + 0.15 * Math.random());
     }
+    // The fire's light, down the corridor with the front of it, guttering out once he's landed
+    if (this.fireGlow > 0) {
+      const g = this.fxLights[1];
+      if (this.front > 0) g.position.x += (this.front - 0.4 - g.position.x) * Math.min(1, this.realDt * 12);
+      else this.fireGlow = Math.max(0, this.fireGlow - this.realDt * 1.1);
+      if (!this.rubbleFires.some((f) => f.light === g)) g.intensity = 34 * this.fireGlow * (0.72 + 0.2 * Math.sin(this.t * 47) + 0.18 * Math.random());
+      else this.fireGlow = 0;
+    }
     // Smoke where the round hit, for a good while
     if (this.blastT >= 0) {
       this.blastT += dt;
@@ -2038,6 +2226,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
 
   private stepWorld(dt: number): void {
     this.updateDebris(dt);
+    this.wreckage.update(dt);
     this.decals.update(dt);
     this.particles.update(dt);
     this.flashPool.update(dt);

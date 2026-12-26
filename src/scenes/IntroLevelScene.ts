@@ -358,6 +358,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     // The coworker — a civilian, no AI; she is only here to die.
     const cw = this.level.coworkerSpawn;
     this.coworker = new Enemy(cw.pos, cw.yaw, 0, { name: 'PRIYA', civilian: true });
+    this.coworker.naturalArms = true;
     this.coworker.setSitting(true, true); // at the desk until the door goes in
     this.chairYaw = this.level.coworkerChair.rotation.y;
     this.scene.add(this.coworker.root);

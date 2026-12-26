@@ -25,7 +25,8 @@ export class DoorKickViewmodel {
   static readonly IMPACT_T = 0.27;
   static readonly TOTAL_T = 0.78;
 
-  constructor(camera: THREE.PerspectiveCamera) {
+  /** `high`: a big one, his whole leg up in front of him, held on the door a beat, the camera down to watch it. */
+  constructor(camera: THREE.PerspectiveCamera, private high = false) {
     camera.add(this.root);
     this.root.visible = false;
     const denim = new THREE.MeshStandardMaterial({ color: 0x415270, roughness: 0.92, emissive: 0x0a0e16 });
@@ -74,6 +75,8 @@ export class DoorKickViewmodel {
     const t = this.t;
     const D = DoorKickViewmodel;
     const ease = (x: number): number => x * x * (3 - 2 * x);
+    const up = this.high ? 0.2 : 0;
+    const HOLD = this.high ? 0.22 : 0.12;
     const c01 = (x: number): number => Math.min(1, Math.max(0, x));
     let hip: number;
     let knee: number;
@@ -88,22 +91,24 @@ export class DoorKickViewmodel {
       const late = ease(c01((k - 0.25) / 0.75));
       hip = -0.65 + 0.42 * ease(k);
       knee = 1.9 - 1.84 * late;
-    } else if (t < D.IMPACT_T + 0.12) {
+    } else if (t < D.IMPACT_T + HOLD) {
       // Stopped dead on it; it gives, the knee gives a little
       if (!this.hit) {
         this.hit = true;
         this.onImpact?.();
       }
-      const k = ease(c01((t - D.IMPACT_T) / 0.12));
+      const k = ease(c01((t - D.IMPACT_T) / HOLD));
       hip = -0.23 - 0.12 * k;
       knee = 0.06 + 0.4 * k;
     } else {
       // Back down under him
-      const k = ease(c01((t - D.IMPACT_T - 0.12) / (D.TOTAL_T - D.IMPACT_T - 0.12)));
+      const k = ease(c01((t - D.IMPACT_T - HOLD) / (D.TOTAL_T - D.IMPACT_T - HOLD)));
       hip = -0.35 - 1.15 * k;
       knee = 0.46 - 0.1 * k;
     }
-    this.leg.rotation.set(hip, -0.05, -0.03);
+    // (the higher kick: the hip on up as the foot goes out, and down with it again)
+    const lift = up * ease(c01(t / D.IMPACT_T)) * (1 - ease(c01((t - D.IMPACT_T - HOLD) / 0.25)));
+    this.leg.rotation.set(hip + lift, -0.05, -0.03);
     this.knee.rotation.x = knee;
     this.legs.update();
     if (t >= D.TOTAL_T) {
@@ -118,7 +123,7 @@ export class DoorKickViewmodel {
     const t = this.t;
     const D = DoorKickViewmodel;
     const s = Math.sin(Math.min(1, t / D.TOTAL_T) * Math.PI);
-    const pitch = -0.16 * s;
+    const pitch = -(this.high ? 0.42 : 0.16) * s;
     const drive = t > D.CHAMBER_T && t < D.IMPACT_T + 0.1 ? 0.05 : 0;
     const jolt = t > D.IMPACT_T && t < D.IMPACT_T + 0.16 ? Math.sin((t - D.IMPACT_T) * 70) * (1 - (t - D.IMPACT_T) / 0.16) * 0.02 : 0;
     const cam = player.camera;

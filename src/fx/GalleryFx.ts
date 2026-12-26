@@ -747,25 +747,30 @@ export class GalleryFx {
     this.heliT += dt;
     const h = this.heliT;
     const { group, rotor, tail, beacon } = this.heli;
-    // In low over the glass from the far side, then it hangs off across the way and keeps with him
+    // In low over the glass from the far side, then it goes about its own business: a slow racetrack over the roof, end to
+    // end and back, nose round to whichever way it's looking, whatever he does
     const come = smooth(h / 3.4);
-    const x = THREE.MathUtils.clamp(p.x + 2 + Math.sin(h * 0.37) * 3.2, -2, 20);
-    group.position.set(THREE.MathUtils.lerp(-26, x, come), ROOF + 4.7 + (1 - come) * 7 + Math.sin(h * 0.9) * 0.35, THREE.MathUtils.lerp(-40, -17.2, come) + Math.sin(h * 0.53) * 1.1);
-    const face = Math.atan2(-(p.x - group.position.x), -(p.z - group.position.z));
-    group.rotation.set(0.1 * (1 - come) - 0.05 + Math.sin(h * 0.7) * 0.03, face * 0.8 + (1 - come) * -0.6, Math.sin(h * 0.61) * 0.07 - (1 - come) * 0.22);
+    const lap = h * 0.21;
+    const x = 9 + Math.sin(lap) * 10.5;
+    group.position.set(THREE.MathUtils.lerp(-26, x, come), ROOF + 4.7 + (1 - come) * 7 + Math.sin(h * 0.9) * 0.35, THREE.MathUtils.lerp(-40, -16.6, come) + Math.cos(lap) * 2.6 + Math.sin(h * 0.53) * 0.6);
+    // Looking down into the middle of the place, leaning into each turn of the lap
+    const face = Math.atan2(-(9 + Math.sin(h * 0.13) * 5 - group.position.x), -(-4 - group.position.z));
+    group.rotation.set(0.1 * (1 - come) - 0.05 + Math.sin(h * 0.7) * 0.03, face * 0.8 + (1 - come) * -0.6, Math.sin(h * 0.61) * 0.04 - Math.cos(lap) * 0.09 * come - (1 - come) * 0.22);
     rotor.rotation.y += dt * 34;
     tail.rotation.x += dt * 50;
     beacon.emissiveIntensity = (h * 1.3) % 1 < 0.12 ? 5 : 0.4;
     this.heliSound?.setDistance(group.position.distanceTo(p) * 0.9);
 
-    // The light: over the floor, in among them; then up onto the gallery and onto him; then it loses him
+    // The light: over the floor, in among them; then up along the gallery from one end toward the other, and off it
+    // again. It crosses him if he's stood where it goes: it isn't after him
     const on = smooth((h - 1.6) / 0.9);
     const hunt = (h - 2.6) % 9;
-    const onHim = h > 2.6 && hunt > 2.2 && hunt < 6.4;
-    const want = onHim
-      ? V(p.x + Math.sin(h * 2.1) * 0.5, 0, -0.75 + Math.sin(h * 1.7) * 0.25)
+    const onWalk = h > 2.6 && hunt > 2.2 && hunt < 6.4;
+    const sweep = Math.floor((h - 2.6) / 9) % 2 ? 1 - (hunt - 2.2) / 4.2 : (hunt - 2.2) / 4.2;
+    const want = onWalk
+      ? V(THREE.MathUtils.lerp(-4, 21, sweep) + Math.sin(h * 2.1) * 0.5, 0, -0.75 + Math.sin(h * 1.7) * 0.25)
       : V(9 + Math.sin(h * 0.9) * 9, this.L, -7.5 + Math.cos(h * 1.37) * 3.4);
-    const q = Math.min(1, dt * (onHim ? 3.4 : 2.2));
+    const q = Math.min(1, dt * (onWalk ? 3.4 : 2.2));
     this.spotAt.x += (want.x - this.spotAt.x) * q;
     this.spotAt.z += (want.z - this.spotAt.z) * q;
     const up = this.spotAt.z > RAIL_Z;

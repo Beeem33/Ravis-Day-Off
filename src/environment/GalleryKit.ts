@@ -270,7 +270,7 @@ const office = (lit: boolean, seed: number): Draw => (g, w, h) => {
 };
 
 /** Frosted glass beside a door: what's behind it is only a shape. */
-const frosted = (behind: 'lit' | 'dark' | 'someone' | 'hands', seed: number): Draw => (g, w, h) => {
+const frosted = (behind: 'lit' | 'dark', seed: number): Draw => (g, w, h) => {
   const r = rng(seed);
   const bg = g.createLinearGradient(0, 0, 0, h);
   if (behind === 'dark') {
@@ -297,33 +297,6 @@ const frosted = (behind: 'lit' | 'dark' | 'someone' | 'hands', seed: number): Dr
   };
   blob(w * 0.75, h * 0.8, w * 0.7, h * 0.16, 'rgba(70,74,72,0.55)');
   blob(w * 0.2, h * 0.72, w * 0.3, h * 0.2, 'rgba(64,104,62,0.4)');
-  if (behind === 'someone') {
-    blob(w * 0.55, h * 0.74, w * 0.34, h * 0.2, 'rgba(38,44,66,0.85)');
-    blob(w * 0.5, h * 0.55, w * 0.17, h * 0.05, 'rgba(60,40,34,0.9)');
-  }
-  if (behind === 'hands') {
-    blob(w * 0.5, h * 0.52, w * 0.4, h * 0.3, 'rgba(96,34,40,0.8)');
-    blob(w * 0.5, h * 0.24, w * 0.19, h * 0.05, 'rgba(58,38,32,0.9)');
-    // Pressed up against it: two hands, sharp where they touch
-    for (const s of [-1, 1]) {
-      g.save();
-      g.translate(w * (0.5 + s * 0.27), h * 0.36);
-      g.rotate(s * 0.16);
-      g.fillStyle = 'rgba(158,110,86,0.95)';
-      g.beginPath();
-      g.ellipse(0, 0, 10, 12, 0, 0, 7);
-      g.fill();
-      for (let i = 0; i < 4; i++) {
-        g.beginPath();
-        g.ellipse(-8 + i * 5.4, -18 - (i === 1 || i === 2 ? 4 : 0), 2.5, 9, (i - 1.5) * 0.12, 0, 7);
-        g.fill();
-      }
-      g.beginPath();
-      g.ellipse(s * 13, 1, 2.6, 8, s * 0.9, 0, 7);
-      g.fill();
-      g.restore();
-    }
-  }
   for (let i = 0; i < 1400; i++) {
     g.fillStyle = `rgba(255,255,255,${r() * 0.08})`;
     g.fillRect(r() * w, r() * h, 2, 2);
@@ -431,8 +404,6 @@ const PRINTS = {
   tabD: [192, 120, tablet('Meeting 4', 'Free all day')],
   sideLit: [96, 384, frosted('lit', 3)],
   sideDark: [96, 384, frosted('dark', 5)],
-  sideSomeone: [96, 384, frosted('someone', 8)],
-  sideHands: [96, 384, frosted('hands', 13)],
   fireDoor: [112, 112, (g, w) => {
     g.fillStyle = '#1e5bb8';
     g.beginPath();

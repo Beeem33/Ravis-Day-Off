@@ -62,17 +62,24 @@ export function deskActPose(act: DeskAct, u: number, ph: number): Pose {
 /** Part way from pose `a` to `b` (hands, lean, head, the hand shapes). */
 export function mixPose(a: Pose, b: Pose, k: number): Pose {
   const v = (x?: THREE.Vector3, y?: THREE.Vector3, d?: THREE.Vector3) => (x || y ? (x ?? d ?? y!).clone().lerp(y ?? d ?? x!, k) : undefined);
+  // (a direction goes round to the other one, by way of a little off to the side if they're opposite; it never jumps)
+  const turn = (x?: THREE.Vector3, y?: THREE.Vector3) => {
+    if (!x || !y) return k < 0.5 ? x : y;
+    const d = x.clone().normalize().lerp(y.clone().normalize(), k);
+    if (d.lengthSq() < 0.05) d.add(V(0.2, 0.2, 0.1));
+    return d.normalize();
+  };
   const zero = V(0, 0, 0);
   const ha = a.head ?? new THREE.Euler();
   const hb = b.head ?? new THREE.Euler();
   return {
     handR: v(a.handR, b.handR),
     handL: v(a.handL, b.handL),
-    palmR: k < 0.5 ? a.palmR : b.palmR,
-    thumbR: k < 0.5 ? a.thumbR : b.thumbR,
-    palmL: k < 0.5 ? a.palmL : b.palmL,
-    thumbL: k < 0.5 ? a.thumbL : b.thumbL,
-    elbow: k < 0.5 ? a.elbow : b.elbow,
+    palmR: turn(a.palmR, b.palmR),
+    thumbR: turn(a.thumbR, b.thumbR),
+    palmL: turn(a.palmL, b.palmL),
+    thumbL: turn(a.thumbL, b.thumbL),
+    elbow: turn(a.elbow, b.elbow),
     curl: (a.curl ?? 0.3) + ((b.curl ?? 0.3) - (a.curl ?? 0.3)) * k,
     shift: v(a.shift ?? zero, b.shift ?? zero),
     twist: (a.twist ?? 0) + ((b.twist ?? 0) - (a.twist ?? 0)) * k,

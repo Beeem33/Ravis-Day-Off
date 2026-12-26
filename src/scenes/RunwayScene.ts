@@ -15,7 +15,7 @@ import { FootPaths, SEATED_HANDS, WALK } from '../entities/FootPaths';
 import { RoadNet } from '../entities/RoadNet';
 import { Enemy } from '../entities/Enemy';
 import { armWithAK } from '../entities/AkModel';
-import { RaviVisual, FirstPersonArms, grip, mixGrip, HAND, type RaviRig } from '../entities/RaviVisual';
+import { RaviVisual, FirstPersonArms, grip, mixGrip, mixShape, HAND, type RaviRig } from '../entities/RaviVisual';
 import { WheelGrip, wheelInModel } from '../entities/WheelGrip';
 import { RifleViewmodel } from '../entities/RifleViewmodel';
 import type { FPSPlayer } from '../entities/FPSPlayer';
@@ -23,6 +23,7 @@ import { ParticleManager } from '../fx/ParticleManager';
 import { DialogueBox, type DialogueLine } from '../ui/DialogueBox';
 import { Colognes } from '../entities/Colognes';
 import { track, smooth, clamp01, alongPath, pathLength, wrapAngle } from './cutscene';
+import { CrewActor, type Talk, type Way } from './RunwayActing';
 
 /**
  * Level 11 — left on the runway. Where Level 10 left him:
@@ -54,7 +55,7 @@ const CIVIC_AT: [number, number] = [384, 60];
 const JET_AT: [number, number] = [430.5, 30];
 /** How far the jet has rolled, and how fast it is going, when Level 10 went to black. */
 const JET_ROLLED = 60;
-const JET_V0 = 30;
+const JET_V0 = 45;
 /**
  * The van's run: up the approach road from behind him, flat out, past the
  * Civic down its left side (his side: right past his window), then hard
@@ -80,6 +81,18 @@ const RAVI_OFF: [number, number] = [2.95, 0];
 const CREW_OFF: [number, number][] = [[1.5, 0], [1.82, -1.13], [1.82, 1.13], [2.65, -1.67], [2.65, 1.67], [0.62, -1.15], [0.62, 1.15]];
 /** The way out: on a little, round to its left in one long easy sweep, and back down the approach road the way they all came in. */
 const VAN_AWAY: [number, number][] = [[393.5, 68.8], [393.5, 72], [392.6, 75.6], [390.2, 78.4], [386.6, 80.0], [381.5, 80.4], [372, 79.0], [358, 74.5], [340, 70.0], [310, 68.0], [270, 67.0]];
+/** Where the sun is on the airfield, low over the far end of the runway the jet's going off down: [on past the gate, to the right of it, up]. */
+const EVENING_SUN: [number, number, number] = [-0.24, -1, 0.3];
+/** And for the jet going: a little lower, a little round, so it goes up into it. */
+const JET_SUN: [number, number, number] = [0.12, -1, 0.17];
+/** Where its shadows are drawn round (airfield frame), and how far out from there. */
+const SHADE_AT: [number, number] = [389, 58];
+const SHADE_R = 34;
+/** The gunmen come on in rushes: how far along each is at a time (0..1 of it), stopped and braced between. */
+const RUSH: [number, number][] = [[0, 0], [1.25, 0.36], [2.0, 0.36], [3.3, 0.72], [4.1, 0.72], [5.2, 1]];
+/** How each of the crew stands about, by turns: Sanjay, Dev, and the five off the floor. */
+const CREW_WAYS: Way[][] = [['hang', 'clasp', 'hip'], ['hip', 'fold', 'chin'], ['fold', 'belt'], ['hips', 'hang', 'neck'], ['belt', 'fold', 'chin'], ['clasp', 'hip'], ['neck', 'hang', 'fold']];
+
 /** Tyre marks the van can lay as it slides. */
 const SKID_MARKS = 220;
 /** The montage: down the highway, in its middle lane, as the sun goes down. */
@@ -235,6 +248,12 @@ export class RunwayScene implements GameScene {
   private raviLegT: number[] = [];
   private raviT0 = 0;
 
+  // ---- What the crew do with themselves while they stand there, and what's being said
+  private readonly actors = new Map<Enemy, CrewActor>();
+  private readonly talk: Talk = { key: null, progress: 0, typing: false, t: 0, done: 0, from: null };
+  /** The van's body on its springs, once it has stopped: pitch and roll, and how fast they're going. */
+  private readonly rock = { x: 0, z: 0 };
+
   // ---- The badge, in Ravi's hand
   private badgeRoot = new THREE.Group();
   private badgeAnchor = new THREE.Group();
@@ -263,6 +282,10 @@ export class RunwayScene implements GameScene {
   private skyMat: THREE.MeshBasicMaterial | null = null;
   private sunMat: THREE.MeshBasicMaterial | null = null;
   private winMat: THREE.MeshLambertMaterial | null = null;
+  private eveSky: THREE.MeshBasicMaterial | null = null;
+  /** The security car's light bar, turning over all of it. */
+  private beaconLight: THREE.PointLight | null = null;
+  private clock = 0;
   private lights: { amb?: THREE.AmbientLight; hemi?: THREE.HemisphereLight; sun?: THREE.DirectionalLight } = {};
 
   // ---- Sound and UI
@@ -293,7 +316,10 @@ export class RunwayScene implements GameScene {
     const A = STREET_ATMOSPHERE;
     this.scene.background = new THREE.Color(A.background);
     this.scene.fog = new THREE.Fog(A.fog.color, A.fog.near, A.fog.far);
-    this.ctx.engine.renderer.toneMappingExposure = A.exposure;
+    const renderer = this.ctx.engine.renderer;
+    renderer.toneMappingExposure = A.exposure;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.add(this.camera);
 
     this.level = new StreetBuilder().build();
@@ -332,6 +358,7 @@ export class RunwayScene implements GameScene {
     this.buildDriver();
     this.buildViewmodels();
     this.buildSunset();
+    this.buildEvening();
     this.buildUI();
     // The box over the letterbox's bottom bar, not behind it
     this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
@@ -364,6 +391,7 @@ export class RunwayScene implements GameScene {
     this.dialogue.destroy();
     this.ui.remove();
     this.ctx.engine.renderer.toneMappingExposure = 1;
+    this.ctx.engine.renderer.shadowMap.enabled = false;
   }
 
   // ------------------------------------------------------------------ setup
@@ -484,7 +512,7 @@ export class RunwayScene implements GameScene {
     this.jetS += this.jetV * dt;
     const pitchT = this.jetV > 46 ? 0.2 : 0;
     this.jetPitch += (pitchT - this.jetPitch) * Math.min(1, dt * 1.4);
-    if (this.jetV > 54) this.jetUp += (this.jetV - 54) * 0.35 * dt + this.jetPitch * this.jetV * 0.3 * dt;
+    if (this.jetV > 54) this.jetUp += (this.jetV - 54) * 0.35 * dt + this.jetPitch * this.jetV * 0.62 * dt;
     this.placeJet();
     this.jet.setEngines(1);
     this.jetSound?.setThrust(1);
@@ -510,6 +538,9 @@ export class RunwayScene implements GameScene {
     this.crew = [this.sanjay, this.dev, mk('STAFF', 9), mk('STAFF', 7), mk('STAFF', 3), mk('STAFF', 5), mk('STAFF', 2)];
     const looks: { cap?: boolean; glasses?: boolean }[] = [{}, { cap: false, glasses: true }, {}, { cap: false }, {}, { cap: false }, { cap: false }];
     this.crew.forEach((e, i) => e.restyleCrew(looks[i]));
+    // (his hair, up through the crown of it from behind)
+    for (const e of this.crew) e.model?.getObjectByName('HitmanCap')?.scale.multiplyScalar(1.07);
+    this.crew.forEach((e, i) => this.actors.set(e, new CrewActor(e, i, CREW_WAYS[i])));
     // Facing each other across the aisle, pair by pair down the bay: Sanjay and Dev nearest the door
     const places: { at: THREE.Vector3; yaw: number }[] = [
       { at: v.seats.right[0], yaw: Math.PI / 2 },
@@ -828,6 +859,8 @@ export class RunwayScene implements GameScene {
     this.updateJet(dts);
     this.updateVan(dts);
     this.updateWalks(dts);
+    this.updateActors(dts);
+    this.updateBeacon(dts);
     this.updateDebris(dts);
     if (this.beat === 'pinned' || this.beat === 'van') this.updateGunmen(dts);
     for (const e of [...this.guards, ...this.officers]) e.update(dts);
@@ -864,12 +897,27 @@ export class RunwayScene implements GameScene {
       const to = this.closeAt.get(e)!;
       // The boss's two men have further to come: they jog it
       const guard = this.guards.includes(e);
-      const k = clamp01((t - (guard ? 0.2 : 0.6)) / (guard ? 6.2 : 5.2));
-      e.position.lerpVectors(from, to, smooth(k));
-      e.setWalk(k > 0 && k < 1 ? (guard ? 0.85 : 0.55) : 0);
-      e.cadence = guard ? 1.25 : 1;
-      e.faceToward(this.civicRig.group.position, dt, 6);
+      if (guard) {
+        const k = clamp01((t - 0.2) / 6.2);
+        e.position.lerpVectors(from, to, smooth(k));
+        e.setWalk(k > 0 && k < 1 ? 0.85 : 0);
+        e.cadence = 1.25;
+      } else {
+        // In rushes, two and two: on a few steps, stop, down behind the gun, on again
+        const u = t - 0.35 - 0.62 * (this.officers.indexOf(e) % 2) - 0.1 * this.officers.indexOf(e);
+        const k = track(RUSH, u);
+        const v = (track(RUSH, u + 0.05) - k) / 0.05;
+        e.position.lerpVectors(from, to, k);
+        e.setWalk(v > 0.05 ? THREE.MathUtils.clamp(v * 2.1, 0.35, 0.85) : 0);
+        e.cadence = 1.15;
+        this.brace(e, v > 0.05 ? 0 : 1, dt);
+      }
+      // The horn: heads round to it, one after another; then it's coming, and they turn to it
+      const i = [...this.officers, ...this.guards].indexOf(e);
+      if (t > 6.75 + i * 0.09) this.startle(e, dt, i);
+      else e.faceToward(this.civicRig.group.position, dt, 6);
     }
+    if (this.sunLow && t >= 4.4) this.putSun(false);
     // The van, on its way in off the apron: flat out at the boom, on the brakes through the security team, round, stopped
     if (t > 6.4 && !this.vanMoving) {
       const g = this.gateS;
@@ -884,6 +932,9 @@ export class RunwayScene implements GameScene {
   private updateVanRun(dt: number): void {
     const t = this.beatT;
     const g = this.van.group;
+    [...this.officers, ...this.guards].forEach((e, i) => {
+      if (e.alive) this.startle(e, dt, i);
+    });
     // On the brakes for the turn: the tyres let go, and it slides round on smoke off all four
     if (this.vanS > this.gateS + 2 && this.vanS - this.vanV * dt <= this.gateS + 2) {
       this.ctx.audio.tyreSqueal(1.8, this.camera.position.distanceTo(g.position));
@@ -920,8 +971,52 @@ export class RunwayScene implements GameScene {
       }
     }
     this.runOver();
-    if (this.vanStoppedAt >= 0 && t - this.vanStoppedAt > 0.7) this.setBeat('exit');
+    if (this.vanStoppedAt >= 0 && t - this.vanStoppedAt > 0.7) {
+      this.seatEye(this.standEye);
+      this.setBeat('exit');
+    }
   }
+
+  /** Down behind his gun, feet set (`k` 1), or up and moving (0): eased from one to the other. */
+  private brace(e: Enemy, k: number, dt: number): void {
+    const was = this.braced.get(e) ?? 0;
+    const b = was + (k - was) * (1 - Math.exp(-dt * 8));
+    this.braced.set(e, b);
+    e.pose = b > 0.02 ? { crouch: 0.3 * b, stance: 0.75 * b, lean: -0.16 * b } : null;
+  }
+
+  /** Something big, coming at him: a look round at it first; then round to face it, back on his heels, an arm up in front of him. */
+  private startle(e: Enemy, dt: number, i: number): void {
+    const s = Math.min(3, (this.scared.get(e) ?? 0) + dt);
+    this.scared.set(e, s);
+    const v = this.van.group.position;
+    e.setHeadLook(this.vanSeen.copy(v).setY(1.7));
+    const d = e.position.distanceTo(v);
+    const near = 1 - clamp01((d - 7) / 16);
+    const k = smooth(near * 1.4) * Math.min(1, s * 2);
+    // (still down behind his gun, till it's nearly on him)
+    this.brace(e, k > 0 ? 0 : 1, dt);
+    if (k <= 0) {
+      if (s < 0.4) e.faceToward(this.civicRig.group.position, dt, 6);
+      else e.faceToward(v, dt, 5);
+      return;
+    }
+    const b = this.braced.get(e)!;
+    e.faceToward(v, dt, 9);
+    const hand = new THREE.Vector3(-0.2, 1.1, -0.35).lerp(new THREE.Vector3(-0.12 - 0.05 * (i % 3), 1.62, -0.42), k);
+    e.setWalk(0);
+    e.pose = {
+      crouch: Math.max(0.3 * b, 0.22 * k),
+      stance: Math.max(0.75 * b, 0.8 * k),
+      lean: 0.2 * k - 0.16 * b,
+      twist: (i % 2 ? 0.3 : -0.2) * k,
+      ...(k > 0.25 ? { handL: hand, palmL: new THREE.Vector3(0, 0.1, -1), thumbL: new THREE.Vector3(1, 0.2, 0), curlL: 0.1 } : {})
+    };
+  }
+
+  private readonly braced = new Map<Enemy, number>();
+  private readonly scared = new Map<Enemy, number>();
+  private readonly vanSeen = new THREE.Vector3();
 
   /**
    * Anyone in the van's way: taken off their feet by its front and folded
@@ -941,7 +1036,9 @@ export class RunwayScene implements GameScene {
       e.die(hitAt, dir, this.world, 'torso', 0.3, { wound: false });
       // Legs swept with the bumper, the top half left behind: up onto the bonnet
       // (a van's front is tall: up off his feet over the top of it, the van coming on under him onto its bonnet)
-      e.runOver(this.vanVel, 2.4 + Math.random() * 0.8, 0.75, [0.7, 0.62]);
+      // (and off to its far side, clear of where its door will be and everyone's going to stand)
+      const away = RunwayScene.tmpB.copy(this.apt(1, 0)).sub(this.apt(0, 0)).multiplyScalar(this.guards.includes(e) ? 6.5 : 3);
+      e.runOver(away.add(this.vanVel), 2.4 + Math.random() * 0.8, 0.75, [0.7, 0.62]);
       const d = this.camera.position.distanceTo(hitAt);
       this.ctx.audio.bodyThud(d);
       this.ctx.audio.carCrash(d, false);
@@ -968,6 +1065,7 @@ export class RunwayScene implements GameScene {
     // t < 0.02 missed it on anything slower than 50 fps, and the walk was
     // never planned)
     if (this.raviPath.length === 0) this.planExit();
+    if (t > 0.75 && !this.cleared) this.clearDoor();
     civic.setDoor(smooth(t / 0.5));
     if (t > 0.05 && t - 0.02 <= 0.05) this.ctx.audio.carDoor(true, 1);
     if (this.driver) this.driver.root.visible = t < 0.55;
@@ -986,13 +1084,20 @@ export class RunwayScene implements GameScene {
     // The van's side door back, and out they come: up off the bench, down the aisle, down the steps, round him
     v.setDoor(smooth((t - 0.7) / 1.0));
     if (t > 0.7 && t - 0.02 <= 0.7) this.ctx.audio.carDoor(true, 4);
+    v.light.intensity = 5 * smooth((t - 0.8) / 0.8);
+    v.lamp.emissiveIntensity = v.light.intensity > 0.1 ? 1.4 : 0;
     this.crew.forEach((e, i) => {
       const rise = 1.3 + i * 0.75;
       if (t >= rise && !this.benchMove.has(e) && e.root.parent === v.body) this.standUp(e);
       if (t >= rise + 0.7 && e.root.parent === v.body) this.walkOut(e);
     });
     // Once they're down out of the van, they look at him as they come
-    for (const e of this.crew) if (e.root.parent !== v.body && !this.walksInside(e)) e.setHeadLook(this.standEye);
+    // (the odd one takes in the ground first, and who's lying on it)
+    for (const [i, e] of this.crew.entries()) {
+      if (e.root.parent === v.body || this.walksInside(e) || !this.walks.has(e)) continue;
+      const down = i % 2 ? this.officers[i % this.officers.length].corpseBase() : null;
+      e.setHeadLook(down && e.position.distanceTo(this.standAt.get(e)!) > 1.1 ? down : this.standEye);
+    }
     const allOut = this.crew.every((e) => e.root.parent !== v.body && !this.walks.has(e));
     if (allOut && t > this.raviT0 + 1.5 + 0.3) {
       this.setBeat('talk1');
@@ -1003,6 +1108,30 @@ export class RunwayScene implements GameScene {
         ],
         () => this.setBeat('badge')
       );
+    }
+  }
+
+  private cleared = false;
+
+  /** While he's looking down at his own door: anyone who came down where the crew are about to stand is lying round the back of the van instead. */
+  private clearDoor(): void {
+    this.cleared = true;
+    const v = this.van;
+    const p = new THREE.Vector3();
+    let n = 0;
+    for (const e of [...this.officers, ...this.guards]) {
+      if (e.alive) continue;
+      v.group.worldToLocal(p.copy(e.corpseBase()));
+      if (p.x < 0 || p.x > 5.4 || Math.abs(p.z - v.doorIn.z) > 3.6) continue;
+      const by = new THREE.Vector3(1.6 + n * 1.5 - p.x, 0, 5.4 + n * 1.3 - p.z).applyQuaternion(v.group.quaternion);
+      n++;
+      for (const b of e.ragdollParts().values()) {
+        b.position.x += by.x;
+        b.position.z += by.z;
+        b.previousPosition.copy(b.position);
+        b.interpolatedPosition.copy(b.position);
+        b.wakeUp();
+      }
     }
   }
 
@@ -1023,14 +1152,15 @@ export class RunwayScene implements GameScene {
     const s = this.sanjay;
     const badge = this.badgeAnchor.userData.badge as THREE.Group;
     // Sanjay's hand out with it — steady, thumb up, the badge stood up in his fingers — and down once it's taken
-    const reach = track([[0, 0], [0.9, 1], [1.6, 1], [2.3, 0]], t);
-    const rest = new THREE.Vector3(0.2, 0.92, -0.08);
-    const offer = new THREE.Vector3(0.06, 1.22, -0.44);
-    s.pose =
-      reach > 0.001
-        ? { handR: rest.clone().lerp(offer, reach), palmR: new THREE.Vector3(-1, 0.1, -0.15), thumbR: new THREE.Vector3(0, 1, -0.15), curl: 0.85 }
-        : null;
-    this.sanjayBadge.visible = t < 1.55;
+    const D = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z).normalize();
+    const by = { at: new THREE.Vector3(-0.235, 0.86, -0.05), palm: D(1, 0, 0.2), thumb: D(0.1, -0.2, -1), curl: 0.4 };
+    this.actors.get(s)!.force =
+      t < 0.3
+        ? { r: { at: new THREE.Vector3(0.18, 0.93, -0.1), palm: D(-1, 0, 0), thumb: D(0, 0.2, -1), curl: 0.8 }, l: by }
+        : t < 1.65
+          ? { r: { at: new THREE.Vector3(0.06, 1.22, -0.44), palm: D(-1, 0.1, -0.15), thumb: D(0, 1, -0.15), curl: 0.85 }, l: by, lean: -0.04 }
+          : null;
+    this.sanjayBadge.visible = t > 0.28 && t < 1.55;
     // Stood up out of the top of his fist, its bottom edge in his grip, its
     // face turned to Ravi — and where Ravi's hand goes to take it
     if (t < 1.55) {
@@ -1068,7 +1198,6 @@ export class RunwayScene implements GameScene {
       a.rotation.set(-0.06 - 0.9 * k, -0.06 - 0.4 * k, 0.04 + 0.6 * k);
     }
     if (t > 9.4) {
-      s.pose = null;
       this.badgeRoot.visible = false;
       this.setBeat('talk2');
       this.dialogue.play(
@@ -1103,6 +1232,8 @@ export class RunwayScene implements GameScene {
     const [sanjay, dev, s0, s1, s2, s3, s4] = this.crew;
     const order = [s4, s2, s3, s0, s1, sanjay, dev];
     order.forEach((e, k) => {
+      // (his hands down by his sides first, so he walks off from there)
+      if (t >= 0.4 + k * 0.72 - 0.45) this.actors.get(e)!.released = true;
       if (t >= 0.4 + k * 0.72 && !this.boarded.has(e)) {
         this.boarded.add(e);
         this.walkIn(e);
@@ -1113,9 +1244,7 @@ export class RunwayScene implements GameScene {
     if (t >= go && this.raviStart < 0) this.planBoard(go);
     if (this.raviStart < 0) this.standEye.copy(this.raviAt).setY(this.raviAt.y + 1.64);
     else this.raviAlong(t - this.raviStart);
-    // The light on in the back as he comes up to it; the door shut behind him once he's down
-    v.light.intensity = THREE.MathUtils.lerp(0, 5, clamp01((t - 1.2) / 0.8));
-    v.lamp.emissiveIntensity = v.light.intensity > 0.1 ? 1.4 : 0;
+    // The door shut behind him once he's down
     const shut = this.raviStart < 0 ? Infinity : this.raviStart + this.raviT0 + 0.3;
     if (t > shut) v.setDoor(1 - smooth((t - shut) / 0.9));
     if (t > shut && t - 0.02 <= shut) this.ctx.audio.carDoor(false, 1);
@@ -1160,6 +1289,10 @@ export class RunwayScene implements GameScene {
       this.vanEngine?.setGain(1);
       this.ctx.audio.tyreSqueal(0.6, 14);
     }
+    // Dust and rubber up off the back wheels as it pulls away
+    if (this.vanV < 13 && t < 2.6) {
+      for (const x of [-1.05, 1.05]) this.particles.tyreSmoke(RunwayScene.tmpC.set(x, 0.25, 2.8).applyMatrix4(this.van.group.matrixWorld), RunwayScene.tmpA.set(0, 0.5, 0), 0.35);
+    }
     if (t > 3.4) this.fadeEl.style.opacity = '1';
     if (t > 4.4) this.startMontage();
   }
@@ -1177,6 +1310,7 @@ export class RunwayScene implements GameScene {
    */
   private startMontage(): void {
     this.setBeat('montage');
+    if (this.beaconLight) this.beaconLight.intensity = 0;
     this.vanMoving = false;
     this.vanStoppedAt = -1;
     this.montageS = MONTAGE_S0;
@@ -1401,6 +1535,126 @@ export class RunwayScene implements GameScene {
     });
   }
 
+  /** The scene's own sun in the street's sky: a glow, wherever `sunDir` has it. */
+  private ownSun(mesh: THREE.Mesh | undefined): void {
+    if (!mesh || !this.sunMat || mesh.material === this.sunMat) return;
+    mesh.material = this.sunMat;
+    const cam = new THREE.Vector3();
+    const sp = new THREE.Vector3();
+    const scale = new THREE.Matrix4();
+    mesh.onBeforeRender = (_r, _s, camera) => {
+      cam.setFromMatrixPosition(camera.matrixWorld);
+      sp.copy(cam).addScaledVector(this.sunDir, 1080);
+      const k = this.sunsetOn ? 2.4 : 4.2;
+      mesh.matrixWorld.lookAt(cam, sp, THREE.Object3D.DEFAULT_UP);
+      mesh.matrixWorld.multiply(scale.makeScale(k, k, 1));
+      mesh.matrixWorld.setPosition(sp);
+    };
+  }
+
+  /**
+   * The airfield, late on: the sun low down the runway, gold across the
+   * tarmac and long shadows off everyone and everything stood on it, the sky
+   * over the other way already going blue; haze with the light in it. The
+   * van's lit up inside, its headlamps on, and the security car's light bar
+   * is still going round.
+   */
+  private buildEvening(): void {
+    const c = document.createElement('canvas');
+    c.width = 16;
+    c.height = 256;
+    const g = c.getContext('2d')!;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#2f5590');
+    grad.addColorStop(0.22, '#5c86b8');
+    grad.addColorStop(0.36, '#a3b4c2');
+    grad.addColorStop(0.44, '#e9c493');
+    grad.addColorStop(0.49, '#ffc277');
+    grad.addColorStop(0.505, '#f7b775');
+    grad.addColorStop(0.54, '#8a6a52');
+    grad.addColorStop(1, '#3a3230');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 16, 256);
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    this.eveSky = new THREE.MeshBasicMaterial({ map, side: THREE.BackSide, fog: false, depthWrite: false });
+    const L = this.level.group;
+    const sky = L.getObjectByName('street-sky') as THREE.Mesh | undefined;
+    if (sky) sky.material = this.eveSky;
+    this.ownSun(L.getObjectByName('street-sun') as THREE.Mesh | undefined);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.set(0xdcb48c);
+    fog.near = 70;
+    fog.far = 820;
+    const { amb, hemi, sun } = this.lights;
+    if (amb) {
+      amb.color.set(0x9a94b4);
+      amb.intensity = 0.75;
+    }
+    if (hemi) {
+      hemi.color.set(0x9db4e2);
+      hemi.groundColor.set(0x7c5c48);
+      hemi.intensity = 1.35;
+    }
+    if (sun) {
+      sun.color.set(0xffb066);
+      sun.intensity = 4.6;
+      sun.target.position.copy(this.apt(...SHADE_AT));
+      sun.castShadow = true;
+      const s = sun.shadow;
+      s.mapSize.set(2048, 2048);
+      const cam = s.camera as THREE.OrthographicCamera;
+      cam.left = cam.bottom = -SHADE_R;
+      cam.right = cam.top = SHADE_R;
+      cam.near = 200;
+      cam.far = 400;
+      s.bias = -0.0006;
+      s.normalBias = 0.035;
+    }
+    this.putSun(true);
+    if (this.winMat) this.winMat.emissiveIntensity = 0.3;
+    this.van.headlights.emissiveIntensity = 2;
+    for (const beam of this.van.beams) beam.intensity = 40;
+    this.beaconLight = new THREE.PointLight(0xff7a1a, 0, 26, 1.5);
+    this.beaconLight.position.copy(this.apt(384.6, 81.6)).setY(2.3);
+    this.scene.add(this.beaconLight);
+    // Who throws a shadow, and what one falls on
+    const shade = (root: THREE.Object3D, cast: boolean): void =>
+      root.traverse((m) => {
+        const mesh = m as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const solid = mats.some((x) => !x.transparent);
+        const lit = mats.some((x) => !(x as THREE.MeshBasicMaterial).isMeshBasicMaterial);
+        mesh.castShadow = cast && solid && lit;
+        mesh.receiveShadow = lit;
+      });
+    shade(L, false);
+    const dressing = this.scene.getObjectByName('runway-dressing');
+    for (const r of [this.airside.group, this.civicRig.group, this.bossRig.group, this.van.group, ...(dressing ? [dressing] : [])]) shade(r, true);
+    for (const e of [...this.guards, ...this.officers, ...this.crew, this.wheelman]) shade(e.root, true);
+  }
+
+  private sunLow = false;
+
+  /** The sun where it is for the jet's shots (`jet`), or for all the rest. */
+  private putSun(jet: boolean): void {
+    this.sunLow = jet;
+    const [a, b, up] = jet ? JET_SUN : EVENING_SUN;
+    this.sunDir.copy(this.apt(a, b)).sub(this.apt(0, 0)).setY(up).normalize();
+    const sun = this.lights.sun;
+    if (sun) sun.position.copy(sun.target.position).addScaledVector(this.sunDir, 300);
+  }
+
+  /** Round and round, twice a second and a bit, over everything near it. */
+  private updateBeacon(dt: number): void {
+    this.clock += dt;
+    if (!this.beaconLight || this.beat === 'montage' || this.beat === 'end') return;
+    const on = Math.max(0, Math.sin(this.clock * 7.5)) ** 3;
+    this.beaconLight.intensity = 90 * on;
+    this.airside.beacon.emissiveIntensity = 0.3 + 4 * on;
+  }
+
   /** The light at `u` of the way through the sun going down: low gold, then orange and rose, then blue dusk. */
   private applySunset(u: number): void {
     if (!this.sunsetOn) return;
@@ -1408,19 +1662,7 @@ export class RunwayScene implements GameScene {
     const sky = L.getObjectByName('street-sky') as THREE.Mesh | undefined;
     const sunMesh = L.getObjectByName('street-sun') as THREE.Mesh | undefined;
     if (sky && this.skyMat && sky.material !== this.skyMat) sky.material = this.skyMat;
-    if (sunMesh && this.sunMat && sunMesh.material !== this.sunMat) {
-      sunMesh.material = this.sunMat;
-      const cam = new THREE.Vector3();
-      const sp = new THREE.Vector3();
-      const scale = new THREE.Matrix4();
-      sunMesh.onBeforeRender = (_r, _s, camera) => {
-        cam.setFromMatrixPosition(camera.matrixWorld);
-        sp.copy(cam).addScaledVector(this.sunDir, 1080);
-        sunMesh.matrixWorld.lookAt(cam, sp, THREE.Object3D.DEFAULT_UP);
-        sunMesh.matrixWorld.multiply(scale.makeScale(2.4, 2.4, 1));
-        sunMesh.matrixWorld.setPosition(sp);
-      };
-    }
+    this.ownSun(sunMesh);
     // The sun sinks to the horizon and under it; the sky goes from gold to dusk
     this.sunDir.y = THREE.MathUtils.lerp(0.075, -0.03, u);
     this.sunDir.normalize();
@@ -1441,6 +1683,7 @@ export class RunwayScene implements GameScene {
     if (sun) {
       sun.color.copy(lerpC(0xffa25a, 0xff6a40, dusk));
       sun.intensity = THREE.MathUtils.lerp(2.1, 0.15, dusk);
+      sun.target.position.copy(this.van.group.position);
       sun.position.copy(sun.target.position).addScaledVector(this.sunDir, 300);
     }
     // Lights coming on: windows across the city, and the van's headlamps on the road
@@ -1766,6 +2009,8 @@ export class RunwayScene implements GameScene {
     const civicPos = this.civicRig.group.position;
     for (const e of [...this.officers, ...this.guards]) {
       if (!e.alive) continue;
+      // (round to face what's coming at him, he's not shooting at the car)
+      if ((this.scared.get(e) ?? 0) > 0.35 && e.position.distanceTo(this.van.group.position) < 20) continue;
       e.setAiming(true);
       let cd = (this.fireCd.get(e) ?? 1) - dt;
       if (cd <= 0) {
@@ -1859,7 +2104,10 @@ export class RunwayScene implements GameScene {
   private vanStops = true;
 
   private updateVan(dt: number): void {
-    if (!this.vanMoving) return;
+    if (!this.vanMoving) {
+      if (this.vanStoppedAt >= 0 && this.beat !== 'montage') this.rockVan(dt);
+      return;
+    }
     const left = this.vanLen - this.vanS;
     let want = this.vanWant(this.vanS, left);
     if (this.vanStops) want = Math.min(want, Math.sqrt(2 * this.vanBrake * 0.8 * Math.max(0, left)));
@@ -1870,6 +2118,8 @@ export class RunwayScene implements GameScene {
       this.vanStoppedAt = this.beatT;
       this.vanV = 0;
       this.vanMoving = false;
+      this.rock.x = -0.2;
+      this.rock.z = 0.22;
     }
     if (!this.vanStops && this.vanS >= this.vanLen) this.vanMoving = false;
     this.vanOnPath(this.vanV, dt, this.vanV < v0 - 0.05 && this.vanV > 1);
@@ -1909,6 +2159,110 @@ export class RunwayScene implements GameScene {
       }
     }
   }
+
+  /** Stopped, its body rocks forward and back on the springs, and settles; and gives a little under whoever steps up into it. */
+  private rockVan(dt: number): void {
+    const b = this.van.body;
+    const n = Math.max(1, Math.ceil(dt / 0.01));
+    const d = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.rock.x += (-b.rotation.x * 95 - this.rock.x * 3.4) * d;
+      this.rock.z += (-b.rotation.z * 95 - this.rock.z * 3.4) * d;
+      b.rotation.x += this.rock.x * d;
+      b.rotation.z += this.rock.z * d;
+    }
+    for (const e of this.crew) {
+      const w = this.walks.get(e);
+      const step = !!w && w.stepPosed;
+      if (step && !this.stepping.has(e)) {
+        this.stepping.add(e);
+        this.rock.z -= 0.05;
+      } else if (!step) this.stepping.delete(e);
+    }
+  }
+
+  private readonly stepping = new Set<Enemy>();
+
+  /** The crew stood round him: what each does with himself, and who's talking. */
+  private updateActors(dt: number): void {
+    const T = this.talk;
+    const line = this.dialogue.line;
+    const key = line >= 0 && (this.beat === 'talk1' || this.beat === 'talk2') ? `${this.beat}:${line}` : null;
+    if (key !== T.key) {
+      T.key = key;
+      T.t = T.done = 0;
+    }
+    T.t += dt;
+    T.progress = this.dialogue.progress;
+    T.typing = this.dialogue.typing;
+    if (key && !T.typing) T.done += dt;
+    const who = key ? this.dialogue.speaker : null;
+    const speaker = who === 'SANJAY' ? this.sanjay : who === 'DEV' ? this.dev : null;
+    T.from = speaker ? this.actors.get(speaker)!.mouth : who ? this.standEye : null;
+    if (this.beat !== 'exit' && this.beat !== 'talk1' && this.beat !== 'badge' && this.beat !== 'talk2' && this.beat !== 'board') return;
+    const door = this.vanWorld(this.van.doorIn).setY(this.van.group.position.y + 1.7);
+    for (const [e, a] of this.actors) {
+      const stood = e.root.parent !== this.van.body && !this.walks.has(e) && !this.benchMove.has(e) && !this.boarded.has(e);
+      if (!stood) {
+        this.standing.delete(e);
+        continue;
+      }
+      if (!this.standing.has(e)) {
+        this.standing.add(e);
+        a.arrive();
+      }
+      a.mouth.copy(e.position).setY(e.position.y + 1.6);
+      a.update(dt, T, this.standEye, door);
+    }
+  }
+
+  private readonly standing = new Set<Enemy>();
+
+  /** Himself, stood facing them, for the shot of him: at ease, then the fist coming up as he says what they're going to do. */
+  private standRavi(): void {
+    const r = this.driver;
+    if (!r) return;
+    const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+    if (r.root.parent !== this.scene) {
+      this.scene.add(r.root);
+      r.clear().apply();
+      const at = this.raviAt;
+      r.root.position.copy(at);
+      // (his model faces +Z)
+      r.root.rotation.set(0, Math.atan2(this.sanjay.position.x - at.x, this.sanjay.position.z - at.z), 0);
+      this.raviHips = r.at('thigh_l').add(r.at('thigh_r')).multiplyScalar(0.5);
+      this.raviAnkle = r.at('foot_l').y;
+    }
+    const T = this.talk;
+    const t = T.t;
+    const k = smooth(clamp01((T.progress - 0.3) / 0.16)) * (1 - 0.55 * smooth((T.done - 0.9) / 0.8));
+    const beat = k * 0.035 * Math.max(0, Math.sin(t * 5.2));
+    const breath = Math.sin(t * 1.9) * 0.6;
+    const nod = T.typing ? 3 * Math.sin(t * 5.2) * Math.max(0, Math.sin(t * 1.6)) : 0;
+    const h = this.raviHips;
+    const sway = 0.012 * Math.sin(t * 0.8);
+    r.seat({
+      hips: V(h.x + sway, h.y - 0.018, h.z),
+      lean: [1, 1, 1 + breath, 1 + 3 * k, 1, 2 + nod],
+      twist: [0, 0, 2 * k, 5 * k, -3 * k, -4 * k],
+      legs: {
+        l: { ankle: V(0.14, this.raviAnkle, 0.02), knee: V(0.18, 0, 1), turn: 9 },
+        r: { ankle: V(-0.14, this.raviAnkle, -0.02), knee: V(-0.18, 0, 1), turn: -9 }
+      },
+      arms: {
+        l: { wrist: V(0.27, 0.86, 0.05), along: V(0.02, -1, 0.14), palm: V(-1, 0, -0.1), elbow: V(0.5, 0, -1), shape: HAND.relaxed },
+        r: {
+          wrist: V(-0.27, 0.86, 0.05).lerp(V(-0.2, 1.14 - beat, 0.31), k),
+          along: V(-0.02, -1, 0.14).lerp(V(0.3, 0.75, 0.45), k).normalize(),
+          palm: V(1, 0, -0.1).lerp(V(0.75, 0.05, -0.65), k).normalize(),
+          elbow: V(-0.5, -0.3 * k, -1),
+          shape: mixShape(HAND.relaxed, HAND.fist, k)
+        }
+      }
+    });
+  }
+  private raviHips = new THREE.Vector3();
+  private raviAnkle = 0.08;
 
   /** The van on the highway for the montage, riding and swaying a little. */
   private placeVanOnHighway(t: number, dt: number): void {
@@ -2076,8 +2430,8 @@ export class RunwayScene implements GameScene {
           this.eye.copy(this.apt(377.5, 64.5)).setY(1.15);
           const jet = RunwayScene.tmpC.copy(this.jet.group.position);
           jet.y += 2;
-          this.aim(jet.lerp(RunwayScene.tmpA.copy(civic.position).setY(1), 0.25), dt, key !== this.shotKey, 5);
-          fov = 46;
+          this.aim(jet.lerp(RunwayScene.tmpA.copy(civic.position).setY(1), 0.1), dt, key !== this.shotKey, 5);
+          fov = 38;
         } else if (t < 4.4) {
           // His eyes, after it as it climbs, and back to the men on the car
           key = 'pov-jet';
@@ -2125,8 +2479,14 @@ export class RunwayScene implements GameScene {
         this.eye.copy(this.standEye);
         // At the door as he gets out of the car; then at the van's door, and whoever's coming out of it
         const look = RunwayScene.tmpC;
-        if (t < 1.2) look.copy(fromCar(-3.2, 1.45, -2.2));
-        else {
+        if (t < 1.2) {
+          look.copy(fromCar(-3.2, 1.45, -2.2));
+          // (a shoulder into the door as he goes, and his head with it)
+          roll = -0.07 * Math.sin(Math.PI * clamp01((t - 0.3) / 0.9));
+        } else if (t < 2.5) {
+          // The men on the ground, on his way by
+          look.copy(this.officers[1].corpseBase()).setY(0.5);
+        } else {
           const out = this.crew.find((e) => this.walks.has(e) && e.root.parent !== this.van.body);
           if (out) look.copy(out.position).setY(out.position.y + 1.35);
           else this.vanWorld(this.van.doorSill, look).setY(this.van.group.position.y + 1.4);
@@ -2141,7 +2501,25 @@ export class RunwayScene implements GameScene {
       case 'badge': {
         key = 'pov-stand';
         this.eye.copy(this.standEye);
-        const tgt = RunwayScene.tmpC.copy(this.sanjay.position).setY(this.sanjay.position.y + 1.55);
+        // His own line: them seeing him say it, over Sanjay's shoulder
+        const his = this.beat === 'talk2' && this.talk.key === 'talk2:3';
+        if (this.driver) this.driver.root.visible = his;
+        if (his) {
+          key = 'cut-ravi';
+          this.standRavi();
+          const s = this.sanjay.position;
+          const back = RunwayScene.tmpA.copy(s).sub(this.raviAt).setY(0).normalize();
+          const side = RunwayScene.tmpB.set(-back.z, 0, back.x);
+          const push = 0.16 * smooth(this.talk.t / 5);
+          this.eye.copy(s).addScaledVector(back, 0.62 - push).addScaledVector(side, 0.5).setY(s.y + 1.6);
+          this.aim(RunwayScene.tmpC.copy(this.raviAt).addScaledVector(side, 0.1).setY(this.raviAt.y + 1.4), dt, key !== this.shotKey, 6);
+          fov = 44;
+          break;
+        }
+        // At whoever's talking
+        const who = this.talk.from === this.actors.get(this.dev)!.mouth ? this.dev : this.sanjay;
+        const tgt = RunwayScene.tmpC.copy(who.position).setY(who.position.y + 1.5);
+        if (who === this.dev) tgt.lerp(RunwayScene.tmpA.copy(this.sanjay.position).setY(this.sanjay.position.y + 1.5), 0.3);
         // A little down at the badge while it's up
         if (this.beat === 'badge') tgt.y -= 0.1 * track([[0.6, 0], [1.4, 1], [8.6, 1], [9.4, 0]], t);
         this.aim(tgt, dt, key !== this.shotKey, 4);
@@ -2192,6 +2570,8 @@ export class RunwayScene implements GameScene {
       const head = this.driver.bones.get('head');
       if (head) head.scale.setScalar(inCivic || this.beat === 'exit' ? 0.001 : 1);
     }
+    // A cut's a cut: the lens goes with it (his own eyes, one place to the next, ease)
+    if (key !== this.shotKey && !(key.startsWith('pov') && this.shotKey.startsWith('pov'))) this.fov = fov;
     this.shotKey = key;
     cam.position.copy(this.eye);
     if (this.shake > 0) {
@@ -2202,6 +2582,14 @@ export class RunwayScene implements GameScene {
       cam.position.z += (Math.random() - 0.5) * s;
     }
     cam.lookAt(this.lookAt);
+    if (key.startsWith('pov') || key === 'cut-ravi' || key === 'gunline' || key === 'leave') {
+      // Nobody's head's on a tripod: breath, and a little drift
+      const c = this.clock;
+      const k = key.startsWith('pov') ? 1 : 0.6;
+      cam.position.y += 0.005 * k * Math.sin(c * 1.7);
+      cam.rotateX(k * (0.0035 * Math.sin(c * 1.13) + 0.002 * Math.sin(c * 2.9 + 1)));
+      cam.rotateY(k * (0.004 * Math.sin(c * 0.83 + 2) + 0.0018 * Math.sin(c * 2.3)));
+    }
     if (roll) cam.rotateZ(roll);
     if (Math.abs(this.fov - fov) > 0.01 || Math.abs(cam.fov - fov) > 0.01) {
       this.fov += (fov - this.fov) * Math.min(1, dt * 5);

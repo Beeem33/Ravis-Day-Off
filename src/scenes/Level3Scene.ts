@@ -21,17 +21,23 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { Caption } from '../ui/Caption';
 import { Level3Life } from './Level3Life';
+import { BlastDebris } from '../fx/BlastDebris';
+import { wallSlab } from '../environment/BreachProps';
+import type { Lamp } from '../fx/LightBudget';
 import { PrologueScene } from './PrologueScene';
+import { mug } from '../environment/WorkstationProps';
 
 /** How close to the office door the player has to get to start the scene. */
 const TRIGGER_X = -15.2;
 
 // ---- Crash beats, in seconds from the end of the dialogue
-const T_ENGINE = 0.0; // engine note builds outside
-const T_IMPACT = 1.5; // it comes through the wall
-const T_GUNNER = 3.0; // the gunner opens up
-const T_DOORS = 5.6; // the side door swings and the team piles out
-const T_HANDOVER = 6.4; // control returns
+const T_BREACH = 2.3; // its nose reaches the wall
+const TRUCK_SPEED = 12; // (m/s, as it does)
+const T_STOP = 3.42; // stood still, on its brakes (from the speed and the room it has)
+const T_GUNNER = 3.75; // up through the hatch he comes
+const T_FIRE = 5.15; // and opens up
+const T_DOORS = 6.1; // the side door swings and the team piles out
+const T_HANDOVER = 7.1; // control returns
 /**
  * The raid stops executing people once this many are left standing. The
  * point of the level is that Ravi walks in on it, not that he arrives to an
@@ -92,8 +98,17 @@ export class Level3Scene extends CombatScene<Level3Data> {
   private over = false;
   private gunnerBurst = 0;
   private shake = 0;
-  /** Roof-deck height of the truck, so the gunner stands on it. */
-  private roofY = 2.5;
+  /** The one at the copier, in front of the wall it comes through. */
+  private atCopier!: Enemy;
+  private wreckage!: BlastDebris;
+  private ceiling!: BlastDebris;
+  /** The lamps over the breach, as bright as they were. */
+  private nearLamps: { l: Lamp; k: number }[] = [];
+  /** The camera's part in it: how far round he's turned to look, and how close. */
+  private zoom = 0;
+  private zoomWant = 0;
+  private lookYaw = 0;
+  private lookPitch = 0;
 
   private ui!: HTMLElement;
   private objective!: HTMLElement;
@@ -104,8 +119,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
   private pooled = new Set<Enemy>();
   /** True once the bumper has gone through the wall. */
   private breached = false;
-  /** Seconds of masonry still raining out of the hole. */
-  private debrisTimer = 0;
+  private sinceBreach = 0;
   /** Per-agent cooldown before they take a shot at a member of staff. */
   private staffShotTimers = new Map<Enemy, number>();
   /**
@@ -186,6 +200,12 @@ export class Level3Scene extends CombatScene<Level3Data> {
     };
 
     this.particles = new ParticleManager(this.scene);
+    // Pieces of wall and ceiling, waiting to be thrown about
+    const room = new THREE.Box3(new THREE.Vector3(-16, 0, this.level.breachZ + 0.14), new THREE.Vector3(13, 4.58, 8));
+    this.wreckage = new BlastDebris(this.scene, room, { steel: 10, stone: 190, tile: 30, paper: 60 }, 1.35);
+    this.ceiling = new BlastDebris(this.scene, room, { steel: 1, stone: 26, tile: 60, paper: 1 }, 0.5);
+    const over = this.level.truckTo;
+    this.nearLamps = this.lights.lamps.filter((l) => l.pos.y > 3 && Math.hypot(l.pos.x - over.x, l.pos.z - over.z) < 7.5).map((l) => ({ l, k: l.src.intensity }));
     this.flashPool = new MuzzleFlashPool(this.scene);
     Enemy.flashPool = this.flashPool;
     this.decals = new BloodDecalSystem(this.scene);
@@ -251,9 +271,23 @@ export class Level3Scene extends CombatScene<Level3Data> {
       this.staffAI.set(e, ai);
     });
 
+    // Copying something, up against the north wall
+    const cp = this.level.copierWorker;
+    this.atCopier = new Enemy(cp.pos, cp.yaw, 7, { name: 'STAFF', civilian: true });
+    this.atCopier.restyleCrew({ cap: false });
+    this.addStaff(this.atCopier);
+    this.life.copier(this.atCopier);
+
     // The one who comes over for a chat
-    this.greeter = new Enemy(this.level.greeterStart, 0, 4, { name: 'DEV', civilian: true });
+    this.greeter = new Enemy(this.level.greeterStart, -2.4, 4, { name: 'DEV', civilian: true });
     this.greeter.restyleCrew({ cap: false, glasses: true });
+    const coffee = mug(0x2f6f9e);
+    coffee.rotation.z = -Math.PI / 2;
+    coffee.position.x = -0.045;
+    const held = new THREE.Group();
+    held.add(coffee);
+    this.greeter.holdProp(held, 0.055, 'L');
+    this.carried.set(this.greeter, held);
     this.addStaff(this.greeter);
     this.life.greeter(this.greeter);
 
@@ -370,32 +404,47 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.ctx.input.exitPointerLock();
 
     // He wanders over, then talks
+    this.greeter.setCalm();
     this.greeterWalk = 0;
   }
 
   private greeterWalk = -1; // −1 = not started, else 0..1 along the approach
   private greeterSpeed = 0;
+  private greeterT = 0;
 
   private updateTalk(dt: number): void {
-    // Amble over to Ravi
+    const g = this.greeter;
+    g.speaking = this.dialogue.typing;
+    // Ravi's eyes on him as he comes over, and in close while he talks
+    const eye = this.player.eyePosition();
+    const near = this.greeterWalk >= 1 ? 1 : THREE.MathUtils.smoothstep(this.greeterWalk, 0.25, 1);
+    const yaw = Math.atan2(eye.x - g.position.x, eye.z - g.position.z);
+    const turn = THREE.MathUtils.euclideanModulo(yaw - this.player.yaw + Math.PI, Math.PI * 2) - Math.PI;
+    this.player.yaw += turn * Math.min(1, dt * 3) * near;
+    this.player.pitch += (-0.08 - this.player.pitch) * Math.min(1, dt * 3) * near;
+    this.zoomWant = 24 * near;
+    // Ambles over to Ravi
     if (this.greeterWalk >= 0 && this.greeterWalk < 1) {
-      // At a walk, his feet keeping pace with the floor: up to speed over
-      // the first steps, slowing over the last metre, the stride with it
+      this.greeterT += dt;
       const from = this.level.greeterStart;
       const to = this.level.greeterTalkPos;
       const len = from.distanceTo(to);
       const left = (1 - this.greeterWalk) * len;
-      const want = Math.min(1.35, 0.45 + left * 0.9);
+      // Eyes on Ravi the whole way over
+      g.setHeadLook(this.player.eyePosition());
+      // Sees him, turns, and sets off the way he's facing; round to Ravi at the end of it
+      g.faceToward(left > 1 ? to : this.player.position, dt, left > 1 ? 4.5 : 5);
+      const way = Math.atan2(from.x - to.x, from.z - to.z);
+      const off = Math.abs(THREE.MathUtils.euclideanModulo(g.yaw - way + Math.PI, Math.PI * 2) - Math.PI);
+      // At a walk, his feet keeping pace with the floor: up to speed over
+      // the first steps, slowing over the last metre, the stride with it
+      const want = left > 1 && off > 0.6 ? 0 : Math.min(1.35, 0.45 + left * 0.9);
       this.greeterSpeed += (want - this.greeterSpeed) * Math.min(1, dt * 3);
       this.greeterWalk = Math.min(1, this.greeterWalk + (this.greeterSpeed * dt) / len);
-      this.greeter.position.lerpVectors(from, to, this.greeterWalk);
-      this.greeter.setWalk(this.greeterSpeed * 0.3);
-      this.greeter.faceToward(this.player.position, dt, 4);
-      // Eyes on Ravi the whole way over
-      this.greeter.setHeadLook(this.player.eyePosition());
+      g.position.lerpVectors(from, to, this.greeterWalk);
+      g.setWalk(this.greeterSpeed * 0.3);
       if (this.greeterWalk >= 1) {
-        this.greeter.setHeadLook(null);
-        this.greeter.setWalk(0);
+        g.setWalk(0);
         this.dialogue.play(
           [
             { speaker: 'DEV', text: 'Working hard or hardly working, huh Ravi?', pitch: 0.95 },
@@ -409,18 +458,24 @@ export class Level3Scene extends CombatScene<Level3Data> {
           () => this.startCrash()
         );
       }
+      return;
     }
-    this.greeter.faceToward(this.player.position, dt, 3);
+    g.faceToward(this.player.position, dt, 5);
   }
 
   private startCrash(): void {
     this.phase = 'crash';
     this.t = 0;
-    this.ctx.audio.truckEngine(1);
+    this.greeter.speaking = false;
+    this.greeter.setConcerned();
+    this.lookYaw = this.player.yaw;
+    this.lookPitch = this.player.pitch;
+    this.ctx.audio.truckEngine(0.7);
     // Every head on the floor comes round to the north wall
     const noise = new THREE.Vector3(this.level.truckTo.x, 1.4, this.level.breachZ);
     this.life.hear(noise);
     for (const ai of this.staffAI.values()) ai.hark(noise);
+    this.setTruck(0);
   }
 
   private beat(key: string, at: number, fn: () => void): void {
@@ -429,69 +484,87 @@ export class Level3Scene extends CombatScene<Level3Data> {
     fn();
   }
 
+  /** Where the truck is `t` seconds in: at a steady charge to the wall, then on its brakes to a stand. */
+  private setTruck(t: number): void {
+    const L = this.level;
+    const rig = L.truckRig;
+    const zWall = L.breachZ - L.truckNoseZ;
+    const room = L.truckTo.z - zWall;
+    const s = Math.min(t - T_BREACH, (2 * room) / TRUCK_SPEED);
+    const z = s < 0 ? zWall + s * TRUCK_SPEED : zWall + s * TRUCK_SPEED - (TRUCK_SPEED ** 2 / (4 * room)) * s * s;
+    const was = L.truck.position.z;
+    L.truck.position.set(L.truckTo.x, 0, Math.max(L.truckFrom.z, z));
+    for (const w of rig.wheels) w.rotation.x += (L.truck.position.z - was) / rig.wheelR;
+    // Up over the bottom of the wall, down on its nose under braking, and a rock back when it stops
+    const b = t - T_BREACH;
+    const e = t - T_STOP;
+    const hop = b > 0 && b < 0.5 ? Math.sin((b / 0.5) * Math.PI) : 0;
+    const dive = b > 0 && e < 0 ? Math.min(1, b / 0.25) : e >= 0 ? Math.exp(-e * 4.2) * Math.cos(e * 11) : 0;
+    L.truck.position.y = hop * 0.09;
+    L.truck.rotation.x = 0.032 * dive - hop * 0.03;
+    L.truck.rotation.z = hop * 0.018 * Math.sin(b * 30);
+  }
+
   private updateCrash(dt: number): void {
     const { audio } = this.ctx;
     this.t += dt;
     const L = this.level;
+    const t = this.t;
+    this.watchIt(dt);
 
-    this.beat('engine', T_ENGINE + 0.6, () => audio.truckEngine(0.8));
-
-    // The truck comes through the wall
-    if (this.t >= T_ENGINE && this.t <= T_IMPACT) {
-      const u = Math.min(1, (this.t - T_ENGINE) / (T_IMPACT - T_ENGINE));
-      L.truck.position.lerpVectors(L.truckFrom, L.truckTo, u * u); // accelerating
-    }
-
-    // The wall goes the moment the bumper reaches it, not when the truck
-    // finally parks — driven off the nose position rather than a timer, so
-    // it stays right if the approach is ever retimed. Everything the hole
-    // costs (hiding the panel, revealing the rubble, the first burst of
-    // masonry) happens here, while the vehicle is still moving and the
-    // screen is shaking, where a frame of work is invisible.
-    if (!this.breached && L.truck.position.z + L.truckNoseZ >= L.breachZ) {
-      this.breached = true;
-      audio.wallCollapse();
-      this.shake = 0.85;
-      this.debrisTimer = 1.6;
-      L.breachWall.visible = false;
-      if (L.breachColliderIndex >= 0) L.colliders[L.breachColliderIndex].disabled = true;
-      const wallIdx = this.level.shootables.indexOf(L.breachWall);
-      if (wallIdx >= 0) this.level.shootables.splice(wallIdx, 1);
-      L.breachBarrier.visible = true;
-      for (const c of L.breachColliders) L.colliders.push(c);
-      this.burstMasonry(34, 1.0);
-      // They start reacting to the wall coming in, not to the truck stopping:
-      // a duck, each in their own time, and then they run, or drop, or cover up
-      for (const e of this.staff) {
-        if (!e.alive) continue;
-        this.life.flinch(e, !e.standing);
-        this.letGo(e);
-        e.setWalk(0);
-        this.flinching.set(e, 0.3 + Math.random() * 0.65);
+    this.beat('engine', 0.9, () => {
+      audio.truckEngine(1.15);
+      audio.horn(26);
+    });
+    // The floor feels it before anybody sees it: plaster dust shaken down off the wall
+    if (t > 1.1 && !this.breached) {
+      this.shake = Math.max(this.shake, ((t - 1.1) / (T_BREACH - 1.1)) * 0.4);
+      if (Math.random() < dt * 24) {
+        const x = L.truckTo.x + (Math.random() - 0.5) * 5;
+        this.particles.concreteChips(new THREE.Vector3(x, 2.4 + Math.random() * 2, L.breachZ + 0.16), new THREE.Vector3(0, -0.4, 1).normalize(), 0xc9c3b6);
       }
-      this.setObjective('');
+      for (const n of this.nearLamps) n.l.src.intensity = n.k * (Math.random() < 0.12 ? 0.55 : 1);
     }
 
-    // Masonry keeps coming out of the hole for a beat after it opens: dust
-    // rolling in off the floor, then chunks off the header above.
-    if (this.debrisTimer > 0) {
-      this.debrisTimer -= dt;
-      this.rainDebris(dt);
+    // Whoever's at the copier: looks up at the wall, and backs away from it
+    const cp = this.atCopier;
+    if (cp.alive && !this.breached) {
+      if (t > 0.75) this.beat('copier', 0.75, () => cp.setScared());
+      const back = t > 0.95 ? Math.min(1, (t - 0.95) / 0.3) * 0.72 : 0;
+      cp.position.z += back * dt;
+      cp.walkDir = Math.PI;
+      cp.setWalk(back * 0.45);
     }
 
-    this.beat('impact', T_IMPACT, () => {
+    if (t <= T_STOP + 1.6) this.setTruck(t);
+
+    // The wall goes the moment the bumper reaches it: driven off the nose, not a timer
+    if (!this.breached && L.truck.position.z + L.truckNoseZ >= L.breachZ - 0.02) this.breach();
+    if (this.breached) this.aftershock(dt);
+
+    // Nobody outruns it from there
+    if (this.breached && cp.alive && L.truck.position.z + L.truckNoseZ > cp.position.z - 0.3) this.runDown(cp);
+
+    this.beat('stop', T_STOP, () => {
+      // Stood on its brakes: the jolt of it
+      this.shake = Math.max(this.shake, 0.75);
+      audio.carCrash(9, false);
+      this.particles.dust(new THREE.Vector3(L.truckTo.x, 0.05, L.truckTo.z + 2.6), 2.4, 0.5);
+    });
+    this.beat('settled', T_STOP + 1.6, () => {
       L.truck.position.copy(L.truckTo);
-      // Second, harder jolt as it grounds out against the floor slab
-      this.shake = Math.max(this.shake, 1);
-      this.burstMasonry(18, 0.55);
-      audio.wallCollapse();
+      L.truck.rotation.set(0, 0, 0);
+    });
+    this.beat('solid', T_STOP, () => {
+      // (the lamp in its bay came with it)
+      for (const l of this.lights.lamps) if (l.pos.z < L.breachZ - 5) l.pos.add(L.truckTo).sub(L.truckFrom);
       // The vehicle itself becomes solid now it has stopped
-      for (const c of L.truckColliders) {
-        L.colliders.push(c);
-        const size = new THREE.Vector3();
-        const centre = new THREE.Vector3();
-        c.box.getSize(size);
-        c.box.getCenter(centre);
+      for (const c of L.truckColliders) L.colliders.push(c);
+      const size = new THREE.Vector3();
+      const centre = new THREE.Vector3();
+      for (const b of L.truckRig.solids) {
+        b.getSize(size);
+        b.getCenter(centre).add(L.truckTo);
         this.world.addBody(new CANNON.Body({
           type: CANNON.Body.STATIC,
           shape: new CANNON.Box(new CANNON.Vec3(size.x / 2, size.y / 2, size.z / 2)),
@@ -501,89 +574,194 @@ export class Level3Scene extends CombatScene<Level3Data> {
       this.cutLinksThrough(L.truckColliders);
     });
 
-    // The gunner opens up on the room
-    this.beat('gunner', T_GUNNER, () => {
-      const g = L.gunnerSpawn;
-      this.roofY = g.pos.y;
-      this.gunner = new Enemy(g.pos, g.yaw, 3, { name: 'LMG GUNNER' });
+    // The gunner's been down inside for the wall. Up he comes, on to the gun
+    this.beat('gunner', 0, () => {
+      const at = L.truckFrom.clone().setY(L.truckRig.gunnerDown);
+      this.gunner = new Enemy(at, Math.PI, 3, { name: 'LMG GUNNER' });
+      this.gunner.wearArmour();
       this.gunner.setTurretGunner(true);
+      this.gunner.root.visible = false;
+      L.truckGunYaw.rotation.y = Math.PI; // the gun faces the way it's going
       this.scene.add(this.gunner.root);
-      for (const p of this.gunner.parts) this.level.shootables.push(p);
-      this.remaining++;
-      audio.enemyShout(8);
     });
-    if (this.t >= T_GUNNER) this.updateGunner(dt);
+    this.beat('gunnerUp', T_STOP, () => {
+      this.gunner!.root.visible = true;
+      for (const p of this.gunner!.parts) this.level.shootables.push(p);
+      this.remaining++;
+    });
+    this.beat('gunnerShout', T_GUNNER + 0.2, () => audio.enemyShout(8));
+    this.beat('rack', T_FIRE - 0.5, () => audio.slideRack());
+    if (t >= T_STOP) this.updateGunner(dt);
 
     // The side door swings and the team piles out — this is the handover
     this.beat('doors', T_DOORS, () => {
-      audio.slideRack();
+      audio.carDoor(true, 10);
       // They come OUT of the doorway one at a time and each walks to its own
       // spot. Dropping them all on their final marks at once had five men
       // materialise in a heap and then path to the same waypoint together.
-      const mouth = L.truck.position.clone().add(L.truckDoorMouth);
+      const mouth = L.truckTo.clone().add(L.truckDoorMouth);
       L.agentSpawns.forEach((sp, i) => {
         const e = new Enemy(mouth, sp.yaw, i + 5, { name: 'POLICE FORCE AGENT' });
         e.setAiming(true);
         this.scene.add(e.root);
+        e.root.visible = i === 0;
         this.agents.push(e);
         for (const p of e.parts) this.level.shootables.push(p);
         this.remaining++;
         this.deploying.push({ e, from: mouth.clone(), to: sp.pos.clone(), t: -i * 0.45 });
       });
     });
-    if (this.t >= T_DOORS) {
-      const u = Math.min(1, (this.t - T_DOORS) / 0.55);
+    if (t >= T_DOORS) {
+      const u = Math.min(1, (t - T_DOORS) / 0.55);
       L.truckDoor.rotation.y = -1.9 * (1 - Math.pow(1 - u, 3));
     }
 
     this.beat('handover', T_HANDOVER, () => this.handOver());
   }
 
-  /** A shower of masonry off the breach, thrown in off the wall line. */
-  private burstMasonry(count: number, scale: number): void {
+  /** His head comes round to the noise, a step to see past the pillar, and it fills his eyes. */
+  private watchIt(dt: number): void {
+    const p = this.player;
     const L = this.level;
-    const at = new THREE.Vector3(L.truck.position.x, 0, L.breachZ);
-    for (let i = 0; i < count; i++) {
-      const p = at.clone().add(new THREE.Vector3(
-        (Math.random() - 0.5) * 8 * scale,
-        Math.random() * 3.4,
-        (Math.random() - 0.5) * 2.2
-      ));
-      const n = new THREE.Vector3(
-        (Math.random() - 0.5) * 1.4,
-        Math.random() * 0.9,
-        0.6 + Math.random()
-      ).normalize();
-      this.particles.concreteChips(p, n, i % 4 === 0 ? 0xd6d0c4 : 0xb9b3a8);
+    const t = this.t;
+    const s = THREE.MathUtils.smoothstep(t, 0.25, 1.75);
+    const from = L.introStand;
+    // (knocked back on his heels as it comes in)
+    const reel = this.breached ? 0.32 * THREE.MathUtils.smoothstep(this.sinceBreach, 0.05, 0.4) : 0;
+    p.position.set(from.x + 2.3 * s - reel * 0.8, from.y, from.z - 2.1 * s + reel * 0.5);
+    const at = new THREE.Vector3(L.truckTo.x + 0.1, 1.35, L.breachZ + 1.6);
+    if (this.breached) at.z = Math.max(at.z, L.truck.position.z + L.truckNoseZ * 0.55);
+    if (t > T_GUNNER) at.y += 0.55 * THREE.MathUtils.smoothstep(t, T_GUNNER, T_GUNNER + 0.8);
+    const eye = p.eyePosition();
+    const yaw = Math.atan2(eye.x - at.x, eye.z - at.z);
+    const pitch = Math.atan2(at.y - eye.y, Math.hypot(at.x - eye.x, at.z - eye.z));
+    const k = Math.min(1, dt * 9);
+    const wantYaw = this.level.introYaw + THREE.MathUtils.euclideanModulo(yaw - this.level.introYaw + Math.PI, Math.PI * 2) * s - Math.PI * s;
+    this.lookYaw += (wantYaw - this.lookYaw) * k;
+    this.lookPitch += (pitch * s - this.lookPitch) * k;
+    const jolt = this.breached ? Math.exp(-this.sinceBreach * 5) * Math.sin(this.sinceBreach * 16) * 0.05 : 0;
+    p.yaw = this.lookYaw;
+    p.pitch = this.lookPitch + jolt;
+    this.zoomWant = 31 * THREE.MathUtils.smoothstep(t, 0.5, 1.7) * (1 - THREE.MathUtils.smoothstep(t, T_DOORS - 0.3, T_HANDOVER)) + 24 * (1 - THREE.MathUtils.smoothstep(t, 0, 0.5));
+  }
+
+  /** The bumper through the plaster: everything it costs, in one frame that nobody can see for the flash and the shake of it. */
+  private breach(): void {
+    const { audio } = this.ctx;
+    const L = this.level;
+    const P = this.particles;
+    this.breached = true;
+    this.sinceBreach = 0;
+    audio.wallCollapse();
+    audio.carCrash(7, true);
+    audio.tyreSqueal(1.1, 8);
+    this.shake = 1.25;
+    L.truckRig.beams.visible = true;
+    L.truckRig.scars.visible = true;
+    L.breachWall.visible = false;
+    if (L.breachColliderIndex >= 0) L.colliders[L.breachColliderIndex].disabled = true;
+    const wallIdx = L.shootables.indexOf(L.breachWall);
+    if (wallIdx >= 0) L.shootables.splice(wallIdx, 1, L.breachRemains);
+    L.breachBarrier.visible = true;
+    for (const c of L.breachColliders) L.colliders.push(c);
+
+    const x = L.truckTo.x;
+    const z = L.breachZ;
+    const into = new THREE.Vector3(0, 0.12, 1);
+    this.wreckage.burst(new THREE.Vector3(x, 1.5, z + 0.35), into, 13, 3.6);
+    this.ceiling.burst(new THREE.Vector3(x, 4.2, z + 2.4), new THREE.Vector3(0.05, -0.9, 0.5), 4, 6);
+    // Slabs of it, thrown in ahead of the ram
+    for (let i = 0; i < 11; i++) {
+      const size = 0.35 + Math.random() * 0.65;
+      const m = wallSlab(size);
+      const sx = (Math.random() - 0.5) * 3.2;
+      const h = 0.4 + Math.random() * 2.6;
+      m.position.set(x + sx, h, z + 0.35);
+      const body = new CANNON.Body({ mass: 14 * size, shape: new CANNON.Box(new CANNON.Vec3(size * 0.4, size * 0.34, 0.08 + size * 0.03)), angularDamping: 0.25, allowSleep: true, sleepSpeedLimit: 0.4 });
+      body.position.set(m.position.x, m.position.y, m.position.z);
+      body.velocity.set(sx * 1.9 + (Math.random() - 0.5) * 2, 0.6 + Math.random() * 3.2, 5 + Math.random() * 6);
+      body.angularVelocity.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 12);
+      this.addDebris(m, body, 9999);
+    }
+    // The copier, off its castors and away
+    {
+      L.copierCollider.disabled = true;
+      const holder = new THREE.Group();
+      holder.position.copy(L.copier.position).add(new THREE.Vector3(0, 0.6, 0.1));
+      L.copier.position.set(0, -0.6, 0);
+      holder.add(L.copier);
+      const body = new CANNON.Body({ mass: 45, shape: new CANNON.Box(new CANNON.Vec3(0.37, 0.58, 0.32)), angularDamping: 0.2, allowSleep: true, sleepSpeedLimit: 0.4 });
+      body.position.set(holder.position.x, holder.position.y, holder.position.z);
+      body.velocity.set(4.4, 3.6, 8.2);
+      body.angularVelocity.set(5, 2.5, -4);
+      this.addDebris(holder, body, 9999);
+    }
+    // Dust: a wall of it out of the hole, a ring along the floor
+    for (let i = 0; i < 26; i++) {
+      const a = (Math.random() - 0.5) * 1.9;
+      P.dustPuff(new THREE.Vector3(x + (Math.random() - 0.5) * 3.4, 0.3 + Math.random() * 2.7, z + 0.3), new THREE.Vector3(Math.sin(a), 0.05, Math.cos(a)), 1 + Math.random() * 0.8);
+    }
+    P.dust(new THREE.Vector3(x, 0.05, z + 0.8), 5, 1.1);
+    for (const s of [-1, 1]) P.sparks(new THREE.Vector3(x + s * 1.35, 1.6 + Math.random() * 0.8, z + 0.2), new THREE.Vector3(s * 0.5, 0.4, 1), 26);
+
+    // They start reacting to the wall coming in, not to the truck stopping:
+    // a duck, each in their own time, and then they run, or drop, or cover up
+    for (const e of this.staff) {
+      if (!e.alive || e === this.atCopier) continue;
+      this.life.flinch(e, !e.standing);
+      this.letGo(e);
+      e.setWalk(0);
+      this.flinching.set(e, 0.35 + Math.random() * 0.9);
+    }
+    this.setObjective('');
+  }
+
+  /** The seconds after: dust still rolling in, its sides grinding along the hole, bits letting go of the top of it, the lamps going. */
+  private aftershock(dt: number): void {
+    const L = this.level;
+    const P = this.particles;
+    const u = (this.sinceBreach += dt);
+    const x = L.truckTo.x;
+    const z = L.breachZ;
+    if (u < 1.5) {
+      if (Math.random() < dt * 30 * (1 - u / 1.7)) {
+        const s = Math.random() < 0.5 ? -1 : 1;
+        const a = s * (0.4 + Math.random() * 0.9);
+        P.dustPuff(new THREE.Vector3(x + s * (1.4 + Math.random() * 0.6), 0.2 + Math.random() * 2.2, z + 0.3), new THREE.Vector3(Math.sin(a), 0.04, Math.cos(a)), 0.9 + Math.random() * 0.7);
+      }
+      if (u < 1.05 && Math.random() < dt * 34) {
+        const s = Math.random() < 0.5 ? -1 : 1;
+        P.sparks(new THREE.Vector3(x + s * 1.34, 0.9 + Math.random() * 1.5, z + 0.15), new THREE.Vector3(s * 0.6, 0.2, 1), 9);
+      }
+      if (u < 1.05 && Math.random() < dt * 40) {
+        const s = Math.random() < 0.5 ? -1 : 1;
+        P.tyreSmoke(new THREE.Vector3(x + s * 1.13, 0.1, L.truck.position.z + 2.0), new THREE.Vector3(s * 0.3, 0, -0.4), 0.5);
+      }
+    }
+    if (u < 3.2 && Math.random() < dt * 22 * (1 - u / 3.4)) {
+      // Still letting go of the top of the hole, and off the ceiling
+      P.concreteChips(new THREE.Vector3(x + (Math.random() - 0.5) * 3.2, 3.2 + Math.random() * 0.3, z + (Math.random() - 0.2) * 0.4), new THREE.Vector3((Math.random() - 0.5) * 0.4, -1, 0.3).normalize(), 0xc4beb2);
+    }
+    // The lamps over it flicker, and the one it came in under goes out for good
+    for (const [i, n] of this.nearLamps.entries()) {
+      const dead = i === this.nearLamps.length - 1;
+      n.l.src.intensity = n.k * (u < 1.7 ? (Math.random() < 0.45 ? 0.08 : 0.9) : dead ? 0 : 1);
     }
   }
 
-  /**
-   * The tail of the collapse: dust drifting in off the floor and lumps
-   * still letting go of the header. Rate-limited by dt so it reads the same
-   * however fast the machine is running.
-   */
-  private rainDebris(dt: number): void {
-    const L = this.level;
-    const n = Math.min(6, Math.floor(dt * 90 + Math.random()));
-    for (let i = 0; i < n; i++) {
-      const x = L.truck.position.x + (Math.random() - 0.5) * 7.5;
-      // Chunks off the surviving header, dropping straight down
-      if (Math.random() < 0.45) {
-        this.particles.concreteChips(
-          new THREE.Vector3(x, 2.6 + Math.random() * 0.7, L.breachZ + (Math.random() - 0.5) * 0.5),
-          new THREE.Vector3((Math.random() - 0.5) * 0.4, -1, (Math.random() - 0.5) * 0.4).normalize(),
-          0xc4beb2
-        );
-      } else {
-        // Dust rolling into the room along the floor
-        this.particles.concreteChips(
-          new THREE.Vector3(x, 0.1 + Math.random() * 0.8, L.breachZ + Math.random() * 1.2),
-          new THREE.Vector3((Math.random() - 0.5) * 0.9, 0.35 + Math.random() * 0.5, 0.7 + Math.random()).normalize(),
-          0xd8d3c8
-        );
-      }
-    }
+  /** In front of it with nowhere to go. */
+  private runDown(e: Enemy): void {
+    const { audio } = this.ctx;
+    e.walkDir = 0;
+    e.setWalk(0);
+    this.staffDown(e);
+    const chest = e.position.clone().setY(1.2);
+    const dir = new THREE.Vector3(-0.12, 0.15, 1).normalize();
+    e.die(chest, dir, this.world, 'torso', 0.4, { wound: false });
+    e.runOver(new THREE.Vector3(-1.1, 0, 10.2), 3.5, 0.12, [1.0, 0.86]);
+    this.spatter(chest, dir, true);
+    audio.fleshHit();
+    audio.bodyThud(5);
   }
 
   /** Whatever he was carrying, out of his hand and on to the carpet. */
@@ -655,39 +833,76 @@ export class Level3Scene extends CombatScene<Level3Data> {
     return this.mark;
   }
 
+  private gunnerT = 0;
+  private gunPose = { R: new THREE.Vector3(), L: new THREE.Vector3() };
+
   private updateGunner(dt: number): void {
     const g = this.gunner;
     const L = this.level;
+    const rig = L.truckRig;
     if (!g || !g.alive) {
-      if (g && !g.alive) L.truckGunYaw.rotation.y *= 1 - Math.min(1, dt * 2);
+      // Let go of: the barrel tips up on its own weight
+      L.truckGunMount.rotation.x += (0.42 - L.truckGunMount.rotation.x) * Math.min(1, dt * 1.6);
       return;
     }
+    this.gunnerT += dt;
+    // Seconds since the truck stopped: up through the hatch, hands on the rim, then to the grips, and he racks it
+    const at = T_STOP + this.gunnerT;
+    const rise = THREE.MathUtils.smoothstep(at, T_GUNNER, T_GUNNER + 0.7);
+    const grip = THREE.MathUtils.smoothstep(at, T_GUNNER + 0.6, T_GUNNER + 0.9);
+    const rack = THREE.MathUtils.clamp((at - (T_FIRE - 0.55)) / 0.5, 0, 1);
+    const ready = at >= T_FIRE;
     // Traverse the mount onto whoever he's shooting at, and keep the gunner
     // squared up behind it — he rides the ring, so the two never disagree.
     const victim = this.turretMark(dt);
     const tp = victim ? victim.position : this.player.position;
     L.truck.updateMatrixWorld(true);
-    const local = L.truck.worldToLocal(tp.clone());
-    let want = Math.atan2(-local.x, -local.z);
-    let delta = want - L.truckGunYaw.rotation.y;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    L.truckGunYaw.rotation.y += delta * Math.min(1, dt * 2.6);
-    // Depress the barrel onto the target
-    const flat = Math.hypot(local.x, local.z);
-    const wantPitch = Math.atan2(tp.y + 1.0 - (L.truck.position.y + L.truckGunYaw.position.y + 0.78), flat);
-    L.truckGunMount.rotation.x += (wantPitch - L.truckGunMount.rotation.x) * Math.min(1, dt * 3);
-    // Gunner stands on the ring behind the gun, facing the same way
-    const ringWorld = new THREE.Vector3();
-    L.truckGunYaw.getWorldPosition(ringWorld);
-    const gunHeading = L.truck.rotation.y + L.truckGunYaw.rotation.y;
-    g.position.set(
-      ringWorld.x + Math.sin(gunHeading) * 0.62,
-      L.truck.position.y + this.roofY,
-      ringWorld.z + Math.cos(gunHeading) * 0.62
-    );
-    g.yaw = gunHeading;
-    g.root.rotation.y = gunHeading;
+    if (grip > 0.5) {
+      const local = L.truck.worldToLocal(tp.clone());
+      const want = Math.atan2(-local.x, -local.z);
+      let delta = want - L.truckGunYaw.rotation.y;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      L.truckGunYaw.rotation.y += THREE.MathUtils.clamp(delta * dt * 2.6, -dt * 2.4, dt * 2.4);
+      // Depress the barrel onto the target
+      const flat = Math.hypot(local.x, local.z);
+      const gunY = L.truck.position.y + rig.roofY + L.truckGunMount.position.y;
+      const wantPitch = THREE.MathUtils.clamp(Math.atan2(tp.y + 1.0 - gunY, flat), -0.42, 0.3);
+      L.truckGunMount.rotation.x += (wantPitch - L.truckGunMount.rotation.x) * Math.min(1, dt * 3);
+    }
+    // Every round shoves it back against him
+    const kick = Math.max(0, this.gunnerBurst > 0.045 && ready ? 1 - (0.1 - this.gunnerBurst) / 0.055 : 0);
+    L.truckGunMount.position.z = -0.58 + 0.022 * kick;
+    rig.handle.position.z = -0.12 + 0.15 * Math.sin(Math.min(1, rack) * Math.PI) + (ready ? 0.03 * kick : 0);
+
+    // Stood in the hatch behind it
+    L.truckGunYaw.updateWorldMatrix(true, true);
+    const heading = L.truck.rotation.y + L.truckGunYaw.rotation.y;
+    g.root.position.set(0, 0, 0.1);
+    L.truckGunYaw.localToWorld(g.root.position);
+    g.root.position.y = L.truck.position.y + THREE.MathUtils.lerp(rig.gunnerDown, rig.gunnerUp, rise) + 0.004 * kick;
+    g.position.copy(g.root.position);
+    g.yaw = heading;
+    g.root.rotation.y = heading;
+    g.setHeadLook(ready ? tp.clone().setY(tp.y + 1.2) : null);
+
+    // His hands: on the hatch's rim coming up, on the spades, the right one off to the cocking handle and back
+    const q = L.truckGunMount.getWorldQuaternion(new THREE.Quaternion());
+    const yawQ = L.truckGunYaw.getWorldQuaternion(new THREE.Quaternion());
+    const reach = Math.sin(Math.min(1, rack) * Math.PI);
+    for (const sd of ['R', 'L'] as const) {
+      const s = sd === 'R' ? 1 : -1;
+      const p = this.gunPose[sd];
+      const spade = L.truckGunMount.localToWorld(rig.grips[sd === 'R' ? 0 : 1].clone());
+      p.copy(L.truckGunYaw.localToWorld(new THREE.Vector3(s * 0.46, 0.13, -0.12))).lerp(spade, grip);
+      if (sd === 'R' && reach > 0) p.lerp(rig.handle.localToWorld(new THREE.Vector3(0.1, 0, 0)), Math.min(1, reach * 1.6));
+      // Round the grip, thumbs up it, palms to the front; flat on the rim before that
+      const thumb = new THREE.Vector3(-s * (1 - grip), grip, -0.15).normalize().applyQuaternion(grip > 0.5 ? q : yawQ);
+      const palm = new THREE.Vector3(0, -(1 - grip), -grip - 0.05).normalize().applyQuaternion(grip > 0.5 ? q : yawQ);
+      const pole = new THREE.Vector3(s * 0.9, -0.75, 0.35).normalize().applyQuaternion(yawQ);
+      g.armGoal[sd] = { at: p, thumb, palm, pole, curl: 0.35 + 0.6 * grip };
+    }
+    if (!ready) return;
 
     // Burst fire at the staff
     this.nextStaffKill -= dt;
@@ -695,12 +910,12 @@ export class Level3Scene extends CombatScene<Level3Data> {
     if (this.gunnerBurst <= 0) {
       this.gunnerBurst = 0.1;
       this.ctx.audio.enemyGunshot(g.position.distanceTo(this.player.position) * 0.6, 'mounted');
-      g.flashMuzzle();
       // Rounds leave the vehicle gun, not anything in his hands
       L.truckGunMount.updateWorldMatrix(true, false);
-      const muzzle = new THREE.Vector3(0, 0, -1.3);
-      L.truckGunMount.localToWorld(muzzle);
-      this.particles.concreteChips(muzzle, new THREE.Vector3(0, 1, 0), 0xffc46a);
+      const muzzle = L.truckGunMount.localToWorld(rig.muzzle.clone());
+      const ahead = new THREE.Vector3(0, 0, -1).transformDirection(L.truckGunMount.matrixWorld);
+      this.particles.muzzleFlash(muzzle, ahead);
+      this.flashPool.flash(muzzle, 14);
       // He only lands one when the floor-wide execution timer says so.
       // Rolling for it every burst put six people a second on the carpet.
       if (victim && this.nextStaffKill <= 0 && this.livingStaff() > STAFF_FLOOR) {
@@ -745,6 +960,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
       const d = this.deploying[i];
       d.t += dt;
       if (d.t < 0) continue; // still waiting its turn inside
+      d.e.root.visible = true;
       if (!d.e.alive) {
         this.deploying.splice(i, 1);
         continue;
@@ -955,6 +1171,61 @@ export class Level3Scene extends CombatScene<Level3Data> {
   }
 
   /**
+   * And everybody else out of each other: the staff from one another, from
+   * the agents, and from Ravi. Whoever's sat, down on the floor or stood
+   * talking stays put; it's the one on the move that gives way.
+   */
+  private separateStaff(dt: number): void {
+    const people = this.staff.filter((e) => e.alive);
+    const loose = (e: Enemy): boolean =>
+      e.standing && !e.rooted && !this.flinching.has(e) && !this.life.has(e) && e !== this.greeter;
+    const others: { p: THREE.Vector3; r: number }[] = [
+      ...this.agents.filter((a) => a.alive && a.root.visible).map((a) => ({ p: a.position, r: 0.62 })),
+      ...(this.player.alive ? [{ p: this.player.position, r: 0.66 }] : [])
+    ];
+    const k = Math.min(1, dt * 10);
+    const give = (e: Enemy, dx: number, dz: number): void => {
+      const box = this.personBox;
+      const free = (x: number, z: number): boolean => {
+        box.min.set(x - 0.24, e.position.y + 0.1, z - 0.24);
+        box.max.set(x + 0.24, e.position.y + 1.6, z + 0.24);
+        return !this.level.colliders.some((c) => !c.disabled && box.intersectsBox(c.box));
+      };
+      if (free(e.position.x + dx, e.position.z)) e.position.x += dx;
+      if (free(e.position.x, e.position.z + dz)) e.position.z += dz;
+      e.root.position.copy(e.position);
+    };
+    const part = (a: Enemy, p: THREE.Vector3, min: number, share: number): void => {
+      let dx = a.position.x - p.x;
+      let dz = a.position.z - p.z;
+      let d = Math.hypot(dx, dz);
+      if (d >= min || Math.abs(a.position.y - p.y) > 1.2) return;
+      if (d < 0.01) {
+        dx = Math.cos(a.yaw);
+        dz = -Math.sin(a.yaw);
+        d = 1;
+      }
+      const push = ((min - Math.min(d, min)) * share * k) / d;
+      give(a, dx * push, dz * push);
+    };
+    for (let i = 0; i < people.length; i++) {
+      const a = people[i];
+      const la = loose(a);
+      for (let j = i + 1; j < people.length; j++) {
+        const b = people[j];
+        const lb = loose(b);
+        if (!la && !lb) continue;
+        // (two of them with a hand on a shoulder can stand closer than two passing)
+        const close = this.staffAI.get(a)?.act === 'console' || this.staffAI.get(b)?.act === 'console' ? 0.5 : 0.64;
+        if (la) part(a, b.position, close, lb ? 0.5 : 1);
+        if (lb) part(b, a.position, close, la ? 0.5 : 1);
+      }
+      if (la) for (const o of others) part(a, o.p, o.r, 1);
+    }
+  }
+  private personBox = new THREE.Box3();
+
+  /**
    * Standing in the doorway with the floor clear takes Ravi through to the
    * dark floor. The leaf stays shut and solid; the trigger box in front of
    * it is what actually gates the change, so there is never a hole in the
@@ -1104,7 +1375,10 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.emote.update(dt, this.player);
     this.drink.update(dt, this.player);
     this.hud.setCinematic(this.takedownCinema > 0.5, false);
-    const targetFov = -10 * this.takedownCinema + 74 - this.arsenal.zoomFov;
+    if (this.phase === 'play' || this.phase === 'walk') this.zoomWant = 0;
+    this.zoom += (this.zoomWant - this.zoom) * Math.min(1, dt * 4.5);
+    if (this.zoom < 0.02) this.zoom = 0;
+    const targetFov = -10 * this.takedownCinema + 74 - this.arsenal.zoomFov - this.zoom;
     if (Math.abs(this.player.camera.fov - targetFov) > 0.01) {
       this.player.camera.fov = targetFov;
       this.player.camera.updateProjectionMatrix();
@@ -1142,7 +1416,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.arsenal.updateFire(dt, input, canFire, (rounds, mag, reloading) => this.hud.setAmmo(rounds, mag, reloading));
 
     // What they're all doing with their hands
-    this.life.update(dt, this.player.position, { line: this.dialogue.line, progress: this.dialogue.progress, typing: this.dialogue.typing });
+    this.life.update(dt, this.player.eyePosition(), { line: this.dialogue.line, progress: this.dialogue.progress, typing: this.dialogue.typing });
     // Ducked from the impact: up and away once their nerve comes back
     for (const [e, left] of this.flinching) {
       if (left - dt > 0) this.flinching.set(e, left - dt);
@@ -1160,6 +1434,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
         if (!this.flinching.has(e)) this.staffAI.get(e)?.update(dt);
       } else this.poolCorpse(e);
     }
+    this.separateStaff(dt);
     const chairs = this.level.chairs;
     chairs.meet(this.player.position, 0.26);
     for (const list of [this.staff, this.agents]) for (const e of list) if (e.alive) chairs.meet(e.position, 0.2);
@@ -1177,14 +1452,13 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.hud.setAlert(attacking && this.player.alive);
     this.hud.setHealth(this.player.health, this.player.regenProgress);
 
-    // Fire licks
-    for (const f of this.level.fires) {
-      const ph = (f.userData.phase as number) + performance.now() * 0.004;
-      f.scale.y = 0.75 + Math.sin(ph) * 0.3;
-      f.scale.x = 0.9 + Math.cos(ph * 1.7) * 0.16;
-      f.rotation.y += dt * 1.4;
-      (f.material as THREE.MeshBasicMaterial).opacity = 0.55 + Math.sin(ph * 1.3) * 0.22;
+    // The wreckage burning, either side of the truck
+    if (this.breached && this.phase !== 'dead') {
+      if (this.phase !== 'crash') this.aftershock(dt);
+      for (const f of this.level.fires) this.particles.fire(f.at, f.size, 0.9);
     }
+    this.wreckage.update(dt);
+    this.ceiling.update(dt);
 
     for (const f of this.level.flickering) f.update(dt);
     for (const g of this.level.glassPanes) g.update(dt);

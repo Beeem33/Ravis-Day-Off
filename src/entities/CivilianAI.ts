@@ -562,6 +562,7 @@ export class CivilianAI {
       return;
     }
     to.divideScalar(dist);
+    if (dist > 0.5 || this.path.length > 1) this.goRound(to);
     const speed = panic ? (this.style === 'duck' ? DUCK_RUN : RUN) : CALM_SPEED;
     civ.faceToward(civ.position.clone().addScaledVector(to, 2), dt, panic ? 9 : 4.5);
     // Rounding a corner they lose a bit of it
@@ -957,6 +958,35 @@ export class CivilianAI {
   }
 
   /** Axis-separated move so they scrape along walls instead of stopping dead. */
+  /** Somebody in the way: a step to one side of them, not through them. */
+  private goRound(to: THREE.Vector3): void {
+    const w = this.world;
+    if (!w) return;
+    const p = this.civ.position;
+    let push = 0;
+    const see = (x: number, y: number, z: number): void => {
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1.7 || d < 1e-3 || Math.abs(y - p.y) > 1) return;
+      const ahead = dx * to.x + dz * to.z;
+      if (ahead < 0.05) return;
+      const off = dx * -to.z + dz * to.x; // (+ to his right)
+      if (Math.abs(off) > 0.75) return;
+      push += (off >= -0.06 ? -1 : 1) * (1 - d / 1.7) * (1 - Math.abs(off) / 0.95);
+    };
+    for (const e of w.staff()) if (e !== this.civ && e.alive && e !== this.then?.who) see(e.position.x, e.position.y, e.position.z);
+    for (const e of w.threats()) see(e.position.x, e.position.y, e.position.z);
+    const r = w.ravi().eye;
+    see(r.x, p.y, r.z);
+    if (!push) return;
+    push = THREE.MathUtils.clamp(push * 1.9, -1.3, 1.3);
+    const x = to.x + -to.z * push;
+    const z = to.z + to.x * push;
+    const l = Math.hypot(x, z) || 1;
+    to.set(x / l, 0, z / l);
+  }
+
   private slide(dx: number, dz: number): void {
     const p = this.civ.position;
     const free = (x: number, z: number): boolean => {

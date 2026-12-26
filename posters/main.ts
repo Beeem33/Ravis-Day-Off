@@ -8,3 +8,4 @@ import './poster3';
 import './poster4';
 import './poster5';
 import './icon';
+import './icon2';

@@ -8,9 +8,11 @@ import {
 } from './OfficeLevelBuilder';
 import {
   trashCan, sodaCan, paperStack, scatteredPaper, fileCabinet, book, spilledCoffee,
-  chipsBox, snack, vent, fireAlarm, breakTable, vendingMachine, swatTruck, rubblePile,
+  chipsBox, snack, vent, fireAlarm, breakTable, vendingMachine,
   wallArt, microwave, kitchenSink, wallCupboards, coffeeTable, flowerPot, deskPhone
 } from './OfficeProps';
+import { breachTruck, type BreachTruckRig } from './BreachTruck';
+import { rubbleHeap, wallRemains, wallSlab } from './BreachProps';
 import { mergeStatic } from './mergeStatic';
 import { RollingChairs } from './RollingChairs';
 import {
@@ -49,13 +51,14 @@ export interface Level3Data {
   truckDoor: THREE.Group;
   truckGunMount: THREE.Group;
   truckGunYaw: THREE.Group;
+  /** Everything else about it: wheels, beams, the gun's grips, where the gunner stands. */
+  truckRig: BreachTruckRig;
   /** Where the team steps out, in truck-local space. */
   truckDoorMouth: THREE.Vector3;
   /** Where the truck starts (outside) and where it ends up (inside). */
   truckFrom: THREE.Vector3;
   truckTo: THREE.Vector3;
   /** Where the gunner sits once the truck is parked. */
-  gunnerSpawn: EnemySpawn;
   /** Team members pour out of here. */
   agentSpawns: EnemySpawn[];
   /** Rubble + fire that seals the hole; enabled after the crash. */
@@ -63,6 +66,12 @@ export interface Level3Data {
   breachColliders: Collider[];
   /** The wall panel the truck destroys, and its collider index. */
   breachWall: THREE.Mesh;
+  /** What's left of that panel: something to shoot at, once it's there. */
+  breachRemains: THREE.Mesh;
+  /** The copier stood against it, and whoever's using it. */
+  copier: THREE.Group;
+  copierCollider: Collider;
+  copierWorker: EnemySpawn;
   breachColliderIndex: number;
   /** The parked vehicle itself, as something solid to walk into. */
   truckColliders: Collider[];
@@ -70,8 +79,8 @@ export interface Level3Data {
   breachZ: number;
   /** How far the push bumper reaches ahead of the truck group origin. */
   truckNoseZ: number;
-  /** Fire licks, animated by the scene. */
-  fires: THREE.Mesh[];
+  /** Where the wreckage burns, and how big. */
+  fires: { at: THREE.Vector3; size: number }[];
   /** The way on to level four: red until the floor is clear, then green. */
   exitPanel: THREE.MeshStandardMaterial;
   exitPanelLight: THREE.PointLight;
@@ -104,6 +113,12 @@ const EXIT_Z1 = 1.4;
 // The truck comes through the north wall here
 const BREACH_X = 1.0;
 const BREACH_W = 7.0;
+// Half the hole's width, and how high: the truck, with a bit to spare for its gun
+const HOLE_HW = 1.72;
+const HOLE_TOP = 3.35;
+// How far off outside it starts from
+const TRUCK_RUN = 24;
+const COPIER_X = BREACH_X + 0.3;
 const DOOR_HW = 1.05; // half-width of the corridor doorway
 
 /**
@@ -121,7 +136,10 @@ export class Level3Builder {
   private occluders: THREE.Object3D[] = [];
   private glassPanes: BreakableGlass[] = [];
   private flickering: FlickeringLight[] = [];
-  private fires: THREE.Mesh[] = [];
+  private fires: { at: THREE.Vector3; size: number }[] = [];
+  private breachRemains!: THREE.Mesh;
+  private copier!: THREE.Group;
+  private copierCollider!: Collider;
   private breachColliders: Collider[] = [];
   private chairs = new RollingChairs();
   private breachBarrier = new THREE.Group();
@@ -140,7 +158,7 @@ export class Level3Builder {
   private plasticMat!: THREE.MeshLambertMaterial;
   private coolerMat!: THREE.MeshLambertMaterial;
 
-  private truckParts!: ReturnType<typeof swatTruck>;
+  private truckParts!: BreachTruckRig;
 
   /** The collections a shared prop helper needs to register things into. */
   private parts(): LevelParts {
@@ -196,10 +214,10 @@ export class Level3Builder {
       truckDoor: this.truckParts.doorPivot,
       truckGunMount: this.truckParts.gunMount,
       truckGunYaw: this.truckParts.gunYaw,
+      truckRig: this.truckParts,
       truckDoorMouth: this.truckParts.doorMouth,
-      truckFrom: new THREE.Vector3(BREACH_X, 0, OFF_Z0 - 11),
+      truckFrom: new THREE.Vector3(BREACH_X, 0, OFF_Z0 - TRUCK_RUN),
       truckTo: new THREE.Vector3(BREACH_X, 0, OFF_Z0 + 3.2),
-      gunnerSpawn: { pos: new THREE.Vector3(BREACH_X, this.truckParts.roofY, OFF_Z0 + 4.2), yaw: Math.PI },
       // All on the door side of the vehicle — spawning to the west put them
       // inside the hull.
       // A stack fanning out to cover the whole floor, not a queue down one
@@ -218,6 +236,10 @@ export class Level3Builder {
       breachBarrier: this.breachBarrier,
       breachColliders: this.breachColliders,
       breachWall: this.breachWall,
+      breachRemains: this.breachRemains,
+      copier: this.copier,
+      copierCollider: this.copierCollider,
+      copierWorker: { pos: new THREE.Vector3(COPIER_X + 0.02, 0, OFF_Z0 + 1.42), yaw: 0 },
       breachColliderIndex: this.breachColliderIndex,
       truckColliders: this.truckColliders,
       exitPanel: this.exitPanel,
@@ -444,52 +466,23 @@ export class Level3Builder {
     this.solid(T, OFF_H - 2.35, DOOR_HW * 2, OFF_X0, 2.35, 0, this.wallMat, { collide: false });
     this.buildEntryDoor();
 
-    // Header that survives the impact, so the hole reads as punched through
-    // rather than the wall simply vanishing.
-    this.solid(BREACH_W, OFF_H - 3.0, T, BREACH_X, 3.0, OFF_Z0, this.wallMat, { collide: false });
-    this.buildBreachEdge();
-  }
+    // The same stretch with a hole through it, there once the truck has been
+    const left = wallRemains(BREACH_W, OFF_H, T, this.wallMat, HOLE_HW, HOLE_TOP);
+    left.group.position.set(BREACH_X, 0, OFF_Z0);
+    this.breachBarrier.add(left.group);
+    this.breachRemains = left.panel;
 
-  /**
-   * Broken masonry round the opening, so the hole is a tear rather than a
-   * clean rectangle. Blocks are cut from the same wall material and hung
-   * off the header and the jambs at angles, revealed with the barrier.
-   */
-  private buildBreachEdge(): void {
-    const rnd = (a: number, b: number): number => a + Math.random() * (b - a);
-    // Teeth hanging down off the surviving header
-    for (let i = 0; i < 11; i++) {
-      const w = rnd(0.28, 0.72);
-      const h = rnd(0.18, 0.95);
-      const x = BREACH_X - BREACH_W / 2 + (BREACH_W * (i + 0.5)) / 11 + rnd(-0.14, 0.14);
-      const tooth = new THREE.Mesh(new THREE.BoxGeometry(w, h, T * rnd(0.7, 1.05)), this.wallMat);
-      tooth.position.set(x, 3.0 - h / 2 + 0.02, OFF_Z0 + rnd(-0.03, 0.03));
-      tooth.rotation.z = rnd(-0.18, 0.18);
-      tooth.rotation.y = rnd(-0.12, 0.12);
-      this.breachBarrier.add(tooth);
+    // A copier against it, and somebody at it when it goes
+    this.copier = mfp();
+    this.copier.position.set(COPIER_X, 0, OFF_Z0 + 0.62);
+    this.copier.rotation.y = Math.PI;
+    this.group.add(this.copier);
+    for (const m of this.copier.children) {
+      m.userData.surface = 'metal';
+      this.shootables.push(m);
     }
-    // Ragged jambs either side, biting into the opening
-    for (const side of [-1, 1]) {
-      const jx = BREACH_X + (side * BREACH_W) / 2;
-      for (let i = 0; i < 7; i++) {
-        const w = rnd(0.2, 0.62);
-        const h = rnd(0.24, 0.6);
-        const chunk = new THREE.Mesh(new THREE.BoxGeometry(w, h, T * rnd(0.7, 1.05)), this.wallMat);
-        chunk.position.set(jx - side * rnd(0.02, 0.4), 0.25 + i * 0.42 + rnd(-0.1, 0.1), OFF_Z0 + rnd(-0.03, 0.03));
-        chunk.rotation.z = rnd(-0.3, 0.3);
-        this.breachBarrier.add(chunk);
-      }
-    }
-    // Slabs that fell inward off the wall face
-    for (let i = 0; i < 8; i++) {
-      const slab = new THREE.Mesh(
-        new THREE.BoxGeometry(rnd(0.4, 1.0), rnd(0.08, 0.2), rnd(0.3, 0.8)),
-        this.wallMat
-      );
-      slab.position.set(BREACH_X + rnd(-3.6, 3.6), rnd(0.04, 0.3), OFF_Z0 + rnd(0.2, 1.6));
-      slab.rotation.set(rnd(-0.4, 0.4), rnd(0, 3.14), rnd(-0.4, 0.4));
-      this.breachBarrier.add(slab);
-    }
+    this.copierCollider = { box: new THREE.Box3(new THREE.Vector3(COPIER_X - 0.38, 0, OFF_Z0 + 0.12), new THREE.Vector3(COPIER_X + 0.38, 1.18, OFF_Z0 + 0.96)) };
+    this.colliders.push(this.copierCollider);
   }
 
   /**
@@ -872,15 +865,15 @@ export class Level3Builder {
   // ------------------------------------------------------------------ truck
 
   private buildTruck(): void {
-    this.truckParts = swatTruck();
-    // Parked outside until the scene drives it in
-    this.truckParts.group.position.set(BREACH_X, 0, OFF_Z0 - 11);
-    this.group.add(this.truckParts.group);
-    // Every panel of it stops a bullet. Without this the hull was invisible
-    // to the raycast and rounds passed clean through the vehicle.
-    this.truckParts.group.traverse((o) => {
+    this.truckParts = breachTruck();
+    const truck = this.truckParts.group;
+    // Outside until the scene drives it in
+    truck.position.set(BREACH_X, 0, OFF_Z0 - TRUCK_RUN);
+    this.group.add(truck);
+    // Every panel of it stops a bullet (not its headlights' beams)
+    truck.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
+      if (!m.isMesh || m.userData.fx) return;
       m.userData.surface = 'metal';
       this.shootables.push(m);
       this.occluders.push(m);
@@ -898,54 +891,54 @@ export class Level3Builder {
       )
     });
 
-    // Rubble and fire that seal the hole once it is through. Hidden until then.
+    // The wreck of the wall, hidden until there is one: heaps either side of
+    // the truck and behind it, slabs lying about where they were thrown
     this.breachBarrier.visible = false;
     this.group.add(this.breachBarrier);
-    const addRubble = (x: number, z: number, s: number): void => {
-      const r = rubblePile(s);
+    const heap = (x: number, z: number, w: number, d: number, h: number): void => {
+      const r = rubbleHeap(w, d, h);
       r.position.set(x, 0, z);
-      r.rotation.y = Math.random() * Math.PI;
       this.breachBarrier.add(r);
     };
-    // Piles either side of the truck, filling the gaps it doesn't
-    addRubble(BREACH_X - 3.3, OFF_Z0 + 0.2, 1.2);
-    addRubble(BREACH_X - 2.7, OFF_Z0 - 0.4, 0.9);
-    addRubble(BREACH_X + 3.3, OFF_Z0 + 0.2, 1.2);
-    addRubble(BREACH_X + 2.7, OFF_Z0 - 0.4, 0.9);
-    addRubble(BREACH_X, OFF_Z0 - 0.8, 1.4);
-
-    // Fires licking up out of it
-    const fireMat = () =>
-      new THREE.MeshBasicMaterial({
-        color: 0xff8a2b, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide
-      });
-    for (const [fx, fz, sc] of [
-      [BREACH_X - 3.3, OFF_Z0 + 0.3, 1.0], [BREACH_X - 2.6, OFF_Z0 - 0.5, 0.8],
-      [BREACH_X + 3.3, OFF_Z0 + 0.3, 1.0], [BREACH_X + 2.6, OFF_Z0 - 0.5, 0.8],
-      [BREACH_X - 0.8, OFF_Z0 - 1.0, 0.9], [BREACH_X + 1.4, OFF_Z0 - 1.0, 0.9]
-    ] as const) {
-      for (let i = 0; i < 3; i++) {
-        const flame = new THREE.Mesh(new THREE.ConeGeometry(0.28 * sc, 1.0 * sc, 6, 1, true), fireMat());
-        flame.position.set(fx + (Math.random() - 0.5) * 0.5, 0.5 * sc, fz + (Math.random() - 0.5) * 0.5);
-        flame.userData.baseY = flame.position.y;
-        flame.userData.phase = Math.random() * Math.PI * 2;
-        this.breachBarrier.add(flame);
-        this.fires.push(flame);
-      }
-      // One glow each side of the truck, not one per fire: the level hands its
-      // lamps a dozen real lights (LightBudget), and these jump the queue
-      if (Math.abs(fz - (OFF_Z0 + 0.3)) < 0.01) {
-        const glow = new THREE.PointLight(0xff7a2a, 5.5, 8, 1.7);
-        glow.position.set(fx, 0.8, fz + 0.4);
-        glow.userData.priority = 12;
-        this.breachBarrier.add(glow);
-      }
+    heap(BREACH_X - 2.25, OFF_Z0 + 0.3, 1.7, 1.5, 0.75);
+    heap(BREACH_X + 2.3, OFF_Z0 + 0.35, 1.6, 1.6, 0.8);
+    heap(BREACH_X, OFF_Z0 - 0.9, 3.6, 1.4, 0.95);
+    for (const [x, z, s, tilt] of [[-2.5, 1.5, 0.8, 0.3], [-3.3, 0.8, 0.6, -0.4], [3.1, 1.2, 0.7, 0.25], [2.1, 2.4, 0.5, 0.1], [-1.9, 2.9, 0.45, 0.08]] as const) {
+      const slab = wallSlab(s);
+      slab.position.set(BREACH_X + x, 0.09 + Math.abs(tilt) * 0.2, OFF_Z0 + z);
+      slab.rotation.set(-Math.PI / 2 + tilt, 0, x * 7);
+      this.breachBarrier.add(slab);
     }
+
+    // What its tyres left on the carpet, braking
+    const skid = new THREE.MeshBasicMaterial({ color: 0x050505, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+    for (const s of [-1, 1]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 5.2).rotateX(-Math.PI / 2), skid);
+      m.position.set(BREACH_X + s * 1.13, 0.012, OFF_Z0 + 2.7);
+      this.breachBarrier.add(m);
+    }
+
+    // Something burning in it either side, each with its light. (These jump
+    // the queue for the level's dozen real lights: see LightBudget)
+    for (const s of [-1, 1]) {
+      const at = new THREE.Vector3(BREACH_X + s * 2.2, 0.62, OFF_Z0 + 0.15);
+      this.fires.push({ at, size: s < 0 ? 0.62 : 0.5 });
+      const glow = new THREE.PointLight(0xff7a2a, 5.5, 8, 1.7);
+      glow.position.set(at.x, 1.0, at.z + 0.5);
+      glow.userData.priority = 12;
+      glow.userData.fire = true;
+      this.breachBarrier.add(glow);
+    }
+    // Its headlights on the floor in front of it, once it's in
+    const head = new THREE.PointLight(0xffefcc, 13, 10, 1.5);
+    head.position.set(BREACH_X, 1.3, OFF_Z0 + 3.2 + b.z1 + 1.5);
+    head.userData.priority = 12;
+    this.breachBarrier.add(head);
 
     // Colliders that seal the breach — added to the live set after the crash
     for (const [cx, cz, cw, cd] of [
-      [BREACH_X - 3.3, OFF_Z0 + 0.1, 2.0, 1.4],
-      [BREACH_X + 3.3, OFF_Z0 + 0.1, 2.0, 1.4],
+      [BREACH_X - 2.55, OFF_Z0 + 0.25, 1.9, 1.5],
+      [BREACH_X + 2.55, OFF_Z0 + 0.25, 1.9, 1.5],
       [BREACH_X, OFF_Z0 - 0.9, 7.4, 1.4]
     ] as const) {
       this.breachColliders.push({
@@ -1012,7 +1005,7 @@ export class Level3Builder {
   private buildDressing(): void {
     // Columns, clad to match the walls, with a dark plinth
     const plinthMat = new THREE.MeshLambertMaterial({ color: 0x2c2a27 });
-    for (const [cx, cz] of [[-13.2, -5.1], [-6.8, -4.8], [-6.8, 1.2], [-1.6, 1.2]] as const) {
+    for (const [cx, cz] of [[-13.2, -5.1], [-6.8, -3.05], [-6.8, 1.2], [-1.6, 1.2]] as const) {
       this.solid(0.7, OFF_H, 0.7, cx, 0, cz, this.wallMat);
       const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.76), plinthMat);
       plinth.position.set(cx, 0.07, cz);
@@ -1313,7 +1306,7 @@ export class Level3Builder {
    * the breach, the glass, the exit panel, the failing tube.
    */
   private foldDressing(): void {
-    const live = new Set<THREE.Object3D>([this.truckParts.group, this.breachBarrier, this.breachWall]);
+    const live = new Set<THREE.Object3D>([this.truckParts.group, this.breachBarrier, this.breachWall, this.copier]);
     for (const p of this.glassPanes) live.add(p.group);
     for (const f of this.flickering) live.add(f.fixture);
     const occ = new Set(this.occluders);

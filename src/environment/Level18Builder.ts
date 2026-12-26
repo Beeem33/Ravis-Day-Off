@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collider, Waypoint } from './OfficeLevelBuilder';
 import { controlConsole, warningSign, barrel, electricalBox } from './MechanicalProps';
-import { mergeStatic } from './mergeStatic';
+import { mergeStatic, raycastByPiece, type Piece } from './mergeStatic';
 import { buildAnnex, bar, cone, nettingCanvas, Y20, Y21, type Annex, type AnnexKit } from './Level18Vents';
 import {
   liftModel, laserModel, mountedGun, canvasTex, hazardCanvas, concreteCanvas, gratingCanvas, wiredGlassCanvas, stencilCanvas, signCanvas,
@@ -105,6 +105,8 @@ export interface Level18Data {
   annex: Annex;
   /** Where steam comes off the pipes, and which way. */
   steam: { at: THREE.Vector3; dir: THREE.Vector3 }[];
+  /** What needn't be drawn from too far down or up the shaft. */
+  cull: Cullable[];
 }
 
 /** Which sides of each lift's rail have a gap in them to get on and off by. */
@@ -175,6 +177,17 @@ export const SHAFTS: Record<LiftId, [number, number]> = {
   W: [-SH, 0], C: [0, 0], E: [SH, 0],
   SW: [-SH, SH], S: [0, SH], SE: [SH, SH]
 };
+
+/** Something the scene can leave out of the picture: its middle, its reach, and whether it's in the rooms behind the shaft's walls up top. */
+export interface Cullable {
+  o: THREE.Object3D;
+  at: THREE.Vector3;
+  r: number;
+  annex: boolean;
+}
+
+/** Behind the walls, up round the bridge: the store, the ducts, the air shaft, the fan room. */
+const isAnnex = (p: THREE.Vector3): boolean => p.y > 92 && p.y < CROWN_Y && (p.x > A + 0.6 || p.z < -A - 0.6);
 
 export class Level18Builder {
   private group = new THREE.Group();
@@ -270,6 +283,7 @@ export class Level18Builder {
     const steam = this.buildDetail();
     this.buildLights();
     this.shootables = mergeStatic(this.group, this.dressing, this.shootables, { cell: 20 });
+    const cull = this.cullable();
     this.flush();
     const hy = EV.hall * FH;
     return {
@@ -295,7 +309,8 @@ export class Level18Builder {
       swing,
       hatch: V(0, ROOM_Y, 2.35),
       annex,
-      steam
+      steam,
+      cull: [...cull, ...this.annexParts]
     };
   }
 
@@ -319,20 +334,57 @@ export class Level18Builder {
     this.mat('black', new THREE.MeshBasicMaterial({ color: 0x050505 }), { occlude: false, shoot: false });
   }
 
+  /** The part of each material's fixed geometry that's round the bridge, behind the shaft's walls. */
+  private annexParts: Cullable[] = [];
+
+  /**
+   * One mesh a material for the shaft and one for the rooms behind its walls up
+   * top (never seen from below), rays tried on them piece by piece: a round, or
+   * a man's look at Ravi, costs the few girders in its way and not the tower.
+   */
   private flush(): void {
+    const mid = V(0, 0, 0);
     for (const [m, list] of this.parts) {
-      if (!list.length) continue;
-      const geo = mergeGeometries(list, false);
-      if (!geo) continue;
-      geo.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geo, m);
       const f = this.flags.get(m) ?? {};
-      mesh.userData.surface = f.surface ?? 'concrete';
-      this.group.add(mesh);
-      if (f.shoot !== false) this.shootables.push(mesh);
-      if (f.occlude !== false) this.occluders.push(mesh);
+      const zones: [THREE.BufferGeometry[], Piece[]][] = [[[], []], [[], []]];
+      for (const g of list) {
+        g.computeBoundingBox();
+        g.boundingBox!.getCenter(mid);
+        const [geos, pieces] = zones[isAnnex(mid) ? 1 : 0];
+        const last = pieces[pieces.length - 1];
+        geos.push(g);
+        pieces.push({ first: last ? last.first + last.count : 0, count: g.attributes.position.count, box: g.boundingBox!.clone() });
+      }
+      zones.forEach(([geos, pieces], zone) => {
+        if (!geos.length) return;
+        const geo = mergeGeometries(geos, false);
+        if (!geo) return;
+        geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geo, m);
+        raycastByPiece(mesh, pieces);
+        mesh.userData.surface = f.surface ?? 'concrete';
+        this.group.add(mesh);
+        if (f.shoot !== false) this.shootables.push(mesh);
+        if (f.occlude !== false) this.occluders.push(mesh);
+        if (zone) this.annexParts.push({ o: mesh, at: geo.boundingSphere!.center.clone(), r: geo.boundingSphere!.radius, annex: true });
+      });
     }
     this.parts.clear();
+  }
+
+  /** Everything stood in the level on its own (signs, doors, lamps, props), and where: what the scene needn't draw when it's lost in the haze. */
+  private cullable(): Cullable[] {
+    const out: Cullable[] = [];
+    const box = new THREE.Box3();
+    const ball = new THREE.Sphere();
+    this.group.updateMatrixWorld(true);
+    for (const o of this.group.children) {
+      if ((o as THREE.Light).isLight || o.userData.roams) continue;
+      box.setFromObject(o).getBoundingSphere(ball);
+      if (!(ball.radius > 0) || ball.radius > 24) continue;
+      out.push({ o, at: ball.center.clone(), r: ball.radius, annex: isAnnex(ball.center) });
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- the shaft's walls
@@ -377,7 +429,9 @@ export class Level18Builder {
       }
       for (const cu of [-SH * 1.5, -SH / 2, SH / 2, SH * 1.5]) {
         const c = Math.sign(cu) * Math.min(Math.abs(cu), A - 0.3);
-        this.sideBox(side, c - 0.2, c + 0.2, 0, CROWN_Y, A - 0.25, A, M.steel);
+        // (the one that'd stand in the yard's doorway starts from its lintel)
+        const y0 = side === 's' && Math.abs(c + 2.2) < DW + 0.2 ? DH + 0.12 : 0;
+        this.sideBox(side, c - 0.2, c + 0.2, y0, CROWN_Y, A - 0.25, A, M.steel);
       }
       if (side === 'e' || side === 'w') {
         const pu = side === 'e' ? -7.6 : 7.6;
@@ -476,6 +530,9 @@ export class Level18Builder {
       this.add(M.yellow, span(-A, 0.002, gg - 0.06, A, 0.006, gg + 0.06));
     }
     this.door(0, 's', -2.2);
+    // (the lobby he comes in from, off the B wing's back stairs)
+    this.recess('s', -4.1, -0.3, 0, 3.4, 3.4);
+    this.add(M.hazard, span(-3.15, 0.002, A + 0.55, -1.25, 0.006, A + 0.85));
     for (const [x, z, k] of [[-8.3, -7.6, 'rust'], [-7.6, -8.4, 'yellow'], [8.4, 7.4, 'rust'], [8.3, -8.3, 'blue']] as const) {
       this.place(barrel(k), x, 0, z, Math.random() * 3);
       this.block(x - 0.3, 0, z - 0.3, x + 0.3, 0.9, z + 0.3);
@@ -506,8 +563,34 @@ export class Level18Builder {
       this.add(M.yellow, span(gg - 0.25, Y0, -A, gg + 0.25, Y1, A));
       this.add(M.yellow, span(-A, Y0, gg - 0.25, A, Y1, gg + 0.25));
     }
-    // A concrete lid over it all, beyond the crown
-    this.solid(M.darkConcrete, -A - 0.5, CROWN_Y + 6.5, -A - 0.5, A + 0.5, CROWN_Y + 7, A + 0.5);
+    // The shaft's own ceiling, shut over the girders and the winding gear: joists under a concrete deck, the one
+    // hole through it the middle lift's, lined all the way up into the control cab's floor
+    const h = LIFT_W / 2 + 0.05;
+    const D0 = CROWN_Y + 0.95;
+    const D1 = CROWN_Y + 1.25;
+    const E = A + 0.5;
+    for (const [x0, z0, x1, z1] of [[-E, -E, E, -h - 0.1], [-E, h + 0.1, E, E], [-E, -h - 0.1, -h - 0.1, h + 0.1], [h + 0.1, -h - 0.1, E, h + 0.1]] as const) this.add(M.darkConcrete, span(x0, D0, z0, x1, D1, z1));
+    for (let z = -8.4; z < 8.5; z += 1.2) {
+      const runs = Math.abs(z) < h + 0.3 ? [[-A, -h - 0.3], [h + 0.3, A]] : [[-A, A]];
+      for (const [x0, x1] of runs) {
+        this.add(M.steel, span(x0, D0 - 0.24, z - 0.03, x1, D0, z + 0.03));
+        this.add(M.steel, span(x0, D0 - 0.27, z - 0.09, x1, D0 - 0.24, z + 0.09));
+      }
+    }
+    // (the walls carried up to it)
+    for (const side of ['n', 's', 'e', 'w'] as Side[]) this.sideBox(side, -E, E, CROWN_Y, D1, A, E, M.wall);
+    const top = ROOM_Y - 0.3;
+    for (const s of [-1, 1]) {
+      this.add(M.steel, span(-h - 0.12, D0 - 0.3, s * h, h + 0.12, top, s * (h + 0.12)));
+      this.add(M.steel, span(s * h, D0 - 0.3, -h, s * (h + 0.12), top, h));
+      // a striped lip round the way in, a lamp let into each side, a yellow band where the cab begins
+      this.add(M.hazard, span(-h - 0.24, D0 - 0.32, s * h, h + 0.24, D0 - 0.3, s * (h + 0.24)));
+      this.add(M.hazard, span(s * h, D0 - 0.32, -h, s * (h + 0.24), D0 - 0.3, h));
+      this.add(M.lamp, span(-0.55, D0 + 0.55, s * (h - 0.008), 0.55, D0 + 0.63, s * h));
+      this.add(M.lamp, span(s * (h - 0.008), D0 + 0.55, -0.55, s * h, D0 + 0.63, 0.55));
+      this.add(M.yellow, span(-h, top - 0.1, s * (h - 0.006), h, top, s * h));
+      this.add(M.yellow, span(s * (h - 0.006), top - 0.1, -h, s * h, top, h));
+    }
   }
 
   private buildLifts(): Record<LiftId, Lift> {
@@ -520,6 +603,7 @@ export class Level18Builder {
       const model = liftModel({ crates: id === 'NW' ? 2 : 0, panelCorner, openings: LIFT_OPENINGS[id], keypad: id === 'N' });
       const max = id === 'C' ? ROOM_Y : LIFT_MAX;
       model.group.position.set(x, LIFT_MIN, z);
+      model.group.userData.roams = true;
       this.group.add(model.group);
       const colliders: Lift['colliders'] = model.solids.map((local) => ({ c: { box: local.clone().translate(V(x, LIFT_MIN, z)) } as Collider, local }));
       const geo = mergeGeometries(
@@ -532,6 +616,7 @@ export class Level18Builder {
       )!;
       const ropes = new THREE.Mesh(geo, ropeMat);
       ropes.frustumCulled = false;
+      ropes.userData.roams = true;
       this.group.add(ropes);
       const sheaveY = id === 'C' ? ROOM_Y + 3.0 : CROWN_Y - 0.5;
       out[id] = { id, x, z, y: LIFT_MIN, min: LIFT_MIN, max, model, colliders, ropes, sheaveY };
@@ -1133,6 +1218,9 @@ export class Level18Builder {
       l.position.set(x, y, z);
       this.group.add(l);
     }
+    const lobby = new THREE.PointLight(0xdfe8ff, 6, 8, 1.5);
+    lobby.position.set(-2.2, 3.1, A + 2.0);
+    this.group.add(lobby);
     const room = new THREE.PointLight(0xdfeeff, 7, 9, 1.4);
     room.position.set(0, ROOM_Y + 2.6, 0);
     this.group.add(room);

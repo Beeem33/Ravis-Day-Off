@@ -57,7 +57,7 @@ const ENTRY_KICK = [0, 3, 4, 6, 7, 8, 9];
 /**
  * The fight music: Neon Overdrive, in on the boot as he kicks B-7's door in,
  * 44 s into it; on from there right through the B rooms (round to 0:44 again
- * at its end), going once the floor's clear and Sanjay's on the radio. Back
+ * at its end), going once the floor's clear. Back
  * at a checkpoint past B-7's door, it's on again from 0:44.
  */
 const FIGHT_TRACK = 'audio/neon-overdrive.mp3';
@@ -315,7 +315,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
   // Doors
   private doorK = new Map<Door, number>();
   private doorOpening = new Set<Door>();
-  /** Sanjay's called it: the lounge's back door to the roof stairs opens for him, and walking through it ends the level. */
+  /** The lounge is quiet: its back door opens for him, and the tower's doors past it are the way out (outT, through them). */
   private exitOpen = false;
   private exitDone = false;
   private promptOn: string | null = null;
@@ -657,6 +657,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     document.removeEventListener('keydown', this.keyHandler);
     this.hud.destroy();
     this.dialogue.destroy();
+    this.hoist?.stop();
     this.ui.remove();
     this.reticle.remove();
     this.alienRet?.dispose();
@@ -2818,6 +2819,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
           this.setObjective('');
         }
       };
+    } else if (this.exitOpen && !this.towerWant && (facing(L.tower.button, 2.3) || facing(L.tower.at.clone().add(V(0, 1.4, 0)), 2.6))) {
+      prompt = '[ E ] OPEN THE DOORS';
+      act = () => this.openTower();
     } else if (L.hatch.stand.containsPoint(p.position.clone().add(V(0, 0.1, 0)))) {
       prompt = '[ E ] CLIMB UP';
       act = () => this.climb();
@@ -3887,36 +3891,44 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (n > this.checkpoint) this.checkpoint = n;
   }
 
-  /** The lounge quiet: Sanjay on the radio — the boss isn't on this floor. */
+  /** The lounge quiet, and the boss not in it: a lift winding up somewhere behind its back wall. That's the way he went. */
   private updateEnd(): void {
     if (this.stage === 'end' || !this.player.alive) return;
     if (!this.woken.has(5)) return;
     if (this.guards.some((g) => g.room === 5 && g.e.alive)) return;
     this.stage = 'end';
     this.stageT = 0;
+    this.exitOpen = true;
     this.setObjective('');
-    this.ctx.audio.radioChirp(0);
-    window.setTimeout(() => {
-      this.dialogue.play(
-        [
-          { speaker: 'SANJAY (RADIO)', text: 'Ravi — it\'s Sanjay. He\'s not in the B rooms. None of them.', pitch: 0.92 },
-          { speaker: 'SANJAY (RADIO)', text: 'Somebody saw him on the stairs — he\'s going up. The roof. His jet!', pitch: 0.92 },
-          { speaker: 'SANJAY (RADIO)', text: 'Get up there. We\'re right behind you.', pitch: 0.92 }
-        ],
-        () => {
-          // The way up: the fire door behind the lounge, its lock thrown — he walks out through it
-          this.exitOpen = true;
-          this.setObjective('THROUGH THE BACK DOOR — UP TO THE ROOF');
-        }
-      );
-    }, 900);
+    this.level.tower.buttonMat.emissiveIntensity = 0.6;
+    this.later(0.9, () => {
+      this.ctx.audio.stairDoorBang();
+      this.hoist = this.ctx.audio.winchLoop();
+      this.hoist.set(0.7);
+    });
+    this.later(1.8, () => {
+      if (this.towerK === 0) this.setObjective('SOMEONE\'S GOING UP IN THE LIFTS — THROUGH THE BACK DOOR');
+    });
   }
 
-  /** The back door to the roof stairs: opens as he comes to it (once Sanjay's called it); through it, the level's done. */
+  /** The lift he hears going up, further and further off. */
+  private hoist: { set(k: number): void; setDistance(m: number): void; stop(): void } | null = null;
+  /** The tower's doors: pressed for, how far open, how long he's been walking out through them. */
+  private towerWant = false;
+  private towerK = 0;
+  private outT = -1;
+
+  /**
+   * The way out: the lounge's back door opens as he comes to it; across the
+   * lobby behind it, the tower's doors, on a button. Out through them onto the
+   * yard at the foot of the lifts, which is where the next level has him.
+   */
   private updateExit(dt: number): void {
-    if (!this.exitOpen || this.exitDone) return;
+    if (!this.exitOpen) return;
     const d = this.level.roofDoor;
-    const pp = this.player.position;
+    const T = this.level.tower;
+    const p = this.player;
+    const pp = p.position;
     const near = Math.abs(pp.x - d.at.x) < 2.6 && pp.z > d.at.z - 3 && pp.z < d.at.z + 3.2;
     const k = this.doorK.get(d) ?? 0;
     const next = THREE.MathUtils.clamp(k + (near ? dt * 2.2 : -dt * 1.2), 0, 1);
@@ -3924,13 +3936,59 @@ export class Level17Scene extends CombatScene<Level17Data> {
       if (k === 0 && next > 0) this.ctx.audio.doorOpen();
       this.setDoor(d, next);
     }
-    if (!this.player.alive || !this.level.roofExit.containsPoint(pp)) return;
+    if (this.hoist) {
+      const up = this.stageT;
+      this.hoist.setDistance(6 + up * 1.1 + Math.max(0, pp.z + 1) * 1.5);
+      this.hoist.set(THREE.MathUtils.clamp((26 - up) / 8, 0, 0.7));
+      if (up > 27) {
+        this.hoist.stop();
+        this.hoist = null;
+      }
+    }
+    // The button, waiting to be pressed; the doors, run back into the walls
+    T.buttonMat.emissiveIntensity = this.towerWant ? 0.25 : 0.6 + Math.max(0, Math.sin(this.t * 6)) * 2.2;
+    if (this.towerWant && this.towerK < 1) {
+      const was = this.towerK;
+      this.towerK = Math.min(1, this.towerK + dt / 1.3);
+      const e = THREE.MathUtils.smoothstep(this.towerK, 0, 1);
+      for (const l of T.leaves) l.position.x = (l.userData.home as THREE.Vector3).x + (l.userData.dir as number) * e * 0.9;
+      if (was < 0.7 && this.towerK >= 0.7) T.collider.disabled = true;
+      if (this.towerK === 1) this.ctx.audio.stairDoorBang();
+    }
+    if (this.outT >= 0) {
+      // Out he goes: the haze coming up round him, and black
+      this.outT += dt;
+      p.cinematic = true;
+      const u = Math.min(1, this.outT / 1.5);
+      pp.x += (T.at.x - pp.x) * Math.min(1, dt * 3);
+      pp.z -= dt * 1.9 * (1 - 0.3 * u);
+      let turn = -p.yaw % (Math.PI * 2);
+      if (turn > Math.PI) turn -= Math.PI * 2;
+      if (turn < -Math.PI) turn += Math.PI * 2;
+      p.yaw += turn * Math.min(1, dt * 5);
+      p.pitch += -p.pitch * Math.min(1, dt * 5);
+      return;
+    }
+    if (!p.alive || !this.level.roofExit.containsPoint(pp)) return;
     this.exitDone = true;
+    this.outT = 0;
     this.setObjective('');
-    this.fadeEl.style.transition = 'opacity 1.2s';
+    this.setPrompt(null);
+    this.fadeEl.style.transition = 'opacity 1.1s ease-in';
     this.fadeEl.style.background = '#000';
     this.fadeEl.style.opacity = '1';
-    window.setTimeout(() => this.ctx.bus.emit(Events.Level17Complete), 1500);
+    for (const at of [0.1, 0.6]) this.later(at, () => this.ctx.audio.footstep(false, false));
+    this.later(1.25, () => this.ctx.bus.emit(Events.Level17Complete));
+  }
+
+  /** The button by the tower's doors: the lamp over them green, and back they run. */
+  private openTower(): void {
+    if (this.towerWant) return;
+    this.towerWant = true;
+    this.level.tower.lamp.emissive.setHex(0x2aff55);
+    this.ctx.audio.uiBeep(true);
+    this.ctx.audio.gateOpen();
+    this.setObjective('');
   }
 
   // ------------------------------------------------------------- deaths
@@ -4001,7 +4059,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (playable && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
     // The bars and the frozen camera only while a cutscene actually has him (they can't be left on)
     const cut = this.stage === 'arrive' || (this.stage === 'kick' && this.beats.has('kicked') && !this.beats.has('talked'));
-    if (!cut && this.climbT < 0 && this.pickT < 0 && p.cinematic) p.cinematic = false;
+    if (!cut && this.climbT < 0 && this.pickT < 0 && this.outT < 0 && p.cinematic) p.cinematic = false;
     this.updatePickup(dt);
     this.letterbox.classList.toggle('open', !cut);
     const free = playable && !cut && input.pointerLocked && this.climbT < 0 && this.pickT < 0;

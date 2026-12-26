@@ -29,7 +29,6 @@ import { ManGrabber } from './ManGrabber';
 import { puddleMaterial } from '../fx/AcidPuddle';
 import { rocketLauncher } from '../entities/General';
 import { FPSHUD } from '../ui/FPSHUD';
-import { DialogueBox } from '../ui/DialogueBox';
 import { AlienReticle } from '../ui/AlienReticle';
 
 /**
@@ -120,6 +119,11 @@ const BARREL_G = 6.2;
 const LASER_YAW = 0.5;
 const LASER_PIVOT = new THREE.Vector3(0, 0.6 + 1.35, -0.2);
 const UP = new THREE.Vector3(0, 1, 0);
+/** The walk in from the lobby, at the start: from here (z), taking this long. */
+const WALK_FROM = 11.6;
+const WALK_T = 2.1;
+/** Further up or down the shaft than this and there's nothing of a thing left to see through the haze. */
+const HAZE_REACH = 80;
 const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 'KEVIN'];
 
 type Kind = 'rider' | 'ai' | 'walk' | 'held' | 'fly' | 'gunner' | 'op' | 'swing' | 'rappel';
@@ -151,6 +155,8 @@ interface LiftState {
   /** Following another lift a little below it ('script' with this set). */
   escort: LiftState | null;
   fault: boolean;
+  /** What its screen says at the moment. */
+  says: string;
 }
 
 /** One of them out of the swing room on a rope. */
@@ -220,7 +226,6 @@ interface Crew {
 
 export class Level18Scene extends CombatScene<Level18Data> {
   private hud!: FPSHUD;
-  private dialogue!: DialogueBox;
   private step: Step = 'intro';
   private t = 0;
   private stepT = 0;
@@ -263,7 +268,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private ropeLineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0)]);
   private ropeLineMat = new THREE.LineBasicMaterial({ color: 0x5e5034 });
   /** The bazooka, start to finish: how long since he went for it, and whether it's gone off. */
-  private bz: { t: number; fired: boolean; shout: boolean; man: Crew; back: boolean } | null = null;
+  private bz: { t: number; fired: boolean; man: Crew; back: boolean } | null = null;
   private launcherRest = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
   /** His eyes taken to something: the camera eased onto it, held, then his again. */
   private look: { at: () => THREE.Vector3; t: number; dur: number; y0: number; p0: number } | null = null;
@@ -355,8 +360,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private ring!: HTMLElement;
   private crosshairEl: HTMLElement | null = null;
   private promptOn: string | null = null;
-  private dlgAuto = false;
-  private dlgHold = 0;
   private unsubs: (() => void)[] = [];
   private clickHandler = (): void => this.onClick();
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
@@ -403,7 +406,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       body.position.set(lift.x, lift.y - 0.15, lift.z);
       this.world.addBody(body);
       for (const c of lift.colliders) L.colliders.push(c.c);
-      const s: LiftState = { L: lift, mode: 'cycle', dir: 1, speed: LIFT_SPEED, pause: 0, target: lift.y, lo: lift.min, hi: lift.max, vy: 0, dy: 0, body, ways: null, jam: null, idleT: 0, wreck: null, screenT: Math.random(), escort: null, fault: false };
+      const s: LiftState = { L: lift, mode: 'cycle', dir: 1, speed: LIFT_SPEED, pause: 0, target: lift.y, lo: lift.min, hi: lift.max, vy: 0, dy: 0, body, ways: null, jam: null, idleT: 0, wreck: null, screenT: Math.random(), escort: null, fault: false, says: '' };
       this.lifts[id] = s;
       this.liftList.push(s);
       this.buttons.push({ mesh: lift.model.up, lift: s, dir: 1 }, { mesh: lift.model.down, lift: s, dir: -1 });
@@ -439,7 +442,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
     this.hud.show();
     this.hud.setGrenades(this.arsenal.grenades);
-    this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
     this.buildUI();
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -766,28 +768,43 @@ export class Level18Scene extends CombatScene<Level18Data> {
 
   // ================================================================ the story
 
+  /**
+   * Straight on from the B wing's lobby: in through the tower's steel doors as
+   * they stand open, out onto the yard, the doors run shut behind him; and
+   * only then up, the whole height of it, and down again to the lift.
+   */
   private beginIntro(): void {
     const p = this.player;
     p.cinematic = true;
-    p.pitch = 1.05;
-    this.fadeIn(1.6);
-    this.later(1.2, () => {
-      this.ctx.audio.radioChirp(0);
-      this.dlgAuto = true;
-      this.dialogue.play(
-        [
-          { speaker: 'SANJAY (RADIO)', text: 'He went up the lift shaft, Ravi. Twenty-two levels of it, and the lifts are the only way up.', pitch: 0.92 },
-          { speaker: 'SANJAY (RADIO)', text: 'Get on one. Green button, up. Go.', pitch: 0.92 }
-        ],
-        () => {
-          this.dlgAuto = false;
-          this.step = 'start';
-          this.stepT = 0;
-          this.offer(this.lifts.SW, { up: SW_STOP + 6 });
-          this.setObjective('GET ON THE SOUTH-WEST LIFT — GREEN BUTTON');
-        }
-      );
+    p.position.set(this.level.start.pos.x, 0, WALK_FROM);
+    p.yaw = 0;
+    p.pitch = 0;
+    const d = this.level.door(0, 's', -2.2);
+    d.k = d.want = 1;
+    for (const at of [0.25, 0.8, 1.35, 1.9]) this.later(at, () => this.step === 'intro' && p.cinematic && this.ctx.audio.footstep(false, false));
+    this.later(WALK_T + 0.1, () => this.shutYard());
+    this.fadeIn(0.9);
+  }
+
+  /** The doors he came in by, run shut behind him (once). */
+  private shutYard(): void {
+    const d = this.level.door(0, 's', -2.2);
+    if (!d.want) return;
+    d.want = 0;
+    this.ctx.audio.gateOpen();
+    this.later(0.7, () => {
+      this.ctx.audio.stairDoorBang();
+      this.shake = Math.max(this.shake, 0.22);
     });
+  }
+
+  /** It's his: the first lift's green button, and where to find it. */
+  private beginRide(): void {
+    if (this.step !== 'intro') return;
+    this.step = 'start';
+    this.stepT = 0;
+    this.offer(this.lifts.SW, { up: SW_STOP + 6 });
+    this.setObjective('GET ON THE SOUTH-WEST LIFT — GREEN BUTTON');
   }
 
   /** Take his eyes to something for a moment: eased round onto it, held, then he has them back where they are. */
@@ -824,11 +841,20 @@ export class Level18Scene extends CombatScene<Level18Data> {
     const p = this.player;
     this.stepT += dt;
     if (this.step === 'intro') {
-      // Looking up the shaft into the haze, then down to the lift
-      const k = THREE.MathUtils.smoothstep(this.stepT, 1.5, 5.5);
-      p.pitch = 1.05 * (1 - k) - 0.12 * k;
-      p.yaw = this.level.start.yaw + Math.sin(this.stepT * 0.25) * 0.15 * (1 - k) + 0.55 * k;
-      if (this.stepT > 6.2 && p.cinematic) p.cinematic = false;
+      // In off the lobby; up the shaft into the haze; then down to the lift
+      const t = this.stepT;
+      const w = Math.min(1, t / WALK_T);
+      const start = this.level.start;
+      if (p.cinematic) p.position.set(start.pos.x, p.position.y, WALK_FROM + (start.pos.z - WALK_FROM) * (w * (1.35 - 0.35 * w * w)));
+      const up = THREE.MathUtils.smoothstep(t, WALK_T * 0.62, WALK_T + 1.5);
+      const k = THREE.MathUtils.smoothstep(t, WALK_T + 2.4, WALK_T + 4.4);
+      const stride = Math.sin(Math.min(t, WALK_T) * 5.8) * 0.014 * (1 - w);
+      p.pitch = 1.05 * up * (1 - k) - 0.12 * k + stride;
+      p.yaw = start.yaw * up + Math.sin(t * 0.25) * 0.12 * up * (1 - k) + 0.55 * k;
+      if (t > WALK_T + 4.6) {
+        p.cinematic = false;
+        this.beginRide();
+      }
       return;
     }
     // ---- 1. Up from the yard: two of them on the south lift, coming down past him
@@ -935,7 +961,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     if (this.beats.has('sink') && !this.beats.has('cNear') && S.C.L.y < S.N.L.y + 2.5) {
       this.beats.add('cNear');
       this.offer(S.C, { up: Y20 });
-      this.crewShout('RAVI! THE MIDDLE LIFT! JUMP ON IT!');
       this.setObjective('JUMP ONTO THE MIDDLE LIFT — SEND IT UP');
     }
     if (!this.beats.has('cUp') && !this.beats.has('viaCrew') && this.onLift === S.C && S.C.mode === 'player' && S.C.dir > 0) {
@@ -945,7 +970,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.reach(5);
       S.NE.mode = 'script';
       S.NE.escort = S.C;
-      this.later(1.2, () => this.crewShout('THAT\'S IT! WE\'RE RIGHT BEHIND YOU, MATE!'));
     }
     // ---- 8. Up the middle lift with the crew alongside: two of them down ropes from the crown onto it; the last of them
     // coming up fast on the south-east lift, and the crew's answer to that
@@ -1089,16 +1113,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     S.E.escort = null;
   }
 
-  /** Something said as soon as nobody else is talking. */
-  private say(speaker: string, text: string, pitch = 1): void {
-    if (this.dialogue.isActive) {
-      this.later(0.4, () => this.say(speaker, text, pitch));
-      return;
-    }
-    this.dlgAuto = true;
-    this.dialogue.play([{ speaker, text, pitch }], () => (this.dlgAuto = false));
-  }
-
   private spawnFanRoom(wait: number): void {
     for (const h of this.level.annex.fanGuards) {
       const g = this.addGuard(this.spawnEnemy(h.pos, h.yaw), 'rider', 2);
@@ -1121,7 +1135,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.shake = Math.max(this.shake, 0.5);
       this.particles.sparks(V(0, Y20 + 2.6, 0.3), V(0, -1, 0), 20, -1);
       this.glance(() => V(0, Y20 + 3.2, -0.4), 1.1);
-      this.later(0.9, () => this.say('THE CREW', 'THEY\'RE HANGING A BRIDGE ACROSS THE SHAFT! NOTHING\'S GETTING PAST THAT — GO ROUND!', 1.1));
       this.later(1.3, () => {
         if (!this.beats.has('northDoor')) this.setObjective('THE BRIDGE BLOCKS THE WAY — THE NORTH DOOR');
       });
@@ -1170,7 +1183,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       S.C.mode = 'script';
       S.C.target = C_LAST;
       S.C.speed = 5.5;
-      this.later(0.8, () => this.say('THE CREW', 'BRIDGE IS UP! THE MIDDLE ONE\'S COMING TO YOU — LAST LIFT, MATE!', 1.1));
     }
     if (this.beats.has('cLast') && !this.beats.has('cTop') && S.C.mode === 'hold' && Math.abs(S.C.L.y - C_LAST) < 0.01 && Math.abs(S.E.L.y - E_LAST) < 0.05) {
       this.beats.add('cTop');
@@ -1245,7 +1257,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
         this.shake = Math.max(this.shake, 0.25);
         if (this.beats.has('tried')) return;
         this.beats.add('tried');
-        this.later(0.35, () => this.say('RAVI', 'Won\'t budge. There has to be another way out of here.'));
         this.later(0.5, () => {
           if (!this.beats.has('grilleA')) this.setObjective('THE DOOR WON\'T BUDGE — FIND ANOTHER WAY OUT');
         });
@@ -1359,6 +1370,30 @@ export class Level18Scene extends CombatScene<Level18Data> {
       pos.needsUpdate = true;
     }
   }
+
+  /**
+   * Leave out of the picture what can't be seen in it: whatever's further up or
+   * down the shaft than the haze lets through, and the rooms behind its walls
+   * up by the bridge while he's still far below them. (By layer, so it's
+   * nothing to do with who's turned what on or off.) A few times a second.
+   */
+  private updateCull(): void {
+    if (this.t < this.cullT) return;
+    this.cullT = this.t + 0.15;
+    const y = this.player.camera.position.y;
+    const up = y > Y20 - 16;
+    const show = (o: THREE.Object3D, on: boolean): void => {
+      if (this.culled.has(o) === !on) return;
+      if (on) this.culled.delete(o);
+      else this.culled.add(o);
+      o.traverse((c) => c.layers.set(on ? 0 : 1));
+    };
+    for (const c of this.level.cull) show(c.o, c.annex ? up : Math.abs(c.at.y - y) - c.r < HAZE_REACH);
+    show(this.level.annex.span.group, up);
+    for (const s of this.liftList) show(s.L.model.group, Math.abs(s.L.y - y) < HAZE_REACH);
+  }
+  private cullT = 0;
+  private culled = new Set<THREE.Object3D>();
 
   /** The dust hanging in the shaft round him; steam off the pipes, in fits. */
   private updateHaze(dt: number): void {
@@ -1611,7 +1646,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.lz.phase = 'warm';
     this.lz.t = 0;
     this.lz.settle = 0;
-    this.later(2.0, () => this.crewShout('RAVI! IT\'S US! HANG ON, WE\'RE COMING DOWN!'));
   }
 
   /** Where the laser would point to look at `at`, in its own frame (yaw within what the bay lets it turn). */
@@ -1727,7 +1761,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     S.C.mode = 'script';
     S.C.target = C_DOWN;
     S.C.speed = 5;
-    this.later(1.0, () => this.crewShout('RAVI! YOUR LIFT! IT\'S GOING DOWN INTO IT!'));
     this.later(1.4, () => this.setObjective('YOUR LIFT IS SINKING INTO THE LASER'));
   }
 
@@ -1839,8 +1872,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
           NE.target = CREW_HI;
           NE.speed = 7;
           this.ctx.audio.electricCrackle(this.player.position.distanceTo(NE.L.model.group.position) * 0.6);
-          if (z.c === 0) this.crewShout('WHOA! UP, OWEN! UP!');
-          else if (z.c === 2) this.crewShout('HA! MISSED AGAIN!');
         }
         charge = 0.25 + 0.75 * Math.min(1, z.t / CHARGE_T);
         sight = true;
@@ -1932,7 +1963,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       // (once they've caught up with the crew's lift)
       const ready = this.rocketT > 2 && Math.abs(S.SE.L.y - S.NE.L.y) < 6 && S.NE.mode !== 'wreck' && S.NE.mode !== 'gone';
       if (ready) {
-        this.bz = { t: 0, fired: false, shout: false, man: this.crew[0], back: false };
+        this.bz = { t: 0, fired: false, man: this.crew[0], back: false };
         this.rocketMan = this.crew[0];
       }
     }
@@ -1949,7 +1980,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.rocket = null;
       this.explode(tgt, 3.6, 'THE CREW\'S ROCKET');
       this.wreck(S.SE);
-      this.later(0.6, () => this.crewShout('WOOOO! GO GET HIM, RAVI!'));
     }
   }
 
@@ -2027,10 +2057,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       lean: 0.06 * k - 0.22 * kick,
       head: new THREE.Euler(-pitch * 0.6 * k + 0.1 * k, 0, 0)
     };
-    if (!b.shout && t > T_UP + 0.1) {
-      b.shout = true;
-      this.crewShout('EAT THIS!');
-    }
     if (!b.fired && t >= T_FIRE) {
       b.fired = true;
       Lc.updateMatrixWorld(true);
@@ -2527,12 +2553,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     }
   }
 
-  private crewShout(text: string): void {
-    if (this.dialogue.isActive) return;
-    this.dlgAuto = true;
-    this.dialogue.play([{ speaker: 'THE CREW', text, pitch: 1.1 }], () => (this.dlgAuto = false));
-  }
-
   private reach(n: number): void {
     if (n > this.checkpoint) this.checkpoint = n;
   }
@@ -2642,9 +2662,18 @@ export class Level18Scene extends CombatScene<Level18Data> {
       s.screenT -= dt;
       if (s.screenT <= 0 && L.model.group.position.distanceTo(p.position) < 30) {
         s.screenT = 0.3;
-        if (s.jam) drawScreenText(m.screen.c, s.jam, Math.sin(this.t * 5) > 0 ? '#ffb020' : '#8a5a10');
-        else drawLiftScreen(m.screen.c, Math.sign(Math.round(s.vy * 10)), String(Math.max(0, Math.round(L.y / FH))), s.fault || s.mode === 'dead');
-        m.screen.tex.needsUpdate = true;
+        // (drawn again only when it says something else)
+        const lit = Math.sin(this.t * 5) > 0;
+        const dir = Math.sign(Math.round(s.vy * 10));
+        const at = String(Math.max(0, Math.round(L.y / FH)));
+        const bad = s.fault || s.mode === 'dead';
+        const says = s.jam ? s.jam + lit : at + dir + bad;
+        if (says !== s.says) {
+          s.says = says;
+          if (s.jam) drawScreenText(m.screen.c, s.jam, lit ? '#ffb020' : '#8a5a10');
+          else drawLiftScreen(m.screen.c, dir, at, bad);
+          m.screen.tex.needsUpdate = true;
+        }
       }
     }
   }
@@ -3170,13 +3199,16 @@ export class Level18Scene extends CombatScene<Level18Data> {
     return this.step === 'intro' && this.player.cinematic;
   }
 
-  /** His eyes down on the lift, Sanjay said his piece, and it's his. */
+  /** In the yard, the doors shut behind him, his eyes down on the lift, and it's his. */
   skipCutscene(): boolean {
     const p = this.player;
     p.pitch = -0.12;
     p.yaw = this.level.start.yaw + 0.55;
+    p.position.copy(this.level.start.pos);
     p.cinematic = false;
-    this.dialogue.close();
+    const d = this.level.door(0, 's', -2.2);
+    d.want = 0;
+    this.beginRide();
     return true;
   }
 
@@ -3244,11 +3276,12 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.updateGuards(dt);
     this.updateCrew(dt);
     this.updateHaze(dt);
+    this.updateCull();
     this.updateMarker();
     for (const c of this.corpses) if (!c.settled) c.update(dt);
 
     // Firing
-    const canFire = free && !busy && !this.dialogue.isActive && this.step !== 'end';
+    const canFire = free && !busy && this.step !== 'end';
     this.uzis.shown = uzisOut && a.knifeStow < 0.6 && !busy && p.alive;
     this.updateGuns(dt, canFire && uzisOut && a.knifeStow < 0.15);
     this.acidArm.stow = blasterOut && !busy && p.alive ? a.knifeStow : 1;
@@ -3298,14 +3331,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.wind?.set(Math.max(THREE.MathUtils.clamp(p.position.y / CROWN_Y, 0, 1) * 0.6, blown * (this.air.on ? 1 : 0.7)));
     this.wind?.setRush(this.air.on ? 0.45 + this.air.danger * 0.55 : 0);
     this.lamps.update(dt, p.camera.getWorldPosition(Level18Scene.tmp), () => true);
-    this.dialogue.update(dt);
-    if (this.dlgAuto && this.dialogue.isActive && !this.dialogue.typing) {
-      this.dlgHold += dt;
-      if (this.dlgHold > 1.3) {
-        this.dlgHold = 0;
-        this.dialogue.advance();
-      }
-    } else this.dlgHold = 0;
     this.hud.setHealth(p.health, p.regenProgress);
     this.updateDebris(dt);
     this.decals.update(dt);
@@ -3906,7 +3931,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.ctx.bus.emit(Events.RestartLevel18, { checkpoint: this.checkpoint });
       return;
     }
-    if (this.dialogue.isActive && !this.dlgAuto) this.dialogue.advance();
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -3919,7 +3943,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.ctx.bus.emit(Events.RestartLevel18, { checkpoint: this.checkpoint });
       return;
     }
-    if (this.dialogue.isActive && !this.dlgAuto && (e.code === 'Space' || e.code === 'Enter')) this.dialogue.advance();
   }
 
   exit(): void {
@@ -3933,7 +3956,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.wind?.stop();
     this.hum?.stop();
     this.hud.destroy();
-    this.dialogue.destroy();
     this.ui.remove();
     this.reticle.remove();
     this.alienRet?.dispose();

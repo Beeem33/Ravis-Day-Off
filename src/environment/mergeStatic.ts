@@ -27,7 +27,7 @@ function materialKey(m: THREE.Material): string {
 }
 
 /** One prop's run of triangles in a folded mesh, and the box round it. */
-interface Piece {
+export interface Piece {
   first: number;
   count: number;
   box: THREE.Box3;
@@ -45,15 +45,22 @@ const at3 = new THREE.Vector3();
  * through. A bucket is one mesh the size of the level, so three's own test
  * was of every triangle in it for every pellet; this way what a shot costs
  * is the few props in its way, however finely the rest of the floor is made.
+ * A mesh of very many pieces has them in bunches, by where they are, each with
+ * a box of its own round it, so most of them are never looked at either.
  */
-function raycastByPiece(mesh: THREE.Mesh, pieces: Piece[]): void {
+export function raycastByPiece(mesh: THREE.Mesh, pieces: Piece[]): void {
   const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+  const bunches = bunch(pieces);
   mesh.raycast = (raycaster, intersects): void => {
     const side = (mesh.material as THREE.Material).side;
     inverse.copy(mesh.matrixWorld).invert();
     local.copy(raycaster.ray).applyMatrix4(inverse);
-    for (const p of pieces) {
-      if (!local.intersectsBox(p.box)) continue;
+    // (how far off a box can be and still matter: only for a mesh that isn't scaled, as none of these are)
+    const far = Math.abs(mesh.matrixWorld.getMaxScaleOnAxis() - 1) < 1e-3 ? raycaster.far : Infinity;
+    for (const b of bunches) {
+     if (b.box.distanceToPoint(local.origin) > far || !local.intersectsBox(b.box)) continue;
+     for (const p of b.pieces) {
+      if (p.box.distanceToPoint(local.origin) > far || !local.intersectsBox(p.box)) continue;
       for (let i = p.first; i < p.first + p.count; i += 3) {
         A.fromBufferAttribute(pos, i);
         B.fromBufferAttribute(pos, i + 1);
@@ -66,8 +73,33 @@ function raycastByPiece(mesh: THREE.Mesh, pieces: Piece[]): void {
         const normal = new THREE.Triangle(A, B, C).getNormal(new THREE.Vector3());
         intersects.push({ distance, point, object: mesh, face: { a: i, b: i + 1, c: i + 2, normal, materialIndex: 0 }, faceIndex: i / 3 });
       }
+     }
     }
   };
+}
+
+/** Pieces in bunches by where they stand, 6 m to a side; a long one (a pipe the height of a shaft) on its own. */
+function bunch(pieces: Piece[]): { box: THREE.Box3; pieces: Piece[] }[] {
+  if (pieces.length < 24) return pieces.map((p) => ({ box: p.box, pieces: [p] }));
+  const size = new THREE.Vector3();
+  const mid = new THREE.Vector3();
+  const cells = new Map<string, { box: THREE.Box3; pieces: Piece[] }>();
+  const out: { box: THREE.Box3; pieces: Piece[] }[] = [];
+  for (const p of pieces) {
+    p.box.getSize(size);
+    if (Math.max(size.x, size.y, size.z) > 9) {
+      out.push({ box: p.box, pieces: [p] });
+      continue;
+    }
+    p.box.getCenter(mid).divideScalar(6).floor();
+    const k = mid.x + ',' + mid.y + ',' + mid.z;
+    const c = cells.get(k);
+    if (c) {
+      c.box.union(p.box);
+      c.pieces.push(p);
+    } else cells.set(k, { box: p.box.clone(), pieces: [p] });
+  }
+  return [...out, ...cells.values()];
 }
 
 /**

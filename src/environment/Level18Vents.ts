@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Collider } from './OfficeLevelBuilder';
 import { controlConsole, warningSign, barrel, electricalBox } from './MechanicalProps';
 import { canvasTex, signCanvas } from './Level18Props';
+import { mergeStatic } from './mergeStatic';
 
 /**
  * Level 18's way round the bridge. They're hanging a footbridge right across
@@ -277,6 +278,61 @@ function grilleModel(w: number, h: number, steel: THREE.Material, dark: THREE.Ma
       g.add(s);
     }
   return g;
+}
+
+/**
+ * What's behind a fan's blades: its housing going away into the dark, ring
+ * inside ring of it, rivets round each, a little light of `c`'s colour caught
+ * on the near ones, a cross of struts, nothing to be seen at the end of it.
+ */
+function wellCanvas(c: [number, number, number]): HTMLCanvasElement {
+  const [cn, g] = cv(512, 512);
+  g.fillStyle = '#050607';
+  g.fillRect(0, 0, 512, 512);
+  const rgb = (k: number): string => `rgb(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)})`;
+  const N = 8;
+  for (let i = 0; i < N; i++) {
+    const r = 256 * Math.pow(0.79, i);
+    const k = Math.pow(1 - i / N, 2.1);
+    // the length of duct between two flanges: lit on one side more than the other
+    const grd = g.createLinearGradient(256 - r, 256 - r, 256 + r, 256 + r);
+    grd.addColorStop(0, rgb(0.62 * k));
+    grd.addColorStop(0.5, rgb(0.26 * k));
+    grd.addColorStop(1, rgb(0.4 * k));
+    g.fillStyle = grd;
+    g.beginPath();
+    g.arc(256, 256, r, 0, Math.PI * 2);
+    g.fill();
+    // the flange, its shadow, its rivets
+    g.lineWidth = Math.max(1, 9 * (r / 256));
+    g.strokeStyle = rgb(0.95 * k);
+    g.beginPath();
+    g.arc(256, 256, r * 0.96, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = `rgba(0,0,0,0.6)`;
+    g.beginPath();
+    g.arc(256, 256, r * 0.91, 0, Math.PI * 2);
+    g.stroke();
+    g.fillStyle = rgb(0.4 * k);
+    for (let a = 0; a < 24; a++) {
+      g.beginPath();
+      g.arc(256 + Math.cos((a / 24) * Math.PI * 2) * r * 0.96, 256 + Math.sin((a / 24) * Math.PI * 2) * r * 0.96, 2.6 * (r / 256), 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  g.fillStyle = '#030404';
+  g.beginPath();
+  g.arc(256, 256, 256 * Math.pow(0.79, N), 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = rgb(0.16);
+  g.lineWidth = 7;
+  for (const a of [0.6, 0.6 + Math.PI / 2]) {
+    g.beginPath();
+    g.moveTo(256 + Math.cos(a) * 118, 256 + Math.sin(a) * 118);
+    g.lineTo(256 - Math.cos(a) * 118, 256 - Math.sin(a) * 118);
+    g.stroke();
+  }
+  return cn;
 }
 
 /** A big axial fan lying flat, `r` across its blades, a motor in the middle: its blades turn about Y. */
@@ -599,10 +655,11 @@ export function buildAnnex(K: AnnexKit): Annex {
     }
 
     // ---- Fans: three in at the bottom each side, three out at the top
-    const pale = new THREE.MeshBasicMaterial({ color: 0x9fb6c6, fog: false });
-    const hot = new THREE.MeshBasicMaterial({ color: 0xe8b28a, fog: false });
-    const blade = new THREE.MeshStandardMaterial({ color: 0x23282c, roughness: 0.4, metalness: 0.7, side: THREE.DoubleSide });
-    const sharp = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.3, metalness: 0.8, side: THREE.DoubleSide });
+    const pale = new THREE.MeshBasicMaterial({ map: canvasTex(wellCanvas([70, 92, 106])), fog: false });
+    const hot = new THREE.MeshBasicMaterial({ map: canvasTex(wellCanvas([120, 62, 34])), fog: false });
+    // (bright enough steel to be seen turning against the dark behind them)
+    const blade = new THREE.MeshStandardMaterial({ color: 0x76828a, roughness: 0.5, metalness: 0.45, side: THREE.DoubleSide });
+    const sharp = new THREE.MeshStandardMaterial({ color: 0x868a8c, roughness: 0.4, metalness: 0.5, side: THREE.DoubleSide });
     K.solid(M.black, x0, y0 - 0.5, z0, x1, y0 - 0.3, z1);
     K.solid(M.steel, x0, y1, z0, x1, y1 + 0.3, z1);
     const R = 2.45;
@@ -839,6 +896,9 @@ export function buildAnnex(K: AnnexKit): Annex {
     cables.position.y = 2.8;
     span.add(cables);
     welds.push(V(-X + 0.05, 0.3, 0.5), V(X - 0.05, 0.3, -0.5));
+    // (a hundred-odd pieces of it, that only ever move together: one mesh a material)
+    mergeStatic(span, span.children.filter((o) => o !== net && o !== cables), []);
+    span.userData.roams = true;
     span.traverse((o) => {
       if ((o as THREE.Mesh).isMesh && o !== net) K.shootables.push(o);
     });

@@ -102,6 +102,9 @@ export interface Forklift {
   doorBox: THREE.Box3;
 }
 
+/** The picture of the lift yard past the lobby's doors: half its width, its height, how far in past them it hangs. */
+export const YARD_VIEW = { x: 2.45, top: 5.2, in: 2.0 } as const;
+
 export interface Level17Data {
   /** The lab's specimen tanks. */
   vats: Vat[];
@@ -130,9 +133,11 @@ export interface Level17Data {
   stairs: { n: Door; s: Door };
   /** The security lounge's door, off the records room: shut, until he kicks it in. */
   loungeDoor: KickDoor;
-  /** The lounge's back door, in its south wall: the stairs up to the roof, his way out once Sanjay's called it. */
+  /** The lounge's back door, in its south wall: the lobby to the tower's lifts, his way out once the lounge is quiet. */
   roofDoor: Door;
-  /** Through it, on the stair landing: walked into, the level's done. */
+  /** The tower's own doors, across the lobby from it: two steel leaves, the lamp over them, the button beside them. */
+  tower: { leaves: THREE.Object3D[]; lamp: THREE.MeshStandardMaterial; button: THREE.Vector3; buttonMat: THREE.MeshStandardMaterial; at: THREE.Vector3; collider: Collider };
+  /** Through them: walked into, the level's done. */
   roofExit: THREE.Box3;
   /** The doors that won't open (E on them does nothing but rattle). */
   stuck: THREE.Vector3[];
@@ -2341,6 +2346,99 @@ export class Level17Builder {
   }
 
   /** A sliding door in a wall along Z at x (or X at z): it opens by sliding along the wall. */
+  /**
+   * Behind the lounge: a bare concrete lobby, and in its far wall the tower's
+   * own doors, a pair of steel leaves under a red lamp, a button beside them.
+   * Past them there's only the shaft's haze, the yard's floor going off into
+   * it, a lift hung on its wires: the same as he walks out into at the start
+   * of the next level.
+   */
+  private liftLobby(): Level17Data['tower'] {
+    const M = this.M;
+    const H = 3.4;
+    const X = 21.6;
+    const Z = -4.6;
+    const DW = 0.95;
+    const DH = 2.6;
+    this.room(19.1, Z, 23.0, 0, H, M.concrete);
+    this.wallZ(19.1, Z - 0.1, 0.05, H, [], M.wallDark);
+    this.wallZ(23.0, Z - 0.1, 0.05, H, [], M.wallDark);
+    // (the lounge's ceiling is lower: made up over its door)
+    this.span(19.0, 2.7, -0.1, 23.1, H, 0.1, M.wallDark);
+    this.wallX(Z, 19.0, 23.1, H, [[X - DW, X + DW, 0, DH]], M.wallDark, 0.5);
+    // the doors' frame, striped along the floor in front, a drip rail over
+    for (const s of [-1, 1]) this.box(0.12, DH + 0.12, 0.56, X + s * (DW + 0.045), (DH + 0.12) / 2, Z, M.darkSteel);
+    this.box(DW * 2 + 0.24, 0.12, 0.58, X, DH + 0.045, Z, M.darkSteel);
+    for (let i = 0; i < 9; i++) this.box(0.13, 0.006, 0.3, X - DW + 0.12 + i * 0.21, 0.004, Z + 0.45, i % 2 ? M.black : M.yellow);
+    const wired = this.sm({ color: 0x35463f, roughness: 0.2, metalness: 0.4 });
+    const leaves: THREE.Object3D[] = [];
+    for (const s of [-1, 1]) {
+      const g = new THREE.Group();
+      g.position.set(X + (s * DW) / 2, 0, Z);
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(DW, DH, 0.1), M.steel);
+      leaf.position.y = DH / 2;
+      leaf.userData.surface = 'metal';
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(DW * 0.45, 0.6, 0.11), wired);
+      pane.position.y = DH / 2 + 0.5;
+      g.add(leaf, pane);
+      for (const y of [0.35, 1.05]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(DW - 0.1, 0.07, 0.13), M.darkSteel);
+        rib.position.y = y;
+        g.add(rib);
+      }
+      g.userData.home = g.position.clone();
+      g.userData.dir = s;
+      this.group.add(g);
+      g.traverse((o) => this.live.add(o));
+      this.shootables.push(leaf);
+      this.occluders.push(leaf);
+      leaves.push(g);
+    }
+    const collider: Collider = { box: new THREE.Box3(V(X - DW, 0, Z - 0.1), V(X + DW, DH, Z + 0.1)) };
+    this.colliders.push(collider);
+    const lamp = this.sm({ color: 0x300000, emissive: 0xff2a1a, emissiveIntensity: 1.8 });
+    this.live.add(this.box(0.26, 0.12, 0.2, X, DH + 0.36, Z + 0.36, lamp));
+    // the button, on its plate
+    const bx = X - DW - 0.4;
+    this.box(0.2, 0.32, 0.06, bx, 1.24, Z + 0.28, M.yellow);
+    const buttonMat = this.sm({ color: 0x0a4a14, roughness: 0.4, emissive: 0x2aff55, emissiveIntensity: 0.6 });
+    this.live.add(this.cyl(0.055, 0.055, 0.05, bx, 1.27, Z + 0.33, buttonMat, { seg: 18, rx: Math.PI / 2 }));
+    this.board(19.55, 1.75, Z + 0.27, 0, 0.62, 0.5, ['TOWER', 'LIFTS ↑'], 'exit');
+    this.board(19.22, 1.7, -2.4, Math.PI / 2, 0.9, 0.45, ['DANGER', 'MOVING LIFTS'], 'hazard');
+    // pipes along one wall, a hard hat's row of hooks and a bench along the other
+    for (const [y, m] of [[2.95, M.pipe], [2.72, M.rust]] as const) this.cyl(0.06, 0.06, 4.4, 22.82, y, -2.3, m, { seg: 10, rx: Math.PI / 2 });
+    this.box(0.36, 0.05, 1.7, 22.68, 0.46, -2.2, M.wood, { solid: true });
+    for (const z of [-2.85, -1.55]) this.box(0.3, 0.44, 0.05, 22.68, 0.22, z, M.darkSteel);
+    this.box(0.04, 0.07, 1.7, 22.88, 1.62, -2.2, M.wood);
+    for (let i = 0; i < 4; i++) {
+      const z = -2.85 + i * 0.44;
+      this.box(0.09, 0.02, 0.02, 22.84, 1.6, z, M.steel);
+      if (i === 2) continue;
+      const hat = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), i === 1 ? M.beige : M.yellow);
+      hat.position.set(22.78, 1.5, z);
+      hat.rotation.z = Math.PI / 2 - 0.25;
+      this.group.add(hat);
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.014, 18), i === 1 ? M.beige : M.yellow);
+      brim.position.copy(hat.position);
+      brim.rotation.z = Math.PI / 2 - 0.25;
+      this.group.add(brim);
+    }
+    this.light(21.05, H, -2.1, 5.5, 8, false, 0xdfe8ff);
+    // ---- Past the doors: the yard at the foot of the shaft. A picture of the real one (Level 18's, from where he
+    // stands to open these), hung a couple of metres in, the threshold's floor running up to it and dark all round
+    const dark = new THREE.MeshBasicMaterial({ color: 0x0b0c0d, fog: false, side: THREE.BackSide });
+    const air = new THREE.Mesh(new THREE.BoxGeometry(5.7, 7, 2.2), dark);
+    air.position.set(22.0, 3.45, Z - 1.36);
+    this.group.add(air);
+    this.live.add(air);
+    const map = new THREE.TextureLoader().load('img/lift-yard.jpg');
+    map.colorSpace = THREE.SRGBColorSpace;
+    const yard = this.plane(YARD_VIEW.x * 2, YARD_VIEW.top, X, YARD_VIEW.top / 2, Z - YARD_VIEW.in, new THREE.MeshBasicMaterial({ map, fog: false, toneMapped: false }), 0, 0);
+    this.live.add(yard);
+    this.live.add(this.box(DW * 2 + 3, 0.04, YARD_VIEW.in - 0.25, X, -0.022, Z - 0.25 - (YARD_VIEW.in - 0.25) / 2, new THREE.MeshBasicMaterial({ color: 0x191a1a, fog: false, toneMapped: false })));
+    return { leaves, lamp, button: V(bx, 1.27, Z + 0.33), buttonMat, at: V(X, 0, Z), collider };
+  }
+
   private door(alongZ: boolean, c: number, a0: number, a1: number, label: string, h = 2.2): Door {
     const w = a1 - a0;
     const slab = new THREE.Group();
@@ -3659,34 +3757,9 @@ export class Level17Builder {
     // (and lying about) — and its door shut on the records room
     this.room(17, 0, 25, 8, 2.7, M.carpet);
     this.wallX(0, 16.9, 25.1, 2.7, [[19.4, 20.6, 0, 2.2]]);
-    // Its back door, in the south wall: the fire stairs, up to the roof (shut till Sanjay calls it)
-    const roofDoor = this.door(false, 0, 19.4, 20.6, 'STAIRS');
-    {
-      // The landing behind it: bare concrete, a lamp, the flight up along its east wall into the dark
-      this.room(19.1, -4.6, 23.0, 0, 2.7, M.concrete, [[21.5, -4.6, 23.0, -1.4]]);
-      this.wallZ(19.1, -4.7, 0.05, 2.7, [], M.wallDark);
-      this.wallZ(23.0, -4.7, 0.05, 2.7, [], M.wallDark);
-      this.wallX(-4.6, 19.0, 23.1, 2.7, [], M.wallDark);
-      // (the shaft the flight goes up into, so the hole in the ceiling shows only more stairwell)
-      this.span(21.4, 2.65, -4.7, 23.1, 6.0, -4.6, M.wallDark);
-      this.span(21.4, 2.65, -1.5, 23.1, 6.0, -1.4, M.wallDark);
-      this.span(23.0, 2.65, -4.7, 23.1, 6.0, -1.4, M.wallDark);
-      this.span(21.4, 2.65, -4.7, 21.5, 6.0, -1.4, M.wallDark);
-      this.span(21.4, 6.0, -4.7, 23.1, 6.1, -1.4, M.black);
-      for (let i = 0; i < 14; i++) {
-        const top = 0.19 * (i + 1);
-        const z = -0.55 - i * 0.3;
-        this.box(1.3, 0.05, 0.32, 22.3, top - 0.025, z, M.darkSteel);
-        this.box(1.3, top - 0.05, 0.3, 22.3, (top - 0.05) / 2, z, M.concrete);
-        this.box(1.3, 0.02, 0.03, 22.3, top + 0.005, z + 0.15, M.yellow);
-      }
-      // The handrail up its open side
-      this.cyl(0.025, 0.025, 4.8, 21.6, 2.33, -2.6, M.steel, { seg: 6, rx: Math.atan2(-4.0, 2.66) });
-      for (const k of [0, 0.5, 1]) this.cyl(0.02, 0.02, 0.9, 21.6, 0.45 + 2.6 * k + 0.19, -0.6 - 4.0 * k, M.steel, { seg: 6 });
-      this.board(20.3, 1.75, -4.48, 0, 1.3, 0.55, ['ROOF', 'HELIPAD · LEVEL R  ↑'], 'exit');
-      this.board(19.22, 1.6, -2.4, Math.PI / 2, 0.8, 0.4, ['FIRE DOOR', 'KEEP CLEAR'], 'hazard');
-      this.light(20.4, 2.7, -2.3, 2.4, 6, false, 0xdfe8ff);
-    }
+    // Its back door, in the south wall: through to the lobby of the tower's lifts (shut till the lounge is quiet)
+    const roofDoor = this.door(false, 0, 19.4, 20.6, 'LIFTS');
+    const tower = this.liftLobby();
     this.wallZ(17, 0, 8, 2.7, [], M.wallDark);
     // (its north wall is the stores', with the door in it)
     const loungeDoor = this.kickDoor('x', 8, 22.6, 23.8, 'SECURITY', -1, 5);
@@ -4288,7 +4361,8 @@ export class Level17Builder {
       stairs: { n: stairDoors[0], s: stairDoors[1] },
       loungeDoor,
       roofDoor,
-      roofExit: new THREE.Box3(V(19.2, 0, -4.5), V(22.9, 3, -0.7)),
+      tower,
+      roofExit: new THREE.Box3(V(20.5, 0, -6.6), V(22.7, 3, -4.75)),
       stuck: [V(17, 0, -4.4), V(24, 0, -20), V(6, 0, -16.4), V(6, 0, 14), V(10, 0, -18), V(10, 0, 12), V(10, 0, 20)],
       hatch: { stand: new THREE.Box3(V(22.1, 0.7, -25.3), V(23.5, 1.6, -24.3)), up: V(23.7, 2.71, -24.8), yaw: -Math.PI / 2 },
       horde: { from: 30.5, to: -30.5, x: [7.3, 8.7], doors: [] },

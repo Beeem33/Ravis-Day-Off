@@ -6990,22 +6990,174 @@ export class AudioManager {
   }
 
   /**
-   * An alien hound: a low, wet, gargling snarl out of a mouth with no face
-   * round it — deep, rattling in its throat, nothing shrill about it.
+   * An animal's voice: a rough buzz from its throat (its pitch never steady,
+   * chopped by a rattle), breath torn up by the same rattle, both through a
+   * mouth — three resonances that move as it opens. `pitch`, `mouth` (0 shut,
+   * 1 wide) and `loud` are each a curve over its length.
    */
-  houndScreech(dist = 0): void {
+  private beast(out: AudioNode, o: { at?: number; D: number; pitch: number[]; mouth: number[]; loud: number[]; rattle: number; rough: number; breath: number; size?: number; gain: number }): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime + (o.at ?? 0);
+    const D = o.D;
+    const N = Math.max(8, Math.round(D * 70));
+    const read = (c: number[], u: number): number => {
+      const x = u * (c.length - 1);
+      const i = Math.min(c.length - 2, Math.floor(x));
+      const k = x - i;
+      return c[i] + (c[i + 1] - c[i]) * k * k * (3 - 2 * k);
+    };
+    const curve = (f: (u: number) => number): Float32Array => Float32Array.from({ length: N }, (_, i) => f(i / (N - 1)));
+    // Its throat: two cords not quite together, and one an octave under
+    const cords = ctx.createGain();
+    let wander = 0;
+    const p = curve((u) => {
+      wander = wander * 0.8 + (Math.random() - 0.5) * 0.09 * o.rough;
+      return read(o.pitch, u) * (1 + wander);
+    });
+    for (const [type, k, g] of [['sawtooth', 1, 0.5], ['sawtooth', 1.013, 0.4], ['square', 0.5, 0.35]] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueCurveAtTime(p.map((v) => v * k), t, D);
+      const og = ctx.createGain();
+      og.gain.value = g;
+      osc.connect(og).connect(cords);
+      osc.start(t);
+      osc.stop(t + D + 0.02);
+    }
+    const breath = ctx.createBufferSource();
+    breath.buffer = this.noiseBuffer;
+    breath.loop = true;
+    const bg = ctx.createGain();
+    bg.gain.value = o.breath;
+    breath.connect(bg);
+    breath.start(t, Math.random() * 1.8);
+    breath.stop(t + D + 0.02);
+    // The rattle: both chopped by it, never quite evenly
+    const chop = ctx.createGain();
+    let ph = Math.random();
+    const R = Math.max(16, Math.round(D * 400));
+    chop.gain.setValueCurveAtTime(
+      Float32Array.from({ length: R }, () => {
+        ph += (o.rattle / 400) * (0.8 + Math.random() * 0.4);
+        const s = ph - Math.floor(ph);
+        return 1 - o.rough * 0.85 * Math.pow(s, 0.7);
+      }),
+      t,
+      D
+    );
+    const push = ctx.createWaveShaper();
+    push.curve = driveCurve(3);
+    cords.connect(chop);
+    bg.connect(chop);
+    chop.connect(push);
+    const env = ctx.createGain();
+    env.gain.setValueCurveAtTime(curve((u) => Math.max(0.0001, o.gain * read(o.loud, u) * Math.min(1, u * 14, (1 - u) * 9))), t, D);
+    const size = o.size ?? 1;
+    for (const [shut, wide, q, g] of [[210, 480, 3.5, 1], [620, 1080, 5, 0.75], [1700, 2500, 5, 0.34], [90, 120, 1.2, 0.8]]) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.Q.value = q;
+      f.frequency.setValueCurveAtTime(curve((u) => (shut + (wide - shut) * read(o.mouth, u)) / size), t, D);
+      const fg = ctx.createGain();
+      fg.gain.value = g;
+      push.connect(f).connect(fg).connect(env);
+    }
+    env.connect(out);
+  }
+
+  /**
+   * An alien hound, near or far: a growl down in its chest, a snarl through
+   * its teeth, or a bark — big, hoarse, torn at the edges. (`kind` left out:
+   * whichever.)
+   */
+  houndScreech(dist = 0, kind?: 'growl' | 'snarl' | 'bark'): void {
     if (!this.ctx) return;
-    const out = this.place(this.ctx, dist, 0.42, 0.4);
-    const f = 72 + Math.random() * 22;
-    const D = 0.7 + Math.random() * 0.35;
-    // The growl itself: two rough low tones, a throat-rattle of bursts on top
-    this.partial(out, { D, type: 'sawtooth', f, f1: f * 0.8, gain: 0.32, attack: 0.08 });
-    this.partial(out, { D, type: 'square', f: f * 1.5, f1: f * 1.15, gain: 0.07, attack: 0.1 });
-    const n = Math.floor(D / 0.045);
-    for (let i = 0; i < n; i++) this.burst(out, { at: i * 0.045 + Math.random() * 0.01, D: 0.035, type: 'lowpass', f: 380 + Math.random() * 160, gain: 0.28, attack: 0.003 });
-    // Wet: a slop of noise low down, a gurgle
-    this.burst(out, { D: D * 0.9, type: 'bandpass', f: 260, f1: 180, q: 1.2, gain: 0.3, attack: 0.06 });
-    for (let i = 0; i < 4; i++) this.partial(out, { at: 0.1 + Math.random() * D * 0.7, D: 0.05, type: 'sine', f: 160 + Math.random() * 90, f1: 260 + Math.random() * 80, gain: 0.08, attack: 0.004 });
+    const out = this.place(this.ctx, dist, 0.62 * (0.25 + 0.75 * this.atten(dist, 70)), 0.32);
+    const r = Math.random;
+    const f = 0.88 + r() * 0.26;
+    const what = kind ?? (r() < 0.4 ? 'bark' : r() < 0.6 ? 'snarl' : 'growl');
+    if (what === 'growl') {
+      const D = 1.0 + r() * 0.7;
+      this.beast(out, { D, pitch: [62 * f, 74 * f, 70 * f, 56 * f], mouth: [0, 0.15, 0.25, 0.05], loud: [0.3, 0.9, 1, 0.2], rattle: 27, rough: 1, breath: 0.35, size: 1.12, gain: 0.85 });
+    } else if (what === 'snarl') {
+      const D = 0.6 + r() * 0.35;
+      this.beast(out, { D, pitch: [88 * f, 138 * f, 122 * f, 84 * f], mouth: [0.2, 0.9, 0.8, 0.25], loud: [0.4, 1, 0.9, 0.2], rattle: 38, rough: 0.85, breath: 0.7, gain: 0.8 });
+      // (spit, through its teeth)
+      this.burst(out, { at: 0.05, D: D * 0.7, type: 'bandpass', f: 3100, f1: 2300, q: 1.4, gain: 0.1, attack: 0.05 });
+    } else {
+      const n = 1 + Math.floor(r() * 2.6);
+      let at = 0;
+      for (let i = 0; i < n; i++) {
+        const D = 0.19 + r() * 0.07;
+        this.beast(out, { at, D, pitch: [150 * f, 205 * f, 120 * f, 82 * f], mouth: [0.3, 1, 0.75, 0.1], loud: [0.9, 1, 0.55, 0.1], rattle: 46, rough: 0.6, breath: 0.55, gain: 1 });
+        this.partial(out, { at, D: 0.12, type: 'sine', f: 130, f1: 58, gain: 0.45, attack: 0.004 });
+        at += D + 0.07 + r() * 0.12;
+      }
+      this.beast(out, { at, D: 0.45, pitch: [80 * f, 72 * f, 58 * f], mouth: [0.2, 0.1, 0], loud: [0.5, 0.5, 0.1], rattle: 28, rough: 1, breath: 0.4, gain: 0.5 });
+    }
+  }
+
+  /** The pack's leader, head up: a long hoarse howl climbing over the canyon, and breaking. */
+  houndHowl(dist = 0): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, dist, 0.7 * (0.3 + 0.7 * this.atten(dist, 90)), 0.75);
+    const f = 0.95 + Math.random() * 0.1;
+    this.beast(out, { D: 2.1, pitch: [112, 178, 262, 292, 284, 270, 196, 120].map((v) => v * f), mouth: [0.05, 0.3, 0.55, 0.5, 0.55, 0.45, 0.3, 0.05], loud: [0.3, 0.7, 1, 1, 0.95, 0.85, 0.5, 0.1], rattle: 31, rough: 0.34, breath: 0.28, gain: 0.72 });
+    // (its other throat, under the first and never in tune with it)
+    this.beast(out, { at: 0.12, D: 1.9, pitch: [80, 119, 170, 188, 186, 171, 120].map((v) => v * f), mouth: [0, 0.2, 0.35, 0.35, 0.3, 0.2, 0], loud: [0.2, 0.6, 0.9, 1, 0.9, 0.5, 0.1], rattle: 23, rough: 0.7, breath: 0.35, size: 1.2, gain: 0.5 });
+  }
+
+  /** One of them, hit: a yelp, cut off. */
+  houndYelp(dist = 0): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, dist, 0.6 * (0.3 + 0.7 * this.atten(dist, 60)), 0.3);
+    const f = 0.9 + Math.random() * 0.25;
+    this.beast(out, { D: 0.3, pitch: [240 * f, 430 * f, 330 * f, 190 * f], mouth: [0.5, 0.9, 0.7, 0.3], loud: [1, 1, 0.6, 0.1], rattle: 40, rough: 0.4, breath: 0.4, gain: 0.75 });
+  }
+
+  /** A stride of something heavy at a gallop: two feet and two feet, claws raking the ground. `k` how heavy it comes down. */
+  houndStride(dist = 0, k = 1): void {
+    if (!this.ctx) return;
+    const a = this.atten(dist, 45) * k;
+    if (a < 0.03) return;
+    const out = this.place(this.ctx, dist, 0.5 * a, 0.12);
+    for (const [at, g] of [[0, 0.8], [0.055, 1], [0.15, 0.9], [0.195, 0.75]]) {
+      const j = at + Math.random() * 0.012;
+      this.partial(out, { at: j, D: 0.09, type: 'sine', f: 105 + Math.random() * 20, f1: 42, gain: 0.75 * g, attack: 0.002 });
+      this.burst(out, { at: j, D: 0.06, type: 'lowpass', f: 700, f1: 220, gain: 0.5 * g, attack: 0.002 });
+      this.burst(out, { at: j + 0.012, D: 0.03, type: 'bandpass', f: 2400 + Math.random() * 1200, q: 2, gain: 0.1 * g, attack: 0.001 });
+    }
+  }
+
+  /** The cave's gate running: its motors taking the load, the leaves grinding along their track, steel complaining; home with a slam. */
+  bigGate(dur: number): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 3, 0.75, 0.4);
+    const r = Math.random;
+    this.clang(out, 0, 88, 0.5, 1.6);
+    this.partial(out, { D: 0.6, type: 'sine', f: 78, f1: 34, gain: 0.8, attack: 0.004 });
+    for (const [f, g] of [[47, 0.16], [94.6, 0.08], [141, 0.035]]) this.partial(out, { at: 0.1, D: dur, type: 'sawtooth', f: f * 0.8, f1: f, glide: 0.8, gain: g, attack: 0.5 });
+    for (let at = 0.1; at < dur; at += 0.16 + r() * 0.12) {
+      this.burst(out, { at, D: 0.34, type: 'lowpass', f: 190 + r() * 160, gain: 0.32 + r() * 0.2, attack: 0.05 });
+      if (r() < 0.5) this.burst(out, { at, D: 0.07, type: 'bandpass', f: 700 + r() * 900, q: 5, gain: 0.12, attack: 0.004 });
+    }
+    // (steel on steel, now and then, where the track's worn)
+    for (let k = 0; k < 3; k++) {
+      const f = 520 + r() * 260;
+      this.partial(out, { at: 0.5 + (k + r() * 0.6) * (dur / 3.4), D: 0.5 + r() * 0.5, type: 'triangle', f, f1: f * (1.1 + r() * 0.25), gain: 0.05, attack: 0.12 });
+    }
+    this.gateSlam(dur);
+  }
+
+  /** Two leaves of it meeting their stops: a deep blow, the whole frame ringing. */
+  gateSlam(at = 0): void {
+    if (!this.ctx) return;
+    const out = this.place(this.ctx, 3, 0.8, 0.5);
+    this.partial(out, { at, D: 0.9, type: 'sine', f: 84, f1: 27, glide: 0.4, gain: 1, attack: 0.003 });
+    this.burst(out, { at, D: 0.4, type: 'lowpass', f: 620, f1: 120, gain: 0.8, attack: 0.002 });
+    this.clang(out, at, 112, 0.5, 2.2);
+    this.clang(out, at + 0.05, 171, 0.25, 1.5);
   }
 
   /** A drop of water landing in a puddle, in a cave: a small bright plip with the echo of the place. */

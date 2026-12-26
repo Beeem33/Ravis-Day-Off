@@ -38,7 +38,10 @@ import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { hideInventory } from '../ui/InventoryUI';
 import { FPSHUD } from '../ui/FPSHUD';
-import { FirstPersonArms, RaviVisual, grip, mixGrip, type Grip } from '../entities/RaviVisual';
+import { FirstPersonArms, HAND, RaviVisual, grip, mixGrip, type Grip } from '../entities/RaviVisual';
+import { GateHand } from '../entities/GateHand';
+import { keycard } from '../environment/AlienGate';
+import { wallOver } from '../environment/AlienCrag';
 import { dressSuit } from '../entities/SuitDress';
 import { Hound, SpiderBoss, MawTrap, GlowShots, Droplets, grabberHead, wetFlesh, rawStump, KIND_GLOW, type GlowShot } from '../entities/AlienCreatures';
 import { AlienBlaster } from '../entities/AlienBlaster';
@@ -259,7 +262,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private swimArms!: SwimArms;
   private bubbles!: AcidBubbles;
   /** A floating key over the door button and over the tracker, until each is used. */
-  private keyMarks: { door: THREE.Sprite; tablet: THREE.Sprite } | null = null;
+  private keyMarks: { door: THREE.Sprite; tablet: THREE.Sprite; card: THREE.Sprite } | null = null;
   private hands!: HarvestHands;
   private hud!: FPSHUD;
   private phase: Phase = 'play';
@@ -412,7 +415,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private cliffHinted = false;
   private trapHinted = false;
   private tabletHinted = 0;
-  private caveHinted = false;
   private smokeT = 0;
   private bubbleT = 0;
   private hissT = 0;
@@ -533,7 +535,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       if (!a) this.trunkGrid.set(k, (a = []));
       a.push(t);
     }
-    for (let i = 0; i < 32; i++) this.nearPool.push({ box: new THREE.Box3() });
+    for (let i = 0; i < 64; i++) this.nearPool.push({ box: new THREE.Box3() });
 
     this.checkpoint = Math.min(this.from, this.part === 2 ? 1 : 7);
     const start = this.checkpointPose(this.checkpoint);
@@ -714,8 +716,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
       // Under the massif the water runs right up to the rock
       top: (x, z) => (x > MASSIF.x0 && x < MASSIF.x1 && z > MASSIF.z0 && z < MASSIF.z1 ? CEIL_Y : WATER_Y)
     });
-    this.keyMarks = { door: Level16Scene.keyMarker(), tablet: Level16Scene.keyMarker() };
-    this.scene.add(this.keyMarks.door, this.keyMarks.tablet);
+    this.keyMarks = { door: Level16Scene.keyMarker(), tablet: Level16Scene.keyMarker(), card: Level16Scene.keyMarker() };
+    this.scene.add(this.keyMarks.door, this.keyMarks.tablet, this.keyMarks.card);
+    this.buildScout();
     if (this.checkpoint >= 1 || this.part === 2) {
       this.openDoor(true);
       this.takeTablet(true);
@@ -933,7 +936,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const wantTablet = this.tabletOn;
     if (input.wasPressed('KeyG') && free && !a.reloading && !this.knife.busy && !wantTablet) this.drink.start();
     if (!p.alive) this.drink.abort();
-    const busy = this.phase !== 'play' || p.swimming || !!this.eating || this.drink.engaged || this.tablet.up > 0.05 || wantTablet;
+    const busy = this.phase !== 'play' || p.swimming || !!this.eating || this.drink.engaged || this.tablet.up > 0.05 || wantTablet || this.handsFull > 0;
     a.preUpdate(dt, input, { canSwitch: free && !this.knife.busy, busy, hold: this.phase === 'harvest' });
     const aiming = !busy && input.rightHeld && input.pointerLocked && this.playable && !a.reloading && !a.switching && !a.pressureArmed;
     p.aiming = aiming;
@@ -952,8 +955,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const armsOut = sideOut && a.side === 'blaster';
     this.knife.stow = sideOut && a.side === 'knife' ? a.knifeStow : 1;
     if (this.phase !== 'harvest') {
-      this.acidArm.stow = armsOut ? a.knifeStow : 1;
-      this.grabArm.stow = armsOut ? a.knifeStow : 1;
+      this.acidArm.stow = armsOut ? Math.max(this.handsFull, a.knifeStow) : 1;
+      this.grabArm.stow = armsOut ? Math.max(this.handsFull, a.knifeStow) : 1;
     }
     const canFire = this.playable && input.pointerLocked && !busy;
     if (sideOut && a.side === 'knife' && a.knifeWanted && canFire && a.knifeStow < 0.15 && input.consumeClick() && this.knife.trick()) this.ctx.audio.punchSwish();
@@ -1095,7 +1098,23 @@ export class Level16Scene extends CombatScene<Level16Data> {
       W.confine(pos, 0.38);
       return;
     }
-    if (W.inCave(pos.x, pos.z) || W.outside(pos.x, pos.z) < 2.5) {
+    // Off the rock of the walls: pushed back out of it the way it faces, so he slides along
+    for (let k = 0; k < 3 && !W.inCave(pos.x, pos.z); k++) {
+      const over = wallOver(pos.x, pos.z, pos.y);
+      if (over <= 0) break;
+      const e = 0.4;
+      const gx = W.outside(pos.x + e, pos.z) - W.outside(pos.x - e, pos.z);
+      const gz = W.outside(pos.x, pos.z + e) - W.outside(pos.x, pos.z - e);
+      const l = Math.hypot(gx, gz) || 1;
+      pos.x -= (gx / l) * over;
+      pos.z -= (gz / l) * over;
+      const v = p.velocity.x * gx + p.velocity.z * gz;
+      if (v > 0) {
+        p.velocity.x -= (v * gx) / (l * l);
+        p.velocity.z -= (v * gz) / (l * l);
+      }
+    }
+    if (W.inCave(pos.x, pos.z) || W.outside(pos.x, pos.z) < 0.6) {
       this.lastInside.copy(pos);
       return;
     }
@@ -4525,7 +4544,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     u.uK.value += ((on ? 1 : 0.2) - u.uK.value) * Math.min(1, dt * 1.5);
     this.portalLight.intensity = 4 + 30 * u.uK.value + Math.sin(this.t * 3) * 3;
     if (this.part === 1) {
-      this.updateCaveMouth();
+      this.updateGate(dt);
       return;
     }
     if (!on || this.phase !== 'play' || !this.player.alive) return;
@@ -4590,43 +4609,277 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /**
-   * The cave's mouth at the end of the canyon: shut till he has the big
-   * one's cannons; then in he goes, and the rest of the level loads (part two).
+   * The gate across the cave at the end of the canyon. It wants a keycard:
+   * the one who ran it is sat against a crate by it, dead, with theirs. Card
+   * in the reader, the button goes green; press it, and the gate opens. Then
+   * in he goes, it shuts behind him, and the rest of the level loads (part two).
    */
-  private updateCaveMouth(): void {
-    const P = this.level.portal;
+  private updateGate(dt: number): void {
     const L = this.level;
-    L.caveGate.disabled = this.harvested;
-    const d = Math.hypot(this.player.position.x - P.at.x, this.player.position.z - P.at.z);
-    if (!this.caveHinted && d < 7 && this.phase === 'play') {
-      this.caveHinted = true;
-      this.hint(this.harvested ? 'THE SIGNAL IS COMING FROM INSIDE' : 'SOMETHING IN THERE KNOWS THE WAY OUT — BUT NOT WITHOUT WHAT THE BIG ONE CARRIES', 6);
+    const G = L.gate;
+    const S = L.scout;
+    if (!G || !S) return;
+    const p = this.player;
+    const gp = G.group.position;
+    const O = gp.z;
+    const g = this.gateState;
+    this.gateHand?.update(dt);
+    this.handsFull = Math.max(0, Math.min(1, this.handsFull + (this.gateHand?.busy ? dt * 5 : -dt * 3)));
+    // Down here: one light over the camp and the reader, his way lit
+    const d = Math.hypot(p.position.x - gp.x, p.position.z - O);
+    if (d > 45 && this.caveWalk < 0) return;
+    // ---- The card
+    S.card.led.emissiveIntensity = Math.sin(this.t * 4) > 0.2 ? 3 : 0.3;
+    const cardAt = this.cardAt;
+    if (this.keyMarks) {
+      const m = this.keyMarks.card;
+      m.position.copy(cardAt).add(V(0, 0.75 + Math.sin(this.t * 3) * 0.04, 0));
+      m.visible = !this.hasCard && this.playable && p.position.distanceTo(cardAt) < 16;
+    }
+    const eye = p.camera.position;
+    const slot = G.reader.clone().add(gp);
+    const btn = G.button.clone().add(gp);
+    const facing = (at: THREE.Vector3): boolean => p.camera.getWorldDirection(new THREE.Vector3()).dot(at.clone().sub(eye).normalize()) > 0.72;
+    const can = this.playable && !this.promptBusy && !this.gateHand?.busy;
+    let prompt: string | null = null;
+    const E = can && this.ctx.input.wasPressed('KeyE');
+    if (can && !this.hasCard && p.position.distanceTo(cardAt) < 1.9) {
+      prompt = '[ E ] TAKE THE KEYCARD';
+      if (E) {
+        this.takeCard();
+        prompt = null;
+      }
+    } else if (can && g.state === 'locked' && eye.distanceTo(slot) < 2.1 && facing(slot)) {
+      prompt = '[ E ] SCAN KEYCARD';
+      if (E) {
+        if (this.hasCard && this.harvested) {
+          this.useGate('card', slot);
+          prompt = null;
+        } else {
+          G.say(this.hasCard ? 'NO ENTRY' : 'DENIED', this.hasCard ? 'LIFE SIGNS DETECTED' : 'KEYCARD REQUIRED', '#ff4a38');
+          this.ctx.audio.gateRefuse();
+          this.later(1.6, () => this.gateState.state === 'locked' && !this.gateHand?.busy && G.say('LOCKED', 'INSERT KEYCARD', '#ff4a38'));
+          if (this.hasCard) this.hint('IT WON\'T OPEN WITH THE BIG ONE STILL UP AND ABOUT', 5);
+          else {
+            this.setObjective('FIND A KEYCARD');
+            this.hint('WHOEVER RAN THIS GATE HAD A CARD FOR IT — THEY CAN\'T HAVE GOT FAR', 6);
+          }
+        }
+      }
+    } else if (can && g.state === 'ready' && eye.distanceTo(btn) < 2.1 && facing(btn)) {
+      prompt = '[ E ] OPEN THE GATE';
+      if (E) {
+        this.useGate('press', btn);
+        prompt = null;
+      }
+    }
+    if (prompt) this.hud.setPrompt(prompt);
+    else if (this.gatePrompt && !this.promptBusy) this.hud.setPrompt(null);
+    this.gatePrompt = !!prompt;
+    if (this.gateHand?.busy && this.caveWalk < 0) {
+      // Stood square to it, looking at what his hand's doing
+      const at = this.gateState.state === 'ready' || this.gateState.pressing ? btn : slot;
+      const stand = V(at.x - 0.16, 0, at.z + 0.66);
+      p.position.x += (stand.x - p.position.x) * Math.min(1, dt * 7);
+      p.position.z += (stand.z - p.position.z) * Math.min(1, dt * 7);
+      p.position.y = W.groundY(p.position.x, p.position.z);
+      const look = at.clone().add(V(-0.02, 0.1, 0)).sub(V(p.position.x, p.position.y + 1.63, p.position.z));
+      const yaw = Math.atan2(-look.x, -look.z);
+      p.yaw += Math.atan2(Math.sin(yaw - p.yaw), Math.cos(yaw - p.yaw)) * Math.min(1, dt * 8);
+      p.pitch += (Math.atan2(look.y, Math.hypot(look.x, look.z)) - p.pitch) * Math.min(1, dt * 8);
+      p.camera.position.set(p.position.x, p.position.y + 1.63, p.position.z);
+      p.camera.quaternion.setFromEuler(new THREE.Euler(p.pitch, p.yaw, 0, 'YXZ'));
+    }
+    G.cap.position.z = 1.02 - 0.028 * (this.gateHand?.pressed ?? 0);
+    if (g.state === 'ready') G.capMat.emissiveIntensity = 1.6 + 1.2 * Math.sin(this.t * 5);
+    // ---- Opening: the bolts, the wheel, the leaves
+    if (g.state === 'opening' || g.state === 'open') {
+      g.t += dt;
+      const t = g.t;
+      const bolts = smooth((t - 0.5) / 1.5);
+      const k = (t - 2.3) / 5.2;
+      // (heavy: a jerk as they come unstuck, then slow and even)
+      const open = k <= 0 ? 0 : Math.min(1, 0.03 * smooth(k * 14) + 0.97 * smooth((k - 0.06) / 0.94));
+      const shut = this.caveWalk >= 0 ? smooth((this.caveWalk - 0.5) / 2.1) : 0;
+      G.set(bolts, open * (1 - shut));
+      G.alarm(Math.min(1, t * 3) * (t > 8.6 && this.caveWalk < 0 ? Math.max(0, 1 - (t - 8.6)) : 1), this.t);
+      if (k > 0 && k < 1) {
+        this.shake = Math.max(this.shake, 0.1 * (d < 14 ? 1 : 0.4));
+        g.dust -= dt;
+        if (g.dust <= 0) {
+          g.dust = 0.22;
+          const x = gp.x + (Math.random() < 0.5 ? -1 : 1) * (0.2 + 2.5 * open);
+          this.particles.dust(V(x, gp.y + (Math.random() < 0.6 ? 0.08 : 4.2), O + 0.35), 2);
+        }
+      }
+      if (open > 0.5) L.caveGate.disabled = true;
+      if (g.state === 'opening' && k >= 1) {
+        g.state = 'open';
+        g.klaxon?.stop();
+        g.klaxon = null;
+        this.shake = Math.max(this.shake, 0.4);
+        this.setObjective('INTO THE CAVE');
+      }
     }
     if (this.caveWalk >= 0) {
-      // On in, a few steps into the dark, the light behind him going
-      const p = this.player;
-      this.caveWalk += 1 / 60;
-      const dir = V(P.at.x - p.position.x, 0, P.at.z - 6 - p.position.z);
-      if (dir.length() > 0.2) p.position.addScaledVector(dir.normalize(), 1.7 / 60);
+      // On in, a few steps down the lined way, the gate running shut behind him
+      this.caveWalk += dt;
+      const dir = V(gp.x - p.position.x, 0, O - 8 - p.position.z);
+      if (dir.length() > 0.2) p.position.addScaledVector(dir.normalize(), 1.7 * dt);
       p.position.y = W.groundY(p.position.x, p.position.z);
-      p.yaw += (Math.atan2(-(P.at.x - p.position.x), -(P.at.z - 6 - p.position.z)) - p.yaw) * 0.05;
-      p.pitch += (-0.05 - p.pitch) * 0.05;
-      p.camera.position.copy(p.position).add(V(0, 1.63, 0));
+      const yaw = Math.atan2(-dir.x, -dir.z);
+      p.yaw += Math.atan2(Math.sin(yaw - p.yaw), Math.cos(yaw - p.yaw)) * Math.min(1, dt * 3);
+      p.pitch += (-0.03 - p.pitch) * Math.min(1, dt * 3);
+      p.camera.position.copy(p.position).add(V(0, 1.63 + Math.sin(this.caveWalk * 7.5) * 0.02, 0));
       p.camera.quaternion.setFromEuler(new THREE.Euler(p.pitch, p.yaw, 0, 'YXZ'));
       return;
     }
-    if (!this.harvested || this.phase !== 'play' || !this.player.alive || d > 2.6) return;
+    if ((g.state === 'open' || g.state === 'opening') && L.caveGate.disabled && this.phase === 'play' && p.alive && p.position.z < O - 1.1 && Math.abs(p.position.x - gp.x) < 3) this.enterCave();
+  }
+
+  private gateState: { state: 'locked' | 'ready' | 'opening' | 'open'; t: number; dust: number; pressing: boolean; klaxon: { stop(): void } | null } = { state: 'locked', t: 0, dust: 0, pressing: false, klaxon: null };
+  private gateHand: GateHand | null = null;
+  private hasCard = false;
+  private gatePrompt = false;
+  /** Where the card's hanging (world), till he takes it. */
+  private cardAt = new THREE.Vector3(0, -999, 0);
+  /** His own hands are at something: whatever's on his arms or in them is down out of the way (0..1). */
+  private handsFull = 0;
+
+  /**
+   * The one with the card: sat against their crate in an orange suit, legs
+   * out, head fallen forward, one hand in their lap; the card on a cord round
+   * their neck, its light still going.
+   */
+  private buildScout(): void {
+    const S = this.level.scout;
+    if (!S) return;
+    this.gateHand = new GateHand(this.player.camera, keycard().obj);
+    this.gateHand.onEvent = (e) => this.gateEvent(e);
+    RaviVisual.whenReady(() => {
+      const rig = RaviVisual.rig('body');
+      dressSuitBody(rig);
+      const orange = new THREE.MeshStandardMaterial({ color: 0x86401c, roughness: 0.86, metalness: 0.05, side: THREE.DoubleSide });
+      const worn = new THREE.MeshStandardMaterial({ color: 0x8f8a7c, roughness: 0.6, metalness: 0.1, side: THREE.DoubleSide });
+      rig.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const mat = m.material as THREE.MeshPhysicalMaterial;
+        // (its white parts: cloth orange, plates gone dull)
+        if (mat.isMeshPhysicalMaterial) m.material = (m as unknown as THREE.SkinnedMesh).isSkinnedMesh ? orange : worn;
+      });
+      const g = new THREE.Group();
+      g.position.copy(S.at);
+      g.rotation.y = S.yaw;
+      this.scene.add(g);
+      g.add(rig.root);
+      rig.seat({
+        hips: V(0, 0.13, 0.1),
+        lean: [-18, 0, 5, 9, 4, -6],
+        twist: [0, 0, 2, 4, 8, 10],
+        roll: [0, 2, 3, 4, 10, 14],
+        legs: {
+          l: { ankle: V(0.16, 0.09, 0.9), knee: V(0.25, 1, 0.1), turn: 34 },
+          r: { ankle: V(-0.2, 0.1, 0.66), knee: V(-0.5, 1, 0.1), turn: -38 }
+        },
+        arms: {
+          l: { wrist: V(0.4, 0.09, 0.3), along: V(0.35, -0.12, 1), palm: V(0.1, 1, 0.1), elbow: V(1, 0.1, -0.6), shape: HAND.relaxed },
+          r: { wrist: V(-0.12, 0.27, 0.28), along: V(0.75, -0.25, 0.6), palm: V(0.1, -1, 0.1), elbow: V(-1, 0.1, -0.4), shape: HAND.relaxed }
+        }
+      });
+      // The card on its cord, lying on their chest
+      const chest = rig.at('spine_03');
+      const card = S.card.obj;
+      card.scale.setScalar(1.5);
+      card.position.set(chest.x + 0.01, chest.y - 0.06, chest.z + 0.215);
+      card.rotation.set(-0.18, 0.1, 0.12);
+      g.add(card);
+      const neck = rig.at('neck_01');
+      const cordM = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.8 });
+      const cord = new THREE.Group();
+      for (const s of [-1, 1]) {
+        const c = new THREE.CatmullRomCurve3([neck.clone().add(V(s * 0.1, 0.0, 0.02)), neck.clone().lerp(card.position, 0.5).add(V(s * 0.055, 0.01, 0.075)), card.position.clone().add(V(s * 0.004, 0.065, 0.002))]);
+        cord.add(new THREE.Mesh(new THREE.TubeGeometry(c, 14, 0.0035, 5), cordM));
+      }
+      g.add(cord);
+      this.scoutCord = cord;
+      g.updateMatrixWorld(true);
+      card.getWorldPosition(this.cardAt);
+      this.level.far.push({ obj: g, at: S.at.clone(), r: 60 });
+      if (this.hasCard) this.stripCard();
+    });
+  }
+  private scoutCord: THREE.Object3D | null = null;
+
+  private stripCard(): void {
+    if (this.level.scout) this.level.scout.card.obj.visible = false;
+    if (this.scoutCord) this.scoutCord.visible = false;
+  }
+
+  private takeCard(): void {
+    this.hasCard = true;
+    this.stripCard();
+    this.ctx.audio.pocket();
+    this.later(0.25, () => this.ctx.audio.itemGet());
+    this.hud.setPrompt(null);
+    this.setObjective(this.harvested ? 'OPEN THE GATE' : 'KILL THE BIG ONE');
+    this.hint('KEYCARD — "SURVEY 2, CAVE ACCESS". THE READER IS ON THE GATE', 6);
+  }
+
+  private useGate(what: 'card' | 'press', at: THREE.Vector3): void {
+    this.hud.setPrompt(null);
+    this.gateState.pressing = what === 'press';
+    this.player.cinematic = true;
+    this.player.velocity.set(0, 0, 0);
+    this.gateHand!.start(what, at);
+  }
+
+  private gateEvent(e: 'in' | 'read' | 'press' | 'done'): void {
+    const G = this.level.gate!;
+    const g = this.gateState;
+    const audio = this.ctx.audio;
+    if (e === 'in') {
+      audio.keyClatter(1);
+      G.say('READING', '. . .', '#ffc040');
+    } else if (e === 'read') {
+      audio.lockBeep();
+      G.say('GRANTED', 'PRESS TO OPEN', '#50ff80');
+      G.capMat.color.setHex(0x0c5a22);
+      G.capMat.emissive.setHex(0x30ff60);
+      g.state = 'ready';
+    } else if (e === 'press') {
+      audio.breakerThrow();
+      g.state = 'opening';
+      g.t = 0;
+      G.capMat.emissiveIntensity = 0.4;
+      G.say('OPENING', 'STAND CLEAR', '#ffc040');
+      const k = audio.klaxonLoop();
+      k.set(0.55);
+      g.klaxon = k;
+      this.later(0.5, () => audio.boltBack());
+      this.later(1.2, () => audio.boltBack());
+      this.later(2.1, () => audio.steamHiss(3));
+      this.later(2.3, () => audio.bigGate(5.1));
+    } else {
+      this.player.cinematic = false;
+      g.pressing = false;
+    }
+  }
+
+  private enterCave(): void {
     this.phase = 'end';
     this.caveWalk = 0;
     this.player.cinematic = true;
     this.cinema(true);
     this.hud.setPrompt(null);
-    this.fadeEl.style.transition = 'opacity 1.9s ease-in';
+    this.gateState.klaxon?.stop();
+    this.gateState.klaxon = null;
+    this.later(0.4, () => this.ctx.audio.bigGate(2.1));
+    this.fadeEl.style.transition = 'opacity 1.7s ease-in 1s';
     this.fadeEl.style.background = '#000';
     this.fadeEl.style.opacity = '1';
     this.ctx.audio.stopTrackMusic(1.6);
-    this.ctx.audio.drip(2);
-    this.later(2.2, () => this.ctx.bus.emit(Events.Level16Cave));
+    this.later(3.3, () => this.ctx.bus.emit(Events.Level16Cave));
   }
 
   /** The big one's arms on his: both cannons, out. */

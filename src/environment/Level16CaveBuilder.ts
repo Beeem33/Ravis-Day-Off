@@ -4,7 +4,9 @@ import type { Collider } from './OfficeLevelBuilder';
 import { makeCanvas } from './Level8Builder';
 import { triplanar, fbm, ridged, periodicFbm, type Level16Data } from './Level16Builder';
 import { air, airOn, fold, foldNodes, oneOfEach, paintGlow, part, whole, type Glow } from './AlienAir';
-import { shelves, capCluster, crystalCluster, giantMushroom, hangingRoots, dripstone, pillar, lureThread, glowworms, pools, spores, beams } from './AlienFlora';
+import { rootLine, shelfClump, type Probe } from './AlienCrag';
+import { buildGate, type AlienGate } from './AlienGate';
+import { shelf as shelfPlate, capCluster, crystalCluster, giantMushroom, rootStrand, dripstone, pillar, lureThread, glowworms, pools, spores, beams } from './AlienFlora';
 import { wetFlesh } from '../entities/AlienCreatures';
 import { furnishStation, airlock, RECEIVER, type StationAnim, hullPlates } from './Level16Station';
 
@@ -326,6 +328,7 @@ export class Level16CaveBuilder {
   /** The rock's lengths, waiting for every light to be in before theirs is laid on them. */
   private bare: { g: THREE.BufferGeometry; z0: number; z1: number; out?: THREE.Vector3 }[] = [];
   private retRoom!: THREE.Group;
+  private gate!: AlienGate;
   private caveTri: CaveExtras['caveTri'] = { pos: new Float32Array(0), idx: new Uint32Array(0) };
 
   build(): Level16Data & CaveExtras {
@@ -344,7 +347,7 @@ export class Level16CaveBuilder {
     const dummyMat = (u: Record<string, { value: unknown }>): THREE.ShaderMaterial => new THREE.ShaderMaterial({ uniforms: u });
     const far = new THREE.Vector3(0, -999, 999);
     this.buildCocoons();
-    this.group.add(spores(150, 24, 7, [0x5ad8ff, 0x8affc8, 0xc08aff], 0.8), spores(420, 17, 6, [0xffffff], 1, true));
+    this.group.add(spores(90, 24, 7, [0x7ac8e0, 0x9ad8d0], 0.7), spores(420, 17, 6, [0xffffff], 1, true));
     // Every light's in: on to the rock with it
     this.layLight();
     const unmap = paintGlow({ x0: -32, x1: 32, z0: -162, z1: 14 }, this.glows, caveFloor, 6);
@@ -385,6 +388,7 @@ export class Level16CaveBuilder {
       glowMats: this.glowMats,
       arenaTrees: [],
       caveGate: { box: new THREE.Box3(far.clone(), far.clone()), disabled: true },
+      gate: this.gate,
       groundFog: dummyMat({ uT: { value: 0 }, uScale: { value: 1 }, uAlpha: { value: 0 } }),
       caveTri: this.caveTri,
       ret,
@@ -531,12 +535,15 @@ export class Level16CaveBuilder {
       this.bare.push({ g, z0: RETURN_ROOM.z1, z1: RETURN_ROOM.z1 + 1, out: new THREE.Vector3(0, 0, 1) });
     }
     const first = rings[0];
-    const sky = new THREE.Mesh(new THREE.CircleGeometry(Math.max(first.w, first.h) * 1.3, 32), new THREE.MeshBasicMaterial({ map: mouthLight(), toneMapped: false, fog: false }));
-    sky.position.copy(first.p).add(new THREE.Vector3(0, first.h * 0.45, 0)).addScaledVector(first.t, -0.4);
-    sky.lookAt(sky.position.clone().add(first.t));
-    this.group.add(sky);
-    this.chunks.push({ mesh: sky, lo: 0, hi: SIGHT, z0: 6, z1: 8 });
-    this.shine(new THREE.Vector3(0, 2.2, 5.5), 0x6a58d8, 13, 2.6);
+    // The gate he came in by, shut behind him: its back, filling the way
+    this.gate = buildGate(true);
+    this.gate.group.position.set(first.p.x, first.p.y + 0.03, first.p.z + 0.55);
+    this.group.add(this.gate.group);
+    this.far.push({ obj: this.gate.group, at: this.gate.group.position.clone(), r: SIGHT });
+    this.gate.group.traverse((o) => void ((o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && this.shootables.push(o)));
+    this.colliders.push({ box: new THREE.Box3(new THREE.Vector3(-6, -2, first.p.z - 0.15), new THREE.Vector3(6, 7, first.p.z + 2)) });
+    this.shine(new THREE.Vector3(-1.7, 3.1, 4.9), 0xffb468, 8, 1.5);
+    this.shine(new THREE.Vector3(1.7, 3.1, 4.9), 0xffb468, 8, 1.5);
     return mesh;
   }
 
@@ -544,7 +551,7 @@ export class Level16CaveBuilder {
 
   /** Something glowing at `p`: on the rock round it, and on whatever comes by. */
   private shine(p: THREE.Vector3, color: number, r: number, k: number, floor = 1): void {
-    this.lights.push({ p: p.clone(), c: new THREE.Color(color).lerp(Level16CaveBuilder.PALE, 0.07), r, k });
+    this.lights.push({ p: p.clone(), c: new THREE.Color(color).lerp(Level16CaveBuilder.PALE, 0.13), r, k: k * 0.86 });
     const h = Math.max(0, p.y - caveFloor(p.x, p.z));
     const g = Math.min(1, k * 0.42 * Math.max(0, 1 - h / 6)) * floor;
     if (g > 0.02) this.glows.push({ x: p.x, z: p.z, r: r * 0.85, color, k: g });
@@ -661,7 +668,7 @@ export class Level16CaveBuilder {
     if (n.y > 0.6) out.lerp(Level16CaveBuilder.TINT[2], Math.min(1, (n.y - 0.6) * 2.2));
     return out;
   }
-  private static readonly TINT = [new THREE.Color(0x6c628c), new THREE.Color(0xa07868), new THREE.Color(0x6f675f)];
+  private static readonly TINT = [new THREE.Color(0x706a82), new THREE.Color(0x94786c), new THREE.Color(0x6f675f)];
 
   /** Loose rock, instanced: lit once every light's in. */
   private loose: { geo: THREE.BufferGeometry; list: Inst[] }[] = [];
@@ -694,9 +701,9 @@ export class Level16CaveBuilder {
     }
   }
 
-  /** What grows where: the colours of its light, by how far in. */
+  /** What grows where: the colours of its light, by how far in: two near each other to a stretch, so it reads as the one place. */
   private hue(z: number): number {
-    const l = z > -27 ? [0x2ad0ff, 0x30ffc8, 0x3a9aff] : z > -58 ? [0x3a8cff, 0x34ffd0, 0x62ff9a] : z > -98 ? [0xa04cff, 0xff46c0, 0x6a62ff] : z > -124 ? [0xff8a34, 0xa8ff4a, 0xffb84a] : [0x3aa4ff, 0x4ad8ff, 0x46ffc0];
+    const l = z > -27 ? [0x44bcdc, 0x4accc0] : z > -58 ? [0x4aa0d8, 0x4cc4c0] : z > -98 ? [0x9068e0, 0x7274e0] : z > -124 ? [0xe09a50, 0xd8b060] : [0x44a4e0, 0x54c0dc];
     return l[Math.floor(Math.random() * l.length)];
   }
 
@@ -733,15 +740,33 @@ export class Level16CaveBuilder {
     const up = new V3(0, 1, 0);
     const q = new THREE.Quaternion();
     const e = new THREE.Euler();
-    const bas = new THREE.Matrix4();
     const put = (p: THREE.Vector3, r: THREE.Quaternion, x: number, y = x, z = x): THREE.Matrix4 => new THREE.Matrix4().compose(p, r.clone(), new V3(x, y, z));
     const tight = (z: number): boolean => SQUEEZES.some((c) => Math.abs(c.z - z) < c.len);
     const nearHole = (p: THREE.Vector3, d: number): boolean => holes.some((h) => h.at.some((a) => Math.hypot(a.x - p.x, a.z - p.z) < d));
     const chamber = (z: number): number => CHAMBERS.findIndex((c) => Math.abs(c.z - z) < 9);
-    const shelf: Inst[] = [];
+    const shelf: Inst[][] = [[], [], [], [], []];
+    /** Clear of the rock all round at `p`, out to `r`. */
+    const room = (p: THREE.Vector3, r: number): boolean => {
+      for (let a = 0; a < 12; a++) {
+        const d = new V3(Math.cos((a * Math.PI) / 6), 0, Math.sin((a * Math.PI) / 6));
+        if (caveSolid(p.x + d.x * r, p.y, p.z + d.z * r)) return false;
+        this.rc.set(p, d);
+        this.rc.far = r;
+        if (this.rc.intersectObjects(this.shootables, false).length) return false;
+      }
+      this.rc.set(p, up);
+      this.rc.far = r * 0.7;
+      return !this.rc.intersectObjects(this.shootables, false).length;
+    };
+    /** The rock about a point on it: across it and up it (what's put on it goes by this). */
+    const onWall = (r: { p: THREE.Vector3; n: THREE.Vector3 }): { probe: Probe; f: THREE.Vector3 } => {
+      const f = new V3(r.n.x, 0, r.n.z).normalize();
+      const x = new V3().crossVectors(up, f).normalize();
+      return { f, probe: (du, dv) => this.findRock(r.p.clone().addScaledVector(x, du).add(new V3(0, dv, 0)), f) };
+    };
     const caps: Inst[][] = [[], []];
     const cryst: Inst[][] = [[], []];
-    const roots: Inst[] = [];
+    const roots = new Map<number, THREE.BufferGeometry[]>();
     const drip: Inst[][] = [[], [], []];
     const pillars: Inst[][] = [[], []];
     const stones: Inst[] = [];
@@ -758,18 +783,21 @@ export class Level16CaveBuilder {
         if (r && !nearHole(r.p, 2.6)) {
           const c = this.hue(z);
           const s = tight(z) ? 0.2 + Math.random() * 0.14 : 0.26 + Math.random() * 0.36;
-          const f = new V3(r.n.x, r.n.y * 0.3, r.n.z).normalize();
-          const x = new V3().crossVectors(up, f).normalize();
-          q.setFromRotationMatrix(bas.makeBasis(x, new V3().crossVectors(f, x), f));
-          shelf.push({ m: put(r.p, q, s), c: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.08) });
-          this.shine(r.p.clone().addScaledVector(f, 0.75 * s + 0.35).add(new V3(0, -0.15, 0)), c, 3.6 + s * 4.5, 0.75 + s * 1.3);
+          const { f, probe } = onWall(r);
+          const l = shelfClump(probe, s);
+          for (const it of l) shelf[it.v].push({ m: it.m, c: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.08) });
+          if (l.length) this.shine(r.p.clone().addScaledVector(f, 0.75 * s + 0.35).add(new V3(0, -0.15, 0)), c, 3.6 + s * 4.5, 0.75 + s * 1.3);
         }
       }
       for (let k = 0; k < 1 + Math.floor(Math.random() * 2.4); k++) {
-        const p = this.floorAt(i + Math.floor(Math.random() * 6), side * (0.58 + Math.random() * 0.12));
-        if (nearHole(p, 2)) continue;
-        const c = this.hue(p.z);
         const s = 0.7 + Math.random() * 1.1;
+        const ii = i + Math.floor(Math.random() * 6);
+        let off = 0.6 + Math.random() * 0.08;
+        let p = this.floorAt(ii, side * off);
+        // (as near the wall as it'll go with all of it out of the rock)
+        while (off > 0.4 && !room(p.clone().add(new V3(0, 0.2 * s, 0)), 0.42 * s)) p = this.floorAt(ii, side * (off -= 0.04));
+        if (off <= 0.4 || nearHole(p, 2)) continue;
+        const c = this.hue(p.z);
         q.setFromEuler(e.set((Math.random() - 0.5) * 0.3, Math.random() * 6.28, (Math.random() - 0.5) * 0.3));
         caps[k % 2].push({ m: put(p, q, s), c: new THREE.Color(c) });
         this.shine(p.clone().add(new V3(0, 0.22 * s, 0)), c, 2.4 * s, 0.5 * s);
@@ -778,12 +806,22 @@ export class Level16CaveBuilder {
     // ---- The great mushrooms: the first cavern's, and the last's
     const giants = [0, 1, 2].map((v) => giantMushroom(v));
     const big: Inst[][] = [[], [], []];
+    const stood: { x: number; z: number; r: number }[] = [];
     const stand = (ci: number, dz: number, off: number, v: number, sc: number): void => {
       const { i } = nearest(0, CHAMBERS[ci].z + dz);
-      const p = this.floorAt(i, off);
-      if (nearHole(p, 2.4)) return;
-      const c = this.hue(p.z);
       const g = giants[v];
+      // In from the wall till its cap, and all under it, stands clear of the rock (and of the caps already there)
+      const sd = Math.sign(off);
+      let at = Math.abs(off);
+      let p = this.floorAt(i, off);
+      const fits = (): boolean =>
+        room(p.clone().add(new V3(0, g.h * sc * 0.97, 0)), g.r * sc * 1.1) &&
+        room(p.clone().add(new V3(0, g.h * sc * 0.5, 0)), g.stem * sc * 1.6) &&
+        !stood.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < Math.max(t.r, g.r * sc) + 0.3);
+      while (at > 0.3 && !fits()) p = this.floorAt(i, sd * (at -= 0.03));
+      if (at <= 0.3 || nearHole(p, 2.4)) return;
+      stood.push({ x: p.x, z: p.z, r: g.r * sc });
+      const c = this.hue(p.z);
       q.setFromAxisAngle(up, off > 0 ? Math.PI : 0);
       big[v].push({ m: put(p.clone().add(new V3(0, -0.1, 0)), q, sc), c: new THREE.Color(c) });
       const in1 = new V3(samples[i].p.x - p.x, 0, samples[i].p.z - p.z).normalize();
@@ -842,17 +880,17 @@ export class Level16CaveBuilder {
         blue.setHSL(0.5 + Math.random() * 0.11, 0.9, 0.6);
         worms.push({ p: r.p.clone().addScaledVector(r.n, 0.03), s: 0.06 + Math.random() ** 3 * 0.17, c: blue.clone() });
         if (Math.random() < hang) {
-          const l = Math.min(0.3 + Math.random() ** 2 * 2.6, r.p.y - f.y - 2.6);
+          const l = Math.min(0.5 + Math.random() ** 2 * 1.6, r.p.y - f.y - 2.6);
           q.setFromAxisAngle(up, Math.random() * 6.28);
-          if (l > 0.2) lures.push({ m: put(r.p, q, 1, l, 1), c: blue.clone() });
+          if (l > 0.45) lures.push({ m: put(r.p.clone().add(new V3(0, 0.05, 0)), q, 1, l, 1), c: blue.clone() });
         }
       }
     };
-    sky(-129, -147, 620, 0.2);
-    sky(-29, -47, 230, 0.22);
-    sky(-74, -91, 90, 0.05);
-    sky(-9, -18, 90, 0.2);
-    sky(-94, -104, 90, 0.25);
+    sky(-129, -147, 520, 0.09);
+    sky(-29, -47, 190, 0.09);
+    sky(-74, -91, 60, 0.04);
+    sky(-9, -18, 60, 0.09);
+    sky(-94, -104, 60, 0.1);
     this.group.add(glowworms(worms));
     this.instanced(lureThread(), this.bio, lures);
     for (const [z, k, r] of [[-133, 1.3, 9], [-138, 1.8, 10], [-143, 1.6, 10], [-34, 0.9, 7], [-41, 0.9, 7], [-13, 0.6, 5], [-99, 0.6, 5]]) {
@@ -999,14 +1037,24 @@ export class Level16CaveBuilder {
       const w = this.wallPoint(i, side, h);
       const r = this.findRock(w.p, w.n, 0.05);
       if (!r || nearHole(r.p, 2.5)) continue;
-      const f = new V3(r.n.x, 0, r.n.z).normalize();
-      const x = new V3().crossVectors(up, f).normalize();
-      q.setFromRotationMatrix(bas.makeBasis(x, up, f));
+      const { probe } = onWall(r);
       const c = this.hue(r.p.z);
-      roots.push({ m: put(r.p, q, 0.55, Math.min(0.6, h / 7), 0.55), c: new THREE.Color(c) });
+      const cell = Math.floor(r.p.z / 18);
+      const n = 4 + Math.floor(Math.random() * 4);
+      for (let j = 0; j < n; j++) {
+        const pts = rootLine(probe, (j - (n - 1) / 2) * 0.22 + (Math.random() - 0.5) * 0.15, (h - 0.6) * (0.35 + Math.random() * 0.55), Math.random);
+        if (!pts) continue;
+        const l = roots.get(cell) ?? [];
+        l.push(rootStrand(pts, 0.014 + Math.random() * 0.014, j % 3 === 0 ? c : null));
+        roots.set(cell, l);
+      }
     }
-    this.instanced(hangingRoots(), this.bio, roots, 32);
-    this.instanced(shelves(), this.bio, shelf);
+    for (const [k, l] of roots) {
+      const m = new THREE.Mesh(whole(l), this.bio);
+      this.group.add(m);
+      this.chunks.push({ mesh: m, lo: 0, hi: 32, z0: k * 18, z1: k * 18 + 18 });
+    }
+    shelf.forEach((l, v) => l.length && this.instanced(shelfPlate(v), this.bio, l));
     caps.forEach((l, v) => this.instanced(capCluster(v), this.bio, l, 36));
   }
 
@@ -1674,66 +1722,5 @@ function caveRock(): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   // (no anisotropy: it's read nine times a pixel, and that was a third of the cave's frame)
-  return t;
-}
-
-/** What's left of the outside, seen from in the cave: the canyon in a violet dusk, its cliffs one behind another in the haze, the ringed world over them. */
-function mouthLight(): THREE.CanvasTexture {
-  const S = 512;
-  const c = makeCanvas(S, S);
-  const g = c.getContext('2d')!;
-  const r = g.createLinearGradient(0, 40, 0, 330);
-  r.addColorStop(0, '#1d1840');
-  r.addColorStop(0.55, '#4b4290');
-  r.addColorStop(1, '#8d83cf');
-  g.fillStyle = r;
-  g.fillRect(0, 0, S, S);
-  g.fillStyle = 'rgba(214,220,255,0.8)';
-  for (let k = 0; k < 90; k++) g.fillRect(Math.random() * S, Math.random() * 230, 1.3, 1.3);
-  // The world overhead, lit from one side
-  const w = g.createRadialGradient(196, 172, 4, 212, 186, 44);
-  w.addColorStop(0, '#cfc0f2');
-  w.addColorStop(0.7, '#7a68b8');
-  w.addColorStop(1, 'rgba(70,60,130,0.2)');
-  g.fillStyle = w;
-  g.beginPath();
-  g.arc(212, 186, 40, 0, 7);
-  g.fill();
-  g.strokeStyle = 'rgba(206,196,255,0.5)';
-  g.lineWidth = 3;
-  g.beginPath();
-  g.ellipse(212, 186, 70, 14, -0.35, 0, 7);
-  g.stroke();
-  // Cliffs: each nearer lot darker, rising at the sides
-  const tint = ['#6f66b4', '#50488e', '#352f68', '#1e1a42'];
-  tint.forEach((col, k) => {
-    g.fillStyle = col;
-    g.beginPath();
-    g.moveTo(0, S);
-    for (let x = 0; x <= S; x += 4) {
-      const side = Math.abs(x / S - 0.5) * 2;
-      const y = 292 + k * 26 - side * side * (110 + k * 34) - periodicFbm((x / S) * 7 + k * 3.7, k + 0.5, 64, 4) * 90 + 40;
-      g.lineTo(x, y);
-    }
-    g.lineTo(S, S);
-    g.fill();
-    const mist = g.createLinearGradient(0, 270 + k * 28, 0, 390 + k * 28);
-    mist.addColorStop(0, 'rgba(150,140,222,0)');
-    mist.addColorStop(1, `rgba(140,132,214,${0.34 - k * 0.06})`);
-    g.fillStyle = mist;
-    g.fillRect(0, 270 + k * 28, S, S);
-  });
-  // Trees like great mushrooms, black against it, a light or two in them
-  for (const [x, h, k] of [[120, 92, 1], [168, 58, 0.7], [352, 74, 0.85], [404, 118, 1.2], [300, 40, 0.5]] as [number, number, number][]) {
-    g.fillStyle = '#141030';
-    g.fillRect(x - 3 * k, 398 - h, 6 * k, h + 20);
-    g.beginPath();
-    g.ellipse(x, 398 - h, 30 * k, 13 * k, 0, Math.PI, 0);
-    g.fill();
-    g.fillStyle = 'rgba(120,240,220,0.9)';
-    for (let j = 0; j < 5; j++) g.fillRect(x + (Math.random() - 0.5) * 48 * k, 398 - h + Math.random() * 14, 2, 2);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }

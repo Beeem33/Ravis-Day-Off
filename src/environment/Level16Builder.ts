@@ -6,7 +6,9 @@ import type { CombatLevel } from '../scenes/CombatScene';
 import { makeCanvas } from './Level8Builder';
 import { suitModel } from '../entities/FieldSuit';
 import { AIR, AIR_TINT, TP_MAP, air, airOn, fold, foldNodes, oneOfEach, paintGlow, part, whole, type Glow } from './AlienAir';
-import { buildTree, fernGeometry, moundGeometry, tuftGeometry, bulbStalk, reedGeometry, giantMushroom, crystalCluster, shelves, hangingRoots, leviathan, spores, beams, drifters } from './AlienFlora';
+import { buildTree, fernGeometry, moundGeometry, tuftGeometry, bulbStalk, reedGeometry, giantMushroom, crystalCluster, shelf, rootStrand, leviathan, spores, beams } from './AlienFlora';
+import { canyonFaces, crag, hard, roomFor, rootLine, shelfClump, stone, wallSpot, type Probe } from './AlienCrag';
+import { GATE, buildGate, keycard, type AlienGate } from './AlienGate';
 
 /**
  * Level16Builder — the far side of the Atom Warper.
@@ -151,11 +153,11 @@ export function chasmFar(x: number): number {
 }
 /** The cave in the canyon's end wall: part two is in it. */
 export const CAVE_MOUTH_Z = -203;
-const CAVE_X = valleyX(CAVE_MOUTH_Z);
+export const CAVE_X = valleyX(CAVE_MOUTH_Z);
 export const CAVE_Y = LEDGE_Y;
 
 /** The canyon's half-width at z: wide where there's somewhere to be, narrow between. */
-function halfWidth(z: number): number {
+export function halfWidth(z: number): number {
   let hw = 22 + 8 * Math.sin(z * 0.037 + 0.8) + 4 * fbm(z * 0.05, 7);
   hw = Math.max(hw, 34 * (1 - smoothstep(26, 38, Math.abs(z - ARENA.z))));
   hw = Math.max(hw, 30 * (1 - smoothstep(16, 24, Math.abs(z + 28))));
@@ -202,7 +204,7 @@ function nearPool(x: number, z: number, r: number): boolean {
 
 /** Just inside the cave's mouth. */
 export function inCave(x: number, z: number): boolean {
-  return z < CAVE_MOUTH_Z + 0.5 && z > CAVE_MOUTH_Z - 9 && Math.abs(x - CAVE_X) < 3.4;
+  return z < CAVE_MOUTH_Z + 0.5 && z > CAVE_MOUTH_Z - 12 && Math.abs(x - CAVE_X) < 4.4;
 }
 
 /** Over the chasm (not on a pillar). */
@@ -287,7 +289,7 @@ function bonesD(x: number, z: number): number {
 }
 
 /** The ground with no cave cut into it: the canyon, its walls, the hills, the outcrops, the flats. */
-function baseY(x: number, z: number): number {
+export function baseY(x: number, z: number): number {
   let h = fbm(x * 0.018, z * 0.018) * 2.6 + fbm(x * 0.07 + 30, z * 0.07) * 0.55;
   // North of the cliff, five metres up
   h += 5 * smoothstep(CLIFF_Z + 0.6, CLIFF_Z - 0.6, z + fbm(x * 0.08, 3) * 1.2);
@@ -304,24 +306,20 @@ function baseY(x: number, z: number): number {
       z < -140 ? 1 : 0
     );
   h += Math.max(0, fbm(x * 0.022 + 7, z * 0.022 - 3)) * 9 * (1 - keep);
-  // Outcrops: steep, their tops broken
+  // Outcrops: a hump, inside the crag that's built round it
   for (const o of OUTCROPS) {
     const d = Math.hypot(x - o.x, z - o.z);
     if (d > o.r * 1.15) continue;
-    const k = smoothstep(o.r * 1.1, o.r * 0.45, d + fbm(x * 0.3, z * 0.3) * 1.5);
+    const k = smoothstep(o.r * 0.8, o.r * 0.25, d);
     h += o.h * k * (0.75 + 0.5 * ridged(x * 0.25, z * 0.25));
   }
-  // The canyon walls: terraced, ledges and sheer steps, broken along their crests
+  // The canyon walls: the hill behind the rock that's seen (AlienCrag's faces stand in front of it), and its crests over them
   const d = Math.abs(x - valleyX(z)) - halfWidth(z) + fbm(x * 0.06, z * 0.06) * 4;
   const ends = Math.max(0, z - 150) + Math.max(0, -206 - z);
   const w = Math.max(d, ends);
   if (w > 0) {
     let r = w * 2.6 + w * w * 0.12;
-    const step = 3.6;
-    const t = r / step;
-    const f = t - Math.floor(t);
-    r = (Math.floor(t) + smoothstep(0.25, 0.95, f)) * step;
-    r += ridged(x * 0.06, z * 0.06) * 2.5 * smoothstep(0, 6, w);
+    r += ridged(x * 0.06, z * 0.06) * 2.5 * smoothstep(7, 11, w) - 4.5 * smoothstep(0.5, 3, w) * (1 - smoothstep(8, 11, w));
     // (their crests: peaks and saddles against the sky)
     h += r > 45 ? Math.min(r, 50 + 38 * ridged(x * 0.031 + 3, z * 0.031) + 9 * ridged(x * 0.12, z * 0.12 + 5)) : r;
   }
@@ -656,8 +654,12 @@ export interface Level16Data extends CombatLevel {
   arenaTrees: { group: THREE.Group; x: number; z: number }[];
   /** The low fog lying along the canyon floor (its clock, and the colour it's tinted). */
   groundFog: THREE.ShaderMaterial;
-  /** At the cave's mouth: shut till he has what the big one carried. */
+  /** Across the cave's mouth, till the gate's been opened. */
   caveGate: Collider;
+  /** The gate itself (in the cave, its back: shut behind him). */
+  gate?: AlienGate;
+  /** By it, the one who had the card: where they sit and which way they face, and the card. */
+  scout?: { at: THREE.Vector3; yaw: number; card: ReturnType<typeof keycard> };
   /** The cave's rock: only drawn once he's near the north end. */
   /** Glowing things (fungus, bulbs, crystals) whose light pulses. */
   glowMats: THREE.MeshStandardMaterial[];
@@ -680,6 +682,8 @@ export class Level16Builder {
   private stationAnim: StationAnim = { update: () => {} };
   private stationRoom?: THREE.Group;
   private rockMat!: THREE.MeshStandardMaterial;
+  /** The rock of the big faces: the same, each corner its own colour (beds of it, dark in the cracks). */
+  private faceMat!: THREE.MeshStandardMaterial;
   private chunks: Level16Data['chunks'] = [];
   private far: Level16Data['far'] = [];
   private lod: Level16Data['lod'];
@@ -688,14 +692,24 @@ export class Level16Builder {
   private glowMats: THREE.MeshStandardMaterial[] = [];
   private traps: THREE.Vector3[] = [];
   private caveGate: Collider | null = null;
+  private gate!: AlienGate;
+  private scout!: Level16Data['scout'];
+  private stainMat: THREE.MeshStandardMaterial | null = null;
   private arenaTrees: Level16Data['arenaTrees'] = [];
 
   build(): Level16Data {
     const rt = rockTexture();
     this.rockMat = air(triplanar(new THREE.MeshStandardMaterial({ map: rt, bumpMap: rockBump(), bumpScale: 3.2, color: 0xc4bed0, roughness: 0.82 }), 0.22, 1.0), { moss: new THREE.Color(0x2f6a58) });
+    this.faceMat = air(triplanar(new THREE.MeshStandardMaterial({ map: rt, bumpMap: this.rockMat.bumpMap, bumpScale: 3.2, vertexColors: true, roughness: 0.86 }), 0.16, 1.0), { moss: new THREE.Color(0x2c5e50) });
     this.traps = this.trapSpots();
     const terrain = this.buildTerrain();
     const water = this.buildWater();
+    for (const f of canyonFaces({ w: GATE.fw - 0.2, h: GATE.fh - 0.45 })) {
+      const m = new THREE.Mesh(f.geo, this.faceMat);
+      this.group.add(m);
+      this.shootables.push(m);
+      this.chunks.push({ mesh: m, lo: 0, hi: 118, z0: f.z0, z1: f.z1 });
+    }
     this.buildMassif();
     this.buildRocks();
     this.buildForest();
@@ -724,7 +738,7 @@ export class Level16Builder {
     for (const p of PONDS) this.glows.push({ x: p.x, z: p.z, r: p.r * 3.1, color: 0x5cff3a, k: 0.95, veins: 12 }, { x: p.x, z: p.z, r: p.r * 1.7, color: 0x8cff4a, k: 0.6 });
     for (const p of [POOL_A, POOL_B])
       for (const u of [0.1, 0.5, 0.9]) this.glows.push({ x: p.x0 + (p.x1 - p.x0) * u, z: (p.z0 + p.z1) / 2, r: 17, color: 0x5cff3a, k: 0.6, veins: 5 });
-    this.glows.push({ x: 1.5, z: CAVE_MOUTH_Z + 1, r: 11, color: 0x40d8ff, k: 0.6, veins: 8 });
+    this.glows.push({ x: 1.5, z: CAVE_MOUTH_Z + 1, r: 11, color: 0xffc890, k: 0.5 });
     const unpaint = paintGlow({ x0: -75, x1: 75, z0: -212, z1: 150 }, this.glows, groundY);
     airOn(this.group);
     return {
@@ -756,6 +770,8 @@ export class Level16Builder {
       trapSpots: this.traps,
       note,
       caveGate: this.caveGate!,
+      gate: this.gate,
+      scout: this.scout,
       arenaTrees: this.arenaTrees,
       groundFog: this.buildGroundFog(),
       glowMats: this.glowMats
@@ -873,12 +889,16 @@ export class Level16Builder {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const index = (j0: number, j1: number): number[] => {
+    // (up behind the walls' faces, where it shows over them, it's rock)
+    const up = new Uint8Array((nx + 1) * (nz + 1));
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) up[j * (nx + 1) + i] = outside(X0 + i * step, Z0 + j * step) > 0.2 ? 1 : 0;
+    const index = (j0: number, j1: number, rocky?: boolean): number[] => {
       const idx: number[] = [];
       for (let j = j0; j < j1; j++)
         for (let i = 0; i < nx; i++) {
           const a = j * (nx + 1) + i;
           const d = a + nx + 1;
+          if (rocky !== undefined && rocky !== !!(up[a] || up[a + 1] || up[d] || up[d + 1])) continue;
           idx.push(a, d, a + 1, a + 1, d, d + 1);
         }
       return idx;
@@ -895,16 +915,18 @@ export class Level16Builder {
     for (let k = 0; k < n; k++) {
       const j0 = Math.floor((k * nz) / n);
       const j1 = Math.floor(((k + 1) * nz) / n);
-      const g = new THREE.BufferGeometry();
-      for (const a of ['position', 'color', 'normal']) g.setAttribute(a, geo.getAttribute(a));
-      g.setIndex(index(j0, j1));
       box.makeEmpty();
       for (let j = j0; j <= j1; j++) for (let i = 0; i <= nx; i++) box.expandByPoint(at.fromArray(pos, (j * (nx + 1) + i) * 3));
-      g.boundingBox = box.clone();
-      g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-      const m = new THREE.Mesh(g, mat);
-      this.group.add(m);
-      this.chunks.push({ mesh: m, lo: 0, hi: 118, z0: box.min.z, z1: box.max.z });
+      for (const rocky of [false, true]) {
+        const g = new THREE.BufferGeometry();
+        for (const a of ['position', 'color', 'normal']) g.setAttribute(a, geo.getAttribute(a));
+        g.setIndex(index(j0, j1, rocky));
+        g.boundingBox = box.clone();
+        g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+        const m = new THREE.Mesh(g, rocky ? this.faceMat : mat);
+        this.group.add(m);
+        this.chunks.push({ mesh: m, lo: 0, hi: 118, z0: box.min.z, z1: box.max.z });
+      }
     }
     // (not shootable as a mesh: far too many triangles to raycast; the scene marches groundY instead)
     return root;
@@ -994,13 +1016,22 @@ export class Level16Builder {
     return mat;
   }
 
-  /** How far the massif's face stands out at (x, y): bulges, ribs of harder rock running up it, ledges. */
+  /** How far the massif's face stands out at (x, y). */
   private bulge(x: number, y: number, z: number): number {
-    const b = (fbm(x * 0.08, y * 0.08 + z) + 0.6) * 2.0 + fbm(x * 0.3, y * 0.3) * 0.5;
-    const rib = (ridged(x * 0.13 + z, y * 0.035) - 0.45) * 2.4;
-    const l = y / 4.2 + fbm(x * 0.07, y * 0.03 + 9) * 1.3;
-    const ledge = smoothstep(0.12, 0.0, l - Math.floor(l)) * 0.75 + (1 - (l - Math.floor(l))) * 0.45;
-    return Math.max(0, b + rib + ledge) + (ridged(x * 0.55, y * 0.7) - 0.5) * 0.35;
+    return Math.max(0, 1.7 + crag(x + z * 7, y).out * 0.85);
+  }
+
+  /** A place on the massif's face (`z`, looking `out`), or on the cliff's, and which way the rock looks there. */
+  private onFace(at: (x: number, y: number) => number, out: 1 | -1, x: number, y: number): { p: THREE.Vector3; n: THREE.Vector3 } {
+    const e = 0.3;
+    const dx = (at(x + e, y) - at(x - e, y)) / (2 * e);
+    const dy = (at(x, y + e) - at(x, y - e)) / (2 * e);
+    return { p: new THREE.Vector3(x, y, at(x, y)), n: new THREE.Vector3(-dx * out, -dy * out, out).normalize() };
+  }
+
+  /** The cliff's face: how far south the rock comes at (x, y). */
+  private cliffZ(x: number, y: number): number {
+    return CLIFF_Z - fbm(x * 0.08, 3) * 1.2 + 0.5 + Math.max(-0.35, crag(x + 2300, y * 1.3).out * 0.3);
   }
 
   // ------------------------------------------------------------- the massif and its passage
@@ -1022,13 +1053,19 @@ export class Level16Builder {
       const nx = Math.round(w / sx);
       const ny = Math.round(hgt / 0.5);
       const pos: number[] = [];
+      const col: number[] = [];
       const idx: number[] = [];
+      const at = new THREE.Vector3();
+      const tint = new THREE.Color();
       for (let j = 0; j <= ny; j++)
         for (let i = 0; i <= nx; i++) {
           const x = x0 + i * sx;
           const y = LAKE_BED - 1 + (j / ny) * hgt;
           const nearMouth = Math.abs(x) < 6 && y < CEIL_Y + 3 ? 1 - Math.max(smoothstep(2.2, 6, Math.abs(x)), smoothstep(CEIL_Y, CEIL_Y + 3, y)) : 0;
-          pos.push(x, y, z + out * (0.6 + this.bulge(x, y, z) * (1 - nearMouth)));
+          at.set(x, y, z + out * (0.6 + this.bulge(x, y, z) * (1 - nearMouth)));
+          pos.push(at.x, at.y, at.z);
+          stone(at, crag(x + z * 7, y).ao, tint);
+          col.push(tint.r, tint.g, tint.b);
         }
       for (let j = 0; j < ny; j++)
         for (let i = 0; i < nx; i++) {
@@ -1045,13 +1082,9 @@ export class Level16Builder {
         }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       geo.setIndex(idx);
-      // World UVs
-      const uvs: number[] = [];
-      for (let k = 0; k < pos.length; k += 3) uvs.push(pos[k] * 1.0, pos[k + 1] * 1.0);
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geo.computeVertexNormals();
-      const m = new THREE.Mesh(geo, rock);
+      const m = new THREE.Mesh(hard(geo), this.faceMat);
       this.group.add(m);
       this.shootables.push(m);
       // Collision: either side of the mouth, and over it
@@ -1187,7 +1220,10 @@ export class Level16Builder {
    */
   private buildCliffFace(): void {
     const pos: number[] = [];
+    const col: number[] = [];
     const idx: number[] = [];
+    const at = new THREE.Vector3();
+    const tint = new THREE.Color();
     const X0 = -70;
     const X1 = 80;
     const nx = Math.round((X1 - X0) / 0.5);
@@ -1200,12 +1236,11 @@ export class Level16Builder {
       for (let j = 0; j <= ny; j++) {
         const v = j / ny;
         const y = bot + (top - bot) * v;
-        // Strata (ledges), blocks standing proud, cracks between them
-        const strata = Math.sin(y * 2.6 + fbm(x * 0.15, 1) * 3) * 0.18;
-        const block = (fbm(x * 0.3, y * 0.45) * 0.5 + (ridged(x * 0.2, y * 0.3) - 0.5) * 0.25) * 0.9;
-        const crack = Math.pow(1 - Math.abs(noise(x * 0.7, 9)), 8) * -0.4;
-        const lean = (v - 0.5) * -0.45;
-        pos.push(x, y, zc + 0.35 + strata + block + crack + lean + (j === ny ? -0.4 : 0));
+        // (its top row laid back into the ground behind the lip)
+        at.set(x, y - (j === ny ? 0.1 : 0), j === ny ? zc - 0.9 : this.cliffZ(x, y) - Math.max(0, v - 0.85) * 1.2);
+        pos.push(at.x, at.y, at.z);
+        stone(at, crag(x + 2300, y * 1.3).ao, tint);
+        col.push(tint.r, tint.g, tint.b);
       }
     }
     for (let i = 0; i < nx; i++)
@@ -1216,9 +1251,9 @@ export class Level16Builder {
       }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setIndex(idx);
-    geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, this.rockMat);
+    const m = new THREE.Mesh(hard(geo), this.faceMat);
     this.group.add(m);
     this.shootables.push(m);
   }
@@ -1226,9 +1261,9 @@ export class Level16Builder {
   // ------------------------------------------------------------- rock
 
   /**
-   * Broken rock: spires and slabs along the foot of the canyon walls and on
-   * its terraces, jagged crags on the outcrops, a fringe along the cliff's
-   * lip. Three shapes, instanced.
+   * Broken rock: what's come down off the canyon's walls lying along their
+   * foot, boulders out on the floor, a fringe along the cliff's lip. Three
+   * shapes, instanced. And the outcrops, each a crag of its own.
    */
   private buildRocks(): void {
     const shapes = [0, 1, 2].map((v) => {
@@ -1266,27 +1301,29 @@ export class Level16Builder {
     const items: Inst[][] = [[], [], []];
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
-    const put = (x: number, z: number, s: number, tilt = 0.25): void => {
+    const put = (x: number, z: number, s: number, tilt = 0.25, tall = 1): void => {
       // (none in the pools, nor on the beaches he comes out up: they had him walled in)
       if (nearPool(x, z, SHORE + 3)) return;
       const y = groundY(x, z);
       q.setFromEuler(new THREE.Euler((Math.random() - 0.5) * tilt, Math.random() * 6.28, (Math.random() - 0.5) * tilt));
-      m4.compose(new THREE.Vector3(x, y - 0.3 * s, z), q, new THREE.Vector3(s, s * (0.7 + Math.random() * 0.8), s));
+      m4.compose(new THREE.Vector3(x, y - 0.3 * s, z), q, new THREE.Vector3(s, s * (0.7 + Math.random() * 0.8) * tall, s));
       items[Math.floor(Math.random() * 3)].push({ m: m4.clone() });
-      this.trunks.push({ x, z, r: 0.9 * s, h: 4 * s });
+      this.trunks.push({ x, z, r: 0.9 * s, h: 4 * s * tall });
     };
-    // Along the walls, both sides, at the foot and up the terraces
-    for (let z = -158; z < 148; z += 2.2 + Math.random() * 2.5) {
+    // Come down off the walls, both sides: heaps of it at their foot, a big block here and there with small round it
+    for (let z = -140; z < 148; z += 3 + Math.random() * 6) {
       for (const side of [-1, 1]) {
-        if (z < MASSIF.z1 + 4 && z > MASSIF.z0 - 6) continue;
-        const cx = valleyX(z);
-        const hw = halfWidth(z);
-        for (let k = 0; k < (Math.random() < 0.5 ? 1 : 2); k++) {
-          const off = hw + 0.5 + Math.random() * (k ? 14 : 4);
-          const x = cx + side * off;
-          if (outside(x, z) < -1) continue;
-          if (this.traps.some((t) => Math.hypot(t.x - x, t.z - z) < 3)) continue;
-          put(x, z, 0.5 + Math.random() * (k ? 1.6 : 1.0));
+        if (Math.random() < 0.35 || (z < MASSIF.z1 + 4 && z > MASSIF.z0 - 6)) continue;
+        if (DENS.some((d) => Math.abs(z - d.mouth.z) < 5.5 && Math.sign(d.mouth.x - valleyX(d.mouth.z)) === side)) continue;
+        const big = 0.45 + Math.pow(Math.random(), 2) * 0.75;
+        const n = 2 + Math.floor(Math.random() * 4);
+        for (let k = 0; k < n; k++) {
+          const zz = z + (k ? (Math.random() - 0.5) * 4.5 : 0);
+          const foot = wallSpot(side, zz, 0.3).p;
+          const s = k ? big * (0.2 + Math.random() * 0.35) : big;
+          const x = foot.x - side * (k ? 0.2 + Math.random() * 1.8 : 0.35 + s * 0.5);
+          if (this.traps.some((t) => Math.hypot(t.x - x, t.z - zz) < 3)) continue;
+          put(x, zz, s, 1.1, 0.5);
         }
       }
     }
@@ -1317,13 +1354,7 @@ export class Level16Builder {
         put(x, zz, 0.7 + hash(z + k, 37) * (k === 0 ? 1.4 : 0.7), 0.35);
       }
     }
-    // Crags on the outcrops
-    for (const o of OUTCROPS)
-      for (let k = 0; k < 9; k++) {
-        const a = Math.random() * 6.28;
-        const r = Math.random() * o.r * 0.7;
-        put(o.x + Math.cos(a) * r, o.z + Math.sin(a) * r, 0.6 + Math.random() * 0.9, 0.5);
-      }
+    for (const o of OUTCROPS) this.buildOutcrop(o);
     // A broken fringe along the cliff's lip
     for (let x = -50; x < 60; x += 3 + Math.random() * 4) {
       const z = CLIFF_Z - fbm(x * 0.08, 3) * 1.2 - 1.2;
@@ -1331,6 +1362,84 @@ export class Level16Builder {
       put(x, z, 0.35 + Math.random() * 0.45, 0.6);
     }
     shapes.forEach((g, i) => this.instanced(g, this.rockMat, items[i]));
+  }
+
+  /** One outcrop: a crag of rock standing up out of the floor, sheer-sided, its top broken. (The ground's own hump is inside it.) */
+  private buildOutcrop(o: { x: number; z: number; r: number; h: number }): void {
+    const H = o.h * 1.3;
+    const na = 100;
+    const side = 30;
+    const cap = 6;
+    const base = groundY(o.x + o.r * 1.3, o.z);
+    // (round it once, and back to where it began without a seam)
+    const rock = (a: number, up: number): { out: number; ao: number } => {
+      const u = (a / (Math.PI * 2)) % 1;
+      const c = { ...crag(u * 6.283 * o.r + o.x * 13, up * 1.2) };
+      const k = smoothstep(0.86, 1, u);
+      if (k <= 0) return c;
+      const d = crag((u - 1) * 6.283 * o.r + o.x * 13, up * 1.2);
+      return { out: c.out + (d.out - c.out) * k, ao: c.ao + (d.ao - c.ao) * k };
+    };
+    const R = (a: number, up: number): number => {
+      // Not round: long one way, cornered; standing in as it goes up, in steps
+      const lobe = 1 + 0.15 * Math.sin(2 * a + o.x) + 0.1 * Math.sin(3 * a + o.z) + 0.05 * Math.sin(5 * a + o.x);
+      const t = Math.max(0, up / H);
+      return o.r * lobe * (1.04 - 0.42 * Math.pow(t, 1.15)) + rock(a, up).out * (0.45 + 0.35 * smoothstep(0, 3, up));
+    };
+    const pos: number[] = [];
+    const col: number[] = [];
+    const idx: number[] = [];
+    const p = new THREE.Vector3();
+    const c = new THREE.Color();
+    const rows = side + cap;
+    for (let i = 0; i <= na; i++) {
+      const a = ((i % na) / na) * Math.PI * 2;
+      const rim = H * (0.52 + 0.62 * ridged(Math.cos(a) * 1.3 + o.x, Math.sin(a) * 1.3 + o.z));
+      for (let j = 0; j <= rows; j++) {
+        let ao = 0.9;
+        if (j <= side) {
+          const up = -1.6 + (j / side) * (rim + 1.6);
+          const r = R(a, up);
+          p.set(o.x + Math.cos(a) * r, 0, o.z + Math.sin(a) * r);
+          const g = Math.min(base, groundY(o.x + Math.cos(a) * o.r * 1.25, o.z + Math.sin(a) * o.r * 1.25));
+          p.y = g + up + (base - g) * smoothstep(0, H, up);
+          ao = rock(a, up).ao * (0.7 + 0.3 * smoothstep(-0.5, 2.5, up));
+        } else {
+          // Over the top, in to the middle
+          const k = 1 - (j - side) / cap;
+          const r = R(a, rim) * k;
+          p.set(o.x + Math.cos(a) * r, 0, o.z + Math.sin(a) * r);
+          p.y = base + rim * k + H * 1.02 * (1 - k) + (ridged(p.x * 0.45, p.z * 0.45) - 0.45) * 4.2 * (1 - k * 0.7);
+        }
+        pos.push(p.x, p.y, p.z);
+        stone(p, ao, c);
+        col.push(c.r, c.g, c.b);
+      }
+    }
+    const n = rows + 1;
+    for (let i = 0; i < na; i++)
+      for (let j = 0; j < rows; j++) {
+        const a = i * n + j;
+        const b = a + n;
+        idx.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+    let geo: THREE.BufferGeometry = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo = hard(mergeVertices(geo, 1e-3));
+    geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, this.faceMat);
+    this.group.add(m);
+    this.shootables.push(m);
+    this.far.push({ obj: m, at: new THREE.Vector3(o.x, base, o.z), r: 122 });
+    // (what stops him: a ring of it, near enough the shape it is)
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const r = R(a, 1);
+      const w = o.r * 0.26;
+      this.trunks.push({ x: o.x + Math.cos(a) * (r - w * 0.92), z: o.z + Math.sin(a) * (r - w * 0.92), r: w, h: H });
+    }
   }
 
   // ------------------------------------------------------------- the forest
@@ -1369,8 +1478,8 @@ export class Level16Builder {
       if (x > POOL_A.x0 - 3 && x < POOL_A.x1 + 3 && z > POOL_A.z0 && z < POOL_A.z1 + 3) return false;
       if (z < -142) return false;
       for (const p of PONDS) if (Math.hypot(x - p.x, z - p.z) < p.r + 2) return false;
-      for (const o of OUTCROPS) if (Math.hypot(x - o.x, z - o.z) < o.r * 0.9) return false;
-      if (outside(x, z) > 1) return false;
+      for (const o of OUTCROPS) if (Math.hypot(x - o.x, z - o.z) < o.r * 1.2 + 0.4) return false;
+      if (outside(x, z) > -1.3) return false;
       return true;
     };
     this.clear = clear;
@@ -1406,7 +1515,10 @@ export class Level16Builder {
       // (nothing takes root on a bank as steep as a roof)
       if (Math.hypot(groundY(x + 0.8, z) - groundY(x - 0.8, z), groundY(x, z + 0.8) - groundY(x, z - 0.8)) > 1.5) continue;
       if (spots.some((s) => Math.abs(s.x - x) < 2.8 && Math.abs(s.z - z) < 2.8)) continue;
-      spots.push({ x, z, s: 0.8 + Math.random() * 0.7, ry: Math.random() * 6.28, p: Math.random() < 0.58, v: Math.floor(Math.random() * 4) });
+      const s = 0.8 + Math.random() * 0.7;
+      // (its crown clear of the walls: none growing into the rock)
+      if (outside(x, z) > -5 && !(roomFor(x, groundY(x, z) + 3.2 * s, z, 1.7 * s) && roomFor(x, groundY(x, z) + 5 * s, z, 1.9 * s))) continue;
+      spots.push({ x, z, s, ry: Math.random() * 6.28, p: Math.random() < 0.58, v: Math.floor(Math.random() * 4) });
     }
     const q = new THREE.Quaternion();
     const by: Inst[][] = shapes.map(() => []);
@@ -1625,104 +1737,139 @@ export class Level16Builder {
     const e = new THREE.Euler();
     const shapes = [0, 1, 2].map((v) => giantMushroom(v));
     const items: Inst[][] = [[], [], []];
-    const stood: { x: number; z: number }[] = [];
-    const grow = (x: number, z: number, v: number, s: number, onWall: boolean): void => {
+    const stood: { x: number; z: number; r: number; top: number }[] = [];
+    /** One grown at (x, z), if there's room: its cap clear of the walls, the ground, the trees and the other caps. */
+    const grow = (x: number, z: number, v: number, s: number): boolean => {
+      if (!this.clear(x, z)) return false;
+      const y = groundY(x, z);
+      const tall = 0.9 + Math.random() * 0.25;
+      const r = shapes[v].r * s * 1.08;
+      const top = y + shapes[v].h * s * tall;
+      for (let a = 0; a < 6; a++) if (Math.abs(groundY(x + Math.cos(a * 1.05) * 1.3 * s, z + Math.sin(a * 1.05) * 1.3 * s) - y) > 0.55) return false;
+      if (!roomFor(x, top - r * 0.35, z, r + 0.3)) return false;
+      if (this.trunks.some((t) => Math.hypot(t.x - x, t.z - z) < r + t.r + 0.5)) return false;
+      if (stood.some((t) => {
+        const d = Math.hypot(t.x - x, t.z - z);
+        return d < (t.top < top ? t.r : r) + 0.45 || (d < t.r + r && Math.abs(t.top - top) < 0.45 * (t.r + r));
+      })) return false;
       const c = this.hue(z);
-      q.setFromEuler(e.set((Math.random() - 0.5) * 0.14, Math.random() * 6.28, (Math.random() - 0.5) * 0.14));
-      items[v].push({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, groundY(x, z) - 0.12, z), q, new THREE.Vector3(s, s * (0.9 + Math.random() * 0.25), s)), c: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.12) });
-      this.glows.push({ x, z, r: shapes[v].r * s * 3.4, color: c, k: onWall ? 0.6 : 0.75, veins: onWall ? 0 : 3 });
-      if (!onWall) this.trunks.push({ x, z, r: shapes[v].stem * s, h: shapes[v].h * s });
-      stood.push({ x, z });
+      q.setFromEuler(e.set((Math.random() - 0.5) * 0.1, Math.random() * 6.28, (Math.random() - 0.5) * 0.1));
+      items[v].push({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y - 0.12, z), q, new THREE.Vector3(s, s * tall, s)), c: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.12) });
+      this.glows.push({ x, z, r: shapes[v].r * s * 3.4, color: c, k: 0.75, veins: 3 });
+      stood.push({ x, z, r, top });
+      return true;
     };
-    const free = (x: number, z: number): boolean => this.clear(x, z) && !stood.some((t) => Math.hypot(t.x - x, t.z - z) < 2.6) && !this.trunks.some((t) => Math.abs(t.x - x) < 1.8 && Math.abs(t.z - z) < 1.8);
-    for (let k = 0, n = 0; k < 900 && n < 24; k++) {
+    for (let k = 0, n = 0; k < 4000 && n < 30; k++) {
       const z = -138 + Math.random() * 270;
       const x = valleyX(z) + (Math.random() - 0.5) * 2 * (halfWidth(z) - 2);
-      if (!free(x, z) || stood.some((t) => Math.hypot(t.x - x, t.z - z) < 13)) continue;
+      if (stood.some((t) => Math.hypot(t.x - x, t.z - z) < 11)) continue;
+      if (!grow(x, z, Math.random() < 0.6 ? 1 : 0, 0.85 + Math.random() * 0.45)) continue;
       n++;
-      grow(x, z, Math.random() < 0.6 ? 1 : 0, 0.85 + Math.random() * 0.45, false);
-      for (let j = 0; j < 3; j++) {
+      for (let j = 0; j < 8; j++) {
         const a = Math.random() * 6.28;
-        const d = 2.8 + Math.random() * 2.2;
-        const xx = x + Math.cos(a) * d;
-        const zz = z + Math.sin(a) * d;
-        if (free(xx, zz)) grow(xx, zz, j ? 2 : 0, 0.6 + Math.random() * 0.5, false);
+        const d = 2.4 + Math.random() * 2.6;
+        grow(x + Math.cos(a) * d, z + Math.sin(a) * d, j % 3 ? 2 : 0, 0.55 + Math.random() * 0.45);
       }
     }
-    // Up on the ledges
-    for (let k = 0; k < 34; k++) {
-      const z = -145 + (k / 34) * 285 + Math.random() * 6;
-      if (z < MASSIF.z1 + 3 && z > MASSIF.z0 - 3) continue;
-      const side = k % 2 ? 1 : -1;
-      const x = valleyX(z) + side * (halfWidth(z) + 5 + Math.random() * 11);
-      if (outside(x, z) < 2) continue;
-      grow(x, z, Math.floor(Math.random() * 3), 0.8 + Math.random() * 0.7, true);
-    }
+    // (their stems stop him; pushed after, so one's own stand isn't kept off by it)
+    items.forEach((l, v) => l.forEach((it) => {
+      const m = it.m.elements;
+      const s = Math.hypot(m[0], m[1], m[2]);
+      this.trunks.push({ x: m[12], z: m[14], r: shapes[v].stem * s, h: shapes[v].h * s });
+    }));
     shapes.forEach((s, v) => this.instanced(s.geo, this.bio, items[v], 0, 105));
     // ---- Crystals
     const crystal = air(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.15 }), { lum: true, own: true });
     const cl = [crystalCluster(0), crystalCluster(1)];
     const cs: Inst[][] = [[], []];
-    const set = (x: number, z: number, s: number, c = this.hue(z)): void => {
-      q.setFromEuler(e.set((Math.random() - 0.5) * 0.7, Math.random() * 6.28, (Math.random() - 0.5) * 0.7));
-      cs[Math.random() < 0.5 ? 0 : 1].push({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, groundY(x, z) - 0.1 * s, z), q, new THREE.Vector3(s, s, s)), c: new THREE.Color(c) });
-      this.glows.push({ x, z, r: 3.6 * s + 1.5, color: c, k: 0.7 });
+    /** Broken out of the rock at `p`, the way it faces. */
+    const set = (p: THREE.Vector3, n: THREE.Vector3, s: number, c = this.hue(p.z)): void => {
+      const up = n.clone().lerp(new THREE.Vector3(0, 1, 0), 0.35).normalize();
+      q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6.28));
+      cs[Math.random() < 0.5 ? 0 : 1].push({ m: new THREE.Matrix4().compose(p.clone().addScaledVector(up, -0.14 * s), q, new THREE.Vector3(s, s, s)), c: new THREE.Color(c) });
+      this.glows.push({ x: p.x + n.x * 0.8, z: p.z + n.z * 0.8, r: 3.6 * s + 1.5, color: c, k: 0.7 });
     };
     for (let z = -200; z < 142; z += 5 + Math.random() * 5)
       for (const side of [-1, 1]) {
         if (Math.random() < 0.4 || (z < MASSIF.z1 + 4 && z > MASSIF.z0 - 6)) continue;
         if (z < CHASM.z1 + 2 && z > CHASM.z0 - 2) continue;
-        const x = valleyX(z) + side * (halfWidth(z) + (Math.random() < 0.6 ? 0.5 : 4 + Math.random() * 9));
-        const o = outside(x, z);
-        if (o < -2.5 || DENS.some((d) => Math.hypot(d.mouth.x - x, d.mouth.z - z) < 3.2)) continue;
-        set(x, z, 0.6 + Math.random() * 1.3);
+        if (DENS.some((d) => Math.abs(d.mouth.z - z) < 4.5)) continue;
+        const { p, n } = wallSpot(side, z, Math.random() < 0.6 ? 0.1 + Math.random() * 0.5 : 2.5 + Math.random() * 8);
+        if (n.y < -0.4) continue;
+        set(p, n, 0.5 + Math.random() * 0.9);
       }
     for (const o of OUTCROPS)
       for (let k = 0; k < 3; k++) {
         const a = Math.random() * 6.28;
-        set(o.x + Math.cos(a) * o.r * 0.7, o.z + Math.sin(a) * o.r * 0.7, 0.7 + Math.random() * 0.9);
+        const x = o.x + Math.cos(a) * o.r * 1.12;
+        const z = o.z + Math.sin(a) * o.r * 1.12;
+        set(new THREE.Vector3(x, groundY(x, z), z), new THREE.Vector3(Math.cos(a) * 0.6, 0.8, Math.sin(a) * 0.6), 0.5 + Math.random() * 0.6);
       }
     cl.forEach((g, v) => this.instanced(g, crystal, cs[v], 0, 105));
-    // ---- On the massif's two faces, and the cliff: shelves of fungus, roots hanging down
-    const shelf: Inst[] = [];
-    const roots: Inst[] = [];
-    const face = (x: number, y: number, z: number, out: 1 | -1): number => z + out * (0.6 + this.bulge(x, y, z));
-    for (const [z, out] of [[MASSIF.z1, 1], [MASSIF.z0, -1]] as const)
-      for (let k = 0; k < 34; k++) {
-        const x = MASSIF.x0 + 6 + Math.random() * (MASSIF.x1 - MASSIF.x0 - 12);
-        const y = WATER_Y + 1.6 + Math.pow(Math.random(), 1.4) * 21;
-        if (Math.abs(x) < 7 && y < CEIL_Y + 4) continue;
-        const c = this.hue(z);
-        const s = 0.6 + Math.random() * 1.3;
-        const ry = (out > 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.5;
-        q.setFromEuler(e.set(0, ry, (Math.random() - 0.5) * 0.3));
-        shelf.push({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, face(x, y, z, out) - out * 0.1), q, new THREE.Vector3(s, s, s)), c: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.1) });
-        if (y < WATER_Y + 7) this.glows.push({ x, z: z + out * 2.6, r: 5 * s, color: c, k: 0.6 });
-        if (k % 2) {
-          const yy = y + 4 + Math.random() * 6;
-          const xx = x + (Math.random() - 0.5) * 9;
-          q.setFromEuler(e.set(0, out > 0 ? 0 : Math.PI, 0));
-          roots.push({ m: new THREE.Matrix4().compose(new THREE.Vector3(xx, yy, face(xx, yy - 2, z, out) + out * 0.15), q, new THREE.Vector3(1.2, 1 + Math.random() * 0.5, 1.2)), c: new THREE.Color(this.hue(z)) });
-        }
+    // ---- On the rock: shelves of fungus let into it, and roots come out of it and grown down it. Every plate and
+    // every root's put on the face where that one is, so there's nothing hanging off nothing
+    const plates: Inst[][] = [[], [], [], [], []];
+    const strands = new Map<string, THREE.BufferGeometry[]>();
+    const clump = (probe: Probe, s: number, z: number, low: boolean): void => {
+      const c = this.hue(z);
+      const l = shelfClump(probe, s);
+      for (const it of l) plates[it.v].push({ m: it.m, c: new THREE.Color(c).lerp(new THREE.Color(0xffffff), 0.1) });
+      if (low && l.length) {
+        const m = l[0].m.elements;
+        this.glows.push({ x: m[12] + m[8] * 1.6, z: m[14] + m[10] * 1.6, r: 5 * s, color: c, k: 0.6 });
       }
-    for (let x = -30; x < 45; x += 3 + Math.random() * 5) {
-      const zc = CLIFF_Z - fbm(x * 0.08, 3) * 1.2;
-      if (outside(x, zc) > 1) continue;
-      const y = groundY(x, zc - 1.6);
-      if (Math.random() < 0.6) roots.push({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y - 0.1, zc + 0.55), q.setFromEuler(e.set(0, 0, 0)), new THREE.Vector3(1, 0.55 + Math.random() * 0.25, 1)), c: new THREE.Color(0x48e8ff) });
-      else {
-        const c = this.hue(CLIFF_Z + 4);
-        const s = 0.4 + Math.random() * 0.4;
-        shelf.push({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y - 1.2 - Math.random() * 2, zc + 0.5), q.setFromEuler(e.set(0, 0, 0)), new THREE.Vector3(s, s, s)), c: new THREE.Color(c) });
-        this.glows.push({ x, z: zc + 2.4, r: 4.5, color: c, k: 0.6 });
+    };
+    const curtain = (probe: Probe, n: number, len: number, z: number): void => {
+      const c = this.hue(z);
+      for (let k = 0; k < n; k++) {
+        const pts = rootLine(probe, (k - (n - 1) / 2) * 0.32 + (Math.random() - 0.5) * 0.3, len * (0.4 + Math.random() * 0.6), Math.random);
+        if (!pts) continue;
+        const key = `${Math.floor(z / 34)},${pts[0].x < valleyX(z) ? 0 : 1}`;
+        let l = strands.get(key);
+        if (!l) strands.set(key, (l = []));
+        l.push(rootStrand(pts, 0.022 + Math.random() * 0.02, k % 3 === 0 ? c : null));
+      }
+    };
+    for (const [z, out] of [[MASSIF.z1, 1], [MASSIF.z0, -1]] as const) {
+      const at = (x: number, y: number): number => z + out * (0.6 + this.bulge(x, y, z));
+      for (let k = 0; k < 44; k++) {
+        const x = MASSIF.x0 + 8 + Math.random() * (MASSIF.x1 - MASSIF.x0 - 16);
+        const y = WATER_Y + 1.8 + Math.pow(Math.random(), 1.4) * 20;
+        if (Math.abs(x) < 7.5 && y < CEIL_Y + 5.5) continue;
+        const probe: Probe = (du, dv) => (y + dv < WATER_Y + 0.7 ? null : this.onFace(at, out, x + du, y + dv));
+        if (k % 3) clump(probe, 0.6 + Math.random() * 1.1, z, y < WATER_Y + 7);
+        else curtain(probe, 5 + Math.floor(Math.random() * 6), Math.min(6, y - WATER_Y - 1), z);
       }
     }
+    // The canyon's walls
+    for (let z = -138; z < 140; z += 2.5 + Math.random() * 4)
+      for (const side of [-1, 1]) {
+        if (Math.random() < 0.35 || (z < MASSIF.z1 + 4 && z > MASSIF.z0 - 4) || DENS.some((d) => Math.abs(d.mouth.z - z) < 5)) continue;
+        const up = 2.2 + Math.pow(Math.random(), 1.5) * 12;
+        const probe: Probe = (du, dv) => (up + dv < 0.5 ? null : wallSpot(side, z + du, up + dv));
+        if (Math.random() < 0.6) clump(probe, 0.45 + Math.random() * 0.9, z, up < 6);
+        else curtain(probe, 3 + Math.floor(Math.random() * 6), Math.min(5, up - 0.8), z);
+      }
+    // The cliff across it
+    for (let x = -30; x < 45; x += 3 + Math.random() * 5) {
+      const zc = CLIFF_Z - fbm(x * 0.08, 3) * 1.2;
+      if (outside(x, zc) > -1.5) continue;
+      const top = groundY(x, zc - 1.6);
+      const bot = groundY(x, zc + 1.6);
+      if (Math.random() < 0.6) curtain((du, dv) => (top - 0.75 + dv < bot + 0.3 ? null : this.onFace((a, b) => this.cliffZ(a, b), 1, x + du, top - 0.75 + dv)), 5, 3.4, CLIFF_Z + 4);
+      else clump((du, dv) => this.onFace((a, b) => this.cliffZ(a, b), 1, x + du, top - 1.6 - Math.min(1.2, Math.abs(x) * 0.05) + dv), 0.4 + Math.random() * 0.4, CLIFF_Z + 4, true);
+    }
     const wall = air(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, side: THREE.DoubleSide }), { lum: true, own: true, back: 0.8 });
-    this.instanced(shelves(), wall, shelf, 0, 105);
-    this.instanced(hangingRoots(), wall, roots, 0, 80);
+    plates.forEach((l, v) => l.length && this.instanced(shelf(v), wall, l, 0, 105));
+    for (const l of strands.values()) {
+      const m = new THREE.Mesh(whole(l), wall);
+      m.geometry.computeBoundingBox();
+      this.group.add(m);
+      this.chunks.push({ mesh: m, lo: 0, hi: 85, z0: m.geometry.boundingBox!.min.z, z1: m.geometry.boundingBox!.max.z });
+    }
   }
 
-  /** In the air: specks adrift, the star's beams between the walls, the drifters over it all. */
+  /** In the air: specks adrift, the star's beams between the walls. */
   private buildAir(): void {
     this.group.add(spores(520, 46, 15, [0x7af0ff, 0xc08aff, 0xa8ff7a, 0xffb86a], 0.9));
     const bs: { x: number; y: number; z: number; w: number; l: number }[] = [];
@@ -1733,13 +1880,6 @@ export class Level16Builder {
       bs.push({ x, y: groundY(x, z) - 1, z, w: 1.6 + Math.random() * 3.4, l: 30 + Math.random() * 16 });
     }
     this.group.add(beams(bs, 0.34));
-    const ds: { x: number; y: number; z: number; s: number; color: number }[] = [];
-    for (let k = 0; k < 18; k++) {
-      const z = -190 + ((k + Math.random()) / 18) * 320;
-      const x = valleyX(z) + (Math.random() - 0.5) * 1.1 * halfWidth(z);
-      ds.push({ x, y: Math.max(5, groundY(x, z)) + 8 + Math.random() * 8, z, s: 0.7 + Math.random() * 1.1, color: this.hue(z) });
-    }
-    this.group.add(drifters(ds));
   }
 
   // ------------------------------------------------------------- the survey station
@@ -1961,11 +2101,7 @@ export class Level16Builder {
       if ((o as THREE.Mesh).isMesh) this.shootables.push(o);
     });
     // Dried blood under him, dark and spread
-    const stain = new THREE.Mesh(new THREE.CircleGeometry(1.2, 24), new THREE.MeshStandardMaterial({ color: 0x2a0606, roughness: 0.4, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }));
-    stain.rotation.x = -Math.PI / 2;
-    stain.position.set(0.1, 0.04, 0.2);
-    stain.scale.set(1, 1.5, 1);
-    g.add(stain);
+    this.stain(x + 0.1, z + 0.1, 1.05);
     // Things from his pack: a torch, a canteen, a cracked tablet, a flare burnt out
     const dark = new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.6, metalness: 0.4 });
     const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.2, 10), new THREE.MeshStandardMaterial({ color: 0xe0b020, roughness: 0.5 }));
@@ -2660,75 +2796,168 @@ export class Level16Builder {
   }
 
   /**
-   * The cave's mouth in the canyon's end wall: an arch of broken rock, a
-   * short way in going dark, crystals glowing at its edges. Part two is in
-   * there. Shut (a gate he can't see) till he has the big one's cannons.
+   * The cave's mouth in the canyon's end wall: the survey company's gate set
+   * in the rock across it (AlienGate), shut. Part two is behind it.
    */
   private buildCaveMouth(): Level16Data['portal'] {
-    const rock = this.rockMat;
-    const y = CAVE_Y;
-    const g = new THREE.Group();
-    g.position.set(CAVE_X, y, CAVE_MOUTH_Z);
-    this.group.add(g);
-    const arch = new THREE.TorusGeometry(4.2, 1.5, 14, 40, Math.PI);
-    const ap = arch.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < ap.count; i++) {
-      const x = ap.getX(i);
-      const yy = ap.getY(i);
-      const z = ap.getZ(i);
-      const k = 1 + (ridged(x * 0.5 + 4, yy * 0.5 + z) - 0.45) * 0.8;
-      ap.setXYZ(i, x * (0.95 + 0.1 * k), yy * k, z * k * 1.4);
+    const y = CAVE_Y + 0.02;
+    const gate = buildGate();
+    gate.group.position.set(CAVE_X, y, CAVE_MOUTH_Z);
+    this.group.add(gate.group);
+    this.gate = gate;
+    this.far.push({ obj: gate.group, at: gate.group.position.clone(), r: 118 });
+    gate.group.traverse((o) => void ((o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && this.shootables.push(o)));
+    const { w, fw, fh, deep } = GATE;
+    const z = CAVE_MOUTH_Z;
+    // The posts, the walls of the way in, its end; the leaves across it
+    for (const s of [-1, 1]) {
+      const [a, b] = s < 0 ? [CAVE_X - fw, CAVE_X - w] : [CAVE_X + w, CAVE_X + fw];
+      this.collide(a, y - 1, z - 0.7, b, y + fh, z + 0.78);
+      this.collide(s < 0 ? CAVE_X - w - 1 : CAVE_X + w, y - 1, z - deep - 1, s < 0 ? CAVE_X - w : CAVE_X + w + 1, y + fh, z - 0.6);
     }
-    arch.deleteAttribute('uv');
-    arch.computeVertexNormals();
-    const am = new THREE.Mesh(arch, rock);
-    am.position.set(0, -0.8, 0.6);
-    am.scale.set(1, 1.25, 1);
-    g.add(am);
-    this.shootables.push(am);
-    // The way in: a hollow going back into the rock and into the dark
-    const tunnel = new THREE.CylinderGeometry(3.4, 3.4, 10, 24, 6, true, -Math.PI / 2, Math.PI);
-    tunnel.rotateX(Math.PI / 2);
-    tunnel.rotateZ(Math.PI / 2);
-    const tp = tunnel.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < tp.count; i++) {
-      const k = 1 + fbm(tp.getX(i) * 0.5, tp.getY(i) * 0.5 + tp.getZ(i) * 0.3) * 0.2;
-      tp.setXYZ(i, tp.getX(i) * k, Math.max(0, tp.getY(i) * k), tp.getZ(i));
-    }
-    tunnel.computeVertexNormals();
-    const tm = new THREE.Mesh(tunnel, new THREE.MeshStandardMaterial({ map: rock.map, color: 0x5a5650, roughness: 0.6, side: THREE.DoubleSide }));
-    tm.position.set(0, -0.05, -5);
-    g.add(tm);
-    const back = new THREE.Mesh(new THREE.CircleGeometry(3.6, 24), new THREE.MeshBasicMaterial({ color: 0x000000 }));
-    back.position.set(0, 1.5, -9.8);
-    g.add(back);
-    // Darker the further in: veils of black, so the way in reads as going on into the dark
-    const veil = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42, depthWrite: false });
-    for (const z of [-2.5, -4.5, -6.5, -8.5]) {
-      const v = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 6.4), veil);
-      v.position.set(0, 2.6, z);
-      g.add(v);
-    }
-    const crystal = new THREE.MeshStandardMaterial({ color: 0x0a2a3a, emissive: 0x40d8ff, emissiveIntensity: 1.4, roughness: 0.15 });
-    this.glowMats.push(crystal);
-    for (let k = 0; k < 14; k++) {
-      const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), crystal);
-      s.scale.set(0.6, 2.2 + Math.random(), 0.6);
-      const side = k % 2 ? 1 : -1;
-      s.position.set(side * (2.6 + Math.random() * 0.6), 0.3 + Math.random() * 2.5, -1 - Math.random() * 6);
-      s.rotation.set((Math.random() - 0.5) * 1.2, Math.random() * 3, side * 0.5);
-      g.add(s);
-    }
-    fold(g, [am]);
-    this.far.push({ obj: g, at: g.position.clone(), r: 112 });
-    // Walls of the way in, and the end of it; the gate across its mouth
-    this.collide(CAVE_X - 4.6, y - 1, CAVE_MOUTH_Z - 11, CAVE_X - 3.2, y + 6, CAVE_MOUTH_Z + 1);
-    this.collide(CAVE_X + 3.2, y - 1, CAVE_MOUTH_Z - 11, CAVE_X + 4.6, y + 6, CAVE_MOUTH_Z + 1);
-    this.collide(CAVE_X - 4.6, y - 1, CAVE_MOUTH_Z - 12, CAVE_X + 4.6, y + 6, CAVE_MOUTH_Z - 10);
-    this.caveGate = this.collide(CAVE_X - 3.3, y - 1, CAVE_MOUTH_Z - 0.4, CAVE_X + 3.3, y + 6, CAVE_MOUTH_Z + 0.2);
+    this.collide(CAVE_X - w - 1, y - 1, z - deep - 2, CAVE_X + w + 1, y + fh, z - deep - 0.5);
+    this.caveGate = this.collide(CAVE_X - w - 0.1, y - 1, z - 0.5, CAVE_X + w + 0.1, y + fh, z - 0.1);
     // (the scene's portal hooks: a disc to drive, nothing to show)
     const disc = new THREE.ShaderMaterial({ uniforms: { uT: { value: 0 }, uK: { value: 0 } } });
-    return { group: g, disc, at: new THREE.Vector3(CAVE_X, y + 0.5, CAVE_MOUTH_Z - 2.5) };
+    this.buildCamp();
+    return { group: gate.group, disc, at: new THREE.Vector3(CAVE_X, y + 0.5, z - 3.4) };
+  }
+
+  /**
+   * By the gate: the last camp of whoever ran it. A work light on a tripod,
+   * long dead; two crates, one he's sat down against and not got up from (the
+   * scene puts him there, in his suit); a bedroll, a lamp, an oxygen bottle.
+   */
+  private buildCamp(): void {
+    const g = new THREE.Group();
+    const at = new THREE.Vector3(CAVE_X + 8.2, 0, CAVE_MOUTH_Z + 4.6);
+    at.y = groundY(at.x, at.z);
+    g.position.copy(at);
+    // Facing back along the canyon and in toward the gate
+    g.rotation.y = -0.7;
+    this.group.add(g);
+    g.updateMatrixWorld(true);
+    /** The ground under a spot in the camp, in the camp's own frame. */
+    const lie = (x: number, z: number): number => {
+      const p = new THREE.Vector3(x, 0, z).applyMatrix4(g.matrixWorld);
+      return groundY(p.x, p.z) - at.y;
+    };
+    const M = (color: number, roughness = 0.6, metalness = 0.2): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    const shell = M(0x5a5f52, 0.7, 0.15);
+    const dark = M(0x232528, 0.65, 0.4);
+    const metal = M(0x8a8f94, 0.4, 0.75);
+    const cloth = M(0x7a3f22, 0.95, 0);
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Mesh => {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(x, y, z);
+      o.rotation.set(rx, ry, rz);
+      g.add(o);
+      return o;
+    };
+    /** An equipment case: ribbed, latched, its corners capped. */
+    const crate = (x: number, z: number, w: number, h: number, d: number, ry: number, lift = 0): void => {
+      const y = lie(x, z) + h / 2 - 0.02 + lift;
+      const c = new THREE.Group();
+      c.position.set(x, y, z);
+      c.rotation.y = ry;
+      g.add(c);
+      const b = (sx: number, sy: number, sz: number, px: number, py: number, pz: number, m: THREE.Material): void => {
+        const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m);
+        o.position.set(px, py, pz);
+        c.add(o);
+      };
+      b(w, h * 0.62, d, 0, -h * 0.19, 0, shell);
+      b(w, h * 0.35, d, 0, h * 0.325, 0, shell);
+      b(w * 0.97, h * 0.05, d * 0.97, 0, h * 0.135, 0, dark);
+      for (const px of [-0.36, 0, 0.36]) for (const s of [-1, 1]) b(w * 0.07, h * 0.9, 0.03, px * w, 0, s * (d / 2 + 0.008), shell);
+      for (const px of [-0.2, 0.2]) b(0.07, 0.12, 0.03, px * w, h * 0.13, d / 2 + 0.03, metal);
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) b(0.07, 0.07, 0.07, (sx * (w - 0.05)) / 2, (sy * (h - 0.05)) / 2, (sz * (d - 0.05)) / 2, dark);
+      for (const s of [-1, 1]) b(0.03, 0.035, d * 0.34, s * (w / 2 + 0.025), h * 0.02, 0, metal);
+    };
+    crate(0, -0.42, 1.15, 0.62, 0.6, 0);
+    crate(1.25, -0.2, 0.75, 0.46, 0.5, 0.5);
+    // Work light: a tripod, its head tipped over, the glass broken
+    {
+      const x = -1.7;
+      const z = -0.5;
+      const y = lie(x, z);
+      for (let k = 0; k < 3; k++) {
+        const a = k * 2.094 + 0.4;
+        const foot = new THREE.Vector3(x + Math.cos(a) * 0.55, y, z + Math.sin(a) * 0.55);
+        const head = new THREE.Vector3(x, y + 1.25, z);
+        const d = foot.clone().sub(head);
+        const leg = add(new THREE.CylinderGeometry(0.016, 0.02, d.length(), 8), metal, 0, 0, 0);
+        leg.position.copy(head).addScaledVector(d, 0.5);
+        leg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+      }
+      add(new THREE.CylinderGeometry(0.02, 0.02, 0.7, 8), metal, x, y + 1.55, z);
+      add(new THREE.BoxGeometry(0.44, 0.3, 0.12), dark, x, y + 1.86, z, 0.75, 0.3);
+      add(new THREE.BoxGeometry(0.36, 0.22, 0.01), M(0x50565a, 0.2, 0.5), x + 0.015, y + 1.815, z + 0.052, 0.75, 0.3);
+    }
+    // Bedroll, laid out and never slept in again; an oxygen bottle; a mug; wrappers
+    {
+      const roll = new THREE.BoxGeometry(0.62, 0.05, 1.7, 8, 1, 18);
+      const p = roll.getAttribute('position');
+      const x0 = 2.1;
+      const z0 = 1.35;
+      for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + lie(x0 + p.getX(i), z0 + p.getZ(i)) + 0.04 + fbm(p.getX(i) * 4, p.getZ(i) * 3) * 0.05);
+      roll.computeVertexNormals();
+      add(roll, cloth, x0, 0, z0);
+      add(new THREE.CylinderGeometry(0.11, 0.11, 0.58, 20), cloth, x0, lie(x0, z0 - 0.75) + 0.16, z0 - 0.78, 0, 0, Math.PI / 2);
+    }
+    add(new THREE.CapsuleGeometry(0.085, 0.42, 6, 20), M(0xb7b2a2, 0.45, 0.3), -0.95, lie(-0.95, 0.35) + 0.08, 0.35, Math.PI / 2, 0, 0.7);
+    add(new THREE.CylinderGeometry(0.03, 0.03, 0.07, 12), metal, -0.78, lie(-0.78, 0.15) + 0.09, 0.15, Math.PI / 2, 0, 0.7);
+    add(new THREE.CylinderGeometry(0.04, 0.036, 0.09, 18, 1, true), metal, 0.42, lie(0, -0.42) + 0.65, -0.4);
+    // The lantern: still going, just
+    {
+      const x = -0.36;
+      const y = lie(0, -0.42) + 0.6;
+      add(new THREE.CylinderGeometry(0.07, 0.08, 0.04, 16), dark, x, y + 0.02, -0.42);
+      add(new THREE.CylinderGeometry(0.055, 0.055, 0.13, 16), new THREE.MeshStandardMaterial({ color: 0x3a2508, emissive: 0xffa040, emissiveIntensity: 2.2 }), x, y + 0.105, -0.42);
+      add(new THREE.CylinderGeometry(0.045, 0.07, 0.04, 16), dark, x, y + 0.19, -0.42);
+      this.glows.push({ x: at.x, z: at.z + 0.4, r: 4.4, color: 0xffa050, k: 0.5, veins: 0 });
+    }
+    fold(g, [], this.shootables);
+    this.far.push({ obj: g, at, r: 90 });
+    const c = new THREE.Vector3(0.3, 0, -0.42).applyMatrix4(g.matrixWorld);
+    this.collide(c.x - 0.75, at.y - 1, c.z - 0.65, c.x + 0.75, at.y + 0.65, c.z + 0.65);
+    this.stain(at.x - 0.1, at.z + 0.35, 0.75);
+    // Sat on the ground, his back to the crate, looking out the way the camp faces
+    const sit = new THREE.Vector3(0.05, 0, 0.12).applyMatrix4(g.matrixWorld);
+    this.scout = { at: sit.setY(groundY(sit.x, sit.z)), yaw: g.rotation.y, card: keycard() };
+  }
+
+  /** Blood long dried into the ground: a ragged patch lying on it, whatever way it slopes. */
+  private stain(x: number, z: number, r: number): void {
+    const pos: number[] = [];
+    const col: number[] = [];
+    const idx: number[] = [];
+    const A = 40;
+    const N = 6;
+    for (let i = 0; i < A; i++)
+      for (let j = 0; j <= N; j++) {
+        const a = (i / A) * Math.PI * 2;
+        const e = r * (0.75 + fbm(Math.cos(a) * 1.4 + x, Math.sin(a) * 1.4 + z) * 0.9 + 0.12 * Math.sin(a * 7 + x)) * (j / N);
+        const px = x + Math.cos(a) * e;
+        const pz = z + Math.sin(a) * e * 1.3;
+        pos.push(px, groundY(px, pz) + 0.022, pz);
+        col.push(1, 1, 1, 0.8 * (1 - smoothstep(0.7, 1, j / N)));
+      }
+    for (let i = 0; i < A; i++)
+      for (let j = 0; j < N; j++) {
+        const a = i * (N + 1) + j;
+        const b = ((i + 1) % A) * (N + 1) + j;
+        idx.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    this.stainMat ??= new THREE.MeshStandardMaterial({ color: 0x1a0506, roughness: 0.95, envMapIntensity: 0, transparent: true, vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, side: THREE.DoubleSide });
+    const m = new THREE.Mesh(geo, this.stainMat);
+    this.group.add(m);
+    this.far.push({ obj: m, at: new THREE.Vector3(x, 0, z), r: 60 });
   }
 
   // ------------------------------------------------------------- the tracker's map

@@ -473,11 +473,12 @@ export function crystalCluster(v: number): THREE.BufferGeometry {
   return whole(parts);
 }
 
-/** Shelf fungus for a rock face: broad half-rounds one over another, out along +z, lit from underneath. */
-export function shelves(): THREE.BufferGeometry {
-  const R = rng(613);
+/** One plate of shelf fungus for a rock face, a metre round: a broad half-round out along +z, lit from underneath. (AlienCrag's shelfClump puts them on the rock, a few together.) */
+export function shelf(v: number): THREE.BufferGeometry {
+  const R = rng(613 + v * 31);
   const parts: THREE.BufferGeometry[] = [];
-  for (const [x, y, r, d] of [[-0.35, -0.85, 0.62, 0.8], [0.3, -0.42, 1.0, 1], [-0.45, 0.02, 0.78, 0.85], [0.2, 0.42, 0.55, 0.75], [-0.2, 0.78, 0.36, 0.7]]) {
+  {
+    const [x, y, r, d] = [0, 0, 1, [0.8, 1, 0.85, 0.75, 0.7][v % 5]];
     // Each a thick half-round: humped on top and ringed with its years, its edge rolled over, pale pores beneath
     const prof = [
       [0.001, 0.2],
@@ -491,12 +492,12 @@ export function shelves(): THREE.BufferGeometry {
       [0.4, -0.2],
       [0.12, -0.34]
     ].map(([a, b]) => new THREE.Vector2(a * r, b * r));
-    const g = new THREE.LatheGeometry(prof, 22, -Math.PI * 0.62, Math.PI * 1.24);
+    const g = new THREE.LatheGeometry(prof, 20, -Math.PI * 0.62, Math.PI * 1.24);
     const p = g.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < p.count; i++) {
       const a = Math.atan2(p.getX(i), p.getZ(i));
-      const w = 1 + Math.sin(a * 5 + r * 9) * 0.06 + Math.sin(a * 11 + x * 7) * 0.025;
-      p.setXYZ(i, p.getX(i) * w * 1.1, p.getY(i) + Math.sin(a * 3 + y * 5) * 0.05 * r, p.getZ(i) * w * d);
+      const w = 1 + Math.sin(a * 5 + v * 2) * 0.06 + Math.sin(a * 11 + v * 7) * 0.025;
+      p.setXYZ(i, p.getX(i) * w * 1.1, p.getY(i) + Math.sin(a * 3 + v * 5) * 0.05 * r, p.getZ(i) * w * d);
     }
     g.computeVertexNormals();
     g.rotateX((R() - 0.5) * 0.2);
@@ -517,25 +518,16 @@ export function shelves(): THREE.BufferGeometry {
   return whole(parts);
 }
 
-/** Roots hanging down a rock face: a curtain of them, some with a bead of light at the end. Down from the origin. */
-export function hangingRoots(): THREE.BufferGeometry {
-  const R = rng(827);
-  const parts: THREE.BufferGeometry[] = [];
-  for (let k = 0; k < 11; k++) {
-    const x = (k - 5) * 0.34 + (R() - 0.5) * 0.3;
-    const len = 2.2 + R() * 4.2;
-    const z = 0.1 + R() * 0.35;
-    const c = new THREE.CatmullRomCurve3([new THREE.Vector3(x, 0.3, -0.2), new THREE.Vector3(x + (R() - 0.5) * 0.3, -len * 0.3, z + 0.12), new THREE.Vector3(x + (R() - 0.5) * 0.5, -len * 0.7, z), new THREE.Vector3(x + (R() - 0.5) * 0.4, -len, z + 0.05)]);
-    parts.push(part(tube(c, 8, 4, (u) => 0.036 * (1 - u * 0.75)), 0x9a8a98, 0.015));
-    if (k % 3 === 0) {
-      const e = c.getPointAt(1);
-      const b = new THREE.SphereGeometry(0.075, 7, 6);
-      b.scale(1, 1.5, 1);
-      b.translate(e.x, e.y - 0.06, e.z);
-      parts.push(part(b, 0xffffff, 1));
-    }
-  }
-  return whole(parts);
+/** One root down a rock face, along `pts` (AlienCrag's rootLine): thinning, some with a bead of light at the end. */
+export function rootStrand(pts: THREE.Vector3[], r: number, bead: number | null): THREE.BufferGeometry {
+  const c = new THREE.CatmullRomCurve3(pts);
+  const root = part(tube(c, Math.min(26, pts.length + 2), 5, (u) => r * (1.25 - u * 0.85)), 0x9a8a98, 0.015);
+  if (bead === null) return root;
+  const e = pts[pts.length - 1];
+  const b = new THREE.SphereGeometry(r * 2.2, 7, 6);
+  b.scale(1, 1.5, 1);
+  b.translate(e.x, e.y - r * 1.5, e.z);
+  return mergeGeometries([root, part(b, bead, 1)], false)!;
 }
 
 /**
@@ -783,70 +775,6 @@ export function beams(at: { x: number; y: number; z: number; w: number; l: numbe
   return mesh;
 }
 
-/**
- * The drifters: bells of thin glowing skin, trailing threads, beating slowly
- * along up between the walls. Nothing to do with him; they were here first.
- */
-export function drifters(at: { x: number; y: number; z: number; s: number; color: number }[]): THREE.Mesh {
-  const bell: THREE.Vector2[] = [];
-  for (let i = 0; i <= 8; i++) {
-    const t = (i / 8) * Math.PI * 0.6;
-    bell.push(new THREE.Vector2(Math.max(0.001, Math.sin(t)), Math.cos(t) * 0.8));
-  }
-  const parts: THREE.BufferGeometry[] = [new THREE.LatheGeometry(bell, 18)];
-  for (let k = 0; k < 9; k++) {
-    const a = (k / 9) * Math.PI * 2;
-    const long = 2.2 + (k % 3) * 1.1;
-    const r = new THREE.PlaneGeometry(0.07, long, 1, 10);
-    r.translate(0, -long / 2 - 0.1, 0);
-    r.rotateY(a * 1.7);
-    const rr = k % 3 === 0 ? 0.2 : 0.8;
-    r.translate(Math.cos(a) * rr, 0, Math.sin(a) * rr);
-    parts.push(r);
-  }
-  const base = mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)), false)!;
-  const g = new THREE.InstancedBufferGeometry();
-  g.setAttribute('position', base.getAttribute('position'));
-  g.setAttribute('normal', base.getAttribute('normal'));
-  g.setAttribute('at', new THREE.InstancedBufferAttribute(new Float32Array(at.flatMap((b) => [b.x, b.y, b.z, b.s])), 4));
-  const c = new THREE.Color();
-  g.setAttribute('tint', new THREE.InstancedBufferAttribute(new Float32Array(at.flatMap((b) => c.set(b.color).toArray())), 3));
-  g.instanceCount = at.length;
-  const m = new THREE.ShaderMaterial({
-    uniforms: { ...AIR },
-    vertexShader: `
-      attribute vec4 at; attribute vec3 tint; uniform float uAirT; varying vec3 vN; varying vec3 vV; varying vec3 vC; varying float vL;
-      void main(){
-        float s = at.x * 1.3 + at.z; float beat = uAirT * 1.5 + s;
-        vec3 p = position;
-        float down = clamp(-p.y, 0.0, 4.5);
-        float pump = sin(beat - p.y * 0.8);
-        p.xz *= down > 0.0 ? 1.0 : 1.0 + pump * 0.12 * (1.0 - p.y);
-        p.x += sin(beat * 0.5 + down * 1.3 + s) * down * 0.13; p.z += cos(beat * 0.4 + down * 1.1) * down * 0.13;
-        p *= at.w;
-        vec3 w = p + at.xyz + vec3(sin(uAirT * 0.05 + s) * 7.0, sin(uAirT * 0.21 + s) * 0.9 + pump * 0.12, cos(uAirT * 0.043 + s * 1.3) * 7.0);
-        vN = normal; vV = cameraPosition - w; vL = down; vC = tint;
-        gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
-      }`,
-    fragmentShader: `
-      uniform float uAirOn; varying vec3 vN; varying vec3 vV; varying vec3 vC; varying float vL;
-      void main(){
-        float d = length(vV);
-        float e = 1.0 - abs(dot(normalize(vN), vV / d));
-        float k = vL > 0.02 ? 0.4 * (1.0 - vL / 4.6) : 0.14 + pow(e, 2.0) * 0.85;
-        gl_FragColor = vec4(vC * k * uAirOn * exp(-d * d * 0.00016) * smoothstep(1.5, 5.0, d), 1.0);
-      }`,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const mesh = new THREE.Mesh(g, m);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 5;
-  return mesh;
-}
-
 // ================================================================ in the cave
 
 /** A stalactite, a metre long and hanging from the origin, point down: fluted, ringed where it's grown in fits. */
@@ -912,15 +840,13 @@ export function capCluster(v: number): THREE.BufferGeometry {
   return whole(parts);
 }
 
-/** A thread hanging from a roof with drops of light strung down it: a metre of it, from the origin. */
+/** A root come down through a roof, a drop of light on the end of it: a metre of it, from the origin. */
 export function lureThread(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [part(tube(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.02, 0), new THREE.Vector3(0.006, -0.5, 0), new THREE.Vector3(0, -1, 0.004)]), 3, 3, () => 0.0035), 0xffffff, 0.12)];
-  for (let k = 0; k < 7; k++) {
-    const b = new THREE.OctahedronGeometry(0.011 + (k === 6 ? 0.012 : 0) + (k % 2) * 0.003, 1);
-    b.scale(1, 1.0, 1);
-    b.translate(0, -0.16 - k * 0.14, 0);
-    parts.push(part(b, 0xffffff, 0.95));
-  }
+  const parts: THREE.BufferGeometry[] = [part(tube(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.02, 0), new THREE.Vector3(0.006, -0.5, 0), new THREE.Vector3(0, -1, 0.004)]), 3, 3, (u) => 0.016 - u * 0.009), 0x8a9aa4, 0.05)];
+  // (one drop of light, on its end)
+  const b = new THREE.SphereGeometry(0.03, 9, 7);
+  b.translate(0, -1, 0);
+  parts.push(part(b, 0xffffff, 0.95));
   return whole(parts);
 }
 

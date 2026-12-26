@@ -158,7 +158,7 @@ interface Pack {
   trigger: number;
   at: { x: number; z: number }[];
   spawned: boolean;
-  needs?: 'tablet' | 'harvest';
+  needs?: 'tablet';
 }
 
 /** A pool of acid on the ground: it eats whatever stands in it, then dries away. */
@@ -672,9 +672,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.packs = [
       { trigger: 121, at: [], spawned: true },
       { trigger: 26, at: den(0, 4), spawned: false, needs: 'tablet' },
-      { trigger: -60, at: den(1, 4), spawned: false },
-      { trigger: 999, at: den(2, 6), spawned: false, needs: 'harvest' },
-      { trigger: -146, at: den(3, 4), spawned: false, needs: 'harvest' }
+      // (the last of them: once the big one's dead, nothing more comes, all the way to the cave)
+      { trigger: -60, at: den(1, 4), spawned: false }
     ];
     this.introDone = this.checkpoint > 0;
     // The dead explorer's cologne
@@ -1358,7 +1357,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
     for (const pk of this.packs) {
       if (pk.spawned) continue;
       if (pk.needs === 'tablet' && !this.hasTablet) continue;
-      if (pk.needs === 'harvest' && (!this.harvested || pk.trigger > 900)) continue;
       if (z < pk.trigger && this.playable) this.spawnPack(pk);
     }
   }
@@ -4507,7 +4505,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.hint('[LMB] GRABBER — HOLD TO KEEP HOLD, SWING, LET GO TO THROW · [RMB] ACID · [5] ALIEN ARMS', 8);
     this.ctx.audio.portalHum();
     this.ctx.audio.startTrackMusic('audio/dark-amb.mp3', 0, 0, 0.5, 3);
-    this.later(2.5, () => this.spawnPack(this.packs[3]));
     this.lightning(1);
   }
 
@@ -4661,8 +4658,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   /**
    * Starting in the clearing with the big one already dead: it's lying there.
-   * Not cut up yet (5): he does that. Or it is (6): its cannons are his, and
-   * the pack that smelled it is on its way.
+   * Not cut up yet (5): he does that. Or it is (6): its cannons are his.
    */
   private besideTheBoss(): void {
     const b = this.boss;
@@ -4678,7 +4674,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.giveArms();
       this.setObjective('FIND THE EXIT PORTAL — THE CAVE');
       this.hint('[LMB] GRABBER — HOLD TO KEEP HOLD, SWING, LET GO TO THROW · [RMB] ACID · [5] ALIEN ARMS', 8);
-      this.later(2.5, () => this.spawnPack(this.packs[3]));
     } else this.setObjective('TAKE ITS CANNONS');
   }
 
@@ -4689,7 +4684,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.boss.deadT = 99;
     this.harvested = true;
     this.giveArms();
-    this.packs[3].spawned = true;
     this.setObjective('CROSS THE CHASM — THE CAVE');
   }
 

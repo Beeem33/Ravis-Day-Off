@@ -8,6 +8,32 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { HitmanVisual, type HandGoal, type HitmanDrive, type PoseSnapshot } from './HitmanVisual';
 import { addLimbContacts } from './LimbContacts';
 
+/** The joints an animator poses, all in the body's own frame (see Enemy.animator). */
+export interface EnemyRig {
+  pelvis: THREE.Object3D;
+  torso: THREE.Object3D;
+  head: THREE.Object3D;
+  armL: THREE.Object3D;
+  armR: THREE.Object3D;
+  foreL: THREE.Object3D;
+  foreR: THREE.Object3D;
+  legL: THREE.Object3D;
+  legR: THREE.Object3D;
+  shinL: THREE.Object3D;
+  shinR: THREE.Object3D;
+  /** What he's holding: a child of the right forearm. */
+  weapon: THREE.Object3D;
+  /** On his feet, his own man and with his gun still in his hand. */
+  able: boolean;
+  /** Put one of the block arms' hands on a point; `side` −1 left, 1 right, and `pole` which way the elbow goes (x outwards). */
+  reach(arm: THREE.Object3D, fore: THREE.Object3D, hand: THREE.Vector3, side: number, pole: THREE.Vector3): void;
+}
+
+/** Something that poses the whole of a man in place of the ordinary animation. True while it has him. */
+export interface EnemyAnimator {
+  apply(dt: number, rig: EnemyRig): boolean;
+}
+
 const AMERICAN_NAMES = [
   'Chuck', 'Randy', 'Brad', 'Kyle', 'Dale', 'Hank', 'Wayne', 'Earl', 'Gary', 'Todd', 'Bubba', 'Cody'
 ];
@@ -1831,6 +1857,9 @@ export class Enemy {
     return this.sitBlend < 0.05;
   }
 
+  /** Half the size of his weapon, for when it hits the floor: a rifle's, unless he's been given something else. */
+  readonly gunHalf = new THREE.Vector3(0.03, 0.045, 0.31);
+
   /**
    * The rifle leaves their hands — becomes its own physics body and clatters
    * away along `dir`. Used by both death and the knife takedown.
@@ -1855,7 +1884,7 @@ export class Enemy {
     parent.add(this.rifle);
     this.gunBody = new CANNON.Body({
       mass: 3.5,
-      shape: new CANNON.Box(new CANNON.Vec3(0.03, 0.045, 0.31)),
+      shape: new CANNON.Box(new CANNON.Vec3(this.gunHalf.x, this.gunHalf.y, this.gunHalf.z)),
       position: new CANNON.Vec3(gunPos.x, gunPos.y, gunPos.z),
       linearDamping: 0.1,
       angularDamping: 0.3
@@ -2514,6 +2543,35 @@ export class Enemy {
     }
   }
 
+  /** Poses him in place of the ordinary animation, if a level has given him one (the testing range's GunmanAnim). */
+  animator: EnemyAnimator | null = null;
+  private animRig: EnemyRig | null = null;
+
+  private runAnimator(dt: number): void {
+    const rig = (this.animRig ??= {
+      pelvis: this.pelvis,
+      torso: this.torso,
+      head: this.head,
+      armL: this.armL,
+      armR: this.armR,
+      foreL: this.foreL,
+      foreR: this.foreR,
+      legL: this.legL,
+      legR: this.legR,
+      shinL: this.shinL,
+      shinR: this.shinR,
+      weapon: this.rifle,
+      able: true,
+      reach: (arm, fore, hand, side, pole) => this.reachArm(arm as THREE.Group, fore as THREE.Group, hand, side, pole)
+    });
+    rig.able = !this.staggering && !this.beingExecuted && !this.hold && !this.rifleDropped && !this.slung && !this.pose;
+    if (!this.animator!.apply(dt, rig)) return;
+    // Feet flat, and the joints it turned squared up again once it lets go
+    this.plantNow = 1;
+    this.legsPlanted = true;
+    this.twisted = true;
+  }
+
   update(dt: number): void {
     const h = this.hold;
     if (h && this.living) {
@@ -2523,6 +2581,7 @@ export class Enemy {
       this.runTarget = h.run ? 1 : 0;
     }
     this.animate(dt);
+    if (this.animator && this.living) this.runAnimator(dt);
     // The model is posed off the rig once the rig is done for the frame,
     // takedown and cutscene poses included. Dead, updateDead does it.
     if (this.living && this.hitman) this.poseHitman(dt);

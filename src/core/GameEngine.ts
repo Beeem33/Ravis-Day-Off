@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Supplies } from './Supplies';
 import { QuickMelee } from './QuickMelee';
 import { Vending } from './Vending';
+import { SaveGame } from './SaveGame';
 import { CameraFX } from './CameraFX';
 import { EventBus, Events } from './EventBus';
 import { Colognes } from '../entities/Colognes';
@@ -22,6 +23,12 @@ export interface GameScene {
    * before the player can see the first one come up.
    */
   readonly warmFrames?: number;
+  /**
+   * The checkpoint a save made now should come back to, as the scene's own
+   * constructor takes it: only for a level that doesn't simply keep it in
+   * `checkpoint` (see SaveGame).
+   */
+  readonly savePoint?: number;
   /** After update(), every frame: what every combat level shares (the shotgun's gore, men staggering off a wound). */
   afterUpdate?(dt: number): void;
 }
@@ -259,6 +266,7 @@ export class GameEngine {
         QuickMelee.beforeRender(this.scene);
         Vending.beforeRender(this.scene);
         this.scene.render(this.renderer);
+        if (!this.loadingCard) SaveGame.update(dt, this.scene, this.renderer);
         Vending.afterRender();
         QuickMelee.afterRender();
         // Under the card: the level's colognes' pick-ups paid for now, not on the frame he takes one

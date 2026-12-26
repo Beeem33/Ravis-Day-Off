@@ -4,16 +4,19 @@ import { Colognes, COLOGNES, type CologneId } from '../entities/Colognes';
 import { CologneViewer } from './CologneViewer';
 import { ACTIONS, Controls, FIXED, keyName } from '../core/Controls';
 import { BloodStyle } from '../fx/BloodStyle';
+import { SaveGame, SLOTS } from '../core/SaveGame';
 
-type Panel = 'main' | 'audio' | 'controls' | 'colognes' | 'admin' | 'credits' | 'quit';
+type Panel = 'main' | 'new' | 'load' | 'audio' | 'controls' | 'colognes' | 'admin' | 'credits' | 'quit';
 
 /**
  * MenuUI — the diegetic security-terminal overlay for the main menu:
- * Start Shift / Audio Settings / Controls / Quit.
+ * Continue / New Game / Load Game / Audio Settings / Controls / Quit.
  */
 export class MenuUI {
   private el: HTMLElement;
   private viewer: CologneViewer | null = null;
+  /** The slot clicked once that needs a second click (starting over it, or erasing it). */
+  private asked: { slot: number; what: 'over' | 'erase' } | null = null;
 
   constructor(
     uiRoot: HTMLElement,
@@ -31,6 +34,11 @@ export class MenuUI {
     this.el.remove();
   }
 
+  private load(slot: number): void {
+    Colognes.replay = false;
+    this.bus.emit(Events.LoadGame, { slot });
+  }
+
   private header(): string {
     return `
       <h1>RAVI'S<br>DAY <em>OFF</em></h1>
@@ -42,15 +50,45 @@ export class MenuUI {
   private renderPanel(panel: Panel): void {
     const beep = () => this.audio.uiBeep();
     if (panel === 'main') {
+      this.asked = null;
+      const last = SaveGame.latest();
+      const d = last !== null ? SaveGame.read(last) : null;
+      const at = d && LEVELS.find((l) => l.id === d.level);
+      const any = Array.from({ length: SLOTS }, (_, i) => SaveGame.read(i + 1)).some(Boolean);
       this.el.innerHTML = `
         ${this.header()}
-        <button class="menu-item" data-act="start">START SHIFT</button>
+        ${at ? `<button class="menu-item" data-act="continue">CONTINUE<span class="mi-sub">SLOT ${last} · LEVEL ${at.n} — ${at.name}</span></button>` : ''}
+        <button class="menu-item" data-act="new">NEW GAME</button>
+        ${any ? '<button class="menu-item" data-act="load">LOAD GAME</button>' : ''}
         <button class="menu-item" data-act="audio">AUDIO SETTINGS</button>
         <button class="menu-item" data-act="controls">CONTROLS</button>
         <button class="menu-item" data-act="colognes">COLOGNES — ${Colognes.found().size} / ${COLOGNES.length}</button>
         <button class="menu-item" data-act="admin">ADMIN — LEVEL SELECT</button>
         <button class="menu-item" data-act="credits">CREDITS</button>
         <button class="menu-item" data-act="quit">QUIT</button>
+      `;
+    } else if (panel === 'new' || panel === 'load') {
+      const fresh = panel === 'new';
+      this.el.innerHTML = `
+        ${this.header()}
+        <div class="menu-panel">
+          <div>${fresh ? 'NEW GAME — PICK A SLOT' : 'LOAD GAME'}</div>
+          <div class="dim">${fresh ? 'The game saves itself into it at every level and every checkpoint.' : 'Picks up from the last checkpoint reached.'}</div>
+        </div>
+        <div class="sv-list">
+          ${Array.from({ length: SLOTS }, (_, i) => i + 1)
+            .map((s) => {
+              const empty = !SaveGame.read(s);
+              const ask = this.asked?.slot === s ? this.asked.what : null;
+              return `<div class="sv-row">
+                <button class="sv-card${empty ? ' empty' : ''}" data-slot="${s}"${!fresh && empty ? ' disabled' : ''}>${SaveGame.card(s)}${ask === 'over' ? '<span class="sv-ask">START OVER IN THIS SLOT? CLICK AGAIN</span>' : ''}</button>
+                ${!empty ? `<button class="sv-del${ask === 'erase' ? ' sure' : ''}" data-erase="${s}">${ask === 'erase' ? 'SURE?' : 'DELETE'}</button>` : ''}
+              </div>`;
+            })
+            .join('')}
+        </div>
+        <div class="divider"></div>
+        <button class="menu-item" data-act="back">BACK</button>
       `;
     } else if (panel === 'admin') {
       this.el.innerHTML = `
@@ -176,15 +214,44 @@ export class MenuUI {
       });
     });
 
+    // The save slots: a new game over an old one, and a delete, each ask first
+    this.el.querySelectorAll<HTMLButtonElement>('.sv-card').forEach((card) => {
+      card.addEventListener('mouseenter', () => this.audio.uiBeep());
+      card.addEventListener('click', () => {
+        const slot = Number(card.dataset.slot);
+        this.audio.unlock();
+        this.audio.uiBeep(true);
+        if (panel === 'load') this.load(slot);
+        else if (SaveGame.read(slot) && !(this.asked?.slot === slot && this.asked.what === 'over')) {
+          this.asked = { slot, what: 'over' };
+          this.renderPanel(panel);
+        } else {
+          Colognes.replay = false;
+          this.bus.emit(Events.StartGame, { slot });
+        }
+      });
+    });
+    this.el.querySelectorAll<HTMLButtonElement>('.sv-del').forEach((del) => {
+      del.addEventListener('click', () => {
+        const slot = Number(del.dataset.erase);
+        this.audio.uiBeep(true);
+        if (this.asked?.slot === slot && this.asked.what === 'erase') {
+          SaveGame.erase(slot);
+          this.asked = null;
+        } else this.asked = { slot, what: 'erase' };
+        this.renderPanel(panel);
+      });
+    });
+
     this.el.querySelectorAll<HTMLButtonElement>('.menu-item').forEach((btn) => {
       btn.addEventListener('mouseenter', () => this.audio.uiBeep());
       btn.addEventListener('click', () => {
         this.audio.unlock();
         const act = btn.dataset.act as string;
-        if (act === 'start') {
+        if (act === 'continue') {
           this.audio.uiBeep(true);
-          Colognes.replay = false;
-          this.bus.emit(Events.StartGame);
+          const s = SaveGame.latest();
+          if (s !== null) this.load(s);
         } else if (act === 'level') {
           this.audio.uiBeep(true);
           // Playing a floor back from the admin list: its cologne is there to take (and spray) again

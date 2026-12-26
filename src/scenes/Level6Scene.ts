@@ -222,6 +222,11 @@ export class Level6Scene extends CombatScene<Level6Data> {
     super(ctx);
   }
 
+  /** For a save: 1 at the boss's order, 2 once he's fighting back. */
+  get savePoint(): number {
+    return this.phase === 'wake' || this.phase === 'talk' ? 0 : this.phase === 'cut' ? 1 : 2;
+  }
+
   // -------------------------------------------------------------- lifecycle
 
   enter(): void {
@@ -698,7 +703,8 @@ export class Level6Scene extends CombatScene<Level6Data> {
   }
 
   /**
-   * The boss explains. The Exterminator Collective want the building — a
+   * The boss explains. The men on the floor aren't the police force: that's
+   * a disguise. They're the Exterminator Collective, who want the building — a
    * call center makes a quiet front for an outpost in the middle of the city
    * — and they are paying him to hand it over empty: no staff, no records,
    * nobody left who ever sat at those phones. He retires on it, and as far as
@@ -712,9 +718,12 @@ export class Level6Scene extends CombatScene<Level6Data> {
       [
         boss('You really thought I was on your side, huh Ravi?'),
         boss('Scammers get scammed.'),
-        boss('The raid tonight? I called it in. The police force were glad of the help.'),
+        boss('The raid tonight? I ordered it. And those men out there are not the police force.'),
+        ravi('It says police on their backs.'),
+        boss('It says what they want it to say. Badges, trucks, a story in the newspaper. All of it a costume.'),
+        boss('They call themselves the Exterminator Collective. The real police do not even know they are here.'),
         ravi('Why? This place is yours. We made you rich.'),
-        boss('Rich enough. But the Exterminator Collective made me a better offer.'),
+        boss('Rich enough. But the Collective made me a better offer.'),
         boss('They want this building. A call center makes a very quiet front for an outpost.'),
         boss('And they are paying me very well to hand it over empty.'),
         ravi('Empty...'),

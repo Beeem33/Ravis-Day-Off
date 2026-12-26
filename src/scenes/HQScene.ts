@@ -271,6 +271,11 @@ export class HQScene extends CombatScene<HQData> {
     super(ctx);
   }
 
+  /** For a save: 1 the towers, 2 the advance, 3 past the breach. */
+  get savePoint(): number {
+    return this.phase === 'hole' || this.phase === 'ending' ? 3 : this.phase === 'advance' || this.phase === 'breach' ? 2 : this.phase === 'towers' ? 1 : 0;
+  }
+
   // ============================================================== lifecycle
 
   enter(): void {

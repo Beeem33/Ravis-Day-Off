@@ -53,7 +53,10 @@ export const Events = {
   /** {health: number, maxHealth: number} */
   PlayerDamaged: 'player-damaged',
   LevelComplete: 'level-complete',
+  /** {slot: number} — a new game, saved into that slot. */
   StartGame: 'start-game',
+  /** {slot: number} — the game saved in that slot, from where it was. */
+  LoadGame: 'load-game',
   ReturnToMenu: 'return-menu',
   RestartLevel: 'restart-level',
   /** Intro cleared — hand off to the main office level. */

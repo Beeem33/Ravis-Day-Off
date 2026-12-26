@@ -84,6 +84,17 @@ export class Supplies {
     }
   }
 
+  /** What a save keeps: the count dying would put back. */
+  static get kept(): number {
+    return Supplies.saved;
+  }
+
+  /** A saved game picked back up. */
+  static restore(n: number): void {
+    Supplies.deadbull = Supplies.saved = n;
+    Supplies.died = false;
+  }
+
   /** A new scene: a restart after dying puts the count back to the checkpoint's; anything else starts a new checkpoint. */
   static onSceneChange(): void {
     for (const c of Supplies.cans) c.obj.removeFromParent();

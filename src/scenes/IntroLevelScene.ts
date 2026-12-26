@@ -217,6 +217,11 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     super(ctx);
   }
 
+  /** For a save: 1 once the Terms and Conditions are behind him. */
+  get savePoint(): number {
+    return this.phase === 'terms' ? 0 : 1;
+  }
+
   // -------------------------------------------------------------- lifecycle
 
   enter(): void {

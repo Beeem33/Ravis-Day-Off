@@ -214,6 +214,19 @@ export class Vending {
     Vending.died = false;
   }
 
+  /** What a save keeps: what dying would put back. */
+  static get kept(): { credits: number; frenzy: number; amped: number } {
+    return { ...Vending.saved };
+  }
+
+  /** A saved game picked back up. */
+  static restore(s: { credits: number; frenzy: number; amped: number }): void {
+    Vending.credits = s.credits;
+    Vending.drinks = { frenzy: s.frenzy, amped: s.amped };
+    Vending.save();
+    Vending.died = false;
+  }
+
   static onSceneChange(label = ''): void {
     if (Vending.died) {
       Vending.credits = Vending.saved.credits;

@@ -153,6 +153,11 @@ export class Level4Scene extends CombatScene<Level4Data> {
   /** Where a retry drops him: in the approach corridor, facing the door. */
   private static readonly RETRY_SPAWN = new THREE.Vector3(-28, 0, 0);
 
+  /** For a save: 1 once Sanjay's shotgun is his and the lights have gone. */
+  get savePoint(): number {
+    return this.phase === 'play' ? 1 : 0;
+  }
+
   // -------------------------------------------------------------- lifecycle
 
   enter(): void {

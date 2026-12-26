@@ -47,6 +47,7 @@ import { TouchControls } from './ui/TouchControls';
 import { patchCannon } from './core/cannonPatches';
 import { CameraFX } from './core/CameraFX';
 import { Supplies } from './core/Supplies';
+import { SaveGame, SLOTS } from './core/SaveGame';
 import { QuickMelee } from './core/QuickMelee';
 import { Vending } from './core/Vending';
 import { TestRangeScene } from './scenes/TestRangeScene';
@@ -97,230 +98,152 @@ Colognes.input = input;
 Colognes.uiRoot = uiRoot;
 
 // ---- Scene flow
-// A new game opens on the walk in, which hands off to the intro at his
-// computer, which hands off to the call centre.
-bus.on(Events.StartGame, () => {
-  audio.stopMenuMusic();
-  Supplies.newRun();
-  Vending.newRun();
-  engine.setScene(new PrologueScene(ctx), 'CLOCKING IN');
-});
-bus.on(Events.PrologueComplete, () => {
-  engine.setScene(new IntroLevelScene(ctx, true), 'THE CALL FLOOR');
-});
-bus.on(Events.RestartIntro, () => {
-  engine.setScene(new IntroLevelScene(ctx), 'THE CALL FLOOR');
-});
-bus.on(Events.IntroComplete, () => {
-  engine.setScene(new ReturnScene(ctx), 'THE WAY OUT');
-});
-bus.on(Events.ReturnComplete, () => {
-  engine.setScene(new BalconyScene(ctx), 'THE GALLERY');
-});
-bus.on(Events.BalconyComplete, () => {
-  engine.setScene(new OfficeLevelScene(ctx), 'LEVEL 2 — RAVI-CALL SYSTEMS');
-});
-bus.on(Events.OfficeComplete, () => {
-  engine.setScene(new Level3Scene(ctx), 'LEVEL 3 — THE OTHER FLOOR');
-});
-bus.on(Events.Level3Complete, () => {
-  engine.setScene(new Level4Scene(ctx), 'LEVEL 4 — LIGHTS OUT');
-});
-bus.on(Events.Level4Complete, () => {
-  engine.setScene(new Level5Scene(ctx), 'THE SERVICE LIFT');
-});
-bus.on(Events.RestartLevel5, () => {
-  engine.setScene(new Level5Scene(ctx), 'THE SERVICE LIFT');
-});
-bus.on(Events.Level5Complete, () => {
-  engine.setScene(new Level6Scene(ctx), 'LEVEL 6 — THE BOSS');
-});
-bus.on(Events.Level6Complete, () => {
-  // Through the office door into the haze: the card is the same colour
-  engine.setScene(new Level7Scene(ctx), 'LEVEL 7 — THE TOP FLOOR');
-});
-bus.on(Events.Level7Complete, () => {
-  engine.setScene(new StairwellScene(ctx), 'LEVEL 8 — STAIRWELL B');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartStairwell, (p) => {
-  // From the last checkpoint he reached: a missed jump is not the whole stairwell again
-  engine.setScene(new StairwellScene(ctx, p?.checkpoint ?? 0), 'LEVEL 8 — STAIRWELL B');
-});
-bus.on(Events.StairwellComplete, () => {
-  engine.setScene(new Level8Scene(ctx), 'LEVEL 9 — THE PARKING LOT');
-});
-bus.on(Events.RestartLevel8, () => {
-  // A retry picks up at the fight: the chase and the reveal once is enough
-  engine.setScene(new Level8Scene(ctx, true), 'LEVEL 9 — THE PARKING LOT');
-});
-bus.on(Events.Level8Complete, () => {
-  engine.setScene(new WellScene(ctx), 'LEVEL 9 PART 2 — MAUT KA KUAN');
-});
-bus.on(Events.RestartWell, () => {
-  engine.setScene(new WellScene(ctx), 'LEVEL 9 PART 2 — MAUT KA KUAN');
-});
-bus.on(Events.WellComplete, () => {
-  engine.setScene(new StreetScene(ctx), 'LEVEL 10 — THE STREET');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartStreet, (p) => {
-  engine.setScene(new StreetScene(ctx, p?.checkpoint ?? 0), 'LEVEL 10 — THE STREET');
-});
-bus.on(Events.StreetComplete, () => {
-  engine.setScene(new RunwayScene(ctx), 'LEVEL 11 — LEFT ON THE RUNWAY');
-});
-bus.on(Events.RunwayComplete, () => {
-  engine.setScene(new HQScene(ctx), 'LEVEL 12 — THE EXTERMINATOR COLLECTIVE');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartHQ, (p) => {
-  // From the start of the phase he died in: the towers, or the advance with them already down
-  engine.setScene(new HQScene(ctx, p?.checkpoint ?? 0), 'LEVEL 12 — THE EXTERMINATOR COLLECTIVE');
-});
-bus.on(Events.HQComplete, () => {
-  engine.setScene(new Level13Scene(ctx), 'LEVEL 13 — THE UNDERWORKS');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel13, (p) => {
-  engine.setScene(new Level13Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 13 — THE UNDERWORKS');
-});
-bus.on(Events.Level13Complete, () => {
-  engine.setScene(new Level14Scene(ctx), 'LEVEL 14 — THE LABORATORY');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel14, (p) => {
-  engine.setScene(new Level14Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 14 — THE LABORATORY');
-});
-bus.on(Events.Level14Complete, () => {
-  engine.setScene(new Level15Scene(ctx), 'LEVEL 15 — THE PORTAL ROOM');
-});
-bus.on(Events.Level15Complete, () => {
-  engine.setScene(new Level16Scene(ctx), 'LEVEL 16 — THE FAR SIDE');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel16, (p) => {
-  engine.setScene(new Level16Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 16 — THE FAR SIDE');
-});
-bus.on(Events.Level16Cave, () => {
-  engine.setScene(new Level16Scene(ctx, 0, 2), 'LEVEL 16 PART 2 — THE CAVE');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel16b, (p) => {
-  engine.setScene(new Level16Scene(ctx, p?.checkpoint ?? 0, 2), 'LEVEL 16 PART 2 — THE CAVE');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel19, (p) => {
-  engine.setScene(new Level19Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 19 — THE FLYING LOUNGE');
-});
-bus.on(Events.Level19Jump, () => {
+/**
+ * Every level: its loading title, and how to build it at a checkpoint — 0 the
+ * top, as if it had just been reached; the rest whatever its restart takes.
+ * `handed` is true coming straight on from the level before.
+ */
+const LEVEL_SCENES: Record<LevelId, { title: string; make: (cp: number, handed: boolean) => GameScene }> = {
+  prologue: { title: 'CLOCKING IN', make: () => new PrologueScene(ctx) },
+  // (1: past the Terms and Conditions)
+  intro: { title: 'THE CALL FLOOR', make: (cp) => new IntroLevelScene(ctx, cp === 0) },
+  return: { title: 'THE WAY OUT', make: () => new ReturnScene(ctx) },
+  balcony: { title: 'THE GALLERY', make: () => new BalconyScene(ctx) },
+  office: { title: 'LEVEL 2 — RAVI-CALL SYSTEMS', make: (cp) => new OfficeLevelScene(ctx, cp > 0 ? 'floor' : 'hall') },
+  level3: { title: 'LEVEL 3 — THE OTHER FLOOR', make: () => new Level3Scene(ctx) },
+  // (1: in the corridor with the shotgun already in hand — nobody wants to sit
+  // through Sanjay's send-off on every death)
+  level4: { title: 'LEVEL 4 — LIGHTS OUT', make: (cp) => new Level4Scene(ctx, cp > 0) },
+  level5: { title: 'THE SERVICE LIFT', make: () => new Level5Scene(ctx) },
+  // (1: the boss's order, if he was shot in the chair; 2: the fight — nobody
+  // wants the whole talk again)
+  level6: { title: 'LEVEL 6 — THE BOSS', make: (cp) => new Level6Scene(ctx, cp <= 0 ? false : cp === 1 ? 'cut' : 'fight') },
+  level7: { title: 'LEVEL 7 — THE TOP FLOOR', make: () => new Level7Scene(ctx) },
+  stairwell: { title: 'LEVEL 8 — STAIRWELL B', make: (cp) => new StairwellScene(ctx, cp) },
+  // (1: the fight: the chase and the reveal once is enough)
+  level8: { title: 'LEVEL 9 — THE PARKING LOT', make: (cp) => new Level8Scene(ctx, cp > 0) },
+  well: { title: 'LEVEL 9 PART 2 — MAUT KA KUAN', make: () => new WellScene(ctx) },
+  street: { title: 'LEVEL 10 — THE STREET', make: (cp) => new StreetScene(ctx, cp) },
+  runway: { title: 'LEVEL 11 — LEFT ON THE RUNWAY', make: () => new RunwayScene(ctx) },
+  hq: { title: 'LEVEL 12 — THE EXTERMINATOR COLLECTIVE', make: (cp) => new HQScene(ctx, cp) },
+  level13: { title: 'LEVEL 13 — THE UNDERWORKS', make: (cp) => new Level13Scene(ctx, cp) },
+  level14: { title: 'LEVEL 14 — THE LABORATORY', make: (cp) => new Level14Scene(ctx, cp) },
+  level15: { title: 'LEVEL 15 — THE PORTAL ROOM', make: () => new Level15Scene(ctx) },
+  level16: { title: 'LEVEL 16 — THE FAR SIDE', make: (cp) => new Level16Scene(ctx, cp) },
+  level16b: { title: 'LEVEL 16 PART 2 — THE CAVE', make: (cp) => new Level16Scene(ctx, cp, 2) },
+  level17: { title: 'LEVEL 17 — THE B WING', make: (cp) => new Level17Scene(ctx, cp) },
+  level18: { title: 'LEVEL 18 — THE LIFT LOBBY', make: (cp) => new Level18Scene(ctx, cp) },
+  level18b: { title: 'LEVEL 18 PART 2 — THE ROOF', make: (cp) => new Level18RoofScene(ctx, cp) },
+  level19: { title: 'LEVEL 19 — THE FLYING LOUNGE', make: (cp) => new Level19Scene(ctx, cp) },
   // Straight on from the plane's door: down into a cloud, then the fall coming up out of the same cloud
-  engine.setScene(new Level19SkyScene(ctx, 0, true), 'LEVEL 19 PART 2 — FREEFALL');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel19b, (p) => {
-  engine.setScene(new Level19SkyScene(ctx, p?.checkpoint ?? 0), 'LEVEL 19 PART 2 — FREEFALL');
-});
-bus.on(Events.Level19Complete, () => {
-  // On the same beach: Level 20, the boss
-  engine.setScene(new Level20Scene(ctx), 'LEVEL 20 — THE BOSS');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel20, (p) => {
-  engine.setScene(new Level20Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 20 — THE BOSS');
-});
-bus.on(Events.Level20Complete, () => {
-  // Won: home across the water, and the credits
-  engine.setScene(new Level21Scene(ctx), 'LEVEL 21 — THE RIDE HOME');
-});
+  level19b: { title: 'LEVEL 19 PART 2 — FREEFALL', make: (cp, handed) => new Level19SkyScene(ctx, cp, handed) },
+  level20: { title: 'LEVEL 20 — THE BOSS', make: (cp) => new Level20Scene(ctx, cp) },
+  level21: { title: 'LEVEL 21 — THE RIDE HOME', make: () => new Level21Scene(ctx) }
+};
+/** Into a level, and the run's slot saved there. */
+const play = (level: LevelId, cp = 0, handed = false): void => {
+  const l = LEVEL_SCENES[level];
+  engine.setScene(l.make(cp, handed), l.title);
+  SaveGame.enter(level, cp);
+};
+
+// A new game opens on the walk in, which hands off to the intro at his
+// computer, which hands off to the call centre, and so on up.
+const NEXT: [string, LevelId][] = [
+  [Events.PrologueComplete, 'intro'],
+  [Events.IntroComplete, 'return'],
+  [Events.ReturnComplete, 'balcony'],
+  [Events.BalconyComplete, 'office'],
+  [Events.OfficeComplete, 'level3'],
+  [Events.Level3Complete, 'level4'],
+  [Events.Level4Complete, 'level5'],
+  [Events.Level5Complete, 'level6'],
+  [Events.Level6Complete, 'level7'],
+  [Events.Level7Complete, 'stairwell'],
+  [Events.StairwellComplete, 'level8'],
+  [Events.Level8Complete, 'well'],
+  [Events.WellComplete, 'street'],
+  [Events.StreetComplete, 'runway'],
+  [Events.RunwayComplete, 'hq'],
+  [Events.HQComplete, 'level13'],
+  [Events.Level13Complete, 'level14'],
+  [Events.Level14Complete, 'level15'],
+  [Events.Level15Complete, 'level16'],
+  [Events.Level16Cave, 'level16b'],
+  [Events.Level16Complete, 'level17'],
+  [Events.Level17Complete, 'level18'],
+  [Events.Level18Roof, 'level18b'],
+  [Events.Level18Complete, 'level19'],
+  [Events.Level19Jump, 'level19b'],
+  [Events.Level19Complete, 'level20'],
+  [Events.Level20Complete, 'level21']
+];
+for (const [ev, level] of NEXT) bus.on(ev, () => play(level, 0, true));
+
+// Dying: back into the level at the last checkpoint reached. A level that
+// doesn't say which (it only has the one) goes to the third number here.
+const RESTART: [string, LevelId, number][] = [
+  [Events.RestartIntro, 'intro', 1],
+  [Events.RestartLevel3, 'level3', 0],
+  [Events.RestartLevel4, 'level4', 1],
+  [Events.RestartLevel5, 'level5', 0],
+  [Events.RestartLevel7, 'level7', 0],
+  [Events.RestartStairwell, 'stairwell', 0],
+  [Events.RestartLevel8, 'level8', 1],
+  [Events.RestartWell, 'well', 0],
+  [Events.RestartStreet, 'street', 0],
+  [Events.RestartHQ, 'hq', 0],
+  [Events.RestartLevel13, 'level13', 0],
+  [Events.RestartLevel14, 'level14', 0],
+  [Events.RestartLevel16, 'level16', 0],
+  [Events.RestartLevel16b, 'level16b', 0],
+  [Events.RestartLevel17, 'level17', 0],
+  [Events.RestartLevel18, 'level18', 0],
+  [Events.RestartLevel18b, 'level18b', 0],
+  [Events.RestartLevel19, 'level19', 0],
+  [Events.RestartLevel19b, 'level19b', 0],
+  [Events.RestartLevel20, 'level20', 0]
+];
+for (const [ev, level, cp] of RESTART) bus.on<{ checkpoint?: number }>(ev, (p) => play(level, p?.checkpoint ?? cp));
+bus.on<{ from?: 'cut' | 'fight' }>(Events.RestartLevel6, (p) => play('level6', p?.from === 'cut' ? 1 : 2));
+bus.on(Events.RestartLevel, () => play('office', OfficeLevelScene.reached ? 1 : 0));
+
 bus.on(Events.Level21Complete, () => {
+  SaveGame.finish();
   engine.setScene(new MainMenuScene(ctx));
-});
-bus.on(Events.Level16Complete, () => {
-  // Home through the receiver: Level 17
-  engine.setScene(new Level17Scene(ctx), 'LEVEL 17 — THE B WING');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel17, (p) => {
-  engine.setScene(new Level17Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 17 — THE B WING');
-});
-bus.on(Events.Level17Complete, () => {
-  // Up the tower after him: Level 18
-  engine.setScene(new Level18Scene(ctx), 'LEVEL 18 — THE LIFT LOBBY');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel18, (p) => {
-  engine.setScene(new Level18Scene(ctx, p?.checkpoint ?? 0), 'LEVEL 18 — THE LIFT LOBBY');
-});
-bus.on(Events.Level18Roof, () => {
-  // Up out of the control cab and through the roof door: part two, the sunrise and his jet
-  engine.setScene(new Level18RoofScene(ctx), 'LEVEL 18 PART 2 — THE ROOF');
-});
-bus.on<{ checkpoint?: number }>(Events.RestartLevel18b, (p) => {
-  engine.setScene(new Level18RoofScene(ctx, p?.checkpoint ?? 0), 'LEVEL 18 PART 2 — THE ROOF');
-});
-bus.on(Events.Level18Complete, () => {
-  // Off the roof on the end of the grabber, up her ladder: Level 19, aboard his jet
-  engine.setScene(new Level19Scene(ctx), 'LEVEL 19 — THE FLYING LOUNGE');
-});
-bus.on(Events.RestartLevel7, () => {
-  engine.setScene(new Level7Scene(ctx), 'LEVEL 7 — THE TOP FLOOR');
-});
-bus.on<{ from?: 'cut' | 'fight' }>(Events.RestartLevel6, (p) => {
-  // A retry picks up at the fight, or at the boss's order if he was shot in
-  // the chair — nobody wants the whole talk again
-  engine.setScene(new Level6Scene(ctx, p?.from ?? 'fight'), 'LEVEL 6 — THE BOSS');
-});
-bus.on(Events.RestartLevel4, () => {
-  // A retry picks up in the corridor with the shotgun already in hand —
-  // nobody wants to sit through Sanjay's send-off on every death.
-  engine.setScene(new Level4Scene(ctx, true), 'LEVEL 4 — LIGHTS OUT');
-});
-bus.on(Events.RestartLevel3, () => {
-  engine.setScene(new Level3Scene(ctx), 'LEVEL 3 — THE OTHER FLOOR');
-});
-bus.on(Events.RestartLevel, () => {
-  engine.setScene(new OfficeLevelScene(ctx, OfficeLevelScene.reached ? 'floor' : 'hall'), 'LEVEL 2 — RAVI-CALL SYSTEMS');
 });
 bus.on(Events.ReturnToMenu, () => {
+  SaveGame.leave();
   engine.setScene(new MainMenuScene(ctx));
+});
+
+// NEW GAME, into a slot
+bus.on<{ slot?: number }>(Events.StartGame, (p) => {
+  audio.stopMenuMusic();
+  SaveGame.begin(p?.slot ?? null);
+  play('prologue');
+});
+// CONTINUE and LOAD GAME (from the main menu, or the pause menu in the middle of another)
+bus.on<{ slot: number }>(Events.LoadGame, ({ slot }) => {
+  const d = SaveGame.resume(slot);
+  if (!d) return;
+  audio.stopMenuMusic();
+  play(d.level, d.cp);
 });
 
 // The menu's level-select page: start any floor as if it had been reached
 // normally, so a single level can be played without the four before it.
-const LEVEL_SCENES: Record<LevelId, () => { scene: GameScene; title: string }> = {
-  prologue: () => ({ scene: new PrologueScene(ctx), title: 'CLOCKING IN' }),
-  intro: () => ({ scene: new IntroLevelScene(ctx, true), title: 'THE CALL FLOOR' }),
-  return: () => ({ scene: new ReturnScene(ctx), title: 'THE WAY OUT' }),
-  balcony: () => ({ scene: new BalconyScene(ctx), title: 'THE GALLERY' }),
-  office: () => ({ scene: new OfficeLevelScene(ctx), title: 'LEVEL 2 — RAVI-CALL SYSTEMS' }),
-  level3: () => ({ scene: new Level3Scene(ctx), title: 'LEVEL 3 — THE OTHER FLOOR' }),
-  level4: () => ({ scene: new Level4Scene(ctx), title: 'LEVEL 4 — LIGHTS OUT' }),
-  level5: () => ({ scene: new Level5Scene(ctx), title: 'THE SERVICE LIFT' }),
-  level6: () => ({ scene: new Level6Scene(ctx), title: 'LEVEL 6 — THE BOSS' }),
-  level7: () => ({ scene: new Level7Scene(ctx), title: 'LEVEL 7 — THE TOP FLOOR' }),
-  stairwell: () => ({ scene: new StairwellScene(ctx), title: 'LEVEL 8 — STAIRWELL B' }),
-  level8: () => ({ scene: new Level8Scene(ctx), title: 'LEVEL 9 — THE PARKING LOT' }),
-  well: () => ({ scene: new WellScene(ctx), title: 'LEVEL 9 PART 2 — MAUT KA KUAN' }),
-  street: () => ({ scene: new StreetScene(ctx), title: 'LEVEL 10 — THE STREET' }),
-  runway: () => ({ scene: new RunwayScene(ctx), title: 'LEVEL 11 — LEFT ON THE RUNWAY' }),
-  hq: () => ({ scene: new HQScene(ctx), title: 'LEVEL 12 — THE EXTERMINATOR COLLECTIVE' }),
-  level13: () => ({ scene: new Level13Scene(ctx), title: 'LEVEL 13 — THE UNDERWORKS' }),
-  level14: () => ({ scene: new Level14Scene(ctx), title: 'LEVEL 14 — THE LABORATORY' }),
-  level15: () => ({ scene: new Level15Scene(ctx), title: 'LEVEL 15 — THE PORTAL ROOM' }),
-  level16: () => ({ scene: new Level16Scene(ctx), title: 'LEVEL 16 — THE FAR SIDE' }),
-  level16b: () => ({ scene: new Level16Scene(ctx, 0, 2), title: 'LEVEL 16 PART 2 — THE CAVE' }),
-  level17: () => ({ scene: new Level17Scene(ctx), title: 'LEVEL 17 — THE B WING' }),
-  level18: () => ({ scene: new Level18Scene(ctx), title: 'LEVEL 18 — THE LIFT LOBBY' }),
-  level18b: () => ({ scene: new Level18RoofScene(ctx), title: 'LEVEL 18 PART 2 — THE ROOF' }),
-  level19: () => ({ scene: new Level19Scene(ctx), title: 'LEVEL 19 — THE FLYING LOUNGE' }),
-  level19b: () => ({ scene: new Level19SkyScene(ctx), title: 'LEVEL 19 PART 2 — FREEFALL' }),
-  level20: () => ({ scene: new Level20Scene(ctx), title: 'LEVEL 20 — THE BOSS' }),
-  level21: () => ({ scene: new Level21Scene(ctx), title: 'LEVEL 21 — THE RIDE HOME' })
-};
 bus.on<{ level: LevelId }>(Events.SelectLevel, ({ level }) => {
-  const make = LEVEL_SCENES[level];
-  if (!make) return;
+  if (!LEVEL_SCENES[level]) return;
   audio.stopMenuMusic();
-  Supplies.newRun();
-  Vending.newRun();
-  const { scene, title } = make();
-  engine.setScene(scene, title);
+  SaveGame.begin(null);
+  play(level);
 });
 
 // The admin panel's testing range (and P in it, to put it back as it was)
 bus.on(Events.TestRange, () => {
   audio.stopMenuMusic();
-  Supplies.newRun();
-  Vending.newRun();
+  SaveGame.begin(null);
   engine.setScene(new TestRangeScene(ctx), 'TESTING RANGE');
 });
 
@@ -336,9 +259,17 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
       <div class="pm-title">PAUSED</div>
       <div class="pm-page pm-main">
         <button data-act="resume">RESUME</button>
+        <button data-act="save">SAVE GAME</button>
+        <button data-act="load">LOAD GAME</button>
         <button data-act="settings">SETTINGS</button>
         <button data-act="menu">QUIT TO MAIN MENU</button>
         <div class="pm-hint">[ ESC ] RESUME</div>
+      </div>
+      <div class="pm-page pm-slots">
+        <div class="pm-sub"></div>
+        <div class="pm-cards"></div>
+        <button data-act="slotsback">BACK</button>
+        <div class="pm-hint">[ ESC ] BACK</div>
       </div>
       <div class="pm-page pm-settings">
         <label>MASTER VOLUME <span data-out="master"></span><input type="range" min="0" max="100" step="1" data-set="master"></label>
@@ -442,6 +373,47 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
     settings.sfx = Math.round(audio.sfxVolume * 100);
     syncSettings();
   };
+  // ---- Save and load: the three slots, over the held game
+  let slotMode: 'save' | 'load' = 'save';
+  /** The card clicked once that needs a second click (writing over another game, or leaving this one). */
+  let asked = 0;
+  /** Under the title: what this page does, or what just happened. */
+  const slotSub = el.querySelector<HTMLElement>('.pm-slots .pm-sub')!;
+  const showSlots = (mode: 'save' | 'load' | null, said = ''): void => {
+    asked = 0;
+    el.classList.toggle('slots', mode !== null);
+    if (!mode) return;
+    slotMode = mode;
+    slotSub.textContent = said || (mode === 'save' ? 'YOUR LAST CHECKPOINT IS WHAT GETS SAVED' : 'ANYTHING SINCE YOUR LAST CHECKPOINT IS LOST');
+    renderSlots();
+  };
+  const renderSlots = (): void => {
+    el.querySelector<HTMLElement>('.pm-cards')!.innerHTML = Array.from({ length: SLOTS }, (_, i) => i + 1)
+      .map((s) => {
+        const empty = !SaveGame.read(s);
+        const ask = asked === s ? `<span class="sv-ask">${slotMode === 'save' ? 'OVERWRITE THIS SAVE?' : 'LOAD THIS SAVE?'} CLICK AGAIN</span>` : '';
+        return `<button class="sv-card${empty ? ' empty' : ''}${SaveGame.slot === s ? ' now' : ''}" data-slot="${s}"${slotMode === 'load' && empty ? ' disabled' : ''}>${SaveGame.card(s)}${ask}</button>`;
+      })
+      .join('');
+  };
+  const pickSlot = (s: number): void => {
+    // Writing over somebody else's game, or dropping this one, takes a second click
+    const sure = slotMode === 'save' ? SaveGame.slot === s || !SaveGame.read(s) : false;
+    if (!sure && asked !== s) {
+      asked = s;
+      renderSlots();
+      return;
+    }
+    if (slotMode === 'load') {
+      bus.emit(Events.LoadGame, { slot: s });
+      return;
+    }
+    // (the last frame drawn again first: a canvas that's been shown has nothing left in it to copy)
+    engine.currentScene?.render(engine.renderer);
+    const ok = SaveGame.saveTo(s, engine.domElement);
+    audio.uiBeep(ok);
+    showSlots('save', ok ? `SAVED TO SLOT ${s}` : "COULDN'T SAVE — THIS BROWSER IS BLOCKING STORAGE");
+  };
   let paused = false;
   let pausedAt = 0;
   /** When a scene last sent us back to the menu itself (its own Esc on a death screen). */
@@ -459,8 +431,9 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
     engine.paused = on;
     audio.setPaused(on);
     el.classList.toggle('on', on);
-    el.classList.remove('settings');
-    el.classList.remove('controls');
+    el.classList.remove('settings', 'controls', 'slots');
+    // (the testing range is nobody's run: nothing to save)
+    el.classList.toggle('nosave', !SaveGame.playing);
     capturing = null;
     if (on) {
       pausedAt = performance.now();
@@ -476,6 +449,8 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
       renderBinds();
     } else if (a === 'settings') showSettings(true);
     else if (a === 'back') showSettings(false);
+    else if (a === 'save' || a === 'load') showSlots(a);
+    else if (a === 'slotsback') showSlots(null);
     else if (a === 'resume') {
       setPaused(false);
       input.requestPointerLock();
@@ -515,8 +490,9 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
       }
       if (e.code === 'Escape' && !e.repeat && el.classList.contains('controls')) showControls(false);
       else if (e.code === 'Escape' && !e.repeat && el.classList.contains('settings')) showSettings(false);
+      else if (e.code === 'Escape' && !e.repeat && el.classList.contains('slots')) showSlots(null);
       else if (e.code === 'Escape' && !e.repeat && performance.now() - pausedAt > 250) setPaused(false);
-      else if (e.code === 'Enter' && !el.classList.contains('settings')) act('resume');
+      else if (e.code === 'Enter' && !el.classList.contains('settings') && !el.classList.contains('slots')) act('resume');
     },
     true
   );
@@ -531,6 +507,11 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { b
         if (bind) {
           capturing = capturing === bind.dataset.bind ? null : bind.dataset.bind!;
           renderBinds();
+          return;
+        }
+        const card = (e.target as HTMLElement | null)?.closest?.('[data-slot]') as HTMLButtonElement | null;
+        if (card) {
+          if (!card.disabled) pickSlot(Number(card.dataset.slot));
           return;
         }
         const b = (e.target as HTMLElement | null)?.closest?.('[data-act]') as HTMLElement | null;

@@ -501,6 +501,11 @@ export class StreetScene implements GameScene {
     private checkpoint = 0
   ) {}
 
+  /** For a save: 1 past the cop, then one for each helicopter. */
+  get savePoint(): number {
+    return Math.max(this.reached, this.copDone ? 1 : 0);
+  }
+
   // ------------------------------------------------------------- lifecycle
 
   enter(): void {
@@ -1350,7 +1355,7 @@ export class StreetScene implements GameScene {
   }
 
   private retry(): void {
-    this.ctx.bus.emit(Events.RestartStreet, { checkpoint: Math.max(this.reached, this.copDone ? 1 : 0) });
+    this.ctx.bus.emit(Events.RestartStreet, { checkpoint: this.savePoint });
   }
 
   /** The keyboard, as the car's controls. */

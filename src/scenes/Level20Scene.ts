@@ -478,6 +478,11 @@ export class Level20Scene implements GameScene {
 
   constructor(private ctx: GameContext, private checkpoint = 0) {}
 
+  /** For a save: 1 from the bell. */
+  get savePoint(): number {
+    return this.phase === 'intro' ? 0 : 1;
+  }
+
   // ================================================================ lifecycle
 
   enter(): void {

@@ -399,6 +399,11 @@ export class Level19SkyScene implements GameScene {
   /** `fromCloud`: straight on from the plane's door, which went white into cloud — the fall comes up out of that white. */
   constructor(private ctx: GameContext, private checkpoint = 0, private fromCloud = false) {}
 
+  /** For a save: 1 from the checkpoint in the air. */
+  get savePoint(): number {
+    return this.T >= CHECKPOINT_T || this.checkpoint >= 1 ? 1 : 0;
+  }
+
   // ================================================================ lifecycle
 
   enter(): void {

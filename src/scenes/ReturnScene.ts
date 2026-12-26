@@ -474,12 +474,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const x = this.player.position.x;
     if (x > 16.4)
       this.say('ravi', [
-        { speaker: 'KAVYA', text: "Ravi? Hey — what's wrong? You look like you've seen a ghost.", pitch: 1.2 },
-        { speaker: 'TEAM LEAD', text: 'Was that a bang back there? Ravi... why have you got a gun?', pitch: 0.85 },
-        { speaker: 'RAVI', text: "They're in the building. They shot Priya.", pitch: 1 },
-        { speaker: 'RAVI', text: 'Get down under your desks and stay hidden. Then find a way out — not the lobby.', pitch: 1 },
-        { speaker: 'KAVYA', text: "Who's in the building? Ravi—", pitch: 1.25 }
-      ], 2.2, () => this.warn());
+        { speaker: 'TEAM LEAD', text: 'Ravi? Why have you got a gun?', pitch: 0.85 },
+        { speaker: 'RAVI', text: 'They shot Priya. Run — not the lobby.', pitch: 1 }
+      ], 1.1, () => this.warn());
     // Everyone near enough looks up once he's talking; the ones he's passing look at the gun
     if (this.talked.has('ravi') && !this.warned) {
       for (const s of this.staff) if (s.mode === 'work' && s.e.position.distanceTo(this.player.position) < 12) s.mode = 'look';

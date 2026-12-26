@@ -233,6 +233,11 @@ export class Level8Scene extends CombatScene<Level8Data> {
     super(ctx);
   }
 
+  /** For a save: 1 from the fight on. */
+  get savePoint(): number {
+    return this.phase === 'opening' || this.phase === 'reveal' ? 0 : 1;
+  }
+
   // -------------------------------------------------------------- lifecycle
 
   enter(): void {

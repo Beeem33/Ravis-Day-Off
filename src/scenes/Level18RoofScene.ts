@@ -227,6 +227,11 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     super(ctx);
   }
 
+  /** For a save: 1 once her wheels are rolling. */
+  get savePoint(): number {
+    return this.phase === 'door' ? 0 : 1;
+  }
+
   // ================================================================ lifecycle
 
   enter(): void {

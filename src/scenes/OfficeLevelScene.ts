@@ -110,6 +110,11 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     if (from === 'hall') OfficeLevelScene.reached = false;
   }
 
+  /** For a save: 1 once the call floor has seen him. */
+  get savePoint(): number {
+    return OfficeLevelScene.reached ? 1 : 0;
+  }
+
   /**
    * Every shift the intruders start somewhere new: the fixed spawn list is
    * used as a pool together with the patrol waypoints (guaranteed walkable),

@@ -30,9 +30,10 @@ export class DialogueBox {
   /** Seconds a finished line stays up before it moves on by itself, or 0 to wait for a key. */
   private auto = 0;
   private held = 0;
+  private sized: ResizeObserver;
 
   constructor(
-    parent: HTMLElement,
+    private parent: HTMLElement,
     private audio: AudioManager
   ) {
     const el = document.createElement('div');
@@ -47,6 +48,9 @@ export class DialogueBox {
     this.nameEl = el.querySelector('.dlg-name')!;
     this.textEl = el.querySelector('.dlg-text')!;
     this.promptEl = el.querySelector('.dlg-prompt')!;
+    // How tall it's got, for whatever else sits low on the screen to stand clear of it (the control tips: .pro-tip)
+    this.sized = new ResizeObserver(() => parent.style.setProperty('--dlg-h', `${el.offsetHeight}px`));
+    this.sized.observe(el);
   }
 
   get isActive(): boolean {
@@ -94,6 +98,7 @@ export class DialogueBox {
     this.done = onDone;
     this.active = true;
     this.root.classList.add('show');
+    this.parent.classList.add('dlg-up');
     this.render();
   }
 
@@ -122,6 +127,7 @@ export class DialogueBox {
     if (!this.active) return;
     this.active = false;
     this.root.classList.remove('show');
+    this.parent.classList.remove('dlg-up');
     const cb = this.done;
     this.done = null;
     cb?.();
@@ -159,6 +165,8 @@ export class DialogueBox {
   }
 
   destroy(): void {
+    this.sized.disconnect();
+    this.parent.classList.remove('dlg-up');
     this.root.remove();
   }
 }

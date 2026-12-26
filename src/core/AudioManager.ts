@@ -6905,11 +6905,27 @@ export class AudioManager {
       if (this.ctx.state === 'suspended') void this.ctx.resume();
       if (!this.filmGain) {
         this.filmGain = this.ctx.createGain();
-        this.ctx.createMediaElementSource(el).connect(this.filmGain).connect(this.musicBus);
+        // (it's mastered well under the other songs, its first bars most of all: pushed up into a limiter, so it comes
+        // out as loud as they do, still building to the drop, and never clips)
+        const lift = this.ctx.createGain();
+        lift.gain.value = 2.6;
+        const limit = this.ctx.createDynamicsCompressor();
+        limit.threshold.value = -6;
+        limit.knee.value = 6;
+        limit.ratio.value = 12;
+        limit.attack.value = 0.003;
+        limit.release.value = 0.25;
+        const ceiling = this.ctx.createDynamicsCompressor();
+        ceiling.threshold.value = -1;
+        ceiling.knee.value = 0;
+        ceiling.ratio.value = 20;
+        ceiling.attack.value = 0.001;
+        ceiling.release.value = 0.1;
+        this.ctx.createMediaElementSource(el).connect(lift).connect(limit).connect(ceiling).connect(this.filmGain).connect(this.musicBus);
       }
       this.filmGain.gain.cancelScheduledValues(this.ctx.currentTime);
-      // (the master and music sliders' 80% each made up for)
-      this.filmGain.gain.setValueAtTime(1.45, this.ctx.currentTime);
+      // (the master and music sliders' 80% each made up for; no more than that when they're up higher, or it'd clip)
+      this.filmGain.gain.setValueAtTime(Math.min(1.5, 1 / Math.max(0.01, this.masterVolume * this.musicVolume)), this.ctx.currentTime);
     } else if (AudioManager.muted()) el.muted = true;
     this.filmOn = true;
     el.currentTime = at;

@@ -877,7 +877,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
    * they've all landed (v2Settle).
    */
   protected absorbHit(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null, part: string): boolean {
-    if (shooter !== null) return false;
+    // (one of theirs, through a crate: they don't drop each other)
+    if (shooter !== null) return true;
     if (this.v2Shot) {
       this.v2Shot.push({ e, part, point: point.clone(), alive: true });
       return true;

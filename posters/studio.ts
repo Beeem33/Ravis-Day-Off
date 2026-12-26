@@ -11,7 +11,7 @@ import { heliModel } from '../src/entities/Helicopter';
 import { bossCar, civic } from '../src/environment/VehicleProps';
 import { bossWidebody, airliner } from '../src/environment/Level19Sky';
 import { buildBeach, sandY } from '../src/environment/Level19Beach';
-import { lucilleBat, rollableSleeves, headCave, bloodPool } from '../src/environment/Level20Props';
+import { lucilleBat, rollableSleeves, beatenFace } from '../src/environment/Level20Props';
 import { battleTank } from '../src/environment/MilitaryProps';
 import { bloodyShirt, skinUnderShirt } from './menuBlood';
 import { Fx, inkTo, type InkOpts } from './ink';
@@ -382,7 +382,7 @@ const driveOf = (e: Enemy): Record<string, THREE.Object3D> => (e as unknown as {
 export class Boss {
   readonly e: Enemy;
   readonly root: THREE.Object3D;
-  private cave: ReturnType<typeof headCave>;
+  private cave: ReturnType<typeof beatenFace>;
   constructor(cap = true) {
     const b = (this.e = new Enemy(V(0, 0, 0), 0, 7, { name: 'THE BOSS', boss: true }));
     b.setFurious();
@@ -407,7 +407,7 @@ export class Boss {
       };
       m.material = Array.isArray(m.material) ? m.material.map(f) : f(m.material);
     });
-    this.cave = headCave(h.model, () => this.headFrame(), (o) => o.name === 'HitmanCap', () => {
+    this.cave = beatenFace(h.model, () => this.headFrame(), (o) => o.name === 'HitmanCap', () => {
       const q = driveOf(b).torso.getWorldQuaternion(new THREE.Quaternion());
       return { c: h.boneWorld('Neck', new THREE.Vector3()), up: V(0, 1, 0).applyQuaternion(q), fw: V(0, 0, -1).applyQuaternion(q) };
     });
@@ -424,7 +424,7 @@ export class Boss {
     for (let i = 0; i < 40; i++) this.e.update(0.03);
     this.e.visual!.setScream(open);
     this.root.updateMatrixWorld(true);
-    this.cave.update(0, beat, stain);
+    this.cave.update(beat, stain);
     return this;
   }
 }
@@ -490,7 +490,7 @@ export function reception(which: 0 | 1, act: StandAct, eye: THREE.Vector3, speak
   return r;
 }
 
-export const kit = { heliModel, bossCar, civic, bossWidebody, airliner, buildBeach, sandY, lucilleBat, bloodPool, battleTank, rackAK, withShotgun, HAND, Enemy, HitmanVisual, THREE, renderer, uziModel, glock };
+export const kit = { heliModel, bossCar, civic, bossWidebody, airliner, buildBeach, sandY, lucilleBat, battleTank, rackAK, withShotgun, HAND, Enemy, HitmanVisual, THREE, renderer, uziModel, glock };
 
 const base = import.meta.env.BASE_URL;
 export const ready = Promise.all([RaviVisual.load(`${base}models/ravi.glb`), HitmanVisual.load(`${base}models/hitman.glb`), loadGunModels(), loadAK()]).then(() => {

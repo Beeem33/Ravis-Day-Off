@@ -609,8 +609,14 @@ export class Level15Scene extends CombatScene<Level15Data> {
       // (his eyes go to it with his hand)
       const eye = yawPitchTo(p.camera.getWorldPosition(new THREE.Vector3()), b.at);
       const turn = Math.min(1, dt * 9) * (this.pressT < 0.5 ? 1 : 0);
-      p.yaw += wrapAngle(eye.yaw - p.yaw) * turn;
-      p.pitch += (Math.max(-1.0, eye.pitch + 0.12) - p.pitch) * turn;
+      p.yaw += wrapAngle(THREE.MathUtils.clamp(wrapAngle(eye.yaw), -0.22, 0.22) - p.yaw) * turn;
+      p.pitch += (Math.max(-0.72, eye.pitch + 0.12) - p.pitch) * turn;
+      // (and he steps up to it, near enough to reach)
+      if (this.pressT < 0.5) {
+        const go = Math.min(1, dt * 12);
+        pos.x += (b.at.x * 0.75 - 0.08 - pos.x) * go;
+        pos.z += (L.podium.front.z - 0.36 - pos.z) * go;
+      }
       const cam = p.camera;
       cam.updateMatrixWorld(true);
       const target = cam.worldToLocal(b.at.clone());
@@ -623,16 +629,16 @@ export class Level15Scene extends CombatScene<Level15Data> {
       const push: HandKey = { ...press, w: contact.clone().addScaledVector(f, 0.02), f, p: V(0, -1, 0) };
       const t = this.pressT;
       let key: HandKey;
-      if (t < 0.32) key = mixKey(REST_R, reach, t / 0.32);
-      else if (t < 0.42) key = mixKey(reach, push, (t - 0.32) / 0.1);
-      else if (t < 0.55) key = mixKey(push, reach, (t - 0.42) / 0.13);
-      else key = mixKey(reach, REST_R, Math.min(1, (t - 0.55) / 0.3));
+      if (t < 0.4) key = mixKey(REST_R, reach, t / 0.4);
+      else if (t < 0.5) key = mixKey(reach, push, (t - 0.4) / 0.1);
+      else if (t < 0.64) key = mixKey(push, reach, (t - 0.5) / 0.14);
+      else key = mixKey(reach, REST_R, Math.min(1, (t - 0.64) / 0.3));
       this.arms.visible = true;
       this.arms.pose('r', key);
       this.arms.pose('l', REST_L);
-      b.cap.position.y = b.rest - 0.024 * smooth((t - 0.34) / 0.06) * (1 - smooth((t - 0.5) / 0.1));
-      if (t >= 0.4 && t - dt < 0.4) this.pressed(this.pressI);
-      if (t > 0.9) {
+      b.cap.position.y = b.rest - 0.024 * smooth((t - 0.42) / 0.06) * (1 - smooth((t - 0.58) / 0.1));
+      if (t >= 0.48 && t - dt < 0.48) this.pressed(this.pressI);
+      if (t > 0.98) {
         this.pressT = -1;
         this.arms.visible = false;
         if (this.stage < 3) p.stunned = false;

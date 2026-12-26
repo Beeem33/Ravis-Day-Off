@@ -1238,8 +1238,11 @@ export class Enemy {
     thumbR?: THREE.Vector3;
     palmL?: THREE.Vector3;
     thumbL?: THREE.Vector3;
-    /** 0 open .. 1 a fist, held — rather than the fidget a placed hand otherwise has. */
+    /** 0 open .. 1 round something .. 2 a shut fist, held — rather than the fidget a placed hand otherwise has. */
     curl?: number;
+    /** The same for one hand only, over `curl`: a fist in an open palm. */
+    curlR?: number;
+    curlL?: number;
     /** Which way the elbows go when the hands are placed; x is mirrored for the left. */
     elbow?: THREE.Vector3;
     /** The same for one arm only (x outwards for either), over `elbow`: a hand on the head and the other on a desk want different things. */
@@ -2678,7 +2681,7 @@ export class Enemy {
             R.palm = palmR.copy(p.palmR).normalize().applyQuaternion(turn);
             R.thumb = thumbR.copy(p.thumbR).normalize().applyQuaternion(turn);
           }
-          curlR = p.curl ?? this.poseCurl ?? 0.45 + 0.2 * Math.sin(at * 11);
+          curlR = p.curlR ?? p.curl ?? this.poseCurl ?? 0.45 + 0.2 * Math.sin(at * 11);
         }
         if (p?.handL) {
           onRig(L, this.foreL);
@@ -2686,7 +2689,7 @@ export class Enemy {
             L.palm = palmL.copy(p.palmL).normalize().applyQuaternion(turn);
             L.thumb = thumbL.copy(p.thumbL).normalize().applyQuaternion(turn);
           }
-          curlL = p.curl ?? this.poseCurl ?? 0.45 + 0.2 * Math.sin(at * 9 + 1);
+          curlL = p.curlL ?? p.curl ?? this.poseCurl ?? 0.45 + 0.2 * Math.sin(at * 9 + 1);
         }
       }
     }

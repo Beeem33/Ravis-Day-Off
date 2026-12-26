@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BarrelHeat } from '../fx/BarrelHeat';
 import { withShotgun } from './GunModels';
 import type { FPSPlayer } from './FPSPlayer';
 import { FirstPersonArms, reframe } from './RaviVisual';
@@ -56,6 +57,9 @@ export class ShotgunV2Viewmodel {
   private sprintRot = new THREE.Euler(-0.45, 0.75, 0.55);
 
   aimBlend = 0;
+  /** The air wavering round a hot barrel, and the smoke off it. */
+  readonly heat = new BarrelHeat(50);
+  private readonly muzzleAt = new THREE.Vector3();
   /** 1 = stowed out of frame, 0 = in hand. */
   stow = 1;
   private sprintBlend = 0;
@@ -139,6 +143,8 @@ export class ShotgunV2Viewmodel {
     // The muzzle: on the bore, at the end of the barrel
     this.muzzle.position.set(0, at(0, 0.042, 0).y, at(0, 0, -0.509).z);
     this.gun.add(this.muzzle);
+    const mz = this.muzzle.position;
+    this.heat.attach(this.gun, 0, mz.y - 0.008, mz.z + 0.25, mz.z - 0.05, 0.04, { perShot: 0.27, smoke: 1.2 });
     const flashTex = ShotgunV2Viewmodel.makeFlashTexture();
     this.flashSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })
@@ -272,6 +278,7 @@ export class ShotgunV2Viewmodel {
 
   fire(): void {
     this.recoil = 1;
+    this.heat.shot(0);
     this.flashTimer = 0.085;
     this.flashSprite.visible = true;
     this.flashHalo.visible = true;
@@ -354,6 +361,9 @@ export class ShotgunV2Viewmodel {
   }
 
   update(dt: number, player: FPSPlayer, mouseDX: number, mouseDY: number, aiming: boolean): void {
+    // Its barrel's heat and smoke, off where the muzzle is
+    const out = this.root.visible && this.stow < 0.5;
+    this.heat.update(dt, out ? [this.muzzleWorld(this.muzzleAt)] : [], out);
     const V2 = ShotgunV2Viewmodel;
     const sprinting = player.sprinting && player.currentSpeed > 4.5;
     const [rlX, rlY, rlZ, rlPosX, rlPosY, rlPosZ] = this.load.update(dt, () => reframe(GRIP_L, this.gun.matrixWorld.clone().invert().multiply(this.supportHand.matrixWorld)));

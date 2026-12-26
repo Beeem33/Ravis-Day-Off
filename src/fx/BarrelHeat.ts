@@ -12,14 +12,27 @@ import * as THREE from 'three';
  * barrel's own outline and whatever's beyond it ripple. The smoke is soft
  * puffs out in the world (it stays where it's left as the gun moves on).
  *
+ * Every gun has its own: how much a round puts in depends on the gun (a
+ * shell a lot, an Uzi's round a little), and one can be made to smoke only
+ * (`haze: false`: the pistol).
+ *
  * `shot(i)` each round out of barrel i; `update(dt, muzzles, firing)` each
- * frame; `smoke` goes in the scene.
+ * frame; `smoke` goes in the scene (by itself, the first time there's any).
  */
 
 /** Heat a round puts in (0..1), and how fast it goes off (per second). */
 const PER_SHOT = 0.022;
 const COOL = 0.12;
 const MAX_PUFFS = 90;
+
+export interface BarrelOpts {
+  /** Heat a round puts in, 0..1. */
+  perShot?: number;
+  /** The air round it wavers (false: it only smokes). */
+  haze?: boolean;
+  /** How big and how much its smoke is, against the Uzis'. */
+  smoke?: number;
+}
 
 let sceneCopy: THREE.FramebufferTexture | null = null;
 let copiedFrame = -1;
@@ -29,7 +42,6 @@ blank.needsUpdate = true;
 
 /** The frame so far, copied once a frame by whichever sleeve is drawn first. */
 function grabFrame(renderer: THREE.WebGLRenderer, uniforms: { uScene: { value: THREE.Texture }; uRes: { value: THREE.Vector2 } }): void {
-  if (renderer.getRenderTarget() !== null) return;
   renderer.getDrawingBufferSize(_size);
   if (!sceneCopy || sceneCopy.image.width !== _size.x || sceneCopy.image.height !== _size.y) {
     sceneCopy?.dispose();
@@ -45,7 +57,10 @@ function grabFrame(renderer: THREE.WebGLRenderer, uniforms: { uScene: { value: T
   uniforms.uRes.value.copy(_size);
 }
 
+let smokeMap: THREE.Texture | null = null;
+
 function smokeTexture(): THREE.Texture {
+  if (smokeMap) return smokeMap;
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;
@@ -63,6 +78,7 @@ function smokeTexture(): THREE.Texture {
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  smokeMap = t;
   return t;
 }
 
@@ -82,6 +98,10 @@ interface Barrel {
   /** Seconds since its last round. */
   since: number;
   emit: number;
+  perShot: number;
+  smoke: number;
+  haze: boolean;
+  gun: THREE.Object3D;
   sleeve: THREE.Mesh;
   mat: THREE.ShaderMaterial;
 }
@@ -93,9 +113,10 @@ export class BarrelHeat {
   private next = 0;
   private t = 0;
 
-  constructor() {
+  /** `puffs`: as many as can be in the air at once. */
+  constructor(puffs = MAX_PUFFS) {
     const tex = smokeTexture();
-    for (let i = 0; i < MAX_PUFFS; i++) {
+    for (let i = 0; i < puffs; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xd6d6d2, transparent: true, depthWrite: false, opacity: 0 }));
       s.visible = false;
       s.frustumCulled = false;
@@ -108,7 +129,7 @@ export class BarrelHeat {
    * A barrel to heat: a sleeve round it on `gun` (its own frame), from z0 to
    * z1 along its −Z, centred at (x, y) across it, `r` round. Returns its index.
    */
-  attach(gun: THREE.Object3D, x: number, y: number, z0: number, z1: number, r: number): number {
+  attach(gun: THREE.Object3D, x: number, y: number, z0: number, z1: number, r: number, o: BarrelOpts = {}): number {
     const len = Math.abs(z1 - z0);
     const geo = new THREE.CylinderGeometry(r, r, len, 20, 6, true);
     geo.rotateX(Math.PI / 2);
@@ -159,18 +180,30 @@ export class BarrelHeat {
     sleeve.renderOrder = 10;
     sleeve.frustumCulled = false;
     sleeve.onBeforeRender = (renderer) => {
-      if (mat.uniforms.uHeat.value >= 0.002) grabFrame(renderer, mat.uniforms as never);
+      if (mat.uniforms.uHeat.value < 0.002) return;
+      // (drawn into a picture rather than on the screen — a blow's blur: nothing to copy from, so no shimmer in it)
+      if (renderer.getRenderTarget() !== null) mat.uniforms.uHeat.value = 0;
+      else grabFrame(renderer, mat.uniforms as never);
     };
-    gun.add(sleeve);
-    this.barrels.push({ heat: 0, since: 99, emit: 0, sleeve, mat });
+    const haze = o.haze ?? true;
+    if (haze) gun.add(sleeve);
+    this.barrels.push({ heat: 0, since: 99, emit: 0, perShot: o.perShot ?? PER_SHOT, smoke: o.smoke ?? 1, haze, gun, sleeve, mat });
     return this.barrels.length - 1;
+  }
+
+  /** Barrel i swapped for another shape of it: the sleeve let out to go round that (as in `attach`). */
+  fit(i: number, x: number, y: number, z0: number, z1: number, r: number): void {
+    const s = this.barrels[i].sleeve;
+    s.geometry.dispose();
+    s.geometry = new THREE.CylinderGeometry(r, r, Math.abs(z1 - z0), 20, 6, true).rotateX(Math.PI / 2);
+    s.position.set(x, y, (z0 + z1) / 2);
   }
 
   /** A round out of barrel i. */
   shot(i: number): void {
     const b = this.barrels[i];
     if (!b) return;
-    b.heat = Math.min(1, b.heat + PER_SHOT);
+    b.heat = Math.min(1, b.heat + b.perShot);
     b.since = 0;
   }
 
@@ -210,11 +243,16 @@ export class BarrelHeat {
       const m = muzzles[i];
       if (!shown || !m || b.heat < 0.2) return;
       const hot = (b.heat - 0.2) / 0.8;
-      const rate = (b.since < 0.12 ? 6 : 34) * hot;
+      const rate = (b.since < 0.12 ? 6 : 34) * hot * b.smoke;
       b.emit += rate * dt;
       while (b.emit >= 1) {
         b.emit -= 1;
-        this.puff(m, hot);
+        if (!this.smoke.parent) {
+          let top: THREE.Object3D = b.gun;
+          while (top.parent) top = top.parent;
+          top.add(this.smoke);
+        }
+        this.puff(m, hot * Math.min(1, b.smoke));
       }
     });
     for (const p of this.puffs) {

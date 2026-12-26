@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BarrelHeat } from '../fx/BarrelHeat';
 import { withAK } from './AkModel';
 import type { FPSPlayer } from './FPSPlayer';
 import { FirstPersonArms, grip, mixShape, reframe, type Grip } from './RaviVisual';
@@ -118,6 +119,9 @@ export class RifleViewmodel {
   private sprintRot = new THREE.Euler(-0.4, 0.7, 0.5);
 
   aimBlend = 0;
+  /** The air wavering round a hot barrel, and the smoke off it. */
+  readonly heat = new BarrelHeat(50);
+  private readonly muzzleAt = new THREE.Vector3();
   /** 1 = stowed out of frame, 0 = in hand (drives weapon switching). */
   stow = 1;
   private sprintBlend = 0;
@@ -175,6 +179,8 @@ export class RifleViewmodel {
     this.gun.add(this.model);
     this.muzzle.position.copy(gl(0.58, 0.022, 0));
     this.gun.add(this.muzzle);
+    const mz = this.muzzle.position;
+    this.heat.attach(this.gun, mz.x, mz.y, gl(0.34, 0, 0).z, mz.z - 0.05, 0.024, { perShot: 0.036 });
     this.magCentre.position.copy(gl(0.1, -0.08, 0));
     this.gun.add(this.magCentre);
 
@@ -379,6 +385,7 @@ export class RifleViewmodel {
 
   fire(): void {
     this.recoil = 1;
+    this.heat.shot(0);
     this.boltKick = 1;
     this.flashTimer = 0.04;
     this.flashSprite.visible = true;
@@ -657,6 +664,9 @@ export class RifleViewmodel {
   }
 
   update(dt: number, player: FPSPlayer, mouseDX: number, mouseDY: number, aiming: boolean): void {
+    // Its barrel's heat and smoke, off where the muzzle is
+    const out = this.root.visible && this.stow < 0.5;
+    this.heat.update(dt, out ? [this.muzzleWorld(this.muzzleAt)] : [], out);
     this.supportHand.visible = !this.hideSupportHand;
     const sprinting = player.sprinting && player.currentSpeed > 4.5;
     const [rlX, rlY, rlZ, rlPosX, rlPosY, rlPosZ] = this.updateReload(dt);

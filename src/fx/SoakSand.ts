@@ -319,6 +319,12 @@ export class SoakSand {
     this.on = this.mesh.visible = this.pts.visible = true;
   }
 
+  /** Taken up again: the beach's own sand back where it was cut away for it. */
+  lift(): void {
+    this.patch.value.w = 0;
+    this.on = this.mesh.visible = this.pts.visible = false;
+  }
+
   private cell(x: number, z: number): number {
     const i = Math.floor((x - this.at.x + R) / CELL);
     const j = Math.floor((z - this.at.z + R) / CELL);

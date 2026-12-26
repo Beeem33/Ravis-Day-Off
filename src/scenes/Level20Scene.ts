@@ -21,7 +21,7 @@ import { foldRig } from '../environment/mergeStatic';
 import { ParticleManager } from '../fx/ParticleManager';
 import { FPSHUD } from '../ui/FPSHUD';
 import { buildBeach, sandY, type Beach } from '../environment/Level19Beach';
-import { lucilleBat, bloodyBat, rollableSleeves, beatenFace, type Sleeves, type BeatenFace } from '../environment/Level20Props';
+import { lucilleBat, bloodyBat, rollableSleeves, sleeveEdge, beatenFace, type Sleeves, type BeatenFace } from '../environment/Level20Props';
 import { SoakSand } from '../fx/SoakSand';
 import { Level20Ring, handFlare, handSign, oilDrum } from '../environment/Level20Ring';
 import { smooth, clamp01, wrapAngle, yawPitchTo } from './cutscene';
@@ -222,6 +222,70 @@ interface Fan {
 }
 
 const hv = (e: Enemy): HitmanVisual | null => (e as unknown as { hitman: HitmanVisual | null }).hitman;
+
+/** How far side-on he stands in his guard. */
+const GUARD_TWIST = -0.35;
+
+/** Which way a hand's palm and thumb go for its knuckles to point along `f` with its palm to `palm` (body frame). */
+function turned(side: 'L' | 'R', f: THREE.Vector3, palm: THREE.Vector3): { palm: THREE.Vector3; thumb: THREE.Vector3 } {
+  const F = f.clone().normalize();
+  const P = palm.clone().addScaledVector(F, -palm.dot(F)).normalize();
+  return { palm: P, thumb: side === 'R' ? F.cross(P) : P.clone().cross(F) };
+}
+
+type BossPose = NonNullable<Enemy['pose']>;
+
+/** His arms let hang, fists shut. */
+function hanging(): BossPose {
+  const L = turned('L', V(0.05, -1, -0.22), V(1, 0, 0.3));
+  const R = turned('R', V(-0.05, -1, -0.22), V(-1, 0, 0.3));
+  return {
+    handL: V(-0.33, 0.86, -0.12),
+    handR: V(0.33, 0.86, -0.12),
+    palmL: L.palm,
+    thumbL: L.thumb,
+    palmR: R.palm,
+    thumbR: R.thumb,
+    elbowL: V(0.5, -0.2, 1),
+    elbowR: V(0.5, -0.2, 1),
+    curlL: 1.5,
+    curlR: 1.5
+  };
+}
+
+/** The one fist shut in the other hand in front of his chest: `press` is how hard it's being pushed in, `roll` how far it's been turned over. */
+function fistInPalm(fist: 'L' | 'R', press: number, roll: number): BossPose {
+  const s = fist === 'R' ? 1 : -1;
+  const other = fist === 'R' ? 'L' : 'R';
+  const c = V(-0.015 * s, 1.35 - 0.012 * press, -0.37 + 0.015 * press);
+  const into = V(-0.78 * s, 0.06 - 0.3 * roll, -0.6).normalize();
+  const f = turned(fist, into, V(-0.2 * s, -1, 0.1));
+  const o = turned(other, V(0.5 * s, 0.75, -0.62), into.clone().negate());
+  const p: BossPose = {};
+  p[`hand${fist}`] = c.clone().addScaledVector(into, -0.03 + 0.012 * press);
+  p[`palm${fist}`] = f.palm;
+  p[`thumb${fist}`] = f.thumb;
+  p[`curl${fist}`] = 2;
+  p[`elbow${fist}`] = V(1, -0.45 + 0.15 * press, 0.25);
+  // (well over it: the knuckles in the middle of the palm, the fingers wrapped round the back)
+  p[`hand${other}`] = c.clone().addScaledVector(into, 0.012 - 0.008 * press).addScaledVector(V(0.5 * s, 0.75, -0.62).normalize(), 0.03);
+  p[`palm${other}`] = o.palm;
+  p[`thumb${other}`] = o.thumb;
+  p[`curl${other}`] = 0.6 + 0.25 * press;
+  p[`elbow${other}`] = V(1, -0.6 + 0.15 * press, 0.25);
+  return p;
+}
+
+/** Part of the way from one placing of his arms to another. */
+function blend(a: BossPose, b: BossPose, k: number): BossPose {
+  const o: BossPose = {};
+  for (const sd of ['L', 'R'] as const) {
+    o[`hand${sd}`] = a[`hand${sd}`]!.clone().lerp(b[`hand${sd}`]!, k);
+    for (const w of ['palm', 'thumb', 'elbow'] as const) o[`${w}${sd}`] = a[`${w}${sd}`]!.clone().normalize().lerp(b[`${w}${sd}`]!.clone().normalize(), k).normalize();
+    o[`curl${sd}`] = THREE.MathUtils.lerp(a[`curl${sd}`]!, b[`curl${sd}`]!, k);
+  }
+  return o;
+}
 
 export class Level20Scene implements GameScene {
   readonly warmFrames = 3;
@@ -426,6 +490,8 @@ export class Level20Scene implements GameScene {
     };
     this.beach = buildBeach();
     this.scene = this.beach.scene;
+    // (where he dragged himself up the beach: long since trodden out by the lot of them)
+    this.beach.drag.removeFromParent();
     // (it isn't going anywhere this level: four hundred and forty pieces of it, drawn as a couple of dozen)
     foldRig([this.beach.van]);
     // The sun throws shadows here
@@ -696,7 +762,8 @@ export class Level20Scene implements GameScene {
       const tracks = this.scene.children.find((o) => ((o as THREE.Mesh).geometry as THREE.PlaneGeometry)?.parameters?.widthSegments === 56) as THREE.Mesh | undefined;
       const bed = (this.bed = new SoakSand(sand, tracks));
       bed.place(this.bp.x, this.bp.z);
-      bed.mesh.visible = bed.on = false;
+      // (made ready here, laid when he goes down: till then the beach is whole)
+      bed.lift();
       this.scene.add(bed.group);
       this.wet.floorAt = (x, z) => (bed.on ? bed.top(x, z) : ground(x, z));
       this.wet.soaks = true;
@@ -853,7 +920,7 @@ export class Level20Scene implements GameScene {
       // Where his forearm is now, elbow to wrist
       const el = rig.at(`lowerarm_${held}`);
       const wr = rig.at(`hand_${held}`);
-      const cut = THREE.MathUtils.lerp(1.0, 0.16, k);
+      const cut = sleeveEdge(k);
       const turn = Math.sin(k * Math.PI * 6) * 0.5 + 0.5;
       const P = el.clone().lerp(wr, Math.min(0.96, cut + 0.04));
       P.y += 0.045 + turn * 0.015;
@@ -948,76 +1015,48 @@ export class Level20Scene implements GameScene {
     }
   }
 
-  /** The boss, cracking his knuckles and his neck at him (c: seconds into the shot). */
+  /**
+   * The boss, cracking his knuckles and his neck at him (c: seconds into the shot): one fist
+   * pushed into the other palm and rolled till it pops, then the other, his arms let down, and
+   * the neck. Every bit of it is a blend from the one before.
+   */
   private bossCrack(c: number): void {
     const b = this.boss;
     const { audio } = this.ctx;
-    const h = this.bossHV;
-    const at = (x: number, y: number, z: number): THREE.Vector3 => V(x, y, z);
-    if (c < 1.25) {
-      // Fingers laced, palms out, pushed away from him till they pop
-      const k = smooth(c / 0.5);
-      const push = smooth((c - 0.55) / 0.45) * 1.3;
-      b.pose = {
-        handL: at(-0.18 + k * 0.15, 1.15 + k * 0.19, -0.18 - k * 0.08 - push * 0.24),
-        handR: at(0.18 - k * 0.15, 1.15 + k * 0.19, -0.18 - k * 0.08 - push * 0.24),
-        palmL: V(0, 0, -1),
-        thumbL: V(0, 1, 0),
-        palmR: V(0, 0, -1),
-        thumbR: V(0, 1, 0),
-        curl: 0.45,
-        lean: 0.05,
-        stance: 0.4
-      };
-      if (c > 0.98 && !this.crackDone[0]) {
-        this.crackDone[0] = true;
-        audio.knuckleCrack(6);
-      }
-    } else if (c < 2.5) {
-      // A fist ground into the other palm: pop, pop
-      const k = smooth((c - 1.25) / 0.35);
-      const grind = Math.sin((c - 1.6) * 14) * 0.012 * (c > 1.6 ? 1 : 0);
-      b.pose = {
-        handL: at(0.04, 1.4, -0.38),
-        handR: at(0.03 + grind, 1.41, -0.36 + grind),
-        palmL: V(1, 0, 0),
-        thumbL: V(0, 1, 0),
-        palmR: V(-1, 0, 0).lerp(V(0, 0, 1), 0.3).normalize(),
-        thumbR: V(0, 1, 0),
-        curl: 0.55 + k * 0.2,
-        lean: 0.08,
-        stance: 0.4
-      };
-      if (c > 1.75 && !this.crackDone[1]) {
-        this.crackDone[1] = true;
-        audio.knuckleCrack(4);
-      }
-      if (c > 2.15 && !this.crackDone[2]) {
-        this.crackDone[2] = true;
-        audio.knuckleCrack(3);
-      }
-    } else {
-      // The neck, one way and the other; then the stare
-      const tiltL = smooth((c - 2.6) / 0.3) * (1 - smooth((c - 3.0) / 0.25));
-      const tiltR = smooth((c - 3.2) / 0.3) * (1 - smooth((c - 3.6) / 0.25));
-      b.pose = {
-        handL: at(-0.3, 1.0, -0.12),
-        handR: at(0.3, 1.0, -0.12),
-        curl: 0.9,
-        lean: 0.12 * smooth((c - 3.7) / 0.5),
-        stance: 0.5,
-        head: new THREE.Euler(-0.05, 0, (tiltL - tiltR) * 0.5)
-      };
-      if (c > 2.85 && !this.crackDone[3]) {
-        this.crackDone[3] = true;
-        audio.neckCrack();
-      }
-      if (c > 3.45 && !this.crackDone[4]) {
-        this.crackDone[4] = true;
-        audio.neckCrack();
-      }
-      h?.setMouth(c > 3.8 ? 0.35 : 0, 0.3);
+    const push = (from: number, to: number): number => smooth((c - from) / 0.16) * (1 - smooth((c - to) / 0.2));
+    const bump = push(0.72, 0.94) + push(1.18, 1.36) + push(2.1, 2.34);
+    const roll = smooth((c - 1.1) / 0.26);
+    // Up into it; over to the other hand; and down
+    const up = smooth(c / 0.62);
+    const swap = smooth((c - 1.5) / 0.48);
+    const down = smooth((c - 2.42) / 0.55);
+    let p = blend(hanging(), fistInPalm('R', bump, roll), up);
+    // (the hands part to change over)
+    if (swap > 0) p = blend(p, fistInPalm('L', bump, 0.4), swap);
+    const part = Math.sin(Math.PI * swap) * 0.075;
+    p.handL!.x -= part;
+    p.handR!.x += part;
+    if (down > 0) p = blend(p, hanging(), down);
+    // The neck, one way and the other; then the stare
+    const tiltL = smooth((c - 2.72) / 0.34) * (1 - smooth((c - 3.12) / 0.34));
+    const tiltR = smooth((c - 3.28) / 0.34) * (1 - smooth((c - 3.7) / 0.36));
+    const breath = Math.sin(c * 2.6) * 0.004;
+    b.pose = {
+      ...p,
+      stance: 0.45,
+      // (his weight goes into each one, and off the side his head's going to)
+      lean: -0.03 - 0.05 * bump - 0.06 * smooth((c - 3.75) / 0.5),
+      shift: V((tiltR - tiltL) * 0.02, breath + 0.012 * bump, 0),
+      head: new THREE.Euler(-0.1 * up * (1 - down) - 0.05 * bump, (tiltL - tiltR) * 0.12, (tiltL - tiltR) * 0.42)
+    };
+    const pops = [0.86, 1.32, 2.24, 3.0, 3.58];
+    for (let i = 0; i < pops.length; i++) {
+      if (c < pops[i] || this.crackDone[i]) continue;
+      this.crackDone[i] = true;
+      if (i < 3) audio.knuckleCrack([6, 3, 5][i]);
+      else audio.neckCrack();
     }
+    this.bossHV?.setMouth(c > 3.8 ? 0.35 : 0.12 * bump, 0.3);
   }
   private crackDone = [false, false, false, false, false];
 
@@ -1427,7 +1466,7 @@ export class Level20Scene implements GameScene {
     if (this.getUp) {
       // (what he's getting up into: his guard, low)
       b.setWalk(0);
-      b.pose = { ...this.guardPose(0.5), crouch: 0.22, lean: 0.18 };
+      b.pose = { ...this.guardPose(0.5), crouch: 0.22, lean: -0.18 };
       this.eyesTo(0.75);
       this.screamTo(0.3);
     } else if (this.rag) {
@@ -1739,20 +1778,31 @@ export class Level20Scene implements GameScene {
 
   // ---------------------------------------------------------------- the boss in the fight
 
+  /**
+   * His guard: side on, left foot and left hand forward, the right by his chin, elbows
+   * down over his ribs, and each fist straight on the end of its forearm.
+   */
   private guardPose(k: number): NonNullable<Enemy['pose']> {
     const t = this.time;
-    const bob = Math.sin(t * 4.4) * 0.015;
+    // (never still: up and down on his toes, the two hands not quite together)
+    const bob = Math.sin(t * 4.4) * 0.012;
+    const lead = Math.sin(t * 4.4 - 0.7) * 0.012;
+    const L = turned('L', V(0.22, 0.75, -0.62), V(1, -0.1, 0.5));
+    const R = turned('R', V(-0.25, 0.8, -0.55), V(-1, -0.1, 0.5));
     return {
-      handL: V(-0.15, 1.5 + bob, -0.3),
-      handR: V(0.16, 1.46 + bob, -0.24),
-      palmL: V(1, 0, 0),
-      thumbL: V(0, 1, 0),
-      palmR: V(-1, 0, 0),
-      thumbR: V(0, 1, 0),
-      curl: 1,
-      stance: 0.8,
-      crouch: 0.12 + k * 0.05,
-      lean: 0.1,
+      handL: V(-0.17, 1.46 + lead, -0.43 + lead),
+      handR: V(0.14, 1.43 + bob, -0.27),
+      palmL: L.palm,
+      thumbL: L.thumb,
+      palmR: R.palm,
+      thumbR: R.thumb,
+      elbowL: V(1, -0.85, 0.1),
+      elbowR: V(1, -0.85, 0.1),
+      curl: 2,
+      stance: 0.75,
+      crouch: 0.14 + k * 0.05 + bob * 0.6,
+      lean: -0.1,
+      twist: GUARD_TWIST,
       shift: V(Math.sin(t * 2.1) * 0.03, 0, 0)
     };
   }
@@ -1854,7 +1904,8 @@ export class Level20Scene implements GameScene {
       }
       case 'recover': {
         const k = 1 - smooth(this.bT / 0.24);
-        this.blowPose(pose, 1, k);
+        // (straight back into his guard, not by way of the wind-up)
+        this.blowPose(pose, k, k);
         if (this.bT >= 0.24) {
           this.bCombo--;
           if (this.bCombo > 0 && dist < 1.8) this.beginBlow();
@@ -1870,8 +1921,15 @@ export class Level20Scene implements GameScene {
         const k = smooth(this.bT / 0.12) * (1 - smooth((this.bT - 0.5) / 0.15));
         pose.handL!.lerp(V(-0.08, 1.68, -0.24), k);
         pose.handR!.lerp(V(0.08, 1.68, -0.24), k);
-        pose.palmL!.lerp(V(0, 0, 1), k).normalize();
-        pose.palmR!.lerp(V(0, 0, 1), k).normalize();
+        for (const sd of ['L', 'R'] as const) {
+          // (forearms up in front of his face, the backs of the fists to the room)
+          const g = turned(sd, V(sd === 'L' ? 0.15 : -0.15, 1, -0.1), V(0, 0, 1));
+          pose[`palm${sd}`]!.lerp(g.palm, k).normalize();
+          pose[`thumb${sd}`]!.lerp(g.thumb, k).normalize();
+          pose[`elbow${sd}`]!.lerp(V(0.35, -1, -0.2), k);
+        }
+        pose.twist = GUARD_TWIST * (1 - 0.7 * k);
+        pose.lean = -0.1 - 0.06 * k;
         pose.crouch = 0.12 + 0.12 * k;
         radial = -0.8;
         // Took a couple on the arms: straight back at him
@@ -1893,9 +1951,9 @@ export class Level20Scene implements GameScene {
         const k = smooth(this.bT / 0.1) * (1 - smooth((this.bT - 0.36) / 0.18));
         const sx = this.dodgeSide;
         pose.shift = (pose.shift ?? V(0, 0, 0)).add(V(sx * 0.26 * k, -0.08 * k, 0.04 * k));
-        pose.twist = -sx * 0.3 * k;
+        pose.twist = GUARD_TWIST - sx * 0.3 * k;
         pose.crouch = (pose.crouch ?? 0) + 0.12 * k;
-        pose.lean = 0.1 + 0.1 * k;
+        pose.lean = -0.1 - 0.06 * k;
         pose.handL!.add(V(sx * 0.12 * k, -0.04 * k, 0));
         pose.handR!.add(V(sx * 0.12 * k, -0.04 * k, 0));
         radial = -0.3;
@@ -1914,7 +1972,7 @@ export class Level20Scene implements GameScene {
         break;
       }
       case 'stagger':
-        pose.lean = 0.1 - 0.35 * (1 - smooth(this.bT / 0.45));
+        pose.lean = -0.1 + 0.32 * (1 - smooth(this.bT / 0.45));
         pose.handL!.add(V(-0.08, -0.15, 0.1));
         pose.handR!.add(V(0.08, -0.15, 0.1));
         if (this.bT > 0.45) {
@@ -1969,26 +2027,34 @@ export class Level20Scene implements GameScene {
   /** A blow on top of his guard: `w` how far it's drawn back, `s` how far it's thrown. */
   private blowPose(p: NonNullable<Enemy['pose']>, w: number, s: number): void {
     const a = this.bAttack;
+    const to = (from: number, wind: number, hit: number): number => THREE.MathUtils.lerp(THREE.MathUtils.lerp(from, wind, w * (1 - s)), hit, s);
+    // The fist turns over as it goes out, knuckles first, on a straight wrist
+    const L = p.palmL && p.thumbL ? turned('L', V(0.08, 0, -1), V(0, -1, 0)) : null;
     if (a === 'jab') {
-      p.handL!.lerp(V(-0.12, 1.47, -0.16), w * (1 - s)).lerp(V(-0.05, 1.54, -0.82), s);
-      p.palmL!.lerp(V(0, -1, 0), s).normalize();
-      p.thumbL!.lerp(V(1, 0, 0), s).normalize();
-      p.twist = 0.12 * w * (1 - s) - 0.3 * s;
-      p.lean = 0.1 + 0.18 * s;
+      p.handL!.lerp(V(-0.14, 1.45, -0.32), w * (1 - s)).lerp(V(-0.05, 1.54, -0.82), s);
+      p.palmL!.lerp(L!.palm, s).normalize();
+      p.thumbL!.lerp(L!.thumb, s).normalize();
+      p.elbowL!.lerp(V(0.7, -0.7, 0), s);
+      p.twist = to(GUARD_TWIST, GUARD_TWIST + 0.12, -0.55);
+      p.lean = to(-0.1, -0.06, -0.24);
     } else if (a === 'cross') {
-      p.handR!.lerp(V(0.22, 1.43, -0.08), w * (1 - s)).lerp(V(0.03, 1.52, -0.86), s);
-      p.palmR!.lerp(V(0, -1, 0), s).normalize();
-      p.thumbR!.lerp(V(-1, 0, 0), s).normalize();
-      p.twist = -0.25 * w * (1 - s) + 0.5 * s;
-      p.lean = 0.05 + 0.3 * s;
+      const R = turned('R', V(-0.08, 0, -1), V(0, -1, 0));
+      p.handR!.lerp(V(0.2, 1.4, -0.16), w * (1 - s)).lerp(V(0.03, 1.52, -0.86), s);
+      p.palmR!.lerp(R.palm, s).normalize();
+      p.thumbR!.lerp(R.thumb, s).normalize();
+      p.elbowR!.lerp(V(0.7, -0.7, 0), s);
+      p.twist = to(GUARD_TWIST, -0.5, 0.5);
+      p.lean = to(-0.1, -0.04, -0.28);
     } else {
-      const hookOut = V(0.46, 1.52, -0.24);
-      p.handR!.lerp(hookOut, w * (1 - s)).lerp(V(-0.06, 1.54, -0.62), s);
-      p.palmR!.lerp(V(0, -1, 0), s).normalize();
-      p.thumbR!.lerp(V(-1, 0, 0), s).normalize();
-      p.elbow = V(1, 0.4, 0);
-      p.twist = -0.4 * w * (1 - s) + 0.7 * s;
-      p.lean = 0.12 + 0.2 * s;
+      // (round the side: the elbow up level with the fist, the forearm across)
+      const R0 = turned('R', V(-0.3, 0.2, -0.9), V(-0.6, -0.8, 0));
+      const R1 = turned('R', V(-0.85, 0, -0.5), V(0, -1, 0));
+      p.handR!.lerp(V(0.42, 1.46, -0.26), w * (1 - s)).lerp(V(-0.06, 1.54, -0.62), s);
+      p.palmR!.lerp(R0.palm, w * (1 - s)).lerp(R1.palm, s).normalize();
+      p.thumbR!.lerp(R0.thumb, w * (1 - s)).lerp(R1.thumb, s).normalize();
+      p.elbowR!.lerp(V(1, 0.1, 0.3), Math.max(w * (1 - s), s));
+      p.twist = to(GUARD_TWIST, -0.6, 0.65);
+      p.lean = to(-0.1, -0.08, -0.22);
     }
   }
 
@@ -2182,14 +2248,17 @@ export class Level20Scene implements GameScene {
     const G = this.guardPose(0);
     P.handL = G.handL!.lerp(V(-0.27, 0.5, -0.32), a);
     P.handR = G.handR!.lerp(V(0.27, 0.5, -0.32), a).lerp(finger, f);
-    P.palmL = V(1, 0, 0).lerp(V(0.2, -1, 0), a).normalize();
-    P.palmR = V(-1, 0, 0).lerp(V(-0.2, -1, 0), a).lerp(seen.clone().addScaledVector(up, 0.12).applyQuaternion(rootQ), f).normalize();
-    P.thumbL = V(0, 1, 0).lerp(V(0.3, 0, -1), a).normalize();
-    P.thumbR = V(0, 1, 0).lerp(V(-0.3, 0, -1), a).lerp(right.clone().negate().applyQuaternion(rootQ), f).normalize();
-    P.curl = 1 - 0.5 * a * (1 - f);
+    P.palmL = G.palmL!.lerp(V(0.2, -1, 0), a).normalize();
+    P.palmR = G.palmR!.lerp(V(-0.2, -1, 0), a).lerp(seen.clone().addScaledVector(up, 0.12).applyQuaternion(rootQ), f).normalize();
+    P.elbowL = G.elbowL!.lerp(V(1, -0.3, 0.4), a);
+    P.elbowR = G.elbowR!.lerp(V(1, -0.3, 0.4), a);
+    P.twist = GUARD_TWIST * (1 - a);
+    P.thumbL = G.thumbL!.lerp(V(0.3, 0, -1), a).normalize();
+    P.thumbR = G.thumbR!.lerp(V(-0.3, 0, -1), a).lerp(right.clone().negate().applyQuaternion(rootQ), f).normalize();
+    P.curl = 2 - 1.5 * a * (1 - f);
     P.stance = 0.8 + 0.2 * a;
     P.crouch = 0.12 + 0.68 * a;
-    P.lean = 0.1 + (FACE.lean - 0.1) * a + 0.02 * breath * a;
+    P.lean = -0.1 + (FACE.lean + 0.1) * a + 0.02 * breath * a;
     P.shift = FACE.shift.clone().multiplyScalar(a);
     // His face square to Ravi's, cocked over a little: sizing up what he's done
     const cock = (0.13 * Math.sin(this.time * 0.8) + 0.05) * a * (1 - 0.6 * f);
@@ -2302,10 +2371,13 @@ export class Level20Scene implements GameScene {
       }
       b.root.rotation.y = b.yaw = this.bYaw;
       if (f < 0.45) {
-        const pose = this.guardPose(0);
-        pose.lean = -0.3;
-        pose.handL = V(-0.25, 1.1, -0.15);
-        pose.handR = V(0.25, 1.05, -0.12);
+        // (his guard gone: arms dropped, out in front of him a bit as he tips)
+        const k = smooth(f / 0.3);
+        const pose = { ...this.guardPose(0), ...blend({ ...this.guardPose(0), curlL: 2, curlR: 2 }, hanging(), k) };
+        pose.handL!.add(V(0.02 * k, 0.06 * k, -0.08 * k));
+        pose.handR!.add(V(-0.02 * k, 0.02 * k, -0.05 * k));
+        pose.lean = -0.1 - 0.2 * k;
+        pose.twist = GUARD_TWIST * (1 - k);
         b.pose = pose;
       } else {
         if (this.fStep === 0) {

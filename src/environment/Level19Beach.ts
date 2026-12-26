@@ -35,6 +35,8 @@ export interface Beach {
   water: THREE.ShaderMaterial;
   /** Where the boss starts crawling from and where his drag mark in the sand leads. */
   bossFrom: THREE.Vector3;
+  /** The drag mark itself. */
+  drag: THREE.Object3D;
   /** Draw his drag mark on up to here (where his feet are now). */
   dragTo(p: THREE.Vector3): void;
   /** The van they came in, parked for good. */
@@ -449,7 +451,7 @@ export function buildBeach(): Beach {
     breeze.value = time;
     sky.position.copy(cam.position);
   };
-  return { scene, sun, water, bossFrom, van: van.group, update, dragTo: (p: THREE.Vector3) => drag.to(p) };
+  return { scene, sun, water, bossFrom, van: van.group, update, drag: drag.mesh, dragTo: (p: THREE.Vector3) => drag.to(p) };
 }
 
 /** A furrow in the sand, laid point by point along the ground. */

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BarrelHeat } from '../fx/BarrelHeat';
 import { withShotgun } from './GunModels';
 import type { FPSPlayer } from './FPSPlayer';
 import { FirstPersonArms, grip, reframe } from './RaviVisual';
@@ -73,6 +74,9 @@ export class ShotgunViewmodel {
   private sprintRot = new THREE.Euler(-0.45, 0.75, 0.55);
 
   aimBlend = 0;
+  /** The air wavering round the hot barrels, and the smoke off them. */
+  readonly heat = new BarrelHeat(50);
+  private readonly muzzleAt = new THREE.Vector3();
   /** 1 = stowed out of frame, 0 = in hand (drives weapon switching). */
   stow = 1;
   private sprintBlend = 0;
@@ -168,6 +172,7 @@ export class ShotgunViewmodel {
     // Muzzle anchor + flash, on the modelled barrel's bore
     this.muzzle.position.set(0, 0.042, -0.509);
     this.gun.add(this.muzzle);
+    this.heat.attach(this.gun, 0, 0.024, -0.27, -0.575, 0.052, { perShot: 0.27, smoke: 1.3 });
     const flashTex = ShotgunViewmodel.makeFlashTexture();
     this.flashSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })
@@ -309,6 +314,8 @@ export class ShotgunViewmodel {
     this.pump.add(q.pump);
     this.muzzle.position.copy(q.muzzle.position);
     this.port.position.set(0.036, 0.03, 0.04);
+    // (four barrels in a shroud: a good deal wider than the one)
+    this.heat.fit(0, -0.002, 0.036, -0.34, -0.62, 0.074);
   }
 
   get isQuad(): boolean {
@@ -343,6 +350,7 @@ export class ShotgunViewmodel {
 
   fire(): void {
     this.recoil = 1;
+    this.heat.shot(0);
     this.flashTimer = 0.075;
     this.flashSprite.visible = true;
     this.flashHalo.visible = true;
@@ -421,6 +429,9 @@ export class ShotgunViewmodel {
   }
 
   update(dt: number, player: FPSPlayer, mouseDX: number, mouseDY: number, aiming: boolean): void {
+    // Its barrel's heat and smoke, off where the muzzle is
+    const out = this.root.visible && this.stow < 0.5;
+    this.heat.update(dt, out ? [this.muzzleWorld(this.muzzleAt)] : [], out);
     this.supportHand.visible = !this.hideSupportHand;
     const sprinting = player.sprinting && player.currentSpeed > 4.5;
     const [rlX, rlY, rlZ, rlPosX, rlPosY, rlPosZ] = this.load.update(dt, () => reframe(GRIP_L, this.gun.matrixWorld.clone().invert().multiply(this.supportHand.matrixWorld)));

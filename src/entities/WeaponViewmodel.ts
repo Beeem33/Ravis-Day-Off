@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BarrelHeat } from '../fx/BarrelHeat';
 import { withGlock } from './GunModels';
 import type { FPSPlayer } from './FPSPlayer';
 import { FirstPersonArms, grip, mixGrip, type Grip } from './RaviVisual';
@@ -65,6 +66,9 @@ export class WeaponViewmodel {
   private model = new THREE.Group();
   private slide = new THREE.Group();
   private muzzle = new THREE.Object3D();
+  /** Smoke off the muzzle after a few quick rounds (a pistol: no shimmer to it). */
+  readonly heat = new BarrelHeat(50);
+  private readonly muzzleAt = new THREE.Vector3();
   private flashSprite: THREE.Sprite;
   private flashLight: THREE.PointLight;
   private flashCam: THREE.Camera;
@@ -392,6 +396,7 @@ export class WeaponViewmodel {
     // Muzzle anchor at barrel tip
     this.muzzle.position.set(0, 0.045, -0.16);
     this.gun.add(this.muzzle);
+    this.heat.attach(this.gun, 0, 0.045, -0.05, -0.16, 0.02, { perShot: 0.11, haze: false, smoke: 0.8 });
 
     // Muzzle flash sprite + light
     const flashTex = WeaponViewmodel.makeFlashTexture();
@@ -465,6 +470,7 @@ export class WeaponViewmodel {
 
   fire(): void {
     this.recoil = 1;
+    this.heat.shot(0);
     this.slideKick = 1;
     this.flashTimer = 0.045;
     this.flashSprite.visible = true;
@@ -475,6 +481,9 @@ export class WeaponViewmodel {
   }
 
   update(dt: number, player: FPSPlayer, mouseDX: number, mouseDY: number, aiming: boolean): void {
+    // Its barrel's heat and smoke, off where the muzzle is
+    const out = this.root.visible && this.stow < 0.5;
+    this.heat.update(dt, out ? [this.muzzleWorld(this.muzzleAt)] : [], out);
     // Left hand off the gun while the emote has it (forearm rides along as a child)
     this.supportHand.visible = !this.hideSupportHand;
 

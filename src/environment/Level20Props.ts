@@ -159,202 +159,91 @@ function batTexture(): THREE.CanvasTexture {
 // ------------------------------------------------------------------ the sleeves
 
 export interface Sleeves {
-  /** How far each sleeve is rolled: 0 down at the wrist .. 1 up at the elbow. */
+  /** How far each sleeve is rolled: 0 down at the wrist, buttoned .. 1 up at the elbow. */
   set(l: number, r: number): void;
 }
 
+/** Where a sleeve's edge is at the wrist, and rolled right up: along the forearm, elbow 0 .. wrist 1. */
+const SLEEVE_DOWN = 0.95;
+const SLEEVE_UP = 0.3;
+/** The width of cloth he turns back at a time. */
+const TURN = 0.2;
+
+/** Where the bottom edge of a sleeve rolled `k` of the way is: elbow 0 .. wrist 1. */
+export const sleeveEdge = (k: number): number => THREE.MathUtils.lerp(SLEEVE_DOWN, SLEEVE_UP, k);
+
 /**
- * Let a rig's shirt sleeves roll up: the shirt over the forearm stops being
- * drawn below the roll (his own skin is modelled under it), and a turned-back
- * cuff of shirt rides the forearm at the roll's edge.
+ * Let a rig's shirt sleeves be let down and rolled up. The shirt's modelled
+ * with them already up, in a cuff under the elbow, and rolled right up it's
+ * left as it is. Down, or on the way, that cuff's not drawn and the sleeve
+ * carries on from it: the same cloth, hung on the same bones (so it bends at
+ * the elbow with the rest of the shirt), a little loose, folded where it
+ * hangs, gathered into a buttoned cuff at the wrist; and rolled, turned back
+ * over itself, fatter with every turn.
  */
 export function rollableSleeves(rig: RaviRig): Sleeves {
-  const shirtMesh = rig.meshes.find((m) => (m.material as THREE.Material).name === 'G_Shirt');
+  const shirt = rig.meshes.find((m) => (m.material as THREE.Material).name === 'G_Shirt') as THREE.SkinnedMesh | undefined;
+  if (!shirt) return { set() {} };
+  const src = shirt.material as THREE.MeshStandardMaterial;
   const uni = {
     uElL: { value: new THREE.Vector3() },
     uDirL: { value: new THREE.Vector3() },
     uElR: { value: new THREE.Vector3() },
     uDirR: { value: new THREE.Vector3() },
-    uLenL: { value: 0.25 },
-    uLenR: { value: 0.25 },
-    uCutL: { value: 2 },
-    uCutR: { value: 2 }
+    uCutL: { value: 9 },
+    uCutR: { value: 9 }
   };
-  const fore: Record<'l' | 'r', { el: THREE.Vector3; dir: THREE.Vector3; len: number; rad: number[] }> = { l: null!, r: null! };
+  const fore = {} as Record<'l' | 'r', { el: THREE.Vector3; dir: THREE.Vector3; len: number }>;
   for (const sd of ['l', 'r'] as const) {
     const el = RaviVisual.restBone(`lowerarm_${sd}`).modelP.clone();
-    const wr = RaviVisual.restBone(`hand_${sd}`).modelP.clone();
-    const dir = wr.clone().sub(el);
+    const dir = RaviVisual.restBone(`hand_${sd}`).modelP.clone().sub(el);
     const len = dir.length();
     dir.normalize();
-    fore[sd] = { el, dir, len, rad: [] };
-    const U = sd === 'l' ? uni.uElL : uni.uElR;
-    U.value.copy(el);
+    fore[sd] = { el, dir, len };
+    (sd === 'l' ? uni.uElL : uni.uElR).value.copy(el);
     (sd === 'l' ? uni.uDirL : uni.uDirR).value.copy(dir);
-    (sd === 'l' ? uni.uLenL : uni.uLenR).value = len;
   }
-  let cuffMat: THREE.MeshStandardMaterial | null = null;
-  let shirtMat: THREE.MeshStandardMaterial | null = null;
-  let tubeMat: THREE.MeshStandardMaterial | null = null;
-  if (shirtMesh) {
-    const src = shirtMesh.material as THREE.MeshStandardMaterial;
-    // How thick the forearm is down its length, from his skin
-    const skin = rig.meshes.find((mm) => (mm.material as THREE.Material).name === 'SkinGame') ?? shirtMesh;
-    const pos = skin.geometry.attributes.position as THREE.BufferAttribute;
-    const v = new THREE.Vector3();
-    for (const sd of ['l', 'r'] as const) {
-      const f = fore[sd];
-      const sum = new Array(10).fill(0);
-      const cnt = new Array(10).fill(0);
-      for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i).sub(f.el);
-        const u = v.dot(f.dir) / f.len;
-        if (u < 0 || u >= 1) continue;
-        const r = v.addScaledVector(f.dir, -u * f.len).length();
-        if (r > 0.07) continue;
-        const b = Math.floor(u * 10);
-        sum[b] += r;
-        cnt[b]++;
-      }
-      f.rad = sum.map((s, i) => (cnt[i] ? s / cnt[i] : 0.035));
-    }
-    const m = src.clone();
-    m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, uni);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRestP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRestP = position;');
-      sh.fragmentShader = sh.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
+  const cloth = src.clone();
+  cloth.side = THREE.DoubleSide; // (turned back, it is the inside of it that shows)
+  const m = src.clone();
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uni);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRestP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRestP = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
 varying vec3 vRestP;
 uniform vec3 uElL, uDirL, uElR, uDirR;
-uniform float uLenL, uLenR, uCutL, uCutR;
-float sleeveCut(vec3 p, vec3 el, vec3 d, float len, float cut) {
+uniform float uCutL, uCutR;
+float sleeveCut(vec3 p, vec3 el, vec3 d, float cut) {
   vec3 q = p - el;
-  float u = dot(q, d) / len;
-  float r = length(q - d * u * len);
-  return (u > cut && u < 1.4 && r < 0.11) ? 1.0 : 0.0;
+  float u = dot(q, d);
+  return (u > cut && length(q - d * u) < 0.11) ? 1.0 : 0.0;
 }`
-        )
-        .replace(
-          '#include <clipping_planes_fragment>',
-          `#include <clipping_planes_fragment>
-if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR, uLenR, uCutR) > 0.5) discard;`
-        );
-    };
-    m.customProgramCacheKey = () => 'rollableSleeves';
-    shirtMesh.material = m;
-    shirtMat = m;
-    cuffMat = new THREE.MeshStandardMaterial({ color: src.color.clone().multiplyScalar(0.92), roughness: 0.9, side: THREE.DoubleSide });
-    tubeMat = new THREE.MeshStandardMaterial({ color: src.color.clone(), roughness: src.roughness, side: THREE.DoubleSide });
-  }
-  // The cuffs: a fat roll of shirt round each forearm, on the forearm bone
-  const cuffs: Record<'l' | 'r', THREE.Group | null> = { l: null, r: null };
-  if (cuffMat) {
-    for (const sd of ['l', 'r'] as const) {
-      const bone = rig.bones.get(`lowerarm_${sd}`);
-      if (!bone) continue;
-      const g = new THREE.Group();
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.04, 1, 18, 1, true), cuffMat);
-      band.scale.set(1, 0.058, 1);
-      const lipA = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.13, 6, 18), cuffMat);
-      lipA.rotation.x = Math.PI / 2;
-      lipA.position.y = 0.029;
-      lipA.scale.z = 0.09;
-      const lipB = lipA.clone();
-      lipB.position.y = -0.029;
-      g.add(band, lipA, lipB);
-      g.visible = false;
-      bone.add(g);
-      cuffs[sd] = g;
-    }
-  }
-  // The rest of each sleeve, elbow to wrist: his own shirt stops just under the elbow, so
-  // down to the cuff it's this, a tube round the forearm bone, cut back as it's rolled up
-  const RINGS = 6;
-  const SEG = 18;
-  const tubes: Record<'l' | 'r', { mesh: THREE.Mesh; to: number } | null> = { l: null, r: null };
-  if (tubeMat) {
-    for (const sd of ['l', 'r'] as const) {
-      const bone = rig.bones.get(`lowerarm_${sd}`);
-      if (!bone) continue;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(RINGS * SEG * 3), 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(RINGS * SEG * 3), 3));
-      const idx: number[] = [];
-      for (let r = 0; r < RINGS - 1; r++) {
-        for (let j = 0; j < SEG; j++) {
-          const a = r * SEG + j;
-          const b = r * SEG + ((j + 1) % SEG);
-          idx.push(a, a + SEG, b, b, a + SEG, b + SEG);
-        }
-      }
-      g.setIndex(idx);
-      const mesh = new THREE.Mesh(g, tubeMat);
-      mesh.frustumCulled = false;
-      bone.add(mesh);
-      tubes[sd] = { mesh, to: -1 };
-    }
-  }
-  const shapeTube = (sd: 'l' | 'r', to: number): void => {
-    const t = tubes[sd];
-    if (!t) return;
-    t.mesh.visible = to > 0.26;
-    if (!t.mesh.visible || Math.abs(t.to - to) < 1e-4) return;
-    t.to = to;
-    const f = fore[sd];
-    const rest = RaviVisual.restBone(`lowerarm_${sd}`);
-    const inv = rest.modelQ.clone().invert();
-    const dl = f.dir.clone().applyQuaternion(inv);
-    const a = new THREE.Vector3(1, 0, 0);
-    if (Math.abs(a.dot(dl)) > 0.9) a.set(0, 0, 1);
-    const e1 = a.addScaledVector(dl, -a.dot(dl)).normalize();
-    const e2 = new THREE.Vector3().crossVectors(dl, e1);
-    const pos = t.mesh.geometry.attributes.position as THREE.BufferAttribute;
-    const nrm = t.mesh.geometry.attributes.normal as THREE.BufferAttribute;
-    const from = 0.2;
-    for (let r = 0; r < RINGS; r++) {
-      const u = from + ((to - from) * r) / (RINGS - 1);
-      const bin = Math.max(0, Math.min(9, Math.floor(u * 10)));
-      // Loose on him, a little fuller at the cuff
-      const rad = f.rad[bin] + 0.014 + (r === RINGS - 1 && to > 0.85 ? 0.004 : 0);
-      for (let j = 0; j < SEG; j++) {
-        const th = (j / SEG) * Math.PI * 2;
-        const n = e1.clone().multiplyScalar(Math.cos(th)).addScaledVector(e2, Math.sin(th));
-        const p = dl.clone().multiplyScalar(u * f.len).addScaledVector(n, rad);
-        pos.setXYZ(r * SEG + j, p.x, p.y, p.z);
-        nrm.setXYZ(r * SEG + j, n.x, n.y, n.z);
-      }
-    }
-    pos.needsUpdate = true;
-    nrm.needsUpdate = true;
+      )
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+if (sleeveCut(vRestP, uElL, uDirL, uCutL) + sleeveCut(vRestP, uElR, uDirR, uCutR) > 0.5) discard;`
+      );
   };
+  m.customProgramCacheKey = () => 'rollableSleeves';
+  shirt.material = m;
+  const made: Record<'l' | 'r', Sleeve | null> = { l: null, r: null };
+  const last = { l: -1, r: -1 };
   const place = (sd: 'l' | 'r', k: number): void => {
-    const c = cuffs[sd];
-    const cut = k <= 0.001 ? 2 : THREE.MathUtils.lerp(1.0, 0.16, k);
-    (sd === 'l' ? uni.uCutL : uni.uCutR).value = cut;
     // (the same cloth as the shirt, wet or not, as it is now)
-    if (shirtMat && tubeMat && cuffMat) {
-      tubeMat.color.copy(shirtMat.color);
-      tubeMat.roughness = shirtMat.roughness;
-      cuffMat.color.copy(shirtMat.color).multiplyScalar(0.92);
-    }
-    // Down to his wrist till it's rolled; then only as far as the roll
-    shapeTube(sd, Math.min(cut, 0.92));
-    if (!c) return;
-    c.visible = k > 0.02;
-    if (!c.visible) return;
-    const f = fore[sd];
-    const rest = RaviVisual.restBone(`lowerarm_${sd}`);
-    // The forearm's line in the bone's own frame
-    const inv = rest.modelQ.clone().invert();
-    const dl = f.dir.clone().applyQuaternion(inv);
-    const u = Math.min(cut, 0.92);
-    c.position.copy(dl).multiplyScalar(u * f.len - 0.01);
-    c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dl);
-    const bin = Math.max(0, Math.min(9, Math.floor(u * 10)));
-    const r = f.rad[bin] + 0.011 + k * 0.003;
-    c.scale.set(r, 1, r);
+    cloth.color.copy(m.color);
+    cloth.roughness = m.roughness;
+    if (Math.abs(last[sd] - k) < 1e-4) return;
+    last[sd] = k;
+    const up = k >= 0.999;
+    if (!up && !made[sd]) made[sd] = new Sleeve(rig, shirt, cloth, sd, fore[sd]);
+    const s = made[sd];
+    // (once it's been let down it stays the same cloth all the way back up: nothing swapped in front of him)
+    (sd === 'l' ? uni.uCutL : uni.uCutR).value = s ? 0 : 9;
+    s?.shape(k);
   };
   return {
     set(l: number, r: number) {
@@ -363,6 +252,252 @@ if (sleeveCut(vRestP, uElL, uDirL, uLenL, uCutL) + sleeveCut(vRestP, uElR, uDirR
     }
   };
 }
+
+/** One sleeve, elbow to wrist: rings of cloth round the forearm in the shirt's rest pose, on the shirt's skeleton. */
+class Sleeve {
+  private static readonly SEG = 40;
+  /** Rings down the sleeve, and over the turned-back edge of it. */
+  private static readonly BODY = 34;
+  private static readonly EDGE = 14;
+  /** Its top end, tucked up inside the shirt's (along the forearm, elbow 0). */
+  private static readonly TOP = -0.1;
+  private static readonly US = 28;
+  private readonly geo = new THREE.BufferGeometry();
+  private readonly e1: THREE.Vector3;
+  private readonly e2: THREE.Vector3;
+  /** Round the arm and down it: how far out his skin is, and the bones that move it. */
+  private readonly skinR: Float32Array;
+  private readonly topR: Float32Array;
+  private readonly wI: Uint16Array;
+  private readonly wW: Float32Array;
+  private readonly button: THREE.Mesh;
+  private readonly mesh: THREE.SkinnedMesh;
+
+  constructor(rig: RaviRig, shirt: THREE.SkinnedMesh, cloth: THREE.Material, private sd: 'l' | 'r', private f: { el: THREE.Vector3; dir: THREE.Vector3; len: number }) {
+    const { SEG, BODY, EDGE, US } = Sleeve;
+    const x = Math.abs(f.dir.y) > 0.9 ? V3(1, 0, 0) : V3(0, 1, 0);
+    this.e1 = x.addScaledVector(f.dir, -x.dot(f.dir)).normalize();
+    this.e2 = new THREE.Vector3().crossVectors(f.dir, this.e1);
+    // ---- What's near the forearm: his skin, and the bit of shirt over the elbow
+    const near = (mesh: THREE.SkinnedMesh, lo: number, hi: number): { p: THREE.Vector3; u: number; th: number; r: number; i: number; mesh: THREE.SkinnedMesh }[] => {
+      const out: { p: THREE.Vector3; u: number; th: number; r: number; i: number; mesh: THREE.SkinnedMesh }[] = [];
+      const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const p = v.clone();
+        v.sub(f.el);
+        const u = v.dot(f.dir) / f.len;
+        if (u < lo || u > hi) continue;
+        v.addScaledVector(f.dir, -u * f.len);
+        const r = v.length();
+        if (r > 0.075) continue;
+        out.push({ p, u, th: Math.atan2(v.dot(this.e2), v.dot(this.e1)), r, i, mesh });
+      }
+      return out;
+    };
+    const skinMesh = (rig.meshes.find((mm) => (mm.material as THREE.Material).name === 'SkinGame') ?? shirt) as THREE.SkinnedMesh;
+    const flesh = near(skinMesh, 0.02, 1.02);
+    const top = near(shirt, -0.3, 0.04);
+    // ---- How far out each is, by angle: the nearest few, weighed by how near
+    const radius = (from: typeof flesh, u: number, th: number, su: number): number => {
+      let sum = 0;
+      let w = 0;
+      for (const q of from) {
+        const du = (q.u - u) / su;
+        const da = Math.atan2(Math.sin(q.th - th), Math.cos(q.th - th)) / 0.35;
+        const k = Math.exp(-(du * du + da * da));
+        sum += q.r * k;
+        w += k;
+      }
+      return w > 1e-6 ? sum / w : 0.04;
+    };
+    this.skinR = new Float32Array(US * SEG);
+    this.topR = new Float32Array(SEG);
+    this.wI = new Uint16Array(US * SEG * 4);
+    this.wW = new Float32Array(US * SEG * 4);
+    const p = new THREE.Vector3();
+    for (let j = 0; j < SEG; j++) {
+      const th = (j / SEG) * Math.PI * 2;
+      this.topR[j] = radius(top, -0.03, th, 0.05);
+      for (let a = 0; a < US; a++) {
+        const u = this.uAt(a);
+        this.skinR[a * SEG + j] = radius(flesh, Math.max(0.05, u), th, 0.05);
+        // The bones: as the cloth (at the top) or the skin (below) nearest it has them, a few of them averaged
+        this.point(u, th, 0.05, p);
+        const from = u < 0.03 ? top : flesh;
+        const best: { d: number; q: (typeof flesh)[0] }[] = [];
+        for (const q of from) {
+          const d = q.p.distanceToSquared(p);
+          if (best.length < 6 || d < best[best.length - 1].d) {
+            best.push({ d, q });
+            best.sort((m, n) => m.d - n.d);
+            if (best.length > 6) best.pop();
+          }
+        }
+        const acc = new Map<number, number>();
+        for (const { d, q } of best) {
+          const g = q.mesh.geometry;
+          const k = 1 / (Math.sqrt(d) + 0.004);
+          for (let c = 0; c < 4; c++) {
+            const w = (g.attributes.skinWeight as THREE.BufferAttribute).getComponent(q.i, c) * k;
+            if (w <= 0) continue;
+            // (by the bone, not its number: the skin and the shirt may count them differently)
+            const bone = q.mesh.skeleton.bones[(g.attributes.skinIndex as THREE.BufferAttribute).getComponent(q.i, c)];
+            const at = shirt.skeleton.bones.indexOf(bone);
+            if (at >= 0) acc.set(at, (acc.get(at) ?? 0) + w);
+          }
+        }
+        const four = [...acc].sort((m, n) => n[1] - m[1]).slice(0, 4);
+        const all = four.reduce((m, n) => m + n[1], 0) || 1;
+        four.forEach(([i, w], c) => {
+          this.wI[(a * SEG + j) * 4 + c] = i;
+          this.wW[(a * SEG + j) * 4 + c] = w / all;
+        });
+      }
+    }
+    // ---- The mesh
+    const N = (BODY + EDGE) * SEG;
+    this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    this.geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    this.geo.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(N * 4), 4));
+    this.geo.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(N * 4), 4));
+    const idx: number[] = [];
+    for (let r = 0; r < BODY + EDGE - 1; r++) {
+      for (let j = 0; j < SEG; j++) {
+        const a = r * SEG + j;
+        const b = r * SEG + ((j + 1) % SEG);
+        idx.push(a, b, a + SEG, b, b + SEG, a + SEG);
+      }
+    }
+    this.geo.setIndex(idx);
+    this.mesh = new THREE.SkinnedMesh(this.geo, cloth);
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    shirt.parent!.add(this.mesh);
+    this.mesh.position.copy(shirt.position);
+    this.mesh.quaternion.copy(shirt.quaternion);
+    this.mesh.scale.copy(shirt.scale);
+    this.mesh.bind(shirt.skeleton, shirt.bindMatrix);
+    // The button on the cuff, on the outside of his wrist
+    const b = new THREE.CylinderGeometry(0.0052, 0.0052, 0.0022, 14);
+    const white = rig.meshes.find((mm) => (mm.material as THREE.Material).name === 'G_Button')?.material as THREE.Material | undefined;
+    this.button = new THREE.Mesh(b, white ?? new THREE.MeshStandardMaterial({ color: 0xe9e6dc, roughness: 0.4 }));
+    rig.bones.get(`lowerarm_${sd}`)?.add(this.button);
+  }
+
+  private uAt(a: number): number {
+    return THREE.MathUtils.lerp(Sleeve.TOP, 1, a / (Sleeve.US - 1));
+  }
+
+  private point(u: number, th: number, r: number, out: THREE.Vector3): THREE.Vector3 {
+    return out
+      .copy(this.f.el)
+      .addScaledVector(this.f.dir, u * this.f.len)
+      .addScaledVector(this.e1, Math.cos(th) * r)
+      .addScaledVector(this.e2, Math.sin(th) * r);
+  }
+
+  /** The cloth of the sleeve at u down the arm, ring angle j: how far out it lies, its edge being at `edge`. */
+  private lie(u: number, j: number, edge: number, k: number): number {
+    const { SEG, US } = Sleeve;
+    const a = THREE.MathUtils.clamp(((u - Sleeve.TOP) / (1 - Sleeve.TOP)) * (US - 1), 0, US - 1.001);
+    const i = Math.floor(a);
+    const skin = THREE.MathUtils.lerp(this.skinR[i * SEG + j], this.skinR[(i + 1) * SEG + j], a - i);
+    const th = (j / SEG) * Math.PI * 2;
+    // Cut to taper, looser than the arm in it; on from the shirt's own at the top
+    const cut = THREE.MathUtils.lerp(0.053, 0.0385, THREE.MathUtils.smoothstep(u, 0.1, 0.95));
+    const on = THREE.MathUtils.smoothstep(u, -0.02, 0.16);
+    let r = THREE.MathUtils.lerp(this.topR[j] - 0.0012 * (1 - THREE.MathUtils.smoothstep(u, -0.06, 0.0)), Math.max(cut, skin + 0.0055), on);
+    // Folds: long slack ones slanting down it, shorter ones where it breaks at the elbow, and it bunching up over the cuff
+    const down = 1 - THREE.MathUtils.smoothstep(k, 0, 0.12);
+    const ends = on * THREE.MathUtils.smoothstep(edge - 0.02 - u, 0, 0.1 + 0.1 * down);
+    const wob = Math.sin(u * 9 + 1.3 * Math.sin(th + 1));
+    r += ends * 0.0017 * Math.sin(th * 2 + u * 11 + wob);
+    r += ends * 0.0013 * Math.sin(th * 3 - u * 17 + 2.1 + wob * 1.4);
+    r += on * (1 - THREE.MathUtils.smoothstep(u, 0.2, 0.45)) * 0.0014 * Math.sin(u * 62 + 1.6 * Math.sin(th * 1 + 0.6));
+    const bunch = Math.exp(-(((edge - (down > 0 ? 0.2 * down : 0) - 0.06 - u) / 0.09) ** 2));
+    r += bunch * (0.0022 + 0.0016 * Math.sin(u * 95 + 2 * Math.sin(th * 2 + 1)));
+    return r;
+  }
+
+  /** Rolled `k` of the way. */
+  shape(k: number): void {
+    const { SEG, BODY, EDGE, US, TOP } = Sleeve;
+    const edge = sleeveEdge(k);
+    // How much of it's turned back, and how thick that's got: every turn more cloth inside it
+    const turned = Math.min(TURN, SLEEVE_DOWN - edge);
+    const layers = (SLEEVE_DOWN - edge) / TURN;
+    const thick = 0.0016 + 0.0021 * Math.min(3.4, layers);
+    // The cuff, buttoned: a stiff band the last of the way, till it's turned over
+    const band = 1 - THREE.MathUtils.smoothstep(k, 0.0, 0.1);
+    const pos = this.geo.attributes.position as THREE.BufferAttribute;
+    const sI = this.geo.attributes.skinIndex as THREE.BufferAttribute;
+    const sW = this.geo.attributes.skinWeight as THREE.BufferAttribute;
+    const p = new THREE.Vector3();
+    const cuffTop = SLEEVE_DOWN - TURN * 0.92;
+    for (let r = 0; r < BODY + EDGE; r++) {
+      let u: number;
+      let out = 0;
+      if (r < BODY) {
+        u = THREE.MathUtils.lerp(TOP, edge, r / (BODY - 1));
+      } else {
+        // Over the edge: out round it, back up the outside, and in under its own hem
+        const q = (r - BODY + 1) / EDGE;
+        const lip = Math.min(1, q / 0.3);
+        const back = THREE.MathUtils.clamp((q - 0.3) / 0.5, 0, 1);
+        const hem = THREE.MathUtils.clamp((q - 0.8) / 0.2, 0, 1);
+        const swell = 0.006 * Math.min(1, turned / 0.05);
+        u = edge + (swell / this.f.len) * Math.sin(lip * Math.PI) * (1 - back) - turned * back;
+        if (turned < 0.004) {
+          // (not turned back at all: just the edge of the cloth, and in)
+          u = edge - 0.03 * q;
+          out = -0.0022 * Math.min(1, q * 4);
+        } else out = thick * 2 * (0.5 - 0.5 * Math.cos(lip * Math.PI)) + 0.0014 * Math.sin(back * Math.PI) - thick * 2.2 * hem;
+      }
+      for (let j = 0; j < SEG; j++) {
+        const th = (j / SEG) * Math.PI * 2;
+        let rad: number;
+        if (r < BODY) {
+          rad = this.lie(u, j, edge, k);
+          // The buttoned cuff: flat and even, a seam where the sleeve's gathered into it
+          const inCuff = THREE.MathUtils.smoothstep(u, cuffTop - 0.012, cuffTop + 0.012) * band;
+          if (inCuff > 0) rad = THREE.MathUtils.lerp(rad, 0.0375 + 0.0012 * Math.cos(th * 2), inCuff);
+          rad -= 0.0016 * band * Math.exp(-(((u - cuffTop) / 0.012) ** 2));
+        } else {
+          rad = this.lie(Math.min(u, edge), j, edge, k);
+          if (band > 0) rad = THREE.MathUtils.lerp(rad, 0.0375 + 0.0012 * Math.cos(th * 2), band);
+          // (a roll done by hand: not quite even)
+          rad += out * (1 + 0.14 * Math.sin(th * 2 + 1 + layers) + 0.08 * Math.sin(th * 5 + layers * 2));
+        }
+        const uu = r < BODY ? u : u + (turned / TURN) * 0.012 * Math.sin(th + layers * 1.7) * Math.max(0, (r - BODY) / EDGE - 0.3);
+        this.point(uu, th, rad, p);
+        const n = r * SEG + j;
+        pos.setXYZ(n, p.x, p.y, p.z);
+        const a = THREE.MathUtils.clamp(Math.round(((uu - TOP) / (1 - TOP)) * (US - 1)), 0, US - 1);
+        for (let c = 0; c < 4; c++) {
+          sI.setComponent(n, c, this.wI[(a * SEG + j) * 4 + c]);
+          sW.setComponent(n, c, this.wW[(a * SEG + j) * 4 + c]);
+        }
+      }
+    }
+    pos.needsUpdate = sI.needsUpdate = sW.needsUpdate = true;
+    this.geo.computeVertexNormals();
+    // The button, till the cuff's undone
+    this.button.visible = k < 0.03;
+    if (this.button.visible) {
+      const rest = RaviVisual.restBone(`lowerarm_${this.sd}`);
+      const inv = rest.modelQ.clone().invert();
+      const th = Math.PI * 0.5;
+      this.point(SLEEVE_DOWN - TURN * 0.45, th, 0.0375 + 0.0012 * Math.cos(th * 2) + 0.0006, p);
+      const n = this.e1.clone().multiplyScalar(Math.cos(th)).addScaledVector(this.e2, Math.sin(th));
+      this.button.position.copy(p).sub(rest.modelP).applyQuaternion(inv);
+      this.button.quaternion.setFromUnitVectors(V3(0, 1, 0), n.applyQuaternion(inv));
+    }
+  }
+}
+
+const V3 = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
 // ------------------------------------------------------------------ the head
 

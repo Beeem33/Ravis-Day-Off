@@ -475,7 +475,11 @@ export class Arsenal {
     for (const g of ['pistol', 'shotgun', 'quad', 'rifle'] as Gun[]) {
       const v = this.vm(g);
       // (one put away and already out of sight stays as it is: nothing to pose, its arm and all)
-      if (v.stow >= 0.995 && !v.root.visible && !v.reloading) continue;
+      if (v.stow >= 0.995 && !v.root.visible && !v.reloading) {
+        // (what smoke it left in the air still has to clear)
+        v.heat.update(dt, [], false);
+        continue;
+      }
       v.update(dt, p, p.lastMouseDX, p.lastMouseDY, aiming && this.active === g);
     }
   }

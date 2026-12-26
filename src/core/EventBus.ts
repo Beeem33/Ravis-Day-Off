@@ -127,7 +127,7 @@ export const Events = {
   RestartLevel17: 'restart-level17',
   /** The last of the B rooms quiet: on up the tower, Level 18. */
   Level17Complete: 'level17-complete',
-  /** {checkpoint: number} — Level 18 again: 0 the courtyard, 1 floor 3 (the stalled lift), 2 the north lift, 3 the middle lift. */
+  /** {checkpoint: number} — Level 18 again: 0 the courtyard, 1 floor 3 (the stalled lift), 2 the north-west lift, 3 the north lift, 4 over the laser, 5 the middle lift, 6 the store under the bridge, 7 the fan room. */
   RestartLevel18: 'restart-level18',
   /** Out of the lift's control cab, up through the roof door: part two, the roof. */
   Level18Roof: 'level18-roof',

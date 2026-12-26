@@ -5,6 +5,7 @@ import { Events } from '../core/EventBus';
 import {
   Level18Builder, FH, A, SH, ROOM_Y, CROWN_Y, LIFT_MIN, EV, type Level18Data, type Lift, type LiftId, type Door
 } from '../environment/Level18Builder';
+import { Y20, Y21, type Grille } from '../environment/Level18Vents';
 import { LIFT_W, RAIL_H, drawLiftScreen, drawScreenText, codeBoardCanvas, canvasTex, explosiveBarrel, discoRig, type DiscoRig } from '../environment/Level18Props';
 import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { CameraFX } from '../core/CameraFX';
@@ -44,8 +45,11 @@ import { AlienReticle } from '../ui/AlienReticle';
  * site office for its code; stopped under a room they swing out of on ropes;
  * a laser in a doorway over his lift, and across to the next before it cuts
  * its wires; two of them coming down the wires at him; the crew partying on
- * their own lift, who put a rocket into the last of the Collective's; and the
- * middle lift, all the way up, into the control cab.
+ * their own lift, who put a rocket into the last of the Collective's; a
+ * footbridge being hung across the shaft, no lift getting past it, and the way
+ * round: a store whose door won't budge, its vent, the tower's air shaft,
+ * floating up it past the fans, the fan room; and from there the east lift,
+ * the middle one beside it, and all the way up into the control cab.
  *
  * Everything he had in the B wing he still has: his own three guns, the
  * Uzis, the alien arms, grenades, the knife, the Deadbull.
@@ -94,9 +98,17 @@ const SWING_SECS = 1.6;
 const NE_TOP = 19 * FH;
 /** Where the east lift waits, under the crew's, till it's wanted. */
 const E_PARK = NE_TOP - 6;
-/** The top of the crew's lift's run, and the middle lift brought up beside it from where it waits below. */
-const E_TOP = 115;
-const C_WAIT = E_TOP - 0.3;
+/** As far up as the bridge lets anything go: the east lift, and the middle one brought up beside it (or sent up by him). */
+const E_TOP = Y20 + 0.3;
+const C_WAIT = Y20;
+/** Where the bridge hangs, across the middle of the shaft; and out of the way, up under the crown. */
+const SPAN_AT = new THREE.Vector3(0, Y20 + 3, 0);
+const SPAN_UP = new THREE.Vector3(0, 123.6, 2.85);
+/** Past it: the top of the east lift's run from the fan room, the middle lift brought up beside it for the last of it. */
+const E_LAST = 121;
+const C_LAST = E_LAST - 0.3;
+/** How fast a lift goes for him (a shade quicker than they do by themselves). */
+const RIDE_SPEED = 2.6;
 const C_LOW = 20;
 /** The hall level's floor. */
 const HALL_Y = EV.hall * FH;
@@ -113,7 +125,7 @@ const CREW_NAMES = ['MARCUS', 'OWEN', 'NIKHIL', 'TOMMY', 'RAJ', 'DEV', 'PRIYA', 
 type Kind = 'rider' | 'ai' | 'walk' | 'held' | 'fly' | 'gunner' | 'op' | 'swing' | 'rappel';
 type Mode = 'cycle' | 'hold' | 'player' | 'script' | 'dead' | 'wreck' | 'gone';
 type LaserPhase = 'off' | 'warm' | 'charge' | 'fire' | 'cool' | 'final' | 'ffire' | 'spent';
-type Step = 'intro' | 'start' | 'ride1' | 'hall' | 'nwait' | 'ride2' | 'code' | 'nride' | 'final' | 'top' | 'end';
+type Step = 'intro' | 'start' | 'ride1' | 'hall' | 'nwait' | 'ride2' | 'code' | 'nride' | 'final' | 'store' | 'vents' | 'fans' | 'last' | 'top' | 'end';
 
 interface LiftState {
   L: Lift;
@@ -281,6 +293,21 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private rocket: { g: THREE.Group; p: THREE.Vector3; v: THREE.Vector3; t: number } | null = null;
   private rocketMan: Crew | null = null;
   private rocketT = -1;
+  // The way round the bridge
+  private spanUp = false;
+  private weldT = 0;
+  /** The store's door shaken: how long ago. */
+  private rattleT = 9;
+  /** A vent's cover on its way to the floor. */
+  private flying: { m: THREE.Object3D; v: THREE.Vector3; w: number; floor: number; t: number }[] = [];
+  /** Him in the air shaft: how high it's holding him, how long he's hung about in one place, and where that is. */
+  private air = { on: false, h: 0, still: 0, at: new THREE.Vector3(), danger: 0, beep: 0, near: 0 };
+  private gravity0 = 0;
+  private streaks!: THREE.LineSegments;
+  private motes!: THREE.Points;
+  private steamT = 0;
+  /** The green arrow over what's next: a lift that'll take him, a door, a vent. */
+  private marker!: THREE.Sprite;
   private timers: { at: number; fn: () => void }[] = [];
   private later(s: number, fn: () => void): void {
     this.timers.push({ at: this.t + s, fn });
@@ -457,6 +484,10 @@ export class Level18Scene extends CombatScene<Level18Data> {
         return { pos: V(L.N.x + 0.2, N_HOLD, L.N.z + 0.3), yaw: -Math.PI / 2 };
       case 5:
         return { pos: V(L.C.x + 0.3, N_HOLD - 3, L.C.z - 0.3), yaw: Math.PI / 4 };
+      case 6:
+        return { pos: V(0.4, Y20, -10.4), yaw: 0.35 };
+      case 7:
+        return { pos: V(14, Y21, -1.5), yaw: Math.PI };
       default:
         return this.level.start;
     }
@@ -626,6 +657,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.scene.add(b);
     }
     this.setupRopes();
+    this.setupVents();
   }
 
   /** Set the world up for where he's starting from. */
@@ -696,9 +728,37 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.beats.add('laser').add('laserDone').add('sink').add('cNear');
     this.lz.phase = 'spent';
     this.laserFire = 2;
+    if (cp >= 6) {
+      // Up under the bridge and off: the crew back at the top of their run, the last of the Collective's lifts down
+      this.beats.add('cUp').add('se').add('rappel').add('span').add('northDoor');
+      this.wreckNow(S.SE, true);
+      S.NE.L.y = NE_TOP;
+      S.NE.mode = 'hold';
+      S.C.L.y = Y20;
+      S.C.mode = 'hold';
+      S.C.jam = 'STOP';
+      this.door(EV.store, 'n', 0, true);
+      this.step = 'store';
+      this.rode = S.C;
+      if (cp === 6) {
+        this.setObjective('FIND A WAY ROUND THE BRIDGE');
+        return;
+      }
+      this.beats.add('tried').add('grilleA').add('ducts').add('floated').add('fanGuards').add('grilleB');
+      this.hoistSpan();
+      for (const g of [this.level.annex.grilleA, this.level.annex.grilleB]) {
+        g.collider.disabled = true;
+        g.mesh.position.copy(g.at).addScaledVector(g.out, 0.9).setY(g.at.y - 0.66);
+        g.mesh.rotation.set(-Math.PI / 2, 0, 0.3);
+      }
+      this.spawnFanRoom(1.2);
+      this.step = 'fans';
+      this.setObjective('GET TO THE EAST LIFT');
+      return;
+    }
     S.C.L.y = N_HOLD - 3;
     S.C.mode = 'hold';
-    this.offer(S.C, { up: ROOM_Y });
+    this.offer(S.C, { up: Y20 });
     S.NE.L.y = S.C.L.y - 0.25;
     S.NE.mode = 'hold';
     this.rode = S.C;
@@ -724,6 +784,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
           this.step = 'start';
           this.stepT = 0;
           this.offer(this.lifts.SW, { up: SW_STOP + 6 });
+          this.setObjective('GET ON THE SOUTH-WEST LIFT — GREEN BUTTON');
         }
       );
     });
@@ -873,7 +934,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     if (this.beats.has('sink') && !this.beats.has('cUp') && S.C.mode === 'script') S.C.speed = S.C.L.y > S.N.L.y + 3 ? 5 : 1.0;
     if (this.beats.has('sink') && !this.beats.has('cNear') && S.C.L.y < S.N.L.y + 2.5) {
       this.beats.add('cNear');
-      this.offer(S.C, { up: ROOM_Y });
+      this.offer(S.C, { up: Y20 });
       this.crewShout('RAVI! THE MIDDLE LIFT! JUMP ON IT!');
       this.setObjective('JUMP ONTO THE MIDDLE LIFT — SEND IT UP');
     }
@@ -937,14 +998,424 @@ export class Level18Scene extends CombatScene<Level18Data> {
       }
       if (this.beats.has('cCall') && !this.beats.has('cOpen') && S.C.mode === 'hold' && Math.abs(S.C.L.y - C_WAIT) < 0.01 && Math.abs(S.E.L.y - E_TOP) < 0.05) {
         this.beats.add('cOpen');
-        this.offer(S.C, { up: ROOM_Y });
+        this.setObjective('ACROSS TO THE MIDDLE LIFT');
       }
     }
+    this.updateBridge(dt);
     // ---- 10. The top: the cab's his to look round; the hatch over the ladder's the way out
     if (this.step !== 'top' && this.step !== 'end' && this.onLift === S.C && S.C.L.y > ROOM_Y - 0.05 && p.alive) this.reachTop();
   }
   private stopT = 0;
   private seT = 0;
+
+  // ================================================================ the bridge, and the way round it
+
+  /** The motes in the shaft's light, the streaks of the updraft, the arrow over what's next; the span hung where they're working on it. */
+  private setupVents(): void {
+    const A0 = this.level.annex;
+    A0.span.group.position.copy(SPAN_AT);
+    this.gravity0 = this.player.gravity;
+    this.placeSpan();
+    {
+      const n = 240;
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n * 3; i++) pos[i] = (Math.random() - 0.5) * 18;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      this.motes = new THREE.Points(g, new THREE.PointsMaterial({ map: this.level.laser.glow.material.map, size: 0.05, color: 0xdfe8f0, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending }));
+      this.motes.frustumCulled = false;
+      this.scene.add(this.motes);
+    }
+    {
+      const n = 260;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
+      this.streaks = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xcfe4f4, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      this.streaks.frustumCulled = false;
+      this.streaks.visible = false;
+      const seeds: number[] = [];
+      for (let i = 0; i < n; i++) seeds.push(A0.air.x0 + 0.3 + Math.random() * (A0.air.x1 - A0.air.x0 - 0.6), Math.random() * 24, A0.air.z0 + 0.3 + Math.random() * (A0.air.z1 - A0.air.z0 - 0.6), 0.3 + Math.random() * 1.1, 7 + Math.random() * 9);
+      this.streaks.userData.seeds = seeds;
+      this.scene.add(this.streaks);
+    }
+    {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const g = c.getContext('2d')!;
+      g.lineJoin = 'round';
+      g.lineCap = 'round';
+      for (const [col, w] of [['rgba(0,0,0,0.75)', 26], ['#4dff8a', 15]] as const) {
+        g.strokeStyle = col;
+        g.lineWidth = w;
+        for (const y of [26, 66]) {
+          g.beginPath();
+          g.moveTo(28, y);
+          g.lineTo(64, y + 34);
+          g.lineTo(100, y);
+          g.stroke();
+        }
+      }
+      this.marker = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(c), transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+      this.marker.scale.setScalar(0.34);
+      this.marker.renderOrder = 20;
+      this.marker.visible = false;
+      this.scene.add(this.marker);
+    }
+  }
+
+  /** The span's cables down to it from the crown, its lamp under it. */
+  private placeSpan(): void {
+    const s = this.level.annex.span;
+    const len = CROWN_Y - (s.group.position.y + 2.8);
+    s.cables.scale.y = Math.max(0.01, len);
+    s.cables.visible = len > 0.02;
+    const lamp = this.lamps.lamps.find((l) => l.src === s.light);
+    lamp?.pos.copy(s.group.position).add(V(0, -0.5, 0));
+  }
+
+  /** Hauled up under the crown, out of everything's way (while he's in the vents), and the lifts put where they'll be wanted. */
+  private hoistSpan(): void {
+    this.spanUp = true;
+    this.level.annex.span.group.position.copy(SPAN_UP);
+    this.placeSpan();
+    const S = this.lifts;
+    S.C.jam = null;
+    S.C.ways = null;
+    S.C.L.y = Y20;
+    S.C.mode = 'hold';
+    S.E.ways = null;
+    S.E.L.y = Y21;
+    S.E.mode = 'hold';
+    S.E.escort = null;
+  }
+
+  /** Something said as soon as nobody else is talking. */
+  private say(speaker: string, text: string, pitch = 1): void {
+    if (this.dialogue.isActive) {
+      this.later(0.4, () => this.say(speaker, text, pitch));
+      return;
+    }
+    this.dlgAuto = true;
+    this.dialogue.play([{ speaker, text, pitch }], () => (this.dlgAuto = false));
+  }
+
+  private spawnFanRoom(wait: number): void {
+    for (const h of this.level.annex.fanGuards) {
+      const g = this.addGuard(this.spawnEnemy(h.pos, h.yaw), 'rider', 2);
+      this.plant(g);
+      g.fireT = wait + Math.random() * 0.6;
+    }
+  }
+
+  private updateBridge(dt: number): void {
+    const S = this.lifts;
+    const p = this.player;
+    const at = p.position;
+    const N = this.level.annex;
+    // ---- 9. As far up as it goes: the bridge across the way. Off, along the gangway, in at the north door
+    if (!this.beats.has('span') && this.onLift === S.C && (S.C.mode === 'hold' || (S.C.mode === 'player' && S.C.dir === 0)) && Math.abs(S.C.L.y - Y20) < 0.02 && !this.spanUp) {
+      this.beats.add('span');
+      S.C.ways = null;
+      S.C.jam = 'STOP';
+      this.ctx.audio.stairDoorBang();
+      this.shake = Math.max(this.shake, 0.5);
+      this.particles.sparks(V(0, Y20 + 2.6, 0.3), V(0, -1, 0), 20, -1);
+      this.glance(() => V(0, Y20 + 3.2, -0.4), 1.1);
+      this.later(0.9, () => this.say('THE CREW', 'THEY\'RE HANGING A BRIDGE ACROSS THE SHAFT! NOTHING\'S GETTING PAST THAT — GO ROUND!', 1.1));
+      this.later(1.3, () => {
+        if (!this.beats.has('northDoor')) this.setObjective('THE BRIDGE BLOCKS THE WAY — THE NORTH DOOR');
+      });
+    }
+    const inStore = at.z < -A - 0.9 && at.z > -15 && Math.abs(at.x) < 3 && Math.abs(at.y - Y20) < 0.6;
+    if (inStore && p.alive && p.grounded) {
+      if (this.step === 'final' || this.step === 'nride') {
+        this.step = 'store';
+        this.setObjective('FIND A WAY ROUND THE BRIDGE');
+      }
+      this.reach(6);
+    }
+    // ---- In the duct: the bridge goes up out of the way behind his back
+    if (!this.beats.has('ducts') && at.x > 4.2 && Math.abs(at.y - Y20) < 0.6 && at.z < -A) {
+      this.beats.add('ducts');
+      this.step = 'vents';
+      this.setObjective('FOLLOW THE DUCT');
+      this.hoistSpan();
+    }
+    if (this.beats.has('ducts') && !this.beats.has('floated') && this.air.on) {
+      this.beats.add('floated');
+      this.setObjective('THE AIR HOLDS YOU UP — KEEP MOVING OR IT TAKES YOU INTO THE FANS');
+      this.later(7, () => {
+        if (!this.beats.has('fanGuards')) this.setObjective('FLOAT ACROSS TO THE GREEN OPENING — DON\'T STOP');
+      });
+    }
+    if (this.beats.has('ducts') && !this.beats.has('fanGuards') && at.y > Y21 - 0.4 && at.z > -7.2 && at.x > A + 1 && p.grounded) {
+      this.beats.add('fanGuards');
+      this.setObjective('OUT THROUGH THE VENT');
+      this.spawnFanRoom(99);
+    }
+    if (this.beats.has('grilleB') && p.alive && at.x > A && at.z > -2.5 && Math.abs(at.y - Y21) < 0.6) {
+      if (this.step === 'vents') {
+        this.step = 'fans';
+        this.setObjective('GET TO THE EAST LIFT');
+      }
+      this.reach(7);
+    }
+    // ---- 10. The east lift from the fan room's door, up past where the bridge was; the middle one brought up beside it
+    if (this.beats.has('eastDoor') && this.onLift === S.E && this.step === 'fans') {
+      this.step = 'last';
+      this.setObjective('');
+    }
+    if (this.step === 'last' && !this.beats.has('cLast') && S.E.mode === 'player') {
+      this.beats.add('cLast');
+      S.C.mode = 'script';
+      S.C.target = C_LAST;
+      S.C.speed = 5.5;
+      this.later(0.8, () => this.say('THE CREW', 'BRIDGE IS UP! THE MIDDLE ONE\'S COMING TO YOU — LAST LIFT, MATE!', 1.1));
+    }
+    if (this.beats.has('cLast') && !this.beats.has('cTop') && S.C.mode === 'hold' && Math.abs(S.C.L.y - C_LAST) < 0.01 && Math.abs(S.E.L.y - E_LAST) < 0.05) {
+      this.beats.add('cTop');
+      this.offer(S.C, { up: ROOM_Y });
+      if (this.onLift === S.E) this.setObjective('THE MIDDLE LIFT — ALL THE WAY UP');
+    }
+    // ---- The store's door shaken in its frame; the vent covers coming down
+    this.rattleT += dt;
+    const k = Math.exp(-this.rattleT * 7) * (this.rattleT < 1.2 ? 1 : 0);
+    N.stuck.leaf.position.x = -3 + 0.02 + Math.abs(Math.sin(this.rattleT * 38)) * 0.022 * k;
+    N.stuck.leaf.rotation.y = Math.sin(this.rattleT * 38) * 0.018 * k;
+    for (const f of [...this.flying]) {
+      f.t += dt;
+      f.v.y -= 14 * dt;
+      f.m.position.addScaledVector(f.v, dt);
+      f.m.rotateX(f.w * dt);
+      if (f.m.position.y <= f.floor + 0.05 && f.v.y < 0) {
+        f.m.position.y = f.floor + 0.04;
+        f.m.rotation.set(-Math.PI / 2, 0, 0.3);
+        this.ctx.audio.ventRattle(0);
+        this.particles.dust(f.m.position.clone(), 0.5, 0.5);
+        this.flying.splice(this.flying.indexOf(f), 1);
+      }
+    }
+    // ---- Welding on it: seen from the bottom of the shaft, sparks coming down past him
+    if (!this.spanUp) {
+      this.weldT -= dt;
+      const dist = Math.abs(SPAN_AT.y - at.y);
+      if (this.weldT < 0 && dist < 60) {
+        const burst = Math.sin(this.t * 0.7) > -0.35;
+        this.weldT = burst ? 0.05 + Math.random() * 0.09 : 0.4;
+        if (burst) {
+          const w = N.span.welds[Math.sin(this.t * 0.31) > 0 ? 0 : 1].clone().add(N.span.group.position);
+          this.particles.sparks(w, V(w.x > 0 ? -0.5 : 0.5, -0.6, 0), 5, -1);
+          if (dist < 25 && Math.random() < 0.25) {
+            this.flashPool.flash(w, 7);
+            this.ctx.audio.electricCrackle(dist + 6);
+          }
+        }
+      }
+    }
+  }
+
+  /** One of the vent covers off its hinges, into the room. */
+  private pullGrille(g: Grille, floor: number, hard: number): void {
+    g.collider.disabled = true;
+    this.flying.push({ m: g.mesh, v: g.out.clone().multiplyScalar(hard).add(V(0, 1.2, 0)), w: hard > 2 ? 9 : 4, floor, t: 0 });
+    this.ctx.audio.ventRattle(0);
+    if (hard > 2) this.ctx.audio.kickImpact();
+    this.shake = Math.max(this.shake, hard * 0.1);
+  }
+
+  /** What E does here, on the way round: the doors, the vents' covers. */
+  private bridgeAction(cam: THREE.Camera): { text: string; at: THREE.Vector3; act: (() => void) | null } | null {
+    const N = this.level.annex;
+    const list: { at: THREE.Vector3; text: string; act: (() => void) | null }[] = [];
+    if (this.beats.has('span') && !this.beats.has('northDoor'))
+      list.push({ at: N.northDoor, text: '[ E ]  OPEN', act: () => {
+        this.beats.add('northDoor');
+        this.door(EV.store, 'n', 0, true);
+      } });
+    if (this.step === 'store') {
+      if (!this.beats.has('grilleA'))
+        list.push({ at: N.grilleA.at, text: '[ E ]  PULL OFF THE COVER', act: () => {
+          this.beats.add('grilleA');
+          this.pullGrille(N.grilleA, Y20, 1.3);
+          this.setObjective('THROUGH THE VENT — CROUCH');
+        } });
+      list.push({ at: N.stuck.at, text: this.beats.has('tried') ? 'IT WON\'T BUDGE' : '[ E ]  OPEN', act: () => {
+        this.rattleT = 0;
+        this.ctx.audio.ventRattle(0);
+        this.shake = Math.max(this.shake, 0.25);
+        if (this.beats.has('tried')) return;
+        this.beats.add('tried');
+        this.later(0.35, () => this.say('RAVI', 'Won\'t budge. There has to be another way out of here.'));
+        this.later(0.5, () => {
+          if (!this.beats.has('grilleA')) this.setObjective('THE DOOR WON\'T BUDGE — FIND ANOTHER WAY OUT');
+        });
+      } });
+    }
+    if (this.beats.has('fanGuards') && !this.beats.has('grilleB'))
+      list.push({ at: N.grilleB.at, text: '[ E ]  KICK IT OUT', act: () => {
+        this.beats.add('grilleB');
+        this.pullGrille(N.grilleB, Y21, 4.5);
+        for (const g of this.guards) if (g.fireT > 20) g.fireT = 0.9 + Math.random() * 0.7;
+        this.later(0.2, () => this.ctx.audio.enemyShout(4));
+      } });
+    if (this.beats.has('grilleB') && !this.beats.has('eastDoor'))
+      list.push({ at: N.eastDoor, text: '[ E ]  OPEN', act: () => {
+        this.beats.add('eastDoor');
+        this.door(EV.fans, 'e', 0, true);
+        this.offer(this.lifts.E, { up: E_LAST });
+      } });
+    const dir = cam.getWorldDirection(new THREE.Vector3());
+    for (const o of list) {
+      const d = o.at.clone().sub(cam.position);
+      if (d.length() < 2.3 && d.normalize().angleTo(dir) < 0.75) return o;
+    }
+    return null;
+  }
+
+  /**
+   * The air shaft. The fans at the bottom push hard enough to carry him: off
+   * the ledge he floats, and moving he can go where he likes in it. Hanging
+   * about in one place it gets under him and takes him up, quicker the longer
+   * he's there; moving on spills it and he sinks back to where it's holding
+   * him. At the top are the exhaust fans.
+   */
+  private updateAir(dt: number): void {
+    const p = this.player;
+    const at = p.position;
+    const S = this.level.annex.air;
+    const a = this.air;
+    a.near += ((at.x > 6 && at.z < -5 && at.y > 100 ? 1 : 0) - a.near) * Math.min(1, dt * 3);
+    const inside = p.alive && at.x > S.x0 && at.x < S.x1 && at.z > S.z0 && at.z < S.z1 && at.y > 90;
+    const onLedge = S.ledges.some((l) => at.x > l.x0 - 0.2 && at.x < l.x1 + 0.2 && at.z > l.z0 - 0.2 && at.z < l.z1 + 0.2 && at.y > l.y - 0.1);
+    if (!inside || onLedge) {
+      if (a.on) p.gravity = this.gravity0;
+      a.on = false;
+      a.still = 0;
+      a.danger += (0 - a.danger) * Math.min(1, dt * 4);
+    } else {
+      if (!a.on) {
+        a.on = true;
+        a.h = at.y;
+        a.at.copy(at);
+        a.still = 0;
+      }
+      p.gravity = 0;
+      // Where it's holding him: low under the first plate, higher the further round he gets
+      const first = at.z < S.wallZ;
+      const base = first && at.x < S.baffleX[0] + 0.6 ? 111 : first || at.x > S.wallX ? 112.4 : at.x > S.baffleX[1] ? 113.1 : 115.85;
+      a.still += dt;
+      if (Math.hypot(at.x - a.at.x, at.z - a.at.z) > 1.9) {
+        a.at.copy(at);
+        a.still = 0;
+      }
+      if (a.still > 1.1) a.h += Math.min(3.4, 0.9 + (a.still - 1.1) * 0.9) * dt;
+      else a.h += THREE.MathUtils.clamp(base - a.h, -2.4 * dt, 2.2 * dt);
+      // (held down by a plate over him, or up on one, it isn't getting further ahead of him than this)
+      a.h = THREE.MathUtils.clamp(a.h, at.y - 1.6, at.y + 1.6);
+      const want = THREE.MathUtils.clamp((a.h + Math.sin(this.t * 2.1) * 0.12 - at.y) * 3, -3.6, 3.6);
+      p.velocity.y += (want - p.velocity.y) * Math.min(1, dt * 6);
+      const drag = Math.exp(-dt * 0.9);
+      p.velocity.x = p.velocity.x * drag + (Math.random() - 0.5) * dt * 2.5;
+      p.velocity.z = p.velocity.z * drag + (Math.random() - 0.5) * dt * 2.5;
+      this.airTop = at.y;
+      const head = at.y + 1.75;
+      const k = THREE.MathUtils.clamp((head - 116) / 4, 0, 1);
+      a.danger += (k - a.danger) * Math.min(1, dt * 6);
+      this.shake = Math.max(this.shake, 0.1 + k * 0.55);
+      a.beep -= dt;
+      if (k > 0.12 && a.beep <= 0) {
+        a.beep = 0.42 - k * 0.28;
+        this.ctx.audio.chargeBeep(k > 0.5);
+      }
+      if (head > S.topY - 0.45) {
+        this.particles.bloodSpray(at.clone().add(V(0, 1.6, 0)), V(0, -1, 0), true, at.y - 8);
+        this.ctx.audio.fleshHit();
+        p.gravity = this.gravity0;
+        p.kill('THE EXHAUST FAN');
+      } else if (at.y < 99.5) p.kill('THE FAN');
+    }
+    // The fans, the alarm lamps, what's going round in the air, and the air itself
+    const show = a.near > 0.02;
+    this.streaks.visible = show && at.x > 9;
+    if (show) {
+      for (const [i, f] of S.intakes.entries()) f.rotation.y += dt * (5.2 + i * 0.3);
+      for (const [i, f] of S.exhausts.entries()) f.rotation.y -= dt * (19 + i);
+      const flash = 0.5 + 0.5 * Math.sin(this.t * (6 + a.danger * 10));
+      S.alarmMat.emissiveIntensity = 0.25 + a.danger * 5 * flash;
+      for (const l of S.alarms) l.intensity = a.danger * 34 * flash;
+      for (const [i, o] of S.litter.entries()) {
+        const h = o.userData.home as THREE.Vector3;
+        const u = this.t * (0.5 + (i % 5) * 0.12) + i * 1.9;
+        o.position.set(h.x + Math.sin(u) * 0.55, h.y + Math.sin(u * 1.7 + i) * 0.6, h.z + Math.cos(u * 0.8) * 0.55);
+        o.rotation.set(u * 1.3 + i, u * 0.9, Math.sin(u * 2.3) * 1.2);
+      }
+      const seeds = this.streaks.userData.seeds as number[];
+      const pos = this.streaks.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count / 2; i++) {
+        const y = 98 + ((seeds[i * 5 + 1] + this.t * seeds[i * 5 + 4]) % 24);
+        pos.setXYZ(i * 2, seeds[i * 5], y, seeds[i * 5 + 2]);
+        pos.setXYZ(i * 2 + 1, seeds[i * 5], y + seeds[i * 5 + 3], seeds[i * 5 + 2]);
+      }
+      pos.needsUpdate = true;
+    }
+  }
+
+  /** The dust hanging in the shaft round him; steam off the pipes, in fits. */
+  private updateHaze(dt: number): void {
+    const eye = this.player.camera.position;
+    const pos = this.motes.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const wrap = (v: number, c: number): number => c + ((((v - c + 9) % 18) + 18) % 18) - 9;
+    const rise = this.air.on ? 7 : -0.12;
+    for (let i = 0; i < pos.count; i++) {
+      const s = i * 1.37;
+      pos.setXYZ(
+        i,
+        wrap(pos.getX(i) + Math.sin(this.t * 0.4 + s) * dt * 0.12, eye.x),
+        wrap(pos.getY(i) + (rise + Math.sin(s) * 0.08) * dt, eye.y),
+        wrap(pos.getZ(i) + Math.cos(this.t * 0.33 + s) * dt * 0.12, eye.z)
+      );
+    }
+    pos.needsUpdate = true;
+    this.steamT -= dt;
+    if (this.steamT > 0) return;
+    this.steamT = 0.11;
+    for (const [i, j] of this.level.steam.entries()) {
+      if (Math.sin(this.t * 0.9 + i * 2.1) < 0.1) continue;
+      const d = j.at.distanceTo(eye);
+      if (d > 24) continue;
+      this.particles.vapour(j.at, j.dir, 0.7, 0.85, 0.22, 3.2, 0.9);
+    }
+  }
+
+  /** The arrow: over the nearest lift that'll take him on, or the door or vent that's next. */
+  private updateMarker(): void {
+    const p = this.player;
+    const N = this.level.annex;
+    let at: THREE.Vector3 | null = null;
+    const free = p.alive && !p.cinematic && !this.dead && this.step !== 'intro' && this.step !== 'end' && !this.kp.open;
+    if (free) {
+      if (this.beats.has('span') && !this.beats.has('northDoor')) at = N.northDoor.clone().add(V(0, 0.9, 0.4));
+      else if (this.beats.has('tried') && !this.beats.has('grilleA')) at = N.grilleA.at.clone().add(V(-0.25, 0.95, 0));
+      else if (this.beats.has('grilleA') && !this.beats.has('ducts')) at = N.grilleA.at.clone().add(V(-0.25, 0.95, 0));
+      else if (this.beats.has('grilleB') && !this.beats.has('eastDoor')) at = N.eastDoor.clone().add(V(0.4, 0.9, 0));
+      else if (this.step === 'top') at = this.level.hatch.clone().add(V(0, 2.2, 0.3));
+      else {
+        let bd = 9.5;
+        for (const s of this.liftList) {
+          if (s === this.onLift || (s.ways?.up === undefined && s.ways?.down === undefined) || s.mode === 'wreck' || s.mode === 'gone' || s.mode === 'dead') continue;
+          const d = Math.hypot(s.L.x - p.position.x, s.L.z - p.position.z);
+          if (Math.abs(s.L.y - p.position.y) > 3.2 || d > bd || (this.onLift?.ways && s.mode !== 'script')) continue;
+          bd = d;
+          at = V(s.L.x, s.L.y + 1.9, s.L.z);
+        }
+      }
+    }
+    this.marker.visible = !!at;
+    if (at) {
+      this.marker.position.copy(at).add(V(0, 0.12 * Math.sin(this.t * 4), 0));
+      this.marker.material.opacity = THREE.MathUtils.clamp((at.distanceTo(p.camera.position) - 1.0) / 1.2, 0, 0.9);
+    }
+  }
 
   /** Two of the Collective aboard the south lift, coming down past him. */
   private sDescent(): void {
@@ -1938,7 +2409,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
 
   /** Two of them come down ropes from the crown, onto the lift he's riding up. */
   private rappelBeat(s: LiftState): void {
-    const spots = s === this.lifts.NE ? [[-0.3, 0.95], [0.95, -1.0]] : [[0.85, 0.8], [-0.8, 0.85]];
+    const spots = s === this.lifts.NE ? [[-0.3, 0.95], [0.95, -1.0]] : [[0.85, 1.0], [-0.8, 1.02]];
     for (const [lx, lz] of spots) {
       const y = CROWN_Y - 2.4;
       const e = this.spawnEnemy(V(s.L.x + lx, y, s.L.z + lz), 0);
@@ -2252,6 +2723,15 @@ export class Level18Scene extends CombatScene<Level18Data> {
       }
     }
     this.level.codeRoom.callMat.emissiveIntensity = calling ? 0.6 + Math.max(0, Math.sin(this.t * 8)) * 2.4 : 0.6;
+    // The way round the bridge: doors, vent covers; and getting down to go in one
+    if (!text && free) {
+      const o = this.bridgeAction(cam);
+      if (o) {
+        text = o.text;
+        act = o.act;
+      } else if (!p.crouching && p.grounded && this.step === 'store' && this.beats.has('grilleA') && p.position.distanceTo(V(2.6, Y20, -13)) < 1.6) text = '[ C ]  CROUCH';
+      else if (!p.crouching && p.grounded && this.beats.has('ducts') && !this.beats.has('grilleB') && p.position.y > Y21 - 0.3 && p.position.z > -6.9) text = '[ C ]  CROUCH';
+    }
     // The cab's hatch, up the ladder
     if (!text && free && this.step === 'top') {
       const h = this.level.hatch;
@@ -2297,7 +2777,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       if (s.mode !== 'hold') return;
       s.mode = 'player';
       s.dir = dir;
-      s.speed = s === S.C && s.L.y > C_WAIT - 1 ? 1.6 : LIFT_SPEED;
+      s.speed = s === S.C && s.L.y > C_LAST - 1 ? 1.8 : RIDE_SPEED;
     });
   }
 
@@ -2733,6 +3213,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     if (before) p.position.y += before.dy;
     if (this.step === 'intro') this.updateStory(dt);
     this.updateLook(dt);
+    this.updateAir(dt);
     const wasGrounded = p.grounded;
     p.update(dt, this.level.colliders);
     this.holdTakedown();
@@ -2747,6 +3228,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.updateRocket(dt);
     this.updateGuards(dt);
     this.updateCrew(dt);
+    this.updateHaze(dt);
+    this.updateMarker();
     for (const c of this.corpses) if (!c.settled) c.update(dt);
 
     // Firing
@@ -2796,7 +3279,9 @@ export class Level18Scene extends CombatScene<Level18Data> {
     const ride = this.onLift ? Math.abs(this.onLift.vy) / LIFT_SPEED : 0;
     this.motor?.set(ride * 0.8);
     this.motor?.setDistance(0);
-    this.wind?.set(THREE.MathUtils.clamp(p.position.y / CROWN_Y, 0, 1) * 0.6);
+    const blown = this.air.on ? 1 : this.air.near;
+    this.wind?.set(Math.max(THREE.MathUtils.clamp(p.position.y / CROWN_Y, 0, 1) * 0.6, blown * (this.air.on ? 1 : 0.7)));
+    this.wind?.setRush(this.air.on ? 0.45 + this.air.danger * 0.55 : 0);
     this.lamps.update(dt, p.camera.getWorldPosition(Level18Scene.tmp), () => true);
     this.dialogue.update(dt);
     if (this.dlgAuto && this.dialogue.isActive && !this.dialogue.typing) {

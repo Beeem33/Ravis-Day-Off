@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Collider, Waypoint } from './OfficeLevelBuilder';
 import { controlConsole, warningSign, barrel, electricalBox } from './MechanicalProps';
 import { mergeStatic } from './mergeStatic';
+import { buildAnnex, bar, cone, nettingCanvas, Y20, Y21, type Annex, type AnnexKit } from './Level18Vents';
 import {
   liftModel, laserModel, mountedGun, canvasTex, hazardCanvas, concreteCanvas, gratingCanvas, wiredGlassCanvas, stencilCanvas, signCanvas,
   LIFT_W, type LiftModel, type LaserModel, type MountedGun, type GateSide
@@ -18,7 +19,8 @@ import {
  * one corner, the site office with the keypad's code, the room they swing
  * out of on ropes, the laser's bay. At the bottom, the yard he
  * comes in by; at the top, the crown the lifts hang from and the control
- * cab the middle lift rises into.
+ * cab the middle lift rises into. Two levels short of that, a footbridge
+ * half built across the way up, and the way round it (Level18Vents).
  */
 
 /** The shaft's walls stand at ±A. */
@@ -39,7 +41,7 @@ export const LIFT_MAX = CROWN_Y - 3.1;
 /** The deck's top at the bottom of travel (on the buffers). */
 export const LIFT_MIN = 0.35;
 /** Which level each part of it happens on. */
-export const EV = { barrel: 13, hall: 7, code: 9, swing: 14, laser: 14 } as const;
+export const EV = { barrel: 13, hall: 7, code: 9, swing: 14, laser: 14, store: 20, fans: 21 } as const;
 
 export type LiftId = 'NW' | 'N' | 'NE' | 'W' | 'C' | 'E' | 'SW' | 'S' | 'SE';
 export type Side = 'n' | 's' | 'e' | 'w';
@@ -99,11 +101,15 @@ export interface Level18Data {
   swing: { floorY: number; door: THREE.Mesh; ropes: { anchor: THREE.Vector3; grab: THREE.Vector3; back: THREE.Vector3; hook: THREE.Vector3 }[] };
   /** The hatch in the cab's roof: stand at the ladder's foot. */
   hatch: THREE.Vector3;
+  /** The bridge across the shaft, and the way round it. */
+  annex: Annex;
+  /** Where steam comes off the pipes, and which way. */
+  steam: { at: THREE.Vector3; dir: THREE.Vector3 }[];
 }
 
 /** Which sides of each lift's rail have a gap in them to get on and off by. */
 export const LIFT_OPENINGS: Record<LiftId, GateSide[]> = {
-  SW: ['e', 'n'], W: ['s', 'w'], NW: ['n', 'e'], N: ['w', 'e', 's'], NE: ['w', 's'], E: ['n', 'w'], C: ['e', 'w', 'n'], S: ['w'], SE: ['w']
+  SW: ['e', 'n'], W: ['s', 'w'], NW: ['n', 'e'], N: ['w', 'e', 's'], NE: ['w', 's'], E: ['n', 'w', 'e'], C: ['e', 'w', 'n'], S: ['w'], SE: ['w']
 };
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -158,7 +164,10 @@ const OPENINGS: Opening[] = [
   { level: EV.hall, side: 'w', u: -3.2, w: 2.4, h: 1.3 },
   { level: EV.code, side: 'n', u: -SH, w: 2.2, h: DH },
   { level: EV.swing, side: 's', u: 0, w: 3.8, h: 3.0 },
-  { level: EV.laser, side: 'w', u: -SH, w: 3.2, h: 3.6 }
+  { level: EV.laser, side: 'w', u: -SH, w: 3.2, h: 3.6 },
+  { level: EV.store, side: 'n', u: 0, w: DW * 2, h: DH },
+  { level: EV.fans, side: 'e', u: 0, w: DW * 2, h: DH },
+  { level: EV.fans, side: 'e', u: 1.9, w: 1.3, h: 1.3 }
 ];
 
 export const SHAFTS: Record<LiftId, [number, number]> = {
@@ -254,6 +263,11 @@ export class Level18Builder {
     const laser = this.buildLaserBay();
     const gun = mountedGun();
     this.buildCab();
+    const annex = buildAnnex(this.kit());
+    this.door(EV.store, 'n', 0);
+    this.door(EV.fans, 'e', 0);
+    this.bridge('e', 0, Y21);
+    const steam = this.buildDetail();
     this.buildLights();
     this.shootables = mergeStatic(this.group, this.dressing, this.shootables, { cell: 20 });
     this.flush();
@@ -279,7 +293,9 @@ export class Level18Builder {
       barrelLedge,
       codeRoom,
       swing,
-      hatch: V(0, ROOM_Y, 2.35)
+      hatch: V(0, ROOM_Y, 2.35),
+      annex,
+      steam
     };
   }
 
@@ -381,7 +397,7 @@ export class Level18Builder {
           const sm = this.signMat(k);
           if (!this.flags.has(sm)) this.flags.set(sm, { shoot: false, occlude: false });
           const sg = new THREE.PlaneGeometry(2.6, 1.3);
-          sg.rotateY(this.inward(side));
+          sg.rotateY(this.inward(side) + Math.PI);
           const sp = this.sidePoint(side, side === 'n' ? SH : -SH, A - 0.03, y + 2.6);
           sg.translate(sp.x, sp.y, sp.z);
           this.add(sm, sg);
@@ -757,6 +773,343 @@ export class Level18Builder {
     this.add(M.black, span(-0.5, top - 0.03, 2.0, 0.5, top - 0.02, 2.8));
     for (let i = 0; i < 6; i++) this.add(M.yellow, span(-0.3, y + 0.4 + i * 0.42, R - 0.16, 0.3, y + 0.44 + i * 0.42, R - 0.12));
     for (const s of [-1, 1]) this.add(M.yellow, span(s * 0.33 - 0.035, y, R - 0.18, s * 0.33 + 0.035, top, R - 0.1));
+  }
+
+  // ---------------------------------------------------------------- detail
+
+  private kit(): AnnexKit {
+    return {
+      M: this.M,
+      group: this.group,
+      shootables: this.shootables,
+      mat: (n, m, f) => this.mat(n, m, f),
+      add: (m, g) => this.add(m, g),
+      solid: (m, x0, y0, z0, x1, y1, z1, c) => this.solid(m, x0, y0, z0, x1, y1, z1, c),
+      block: (x0, y0, z0, x1, y1, z1) => this.block(x0, y0, z0, x1, y1, z1),
+      place: (o, x, y, z, yaw, merge) => this.place(o, x, y, z, yaw, merge),
+      crownY: CROWN_Y
+    };
+  }
+
+  /** Whether an opening's in the way of something on `side` from u0 to u1, y0 to y1. */
+  private clear(side: Side, u0: number, u1: number, y0: number, y1: number): boolean {
+    for (const o of OPENINGS) {
+      if (o.side !== side) continue;
+      const oy = o.level * FH;
+      if (u1 > o.u - o.w / 2 - 0.6 && u0 < o.u + o.w / 2 + 0.6 && y1 > oy - 1.2 && y0 < oy + o.h + 1.2) return false;
+    }
+    return true;
+  }
+
+  /**
+   * What a shaft like this has all up its walls: cable trays, a caged ladder,
+   * air ducts and their grilles, junction boxes and their conduits, the lamps'
+   * light on the concrete, damp running down it, the levels marked on every
+   * side; the winding gear at the top; the yard's clutter at the bottom. All
+   * of it flat enough to the walls that there's nothing to stand on.
+   */
+  private buildDetail(): Level18Data['steam'] {
+    const M = this.M;
+    const sides: Side[] = ['n', 's', 'e', 'w'];
+    let seed = 7;
+    const rnd = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    const cableMats = [M.black, M.rail, M.orange];
+    const bars = (side: Side, u: number, w: number, y0: number, y1: number, r: number, m: THREE.Material, n = 6): void => {
+      const a = this.sidePoint(side, u, A - w, y0);
+      const b = this.sidePoint(side, u, A - w, y1);
+      this.add(m, bar(a, b, r, n));
+    };
+
+    // ---- Cable trays: up each wall, broken where an opening's in the way
+    for (const side of sides)
+      for (const u of [-4.35, 4.35]) {
+        const w = 0.42;
+        for (let k = 0; k < FLOORS + 1; k++) {
+          const y0 = k * FH;
+          const y1 = y0 + FH;
+          if (!this.clear(side, u - w / 2, u + w / 2, y0, y1)) continue;
+          for (const s of [-1, 1]) this.sideBox(side, u + (s * w) / 2 - 0.015, u + (s * w) / 2 + 0.015, y0 + 0.25, y1 - 0.25, A - 0.12, A, M.steel);
+          for (let i = 0; i < 4; i++) this.sideBox(side, u - w / 2, u + w / 2, y0 + 0.7 + i * 1.35, y0 + 0.74 + i * 1.35, A - 0.1, A - 0.02, M.steel);
+          for (let i = 0; i < 5; i++) bars(side, u - 0.15 + i * 0.075, 0.07, y0, y1, 0.018 + (i % 2) * 0.008, cableMats[(i + (u > 0 ? 1 : 0)) % 7 === 3 ? 2 : i % 2]);
+        }
+      }
+
+    // ---- A ladder up the south wall, in its cage, yard to crown
+    {
+      const u = 7.6;
+      for (const s of [-1, 1]) bars('s', u + s * 0.22, 0.28, 0, CROWN_Y, 0.025, M.yellow);
+      for (let y = 0.3; y < CROWN_Y; y += 0.32) this.sideBox('s', u - 0.22, u + 0.22, y, y + 0.025, A - 0.29, A - 0.27, M.yellow);
+      for (let y = 2.6; y < CROWN_Y; y += 1.1) {
+        const g = new THREE.TorusGeometry(0.36, 0.018, 4, 12, Math.PI);
+        g.rotateX(-Math.PI / 2);
+        g.rotateY(Math.PI);
+        const p = this.sidePoint('s', u, A - 0.28, y);
+        g.rotateY(Math.PI);
+        g.translate(p.x, p.y, p.z);
+        this.add(M.rail, g);
+      }
+      for (const a of [-0.9, 0, 0.9]) {
+        const x = u + Math.sin(a) * 0.36;
+        const z = A - 0.28 - Math.cos(a) * 0.36;
+        this.add(M.rail, bar(V(x, 2.6, z), V(x, CROWN_Y, z), 0.014, 5));
+      }
+      for (let k = 1; k <= FLOORS; k++) this.sideBox('s', u - 0.3, u + 0.3, k * FH + 1.6, k * FH + 1.66, A - 0.28, A, M.steel);
+    }
+
+    // ---- Air ducts along the walls, some levels, with grilles in them
+    for (const [side, k, u0, u1] of [['e', 2, -7, 8.4], ['w', 4, -8.4, 7], ['n', 5, -8.4, 8.4], ['s', 9, -8.4, 7], ['e', 11, -7, 8.4], ['e', 16, -7, 8.4], ['s', 17, -8.4, 7], ['w', 18, -8.4, 7]] as const) {
+      const y = k * FH + 0.55;
+      this.sideBox(side, u0, u1, y, y + 0.62, A - 0.44, A - 0.02, M.duct);
+      for (let u = u0 + 0.8; u < u1; u += 1.55) this.sideBox(side, u - 0.03, u + 0.03, y - 0.02, y + 0.64, A - 0.46, A, M.rail);
+      for (let u = u0 + 1.6; u < u1 - 1; u += 4.65) {
+        this.sideBox(side, u - 0.42, u + 0.42, y + 0.1, y + 0.52, A - 0.452, A - 0.44, M.black);
+        for (let i = 0; i < 6; i++) this.sideBox(side, u - 0.42, u + 0.42, y + 0.12 + i * 0.07, y + 0.15 + i * 0.07, A - 0.47, A - 0.445, M.steel);
+      }
+    }
+
+    // ---- Junction boxes, conduits off them to the nearest tray; vents in the concrete; stub pipes with a red wheel
+    const red = this.mat('valve', new THREE.MeshStandardMaterial({ color: 0xa81c12, roughness: 0.5, metalness: 0.3 }), { surface: 'metal', occlude: false });
+    for (const side of sides)
+      for (let k = 0; k <= FLOORS; k++) {
+        const y = k * FH;
+        const u = (rnd() * 2 - 1) * 1.3 + (rnd() < 0.5 ? -1 : 1) * 6.6;
+        const kind = Math.floor(rnd() * 4);
+        if (Math.abs(u) > 8 || (side === 's' && u > 6.4) || !this.clear(side, u - 0.8, u + 0.8, y + 0.6, y + 3)) continue;
+        if (kind < 2) {
+          const h = 0.5 + rnd() * 0.4;
+          this.sideBox(side, u - 0.26, u + 0.26, y + 1.5, y + 1.5 + h, A - 0.17, A, kind ? M.pipe : M.steel);
+          this.sideBox(side, u - 0.24, u + 0.24, y + 1.53, y + 1.47 + h, A - 0.185, A - 0.17, M.rail);
+          this.sideBox(side, u + 0.14, u + 0.19, y + 1.5 + h * 0.4, y + 1.5 + h * 0.4 + 0.1, A - 0.21, A - 0.185, M.black);
+          const to = Math.sign(u) * 4.35 + Math.sign(u) * 0.2;
+          const a = this.sidePoint(side, u, A - 0.05, y + 1.5 + h + 0.35);
+          this.add(M.rail, bar(this.sidePoint(side, u, A - 0.05, y + 1.5 + h), a, 0.022, 6));
+          this.add(M.rail, bar(a, this.sidePoint(side, to, A - 0.05, y + 1.5 + h + 0.35), 0.022, 6));
+          if (rnd() < 0.6) this.sideBox(side, u - 0.16, u - 0.1, y + 1.62 + h * 0.5, y + 1.66 + h * 0.5, A - 0.2, A - 0.185, rnd() < 0.5 ? M.glowGreen : M.orange);
+        } else if (kind === 2) {
+          this.sideBox(side, u - 0.55, u + 0.55, y + 2.0, y + 2.7, A - 0.04, A, M.steel);
+          this.sideBox(side, u - 0.47, u + 0.47, y + 2.07, y + 2.63, A - 0.05, A - 0.035, M.black);
+          for (let i = 0; i < 7; i++) this.sideBox(side, u - 0.47, u + 0.47, y + 2.09 + i * 0.078, y + 2.125 + i * 0.078, A - 0.07, A - 0.04, M.steel);
+        } else {
+          const p0 = this.sidePoint(side, u - 0.7, A - 0.16, y + 1.3);
+          const p1 = this.sidePoint(side, u + 0.7, A - 0.16, y + 1.3);
+          this.add(M.rust, bar(p0, p1, 0.09, 10));
+          for (const q of [-0.7, 0.7]) this.add(M.rust, bar(this.sidePoint(side, u + q, A - 0.16, y + 1.3), this.sidePoint(side, u + q, A, y + 1.3), 0.11, 10));
+          const w = new THREE.TorusGeometry(0.15, 0.02, 6, 18);
+          w.rotateY(this.inward(side));
+          const wp = this.sidePoint(side, u, A - 0.33, y + 1.3);
+          w.translate(wp.x, wp.y, wp.z);
+          this.add(red, w);
+          this.add(red, bar(this.sidePoint(side, u, A - 0.16, y + 1.3), wp, 0.02, 6));
+          this.sideBox(side, u - 0.14, u + 0.14, y + 1.285, y + 1.315, A - 0.34, A - 0.32, red);
+        }
+      }
+
+    // ---- The levels marked on the other two walls; a line round at each; a beacon in every corner
+    const line = this.mat('line', new THREE.MeshStandardMaterial({ color: 0xb89a30, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -1 }), { shoot: false, occlude: false });
+    const beacon = this.mat('beacon', new THREE.MeshStandardMaterial({ color: 0x2a1400, emissive: 0xffa020, emissiveIntensity: 1.7 }), { shoot: false, occlude: false });
+    for (let k = 1; k <= FLOORS; k++) {
+      const y = k * FH;
+      for (const side of sides) if (this.clear(side, -8, 8, y + 1.1, y + 1.3)) this.sideBox(side, -A, A, y + 1.16, y + 1.24, A - 0.004, A, line);
+      for (const side of ['e', 'w'] as Side[]) {
+        const u = side === 'e' ? SH : -SH;
+        if (!this.clear(side, u - 1.3, u + 1.3, y + 1.9, y + 3.2)) continue;
+        const sm = this.signMat(k);
+        const sg = new THREE.PlaneGeometry(2.0, 1.0);
+        sg.rotateY(this.inward(side) + Math.PI);
+        const sp = this.sidePoint(side, u, A - 0.03, y + 3.3);
+        sg.translate(sp.x, sp.y, sp.z);
+        this.add(sm, sg);
+      }
+      if (k % 2) for (const [sx, sz] of [[-1, -1], [1, 1]] as const) this.add(beacon, span(sx * (A - 0.12), y + 0.3, sz * (A - 0.12), sx * (A - 0.02), y + 0.46, sz * (A - 0.02)));
+    }
+
+    // ---- The wall lamps' light on the concrete behind them; the damp that's run down it
+    const overlay = (m: THREE.Material, list: THREE.BufferGeometry[]): void => {
+      const o = new THREE.Mesh(mergeGeometries(list, false)!, m);
+      o.renderOrder = 1;
+      this.group.add(o);
+    };
+    const quad = (side: Side, u: number, y: number, w: number, h: number, off: number): THREE.BufferGeometry => {
+      const g = new THREE.PlaneGeometry(w, h);
+      g.rotateY(this.inward(side) + Math.PI);
+      const p = this.sidePoint(side, u, A - off, y);
+      return g.translate(p.x, p.y, p.z);
+    };
+    {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const g = c.getContext('2d')!;
+      const gr = g.createRadialGradient(64, 40, 2, 64, 58, 62);
+      gr.addColorStop(0, 'rgba(255,255,255,0.8)');
+      gr.addColorStop(0.35, 'rgba(255,255,255,0.4)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 128, 128);
+      const pool: THREE.BufferGeometry[] = [];
+      for (const side of sides) {
+        const ns = side === 'n' || side === 's';
+        for (let k = 0; k <= FLOORS; k++) if ((k + (ns ? 0 : 1)) % 2 === 0) for (const lu of [-SH / 2, SH / 2]) if (this.clear(side, lu - 0.3, lu + 0.3, k * FH + 3.6, k * FH + 4.6)) pool.push(quad(side, lu, k * FH + 3.3, 5.4, 6.6, 0.012));
+      }
+      overlay(new THREE.MeshBasicMaterial({ map: canvasTex(c), color: 0xdfeaff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }), pool);
+    }
+    {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 256;
+      const g = c.getContext('2d')!;
+      for (let i = 0; i < 46; i++) {
+        const x = 14 + rnd() * 100;
+        const len = 70 + rnd() * 180;
+        const gr = g.createLinearGradient(0, 0, 0, len);
+        const v = Math.floor(16 + rnd() * 26);
+        gr.addColorStop(0, `rgba(${v + 10},${v + 4},${v - 6},${0.18 + rnd() * 0.25})`);
+        gr.addColorStop(1, 'rgba(30,24,18,0)');
+        g.fillStyle = gr;
+        g.fillRect(x, 0, 1.5 + rnd() * 7, len);
+      }
+      const damp: THREE.BufferGeometry[] = [];
+      for (const side of sides)
+        for (let k = 1; k <= FLOORS; k++) {
+          const u = (rnd() * 2 - 1) * 7.6;
+          const h = 2.4 + rnd() * 2.4;
+          if (this.clear(side, u - 0.9, u + 0.9, k * FH - h, k * FH)) damp.push(quad(side, u, k * FH - 0.24 - h / 2, 1.2 + rnd() * 1.3, h, 0.008));
+        }
+      overlay(new THREE.MeshStandardMaterial({ map: canvasTex(c), transparent: true, depthWrite: false, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -1 }), damp);
+    }
+
+    // ---- Cross bracing between the columns, here and there
+    for (const [side, k] of [['n', 3], ['e', 5], ['s', 6], ['w', 10], ['e', 14], ['n', 17], ['w', 20], ['s', 20]] as const) {
+      const y0 = k * FH + 0.3;
+      const y1 = y0 + FH - 0.6;
+      for (const [a, b] of [[y0, y1], [y1, y0]] as const) this.add(M.steel, bar(this.sidePoint(side, -SH / 2, A - 0.13, a), this.sidePoint(side, SH / 2, A - 0.13, b), 0.055, 6));
+    }
+
+    // ---- Where the bridge gang's been: scaffold up the north wall either side of their door, green netting on it, and where the span will land
+    {
+      const net = new THREE.MeshStandardMaterial({ map: canvasTex(nettingCanvas(), 4, 6), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+      for (const s of [-1, 1]) {
+        const y0 = Y20 - 4;
+        const y1 = Y20 + 7.4;
+        for (const x of [2.1, 3.9]) for (const z of [A - 0.12, A - 0.72]) this.add(M.rail, bar(V(s * x, y0, -z), V(s * x, y1, -z), 0.03, 6));
+        for (let y = y0 + 0.4; y < y1; y += 2.1) {
+          for (const z of [A - 0.12, A - 0.72]) this.add(M.rail, bar(V(s * 1.95, y, -z), V(s * 4.05, y, -z), 0.025, 6));
+          for (const x of [2.1, 3.9]) this.add(M.rail, bar(V(s * x, y, -(A - 0.12)), V(s * x, y, -(A - 0.72)), 0.025, 6));
+          this.add(M.wood, span(s * 1.98, y + 0.03, -(A - 0.14), s * 4.02, y + 0.07, -(A - 0.7)));
+        }
+        this.add(M.rail, bar(V(s * 2.1, y0 + 0.4, -(A - 0.74)), V(s * 3.9, y0 + 6.7, -(A - 0.74)), 0.022, 6));
+        const g = new THREE.PlaneGeometry(2.0, 9.4, 6, 14);
+        const p = g.getAttribute('position');
+        for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 3 + p.getY(i) * 1.3) * 0.05);
+        g.computeVertexNormals();
+        const m = new THREE.Mesh(g, net);
+        m.position.set(s * 3.0, Y20 + 2.2, -(A - 0.8));
+        this.group.add(m);
+      }
+      for (const side of ['e', 'w'] as Side[]) {
+        this.sideBox(side, -0.95, 0.95, Y20 + 2.72, Y20 + 2.98, A - 0.34, A, M.orange);
+        for (const s of [-0.7, 0.7]) this.add(M.orange, bar(this.sidePoint(side, s, A - 0.3, Y20 + 2.72), this.sidePoint(side, s, A, Y20 + 1.9), 0.05, 6));
+      }
+    }
+
+    // ---- The winding gear on the crown: a sheave over every wire, a motor over every lift
+    for (const id of Object.keys(SHAFTS) as LiftId[]) {
+      if (id === 'C') continue;
+      const [x, z] = SHAFTS[id];
+      const W = LIFT_W / 2 - 0.05;
+      for (const s of [-1, 1])
+        for (const t of [-1, 1]) {
+          const g = new THREE.TorusGeometry(0.24, 0.05, 6, 20);
+          g.translate(x + t * (W - 0.24), CROWN_Y + 0.25, z + s * W);
+          this.add(M.rail, g);
+        }
+      this.add(M.rust, span(x - 0.5, CROWN_Y + 0.05, z - 0.4, x + 0.5, CROWN_Y + 0.75, z + 0.4));
+      const drum = new THREE.CylinderGeometry(0.3, 0.3, 1.9, 18);
+      drum.rotateX(Math.PI / 2);
+      drum.translate(x, CROWN_Y + 0.55, z);
+      this.add(M.steel, drum);
+      this.add(beacon, span(x - 0.08, CROWN_Y - 0.06, z - 0.08, x + 0.08, CROWN_Y + 0.05, z + 0.08));
+    }
+
+    // ---- The yard: what gets left at the bottom of a shaft
+    {
+      const kit = this.kit();
+      const pallet = (x: number, z: number, sacks: number): void => {
+        for (let i = 0; i < 5; i++) this.add(M.wood, span(x - 0.6, 0.1, z - 0.5 + i * 0.225, x + 0.6, 0.13, z - 0.38 + i * 0.225));
+        for (const d of [-0.5, 0, 0.42]) this.add(M.wood, span(x + d, 0, z - 0.5, x + d + 0.09, 0.1, z + 0.52));
+        for (let i = 0; i < sacks; i++) {
+          const g = new THREE.BoxGeometry(0.56, 0.15, 0.86, 3, 1, 3);
+          const p = g.getAttribute('position');
+          for (let k = 0; k < p.count; k++) p.setY(k, p.getY(k) * (Math.abs(p.getX(k)) > 0.25 || Math.abs(p.getZ(k)) > 0.4 ? 0.5 : 1.05));
+          g.computeVertexNormals();
+          g.rotateY((rnd() - 0.5) * 0.12);
+          g.translate(x - 0.3 + (i % 2) * 0.6, 0.21 + Math.floor(i / 2) * 0.14, z);
+          this.add(M.sack, g);
+        }
+        this.block(x - 0.6, 0, z - 0.5, x + 0.6, 0.14 + Math.ceil(sacks / 2) * 0.14, z + 0.52);
+      };
+      pallet(-8.1, 2.2, 6);
+      pallet(8.1, 2.5, 4);
+      pallet(2.4, -8.3, 0);
+      for (const [x, z] of [[2.75, 7.7], [2.9, 3.0], [-2.85, 3.0], [-3.1, -2.9], [2.7, -2.8]] as const) {
+        cone(kit, x, 0, z);
+        this.block(x - 0.18, 0, z - 0.18, x + 0.18, 0.5, z + 0.18);
+      }
+      // a cable drum on its side, a skip of broken concrete, scaffold tube stacked along the wall
+      const drum = (x: number, z: number): void => {
+        for (const y of [0.03, 0.75]) {
+          const g = new THREE.CylinderGeometry(0.62, 0.62, 0.06, 26);
+          g.translate(x, y, z);
+          this.add(M.wood, g);
+        }
+        const g = new THREE.CylinderGeometry(0.42, 0.42, 0.68, 24);
+        g.translate(x, 0.39, z);
+        this.add(M.rail, g);
+        this.block(x - 0.55, 0, z - 0.55, x + 0.55, 0.78, z + 0.55);
+      };
+      drum(8.2, -2.6);
+      const sx = -8.15;
+      const sz = -2.8;
+      for (const [a, b, c, d] of [[-0.7, -1.1, -0.64, 1.1], [0.64, -1.1, 0.7, 1.1], [-0.7, -1.1, 0.7, -1.04], [-0.7, 1.04, 0.7, 1.1]] as const) this.add(M.yellow, span(sx + a, 0.08, sz + b, sx + c, 1.0, sz + d));
+      this.add(M.black, span(sx - 0.66, 0.5, sz - 1.06, sx + 0.66, 0.6, sz + 1.06));
+      for (let i = 0; i < 16; i++) {
+        const g = new THREE.DodecahedronGeometry(0.14 + rnd() * 0.17, 0);
+        g.rotateX(rnd() * 6);
+        g.translate(sx + (rnd() - 0.5) * 1.0, 0.68 + rnd() * 0.3, sz + (rnd() - 0.5) * 1.8);
+        this.add(M.darkConcrete, g);
+      }
+      this.block(sx - 0.7, 0, sz - 1.1, sx + 0.7, 1.05, sz + 1.1);
+      for (let i = 0; i < 7; i++) this.add(M.rail, bar(V(4.2, 0.06 + Math.floor(i / 4) * 0.1, A - 0.3 - (i % 4) * 0.11), V(7.2, 0.06 + Math.floor(i / 4) * 0.1, A - 0.3 - (i % 4) * 0.11), 0.045, 8));
+      this.block(4.2, 0, A - 0.72, 7.2, 0.2, A - 0.2);
+      // puddles, oil under the lifts, the shafts' plates
+      const wet = new THREE.MeshStandardMaterial({ color: 0x14181a, roughness: 0.04, metalness: 0.4, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+      const pools: THREE.BufferGeometry[] = [];
+      for (const [x, z, r] of [[-2.9, 6.2, 0.9], [2.9, 0.4, 1.1], [-3.0, -6.6, 1.0], [6.2, 2.9, 0.7], [0.4, 8.2, 0.7], [-7.9, 8.1, 0.9]] as const) {
+        const g = new THREE.CircleGeometry(r, 30);
+        const p = g.getAttribute('position');
+        for (let i = 1; i < p.count; i++) {
+          const a = Math.atan2(p.getY(i), p.getX(i));
+          const k = 1 + 0.2 * Math.sin(a * 3 + x) + 0.12 * Math.sin(a * 5 + z);
+          p.setXY(i, p.getX(i) * k, p.getY(i) * k * 0.75);
+        }
+        g.rotateX(-Math.PI / 2);
+        g.translate(x, 0.012, z);
+        pools.push(g);
+      }
+      overlay(wet, pools);
+      const names: Record<LiftId, string> = { NW: 'N-W', N: 'NORTH', NE: 'N-E', W: 'WEST', C: 'MIDDLE', E: 'EAST', SW: 'S-W', S: 'SOUTH', SE: 'S-E' };
+      for (const id of Object.keys(SHAFTS) as LiftId[]) {
+        const [x, z] = SHAFTS[id];
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.375), new THREE.MeshStandardMaterial({ map: canvasTex(signCanvas(names[id], 'LIFT')), roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 }));
+        m.rotation.x = -Math.PI / 2;
+        m.position.set(x, 0.012, z + 1.95);
+        this.group.add(m);
+      }
+    }
+    const jet = (side: Side, u: number, y: number): { at: THREE.Vector3; dir: THREE.Vector3 } => ({ at: this.sidePoint(side, u, A - 0.4, y), dir: this.sidePoint(side, 0, -1, 0).sub(this.sidePoint(side, 0, 0, 0)).setY(0.25).normalize() });
+    return [jet('w', 7.6, 3 * FH + 1), jet('e', -7.6, 8 * FH + 2), jet('w', 7.6, 12 * FH + 3), jet('e', -7.6, 15 * FH + 1), jet('w', 7.6, 19 * FH + 2.5), jet('n', 3.4, 17 * FH + 2)];
   }
 
   // ---------------------------------------------------------------- lights

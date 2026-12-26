@@ -117,6 +117,16 @@ interface One {
   /** Something of his (a sign, a flare) that throws its own shadow: he's always drawn. */
   always: boolean;
   hid: boolean;
+  /** For one who can fall (see addFaller): the model that comes out from under the root when he does, where he is, and whether that can be seen from here. */
+  faller?: Faller;
+}
+
+export interface Faller {
+  model: THREE.Object3D | null;
+  /** Where he is now, on his feet or on the floor. */
+  at: (out: THREE.Vector3) => THREE.Vector3;
+  /** Whether there's any seeing that place from here at all. */
+  seen: (at: THREE.Vector3) => boolean;
 }
 
 export class CrowdLod {
@@ -124,6 +134,16 @@ export class CrowdLod {
   private frustum = new THREE.Frustum();
   private m = new THREE.Matrix4();
   private ball = new THREE.Sphere(new THREE.Vector3(), 1.75);
+
+  /**
+   * One who may be shot dead: once he is, his model lies loose in the scene
+   * and hiding his root hides nothing of him. Hidden or not, he's drawn (and
+   * his joints worked out) only if where he's lying can be seen.
+   */
+  addFaller(root: THREE.Object3D, faller: Faller): void {
+    this.add(root);
+    this.people[this.people.length - 1].faller = faller;
+  }
 
   add(root: THREE.Object3D, always = false): void {
     const meshes: THREE.Mesh[] = [];
@@ -152,9 +172,25 @@ export class CrowdLod {
     for (const p of this.people) {
       const r = p.root;
       p.hid = false;
-      if (!r.visible) continue;
-      at.copy(r.position);
-      at.y += 1.25;
+      const f = p.faller;
+      if (f) {
+        // (loose: he's dead, and it's the model that counts)
+        const loose = !!f.model && f.model.parent !== r;
+        f.at(at);
+        if (loose ? !f.seen(at) : !r.visible) {
+          this.hide(p);
+          continue;
+        }
+        if (!loose) at.y += 1.25;
+        if (!this.frustum.intersectsSphere(this.ball)) {
+          this.hide(p);
+          continue;
+        }
+      } else if (!r.visible) continue;
+      else {
+        at.copy(r.position);
+        at.y += 1.25;
+      }
       if (!p.always && !this.frustum.intersectsSphere(this.ball)) {
         p.hid = true;
         r.visible = false;
@@ -168,15 +204,36 @@ export class CrowdLod {
       p.step = s;
       for (const m of p.meshes) {
         if (!m.visible) continue;
+        // (a wound can give him a mesh of its own mid-fight: that's no time to be thinning it)
+        if (f && !made.has(m.geometry)) continue;
         const g = stepsOf(m, m.geometry)[s];
         if (m.geometry !== g) m.geometry = g;
       }
     }
   }
 
+  private shown = new Set<THREE.Object3D>();
+
+  /** A faller out of sight, whole: him, his model, and none of his joints worked out till the frame's done. */
+  private hide(p: One): void {
+    for (const o of [p.root, p.faller!.model]) {
+      if (!o) continue;
+      if (o.visible) this.shown.add(o);
+      o.visible = false;
+      o.updateMatrixWorld = still;
+    }
+  }
+
   /** And after: everyone back as he was. */
   after(): void {
+    for (const o of this.shown) o.visible = true;
+    this.shown.clear();
     for (const p of this.people) {
+      if (p.faller) {
+        delete (p.root as Partial<THREE.Object3D>).updateMatrixWorld;
+        if (p.faller.model) delete (p.faller.model as Partial<THREE.Object3D>).updateMatrixWorld;
+        continue;
+      }
       if (!p.hid) continue;
       p.root.visible = true;
       delete (p.root as Partial<THREE.Object3D>).updateMatrixWorld;

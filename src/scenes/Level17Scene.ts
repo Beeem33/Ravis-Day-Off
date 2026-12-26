@@ -5,8 +5,10 @@ import { Events } from '../core/EventBus';
 import { Level17Builder, L17_REGIONS, regionAt, drawFeed, drawTV, type Level17Data, type Door, type KickDoor, type LoungeGuard, type Region, type RoomGuard, type PropKind, type Computer, type Boiler, type Vat, type Table } from '../environment/Level17Builder';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import { Hound } from '../entities/AlienCreatures';
-import { Spiderling, SpiderlingRagdoll } from '../entities/Spiderling';
-import { HoundRagdoll } from '../entities/HoundRagdoll';
+import { Spiderling } from '../entities/Spiderling';
+import { LabTanks } from '../environment/LabTanks';
+import { labTime } from '../environment/LabKit';
+import { mergeStatic } from '../environment/mergeStatic';
 import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { CameraFX } from '../core/CameraFX';
 import { GrenadeThrow, Grenades } from '../entities/Grenades';
@@ -15,6 +17,7 @@ import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
+import { CrowdLod } from '../fx/CrowdLod';
 import { LightBudget, type Lamp } from '../fx/LightBudget';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { Enemy } from '../entities/Enemy';
@@ -60,6 +63,16 @@ const ENTRY_KICK = [0, 3, 4, 6, 7, 8, 9];
  * at its end), going once the floor's clear. Back
  * at a checkpoint past B-7's door, it's on again from 0:44.
  */
+/** The brood in the lab's tank: where each hangs round its axis, how it's turned, how high it comes to rest off the bottom. */
+const BROOD: { a: number; r: number; y: number; rx: number; ry: number; rz: number; s: number; rest: number; held?: number }[] = [
+  { a: 0.4, r: 0.4, y: 0.72, rx: 0.5, ry: 1.2, rz: -0.3, s: 1, rest: 0 },
+  { a: 1.65, r: 0.42, y: 1.0, rx: -0.4, ry: 3.9, rz: 0.5, s: 0.86, rest: 0 },
+  { a: 2.9, r: 0.38, y: 1.27, rx: 0.2, ry: 5.2, rz: 0.4, s: 1.08, rest: 0.01 },
+  { a: 4.15, r: 0.42, y: 1.55, rx: -0.55, ry: 0.4, rz: -0.2, s: 0.92, rest: 0 },
+  { a: 5.4, r: 0.38, y: 1.8, rx: 0.35, ry: 2.4, rz: -0.5, s: 1, rest: 0.01 },
+  { a: 3.6, r: 0.06, y: 1.1, rx: 1.1, ry: 0, rz: 0.2, s: 0.7, rest: 0.12 }
+];
+
 const FIGHT_TRACK = 'audio/neon-overdrive.mp3';
 const FIGHT_FROM = 44;
 const FIGHT_LEVEL = 1.0;
@@ -524,8 +537,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
     });
 
     // The lab's tanks, the forklift out in the bay (and its driver)
-    HoundRagdoll.round = false;
-    HoundRagdoll.clear = null;
     this.setupVats();
     this.setupForklift();
 
@@ -662,6 +673,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.reticle.remove();
     this.alienRet?.dispose();
     this.lights.dispose();
+    this.tanks?.dispose();
     hideInventory();
     delete document.body.dataset.gun;
     delete document.body.dataset.level;
@@ -781,7 +793,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     for (const l of this.hallFlash) l.intensity *= Math.pow(0.002, dt);
     // The fill: near nothing in the lab (it's lit by its failing lamps and the flashes past the glass)
     const name = this.regionNow?.name ?? 'hall';
-    const want = name === 'lab' ? 0.05 : name === 'vent' || name === 'cduct' ? 0.1 : name === 'hall' ? 0.15 : name === 'canteen' ? 0.34 : 0.2;
+    const want = name === 'lab' ? 0.05 : name === 'vent' || name === 'cduct' ? 0.1 : name === 'hall' ? 0.15 : name === 'canteen' ? 0.55 : name === 'stores' ? 0.5 : name === 'off' ? 0.3 : 0.2;
     this.hemi.intensity += (want - this.hemi.intensity) * Math.min(1, dt * 3);
     // People: only those in regions that can be seen
     const show = (e: Enemy): void => {
@@ -801,6 +813,77 @@ export class Level17Scene extends CombatScene<Level17Data> {
     for (const e of this.corpses) show(e);
     if (this.thrown) show(this.thrown);
     if (this.sanjay) show(this.sanjay);
+  }
+
+  /** Everybody, each drawn as finely as he can be seen, and the dead only where they can be. */
+  private lod = new CrowdLod();
+  private enrolled = new Set<THREE.Object3D>();
+  /** What's put out of sight for a frame. */
+  private strayed: THREE.Object3D[] = [];
+  /** Whether there's a light in it (those stay: a light gone is every shader built again). */
+  private lit = new WeakMap<THREE.Object3D, boolean>();
+
+  private enrol(e: Enemy): void {
+    if (this.enrolled.has(e.root)) return;
+    this.enrolled.add(e.root);
+    if (e.model) this.enrolled.add(e.model);
+    this.lod.addFaller(e.root, {
+      model: e.model,
+      at: (o) => e.whereabouts(o),
+      seen: (at) => this.inSight(at.x, at.z)
+    });
+  }
+
+  private enrolAll(): void {
+    for (const g of this.guards) this.enrol(g.e);
+    for (const e of this.crew) this.enrol(e);
+    for (const e of this.corpses) this.enrol(e);
+    if (this.thrown) this.enrol(this.thrown);
+    if (this.sanjay) this.enrol(this.sanjay);
+  }
+
+  private inSight(x: number, z: number): boolean {
+    const r = regionAt(Level17Scene.tmp.set(x, 1, z));
+    return !r || this.seeing.has(r.name);
+  }
+
+  /**
+   * Before a frame: the people (see CrowdLod), and everything loose that isn't
+   * in any one region's group — guns dropped, cans, vending machines, doors —
+   * hidden where it couldn't be seen from here. unstray() puts it all back.
+   */
+  private stray(): void {
+    this.enrolAll();
+    this.lod.before(this.player.camera);
+    const hide = (o: THREE.Object3D): void => {
+      let l = this.lit.get(o);
+      if (l === undefined) {
+        l = false;
+        o.traverse((c) => (l = l || (c as THREE.Light).isLight === true));
+        this.lit.set(o, l);
+      }
+      if (l) return;
+      o.visible = false;
+      this.strayed.push(o);
+    };
+    for (const o of this.scene.children) {
+      if (!o.visible || this.enrolled.has(o) || (!(o as THREE.Mesh).isMesh && !(o as THREE.Group).isGroup) || (o as THREE.InstancedMesh).isInstancedMesh) continue;
+      const { x, z } = o.position;
+      if ((x || z) && !this.inSight(x, z)) hide(o);
+    }
+    for (const o of this.level.group.children) {
+      if (!o.visible || (o as THREE.InstancedMesh).isInstancedMesh) continue;
+      const { x, z } = o.position;
+      if (!x && !z) continue;
+      // (a door stands in two rooms at once: seen from either, it's drawn)
+      if (!this.inSight(x, z) && !this.inSight(x + 1.2, z) && !this.inSight(x - 1.2, z) && !this.inSight(x, z + 1.2) && !this.inSight(x, z - 1.2)) hide(o);
+    }
+  }
+
+  private unstray(): void {
+    for (const o of this.strayed) o.visible = true;
+    this.strayed.length = 0;
+    this.lod.after();
   }
 
   // ------------------------------------------------------------- the arrival
@@ -1275,7 +1358,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const b = o.userData.boiler as Boiler | undefined;
     if (b && !b.blown) this.holeBoiler(b, point, normal);
     if (o.userData.vat) {
-      this.breakVat(o.userData.vat as Vat, point, dir);
+      // A tank: a hole in the glass, and it runs out of it (over the fluid, or through a corner of it, the round carries on)
+      const on = this.holeVat(o.userData.vat as Vat, point, dir);
+      if (on) this.castBullet(on, dir, null);
       return true;
     }
     return false;
@@ -1674,7 +1759,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const e = o.userData.enemy as Enemy | undefined;
     this.drops.burst(at, normal, 16, 2.6, ACID);
     if (o.userData.glass) this.shatterPane(o.userData.glass, at, dir);
-    else if (o.userData.vat) this.breakVat(o.userData.vat, at, dir);
+    else if (o.userData.vat) this.holeVat(o.userData.vat, at, dir);
     else if (e) {
       if (e.alive) this.startMelt(e, 0.5);
       else {
@@ -1894,7 +1979,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
         continue;
       }
       if (o.userData.vat) {
-        this.breakVat(o.userData.vat, h.point, d);
+        this.holeVat(o.userData.vat, h.point, d);
         continue;
       }
       if (o.userData.food) continue;
@@ -1937,122 +2022,114 @@ export class Level17Scene extends CombatScene<Level17Data> {
 
   // ------------------------------------------------------------- the lab's tanks
 
-  /** The specimens floating in the lab's tanks: hung in the fluid, turning slowly, bubbles going up past them. */
+  /** What's in the lab's tanks, hung in the fluid: the hound on its lines, the brood curled up at all heights; bubbles going up past them. */
   private setupVats(): void {
+    /** Everything under `o`, folded to a mesh a material, round its own origin. */
+    const fold = (o: THREE.Object3D): THREE.Group => {
+      const out = new THREE.Group();
+      out.add(o);
+      mergeStatic(out, [o], [], { cell: 1000 });
+      return out;
+    };
     for (const v of this.level.vats) {
-      const holder = new THREE.Group();
-      const mid = (v.base + v.top) / 2;
-      holder.position.set(v.at.x, mid, v.at.z);
-      this.scene.add(holder);
-      let hound: Hound | null = null;
-      const spiders: Spiderling[] = [];
+      const brood: THREE.InstancedMesh[] = [];
       if (v.kind === 'hound') {
-        // Hung head-up in the fluid, legs trailing, mouth slack
-        hound = new Hound();
+        // Head-up, legs trailing, mouth slack
+        const hound = new Hound();
         const s = 0.72;
         hound.group.scale.setScalar(s);
         hound.ragdollRest();
         const tilt = new THREE.Group();
         tilt.rotation.set(-1.3, 0.4, 0.15);
-        holder.add(tilt);
         tilt.add(hound.group);
         hound.group.position.set(0, -0.72 * s, 0.05);
+        v.spec.body.add(fold(tilt));
       } else {
-        // A brood of them, curled up, at all heights
-        for (let i = 0; i < 5; i++) {
-          const sp = new Spiderling();
-          sp.animate(0.2, 0);
-          for (const l of sp.legs) l.knee.rotation.x = 1.5;
-          const a = (i / 5) * Math.PI * 2 + 0.4;
-          sp.group.position.set(Math.cos(a) * 0.38, -0.55 + i * 0.27, Math.sin(a) * 0.38);
-          sp.group.rotation.set(Math.random() * 1.2 - 0.6, Math.random() * 6, Math.random() * 1.2 - 0.6);
-          holder.add(sp.group);
-          spiders.push(sp);
+        const sp = new Spiderling();
+        sp.animate(0.2, 0);
+        for (const l of sp.legs) l.knee.rotation.x = 1.5;
+        sp.hitbox.removeFromParent();
+        sp.group.position.y = -0.2 * sp.group.scale.y;
+        for (const m of fold(sp.group).children as THREE.Mesh[]) {
+          const im = new THREE.InstancedMesh(m.geometry, m.material, BROOD.length);
+          im.frustumCulled = false;
+          this.scene.add(im);
+          brood.push(im);
         }
       }
       // Bubbles: one instanced mesh of little spheres
-      const bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(v.color).lerp(new THREE.Color(0xffffff), 0.6), transparent: true, opacity: 0.55, depthWrite: false }), 26);
+      const bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(v.color).lerp(new THREE.Color(0xffffff), 0.6), transparent: true, opacity: 0.55, depthWrite: false }), 30);
       bubbles.frustumCulled = false;
       bubbles.renderOrder = 1;
       this.scene.add(bubbles);
-      const bub = Array.from({ length: 26 }, () => ({ x: (Math.random() - 0.5) * v.r, z: (Math.random() - 0.5) * v.r, y: v.base + Math.random() * (v.top - v.base), s: 0.012 + Math.random() * 0.025, sp: 0.25 + Math.random() * 0.4, ph: Math.random() * 6 }));
-      // Its static body in the physics (the specimens come out against what's left of it: the plinth)
-      const c = v.collider.box.getCenter(new THREE.Vector3());
-      const body = this.world.bodies.find((b) => b.type === CANNON.Body.STATIC && Math.abs(b.position.x - c.x) < 1e-3 && Math.abs(b.position.y - c.y) < 1e-3 && Math.abs(b.position.z - c.z) < 1e-3) ?? null;
-      this.vatLife.push({ v, holder, hound, spiders, bubbles, bub, drain: 0, rags: [], flood: null, body, sparkT: 2 });
+      const bub = Array.from({ length: 30 }, () => {
+        const a = Math.random() * 6.28;
+        const r = v.r * 0.9 * Math.sqrt(Math.random());
+        return { x: Math.cos(a) * r, z: Math.sin(a) * r, y: v.base + Math.random() * (v.top - v.base), s: 0.007 + Math.random() * 0.018, sp: 0.2 + Math.random() * 0.4, ph: Math.random() * 6 };
+      });
+      this.vatLife.push({ v, brood, bubbles, bub, sway: 0 });
     }
+    this.tanks = new LabTanks(this.level.vats.map((v) => v.spec), this.level.colliders, this.ctx.audio);
+    this.scene.add(this.tanks.group);
   }
 
+  private tanks: LabTanks | null = null;
   private vatLife: {
     v: Vat;
-    holder: THREE.Group;
-    hound: Hound | null;
-    spiders: Spiderling[];
+    /** The spiders, a mesh a material, each at every one of their places. */
+    brood: THREE.InstancedMesh[];
     bubbles: THREE.InstancedMesh;
     bub: { x: number; z: number; y: number; s: number; sp: number; ph: number }[];
-    /** 0 full .. 1 drained (once it's broken). */
-    drain: number;
-    rags: (HoundRagdoll | SpiderlingRagdoll)[];
-    flood: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; t: number } | null;
-    body: CANNON.Body | null;
-    sparkT: number;
+    sway: number;
   }[] = [];
 
+  private static vatS = new THREE.Vector3();
+  private static vatP = new THREE.Vector3();
   private updateVats(dt: number): void {
     const seen = this.seeing.has('off');
     const m = Level17Scene.tmpM;
     const q = Level17Scene.tmpQ;
-    const one = Level17Scene.one;
-    const pos = new THREE.Vector3();
+    const one = Level17Scene.vatS;
+    const pos = Level17Scene.vatP;
+    const eu = Level17Scene.tmpE;
+    if (this.tanks) {
+      this.tanks.group.visible = seen;
+      this.tanks.update(dt, this.player.camera.position);
+    }
     for (const L of this.vatLife) {
       const v = L.v;
-      L.holder.visible = seen;
-      L.bubbles.visible = seen && L.drain < 0.95;
-      if (!v.broken) {
-        if (!seen) continue;
-        L.holder.position.y = (v.base + v.top) / 2 + Math.sin(this.t * 0.6 + v.at.x) * 0.05;
-        L.holder.rotation.y += dt * 0.12;
-      } else {
-        // Draining out of it: the level going down, the lamp in it dying
-        L.drain = Math.min(1, L.drain + dt / 1.3);
-        const full = v.top - v.base - 0.14;
-        v.liquid.scale.y = Math.max(0.001, full * (1 - L.drain) * (1 - L.drain));
-        v.liquid.visible = L.drain < 1;
-        v.lamp.intensity = 2.4 * (1 - L.drain * 0.96) * (L.drain < 1 && Math.random() < 0.1 ? 0.3 : 1);
-        for (let i = L.rags.length - 1; i >= 0; i--) {
-          L.rags[i].update(dt);
-          if (L.rags[i].done) L.rags.splice(i, 1);
-        }
-        if (L.flood) {
-          // The flood across the floor: out fast, lying there a long while, then soaking away
-          const f = L.flood;
-          f.t += dt;
-          const k = 1 - Math.pow(1 - Math.min(1, f.t / 1.6), 3);
-          f.mesh.scale.setScalar(0.6 + 2.8 * k);
-          f.mat.uniforms.uT.value = this.t * 0.4;
-          f.mat.uniforms.uFade.value = Math.min(1, f.t * 3) * Math.max(0, Math.min(1, (40 - f.t) / 8)) * 0.85;
-          if (f.t > 40) {
-            f.mesh.removeFromParent();
-            L.flood = null;
-          }
-        }
-        // The wiring in its cap shorting now and then
-        L.sparkT -= dt;
-        if (seen && L.sparkT <= 0 && L.drain < 1.5) {
-          L.sparkT = 1.5 + Math.random() * 4;
-          const at = V(v.at.x + (Math.random() - 0.5) * v.r, v.top - 0.05, v.at.z + (Math.random() - 0.5) * v.r);
-          this.particles.electricSparks(at, 8);
-          this.flashHall(at, 3, 2.5, 0x9ad0ff);
-        }
+      for (const b of L.brood) b.visible = seen;
+      const f = v.spec.fluid;
+      const lvl = f.position.y + f.scale.y;
+      const full = THREE.MathUtils.clamp((lvl - v.spec.y0) / (v.spec.y1 - v.spec.y0), 0, 1);
+      L.bubbles.visible = seen && full > 0.05;
+      if (!seen) continue;
+      // (its light's the fluid's: down as it goes down)
+      v.lamp.intensity = 3.2 * (0.12 + 0.88 * full) * (0.94 + 0.06 * Math.sin(this.t * 1.7 + v.at.x));
+      v.lamp.position.y = v.spec.y0 + 0.15 + 0.7 * full;
+      if (L.brood.length) {
+        L.sway += dt * 0.12;
+        BROOD.forEach((b, i) => {
+          // Each hangs where it did till the fluid's down to it; then it rides that down, and is left lying on the bottom, on its back
+          const low = v.spec.y0 + 0.13 + b.rest;
+          const hang = b.y + Math.sin(this.t * 0.6 + i * 1.7) * 0.035;
+          const y = Math.max(low, Math.min(hang, lvl - 0.05));
+          const lie = y < hang - 0.01 ? 1 - THREE.MathUtils.smoothstep(y, low, low + 0.22) : 0;
+          const spin = lie > 0.9 ? (b.held ??= b.a + L.sway) : (b.held = undefined, b.a + L.sway);
+          pos.set(v.at.x + Math.cos(spin) * b.r, y, v.at.z + Math.sin(spin) * b.r);
+          q.setFromEuler(eu.set(b.rx * (1 - lie) + Math.PI * 0.94 * lie, b.ry - spin, b.rz * (1 - lie)));
+          one.setScalar(b.s);
+          m.compose(pos, q, one);
+          for (const im of L.brood) im.setMatrixAt(i, m);
+        });
+        for (const im of L.brood) im.instanceMatrix.needsUpdate = true;
       }
-      if (!L.bubbles.visible) continue;
-      const lvl = v.liquid.position.y + v.liquid.scale.y;
       for (let i = 0; i < L.bub.length; i++) {
         const b = L.bub[i];
         b.y += b.sp * dt;
         if (b.y > lvl - 0.03) b.y = v.base + 0.05;
-        pos.set(v.at.x + b.x + Math.sin(this.t * 3 + b.ph) * 0.03, b.y, v.at.z + b.z + Math.cos(this.t * 2.6 + b.ph) * 0.03);
-        one.setScalar(b.s);
+        pos.set(v.at.x + b.x + Math.sin(this.t * 3 + b.ph) * 0.02, b.y, v.at.z + b.z + Math.cos(this.t * 2.6 + b.ph) * 0.02);
+        one.setScalar(lvl > v.spec.y0 + 0.1 ? b.s : 0);
         m.compose(pos, q.identity(), one);
         L.bubbles.setMatrixAt(i, m);
       }
@@ -2060,85 +2137,21 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
   }
 
-  /**
-   * A tank shot: its glass bursts, the fluid floods out across the floor in
-   * a wave, and what was floating in it comes out with it, limp, thrown out
-   * onto the tiles.
-   */
-  private breakVat(v: Vat, at: THREE.Vector3, dir: THREE.Vector3): void {
-    if (v.broken) return;
-    v.broken = true;
-    const L = this.vatLife.find((x) => x.v === v);
-    const pp = this.player.position;
-    const d = at.distanceTo(pp);
-    v.glass.visible = false;
-    for (const o of [v.glass, v.liquid]) {
-      const i = this.level.shootables.indexOf(o);
-      if (i >= 0) this.level.shootables.splice(i, 1);
+  /** A tank shot: it's holed, and runs out of the holes as far down as the lowest. Where the round comes out, if it does. */
+  private holeVat(v: Vat, at: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 | null {
+    const gun = this.arsenal?.active as string | undefined;
+    this.wakeRoom(2);
+    return this.tanks?.shot(v.spec, at, dir, gun === 'shotgun' || gun === 'quad') ?? null;
+  }
+
+  /** A blast by a tank: the side of it that took it is peppered. */
+  private pepperVat(v: Vat, from: THREE.Vector3): void {
+    const a0 = Math.atan2(from.z - v.at.z, from.x - v.at.x);
+    for (let i = 0; i < 7; i++) {
+      const a = a0 + (Math.random() - 0.5) * 1.7;
+      const p = V(v.at.x + Math.cos(a) * v.r, v.base + 0.2 + Math.random() * 1.4, v.at.z + Math.sin(a) * v.r);
+      this.tanks?.shot(v.spec, p, V(-Math.cos(a), 0, -Math.sin(a)), true);
     }
-    // What stands of it now: the plinth
-    v.collider.box.max.y = v.base;
-    if (L?.body) {
-      this.world.removeBody(L.body);
-      const sz = v.collider.box.getSize(new THREE.Vector3());
-      const c = v.collider.box.getCenter(new THREE.Vector3());
-      this.world.addBody(new CANNON.Body({ type: CANNON.Body.STATIC, shape: new CANNON.Box(new CANNON.Vec3(sz.x / 2, sz.y / 2, sz.z / 2)), position: new CANNON.Vec3(c.x, c.y, c.z) }));
-      L.body = null;
-    }
-    // The glass: shards out all round, most of them the way the round went
-    for (let k = 0; k < 7; k++) {
-      const a = (k / 7) * Math.PI * 2;
-      const p = V(v.at.x + Math.cos(a) * v.r, v.base + 0.3 + Math.random() * 1.4, v.at.z + Math.sin(a) * v.r);
-      this.particles.glassShards(p, V(Math.cos(a), 0.2, Math.sin(a)).add(dir.clone().multiplyScalar(0.6)).normalize(), 0);
-    }
-    this.particles.glassShards(at, dir, 0);
-    this.ctx.audio.glassShatter(d);
-    this.ctx.audio.gooSplat(d * 0.3);
-    this.ctx.audio.kickImpact();
-    this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - d / 15, 0, 0.45));
-    // The fluid: a wave of it out over the floor, spray off it, the flood left lying
-    for (let k = 0; k < 14; k++) {
-      const a = (k / 14) * Math.PI * 2;
-      this.drops.burst(V(v.at.x + Math.cos(a) * v.r * 0.9, v.base + 0.4 + Math.random() * 0.8, v.at.z + Math.sin(a) * v.r * 0.9), V(Math.cos(a), 0.15, Math.sin(a)), 18, 4.5, v.color);
-    }
-    this.drops.burst(at, dir, 40, 6, v.color);
-    if (L) {
-      const mat = puddleMaterial(Math.random() * 40, new THREE.Color(v.color).multiplyScalar(0.55).getHex());
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(v.at.x, 0.022, v.at.z);
-      mesh.renderOrder = 3;
-      mesh.frustumCulled = false;
-      this.scene.add(mesh);
-      L.flood = { mesh, mat, t: 0 };
-      const goo = v.kind === 'hound' ? this.goo.green : this.goo.orange;
-      for (let k = 0; k < 5; k++) {
-        const a = Math.random() * Math.PI * 2;
-        const r = 0.8 + Math.random() * 1.8;
-        goo.place('pool', V(v.at.x + Math.cos(a) * r, 0.01, v.at.z + Math.sin(a) * r), V(0, 1, 0), 0.6 + Math.random() * 0.6);
-      }
-      // Out with the wave: what was in it, limp, onto the floor (ragdolls from here on)
-      const out = dir.clone().negate().setY(0);
-      if (out.lengthSq() < 1e-4) out.set(0, 0, 1);
-      out.normalize();
-      L.holder.updateMatrixWorld(true);
-      if (L.hound) {
-        this.scene.attach(L.hound.group);
-        const rd = new HoundRagdoll(this.world, L.hound, out.clone().multiplyScalar(3.2).add(V(0, 1.2, 0)), 5);
-        L.rags.push(rd);
-      }
-      for (const s of L.spiders) {
-        this.scene.attach(s.group);
-        const a = Math.random() * Math.PI * 2;
-        const vv = out.clone().multiplyScalar(2.2).add(V(Math.cos(a) * 1.8, 1 + Math.random() * 1.5, Math.sin(a) * 1.8));
-        L.rags.push(new SpiderlingRagdoll(this.world, s, vv));
-      }
-      L.holder.removeFromParent();
-      this.scene.add(L.holder);
-      L.holder.clear();
-    }
-    this.particles.electricSparks(V(v.at.x, v.top, v.at.z), 14);
-    this.flashHall(V(v.at.x, 1.2, v.at.z), 8, 4, v.color, true);
     this.wakeRoom(2);
   }
 
@@ -4098,6 +4111,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.updateHallway(dt);
     this.updateRooms();
     this.updateTaskers(dt);
+    labTime.value += dt;
     this.updateVats(dt);
     this.updateVent(dt);
     this.updateForklift(dt);
@@ -4222,7 +4236,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       const dz = Math.max(0, Math.abs(at.z - tb.at.z) - 0.45);
       if (Math.hypot(dx, dz) < 1.6) this.wreckTable(tb, at);
     }
-    for (const v of this.level.vats) if (!v.broken && Math.hypot(at.x - v.at.x, at.z - v.at.z) < 3) this.breakVat(v, V(v.at.x, 1.2, v.at.z), V(v.at.x - at.x, 0, v.at.z - at.z).normalize());
+    for (const v of this.level.vats) if (Math.hypot(at.x - v.at.x, at.z - v.at.z) < 3) this.pepperVat(v, at);
     const torn: Enemy[] = [];
     for (const g of this.guards) {
       const e = g.e;
@@ -4453,10 +4467,13 @@ export class Level17Scene extends CombatScene<Level17Data> {
   render(renderer: THREE.WebGLRenderer): void {
     this.warmUp(renderer, this.player.camera);
     if (this.warmLeft > 0) {
+      this.enrolAll();
       this.parade(this.warmLeft--);
       return;
     }
+    this.stray();
     renderer.render(this.scene, this.player.camera);
+    this.unstray();
   }
 
   /**

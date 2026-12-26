@@ -7,6 +7,11 @@ import { BreakableGlass } from './BreakableGlass';
 import { FlickeringLight } from './FlickeringLight';
 import { uziModel } from '../entities/DualUzis';
 import { rackAK, droppedAK } from '../entities/AkModel';
+import { mergeStatic } from './mergeStatic';
+import { LabKit, bakeGlow, labSet, reflects, reorder, takesGlow, weld, type GlowLamp } from './LabKit';
+import type { TankSpec } from './LabTanks';
+import * as LP from './LabProps';
+import * as RM from './Level17Rooms';
 
 /**
  * Level17Builder — back on Earth, the Collective's lab floor, the night his
@@ -54,22 +59,19 @@ export interface Boiler {
 
 /**
  * A specimen tank in the lab: a glass column of glowing fluid on a steel
- * plinth, something from the far side floating in it. Shot, the glass goes,
- * the fluid floods out across the floor and what was in it comes out with it.
+ * plinth, something from the far side floating in it. Shot, it leaks: a jet
+ * out of every hole, down as far as the lowest of them (see LabTanks).
  */
 export interface Vat {
-  /** Its glass and its fluid (both shootable), the plinth's top, the cap's underside, its radius. */
-  glass: THREE.Mesh;
-  liquid: THREE.Mesh;
+  /** What the laboratory's tanks are run by; its glass is what's shot. */
+  spec: TankSpec;
   at: THREE.Vector3;
   base: number;
   top: number;
   r: number;
   kind: 'hound' | 'spider';
   color: number;
-  collider: Collider;
-  broken: boolean;
-  /** The lamp lighting it from inside (dimmed when it's drained). */
+  /** The lamp lighting it from inside (dimmed as it goes down). */
   lamp: THREE.PointLight;
 }
 
@@ -95,7 +97,7 @@ export interface Forklift {
   seat: THREE.Vector3;
   half: THREE.Vector2;
   centre: THREE.Vector3;
-  wheels: THREE.Mesh[];
+  wheels: THREE.Object3D[];
   forks: THREE.Object3D;
   /** The roller door: its curtain (rolls up into the drum), the opening's collider. */
   door: THREE.Group;
@@ -727,6 +729,187 @@ function hazardTex(): THREE.CanvasTexture {
   return hazardTexture;
 }
 
+// ------------------------------------------------- the lab's and the canteen's walls
+
+/** 2.4 m of the lab's wall, floor to ceiling: tiles to the shoulder with a green band, sealed panels over them. */
+function labWallTex(): THREE.CanvasTexture {
+  const t = canvas(1024, 1024, (g) => {
+    const px = 1024 / 2.4;
+    const py = 1024 / 2.6;
+    const Y = (m: number): number => 1024 - m * py;
+    // The panels: pale, a little green, stained down from their seams
+    const up = g.createLinearGradient(0, 0, 0, Y(1.5));
+    up.addColorStop(0, '#8f9b98');
+    up.addColorStop(0.35, '#b6c1bd');
+    up.addColorStop(1, '#a9b5b1');
+    g.fillStyle = up;
+    g.fillRect(0, 0, 1024, Y(1.5));
+    for (const x of [0, 512]) {
+      g.fillStyle = 'rgba(30,40,40,0.75)';
+      g.fillRect(x, 0, 4, Y(1.5));
+      g.fillStyle = 'rgba(255,255,255,0.35)';
+      g.fillRect(x + 4, 0, 3, Y(1.5));
+      for (let m = 1.7; m < 2.6; m += 0.4) for (const s of [16, 496]) {
+        g.fillStyle = '#6a7674';
+        g.beginPath();
+        g.arc(x + s, Y(m), 4, 0, 7);
+        g.fill();
+      }
+    }
+    for (let i = 0; i < 26; i++) {
+      const x = Math.random() * 1024;
+      const h = 60 + Math.random() * 240;
+      const l = g.createLinearGradient(0, 0, 0, h);
+      l.addColorStop(0, 'rgba(50,62,56,0.22)');
+      l.addColorStop(1, 'rgba(50,62,56,0)');
+      g.fillStyle = l;
+      g.fillRect(x, 0, 3 + Math.random() * 16, h);
+    }
+    // Tiles, 15 cm, no two quite the same
+    const s = 0.15;
+    for (let j = 0; j < 10; j++)
+      for (let i = 0; i < 16; i++) {
+        const k = 196 + Math.random() * 22 - (9 - j) * 0 - (j < 2 ? 12 - j * 6 : 0);
+        const band = j === 8;
+        g.fillStyle = band ? `rgb(${34 + Math.random() * 10},${96 + Math.random() * 16},${82 + Math.random() * 12})` : `rgb(${k - 12},${k + 2},${k - 4})`;
+        const x = i * s * px;
+        const y = Y((j + 1) * s);
+        g.fillRect(x, y, s * px, s * py);
+        const sh = g.createLinearGradient(x, y, x + s * px, y + s * py);
+        sh.addColorStop(0, 'rgba(255,255,255,0.28)');
+        sh.addColorStop(0.3, 'rgba(255,255,255,0.02)');
+        sh.addColorStop(1, 'rgba(0,20,20,0.12)');
+        g.fillStyle = sh;
+        g.fillRect(x, y, s * px, s * py);
+        g.strokeStyle = 'rgba(64,78,76,0.85)';
+        g.lineWidth = 4;
+        g.strokeRect(x, y, s * px, s * py);
+        if (Math.random() < 0.035) {
+          g.strokeStyle = 'rgba(40,50,50,0.7)';
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.moveTo(x + Math.random() * 60, y);
+          g.lineTo(x + 30 + (Math.random() - 0.5) * 20, y + 30);
+          g.lineTo(x + Math.random() * 60, y + 58);
+          g.stroke();
+        }
+      }
+    // The steel rail along the top of them; the muck along the foot
+    const r = g.createLinearGradient(0, Y(1.55), 0, Y(1.5));
+    r.addColorStop(0, '#e2eaec');
+    r.addColorStop(0.5, '#8e9a9e');
+    r.addColorStop(1, '#4a5558');
+    g.fillStyle = r;
+    g.fillRect(0, Y(1.55), 1024, Y(1.5) - Y(1.55));
+    const m = g.createLinearGradient(0, Y(0.3), 0, 1024);
+    m.addColorStop(0, 'rgba(34,40,32,0)');
+    m.addColorStop(1, 'rgba(34,40,32,0.55)');
+    g.fillStyle = m;
+    g.fillRect(0, Y(0.3), 1024, 1024);
+  });
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** 2.4 m of the canteen's: long tiles laid like brick to the waist, a wooden rail, paint gone the colour of tea. */
+function canteenWallTex(): THREE.CanvasTexture {
+  const t = canvas(1024, 1024, (g) => {
+    const px = 1024 / 2.4;
+    const py = 1024 / 3.2;
+    const Y = (m: number): number => 1024 - m * py;
+    const up = g.createLinearGradient(0, 0, 0, Y(1.1));
+    up.addColorStop(0, '#a58f69');
+    up.addColorStop(0.25, '#cbb890');
+    up.addColorStop(1, '#d8c9a4');
+    g.fillStyle = up;
+    g.fillRect(0, 0, 1024, Y(1.1));
+    for (let i = 0; i < 5200; i++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(255,246,220,0.09)' : 'rgba(90,66,30,0.08)';
+      g.fillRect(Math.random() * 1024, Math.random() * Y(1.1), 2 + Math.random() * 5, 2 + Math.random() * 4);
+    }
+    // Two painted stripes round the room
+    g.fillStyle = '#8c2a1e';
+    g.fillRect(0, Y(2.02), 1024, 0.09 * py);
+    g.fillStyle = '#2f6a62';
+    g.fillRect(0, Y(1.9), 1024, 0.035 * py);
+    for (let i = 0; i < 18; i++) {
+      const x = Math.random() * 1024;
+      const h = 50 + Math.random() * 190;
+      const l = g.createLinearGradient(0, 0, 0, h);
+      l.addColorStop(0, 'rgba(84,60,26,0.2)');
+      l.addColorStop(1, 'rgba(84,60,26,0)');
+      g.fillStyle = l;
+      g.fillRect(x, 0, 4 + Math.random() * 22, h);
+    }
+    const tw = 0.2;
+    const th = 0.1;
+    for (let j = 0; j < 11; j++)
+      for (let i = -1; i < 12; i++) {
+        const x = (i * tw + (j % 2 ? tw / 2 : 0)) * px;
+        const y = Y((j + 1) * th);
+        const v = (((i + 12) % 12) * 7 + j * 5) % 9;
+        const cream = j === 9 || j === 1;
+        g.fillStyle = cream ? `rgb(${214 + v},${204 + v},${178 + v})` : `rgb(${40 + v * 2.4},${104 + v * 3},${96 + v * 2.6})`;
+        g.fillRect(x, y, tw * px, th * py);
+        const sh = g.createLinearGradient(0, y, 0, y + th * py);
+        sh.addColorStop(0, 'rgba(255,255,255,0.3)');
+        sh.addColorStop(0.25, 'rgba(255,255,255,0.03)');
+        sh.addColorStop(1, 'rgba(0,0,0,0.16)');
+        g.fillStyle = sh;
+        g.fillRect(x, y, tw * px, th * py);
+        g.strokeStyle = 'rgba(205,196,172,0.85)';
+        g.lineWidth = 3;
+        g.strokeRect(x, y, tw * px, th * py);
+      }
+    // The rail
+    const r = g.createLinearGradient(0, Y(1.19), 0, Y(1.1));
+    r.addColorStop(0, '#9a6a38');
+    r.addColorStop(0.35, '#7a4c24');
+    r.addColorStop(1, '#3a2210');
+    g.fillStyle = r;
+    g.fillRect(0, Y(1.19), 1024, 0.09 * py);
+    const m = g.createLinearGradient(0, Y(0.25), 0, 1024);
+    m.addColorStop(0, 'rgba(30,22,12,0)');
+    m.addColorStop(1, 'rgba(30,22,12,0.55)');
+    g.fillStyle = m;
+    g.fillRect(0, Y(0.25), 1024, 1024);
+  });
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Four ceiling tiles in their grid, 1.2 m, full of pinholes. */
+function ceilingTex(tint: [number, number, number]): THREE.CanvasTexture {
+  const t = canvas(512, 512, (g) => {
+    for (let i = 0; i < 4; i++) {
+      const k = 1 - (i * 7 % 4) * 0.018;
+      g.fillStyle = `rgb(${tint.map((v) => Math.round(v * k)).join(',')})`;
+      g.fillRect((i % 2) * 256, (i >> 1) * 256, 256, 256);
+    }
+    for (let i = 0; i < 2600; i++) {
+      g.fillStyle = `rgba(30,34,34,${0.25 + Math.random() * 0.4})`;
+      const s = 1 + Math.random() * 2.2;
+      g.fillRect(Math.random() * 512, Math.random() * 512, s, s);
+    }
+    for (const a of [0, 256]) {
+      for (const [o, w, c] of [[-7, 14, '#3c4444'], [-5, 10, '#c4ccca'], [-5, 2, '#eef4f2'], [3, 2, '#7c8684']] as [number, number, string][]) {
+        g.fillStyle = c;
+        g.fillRect(a + o, 0, w, 512);
+        g.fillRect(0, a + o, 512, w);
+        if (!a) {
+          g.fillRect(512 + o, 0, w, 512);
+          g.fillRect(0, 512 + o, 512, w);
+        }
+      }
+    }
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
 // ---------------------------------------------------------------- the builder
 
 export class Level17Builder {
@@ -877,8 +1060,12 @@ export class Level17Builder {
   }
 
   /** A room's floor and ceiling (ceiling holes [x0, z0, x1, z1] left open), and its lights' fittings. */
-  private room(x0: number, z0: number, x1: number, z1: number, h: number, floor: THREE.Material, holes: [number, number, number, number][] = []): void {
-    const fl = this.box(x1 - x0, 0.1, z1 - z0, (x0 + x1) / 2, -0.05, (z0 + z1) / 2, floor, { shoot: true, surface: 'concrete' });
+  private room(x0: number, z0: number, x1: number, z1: number, h: number, floor: THREE.Material, holes: [number, number, number, number][] = [], fine?: { region: string; ceiling: THREE.Material }): void {
+    if (fine) {
+      this.sheet(fine.region, floor, 'floor', 0, x0, z0, x1, z1, [], (floor.userData.texM as number | undefined) ?? 2);
+      this.sheet(fine.region, fine.ceiling, 'ceiling', h - 0.003, x0, z0, x1, z1, holes, 1.2);
+    }
+    const fl = this.box(x1 - x0, 0.1, z1 - z0, (x0 + x1) / 2, -0.05 - (fine ? 0.004 : 0), (z0 + z1) / 2, fine ? this.M.trim : floor, { shoot: !fine, surface: 'concrete' });
     {
       const tm = (floor.userData.texM as number | undefined) ?? 2;
       const uv = fl.geometry.getAttribute('uv') as THREE.BufferAttribute;
@@ -901,6 +1088,7 @@ export class Level17Builder {
       ch(hx0, z0, hx1, hz0);
       ch(hx0, hz1, hx1, z1);
     }
+    if (fine) return;
     // Ceiling tile grid lines (broken off where there's a hole)
     for (let x = x0 + 1.2; x < x1; x += 1.2) {
       const hole = holes.find(([hx0, , hx1]) => x > hx0 - 0.03 && x < hx1 + 0.03);
@@ -925,6 +1113,148 @@ export class Level17Builder {
     l.position.set(x, y - 0.25, z);
     this.group.add(l);
     this.box(1.2, 0.06, 0.3, x, y - 0.03, z, this.M.lamp);
+  }
+
+  // ------------------------------------------------------ the finely made rooms
+
+  /** What's made of the laboratory's parts (see Level17Rooms), and the room each is in: folded together after the bake. */
+  private kits: { region: string; g: THREE.Group; tag?: string }[] = [];
+  /** What's lit in those rooms without a light (see bakeGlow). */
+  private glows: { region: string; lamp: GlowLamp }[] = [];
+
+  /** A model of the lab's parts, put together by `fn` and stood here. */
+  private put(region: string, x: number, y: number, z: number, ry: number, fn: (k: LabKit) => void): void {
+    this.stand(region, x, y, z, ry, new LabKit(), fn);
+  }
+  /** The same, with these rooms' own printing on it. */
+  private putRoom(region: string, x: number, y: number, z: number, ry: number, fn: (k: RM.RoomKit) => void, tag?: string): void {
+    this.stand(region, x, y, z, ry, RM.roomKit(), fn, tag);
+  }
+  private stand<K extends LabKit | RM.RoomKit>(region: string, x: number, y: number, z: number, ry: number, k: K, fn: (k: K) => void, tag?: string): void {
+    fn(k);
+    const g = k.build(new THREE.Group(), 0.7);
+    g.position.set(x, y, z);
+    g.rotation.y = ry;
+    this.group.add(g);
+    this.live.add(g);
+    this.kits.push({ region, g, tag });
+  }
+
+  /** Light on what's round it, from something that isn't one of the real lights: how strong, how far. */
+  private glow(region: string, x: number, y: number, z: number, hex: number, k: number, r: number): void {
+    this.glows.push({ region, lamp: { p: V(x, y, z), c: new THREE.Color(hex).multiplyScalar(k), r } });
+  }
+
+  /** What stops being seen past something made of the lab's parts: its box, never drawn. */
+  private hidden(box: THREE.Box3): THREE.Mesh {
+    const s = box.getSize(V(0, 0, 0));
+    const m = new THREE.Mesh(new THREE.BoxGeometry(s.x, s.y, s.z), this.unseen);
+    box.getCenter(m.position);
+    m.updateMatrixWorld(true);
+    return m;
+  }
+  private unseen = new THREE.MeshBasicMaterial();
+
+  private collide(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Collider {
+    const c: Collider = { box: new THREE.Box3(V(x0, y0, z0), V(x1, y1, z1)) };
+    this.colliders.push(c);
+    return c;
+  }
+
+  /**
+   * A floor, a ceiling or a wall's face, cut up finely enough to take what
+   * the lamps throw on it, a few metres to a piece (so a shot's only tried
+   * on the pieces in its way). A floor or ceiling is at height `c` from
+   * (a0, b0) to (a1, b1) across x and z; a wall's at x or z = `c`, from a0
+   * to a1 along it and b0 to b1 up. `m`: metres to its texture's width
+   * (a wall's is one height tall).
+   */
+  private sheet(region: string, mat: THREE.Material, kind: 'floor' | 'ceiling' | '+x' | '-x' | '+z' | '-z', c: number, a0: number, b0: number, a1: number, b1: number, holes: [number, number, number, number][], m: number): void {
+    const flat = kind === 'floor' || kind === 'ceiling';
+    // Round the holes: every line there's an edge on, and the cells between that aren't in one
+    const cuts = (lo: number, hi: number, i: 0 | 1): number[] => {
+      const v = [lo, hi];
+      for (const h of holes) for (const e of [h[i], h[i + 2]]) if (e > lo + 0.01 && e < hi - 0.01) v.push(e);
+      v.sort((p, q) => p - q);
+      const out: number[] = [];
+      for (let k = 0; k < v.length - 1; k++) {
+        const n = Math.max(1, Math.ceil((v[k + 1] - v[k]) / 2.4));
+        for (let j = 0; j < n; j++) out.push(v[k] + ((v[k + 1] - v[k]) * j) / n);
+      }
+      return [...out, hi];
+    };
+    const as = cuts(a0, a1, 0);
+    const bs = cuts(b0, b1, 1);
+    const g = new THREE.Group();
+    const p = V(0, 0, 0);
+    for (let i = 0; i < as.length - 1; i++)
+      for (let j = 0; j < bs.length - 1; j++) {
+        const w = as[i + 1] - as[i];
+        const h = bs[j + 1] - bs[j];
+        if (w < 0.005 || h < 0.005) continue;
+        const ma = (as[i] + as[i + 1]) / 2;
+        const mb = (bs[j] + bs[j + 1]) / 2;
+        if (holes.some((q) => ma > q[0] && ma < q[2] && mb > q[1] && mb < q[3])) continue;
+        const geo = new THREE.PlaneGeometry(w, h, Math.max(1, Math.round(w / 0.3)), Math.max(1, Math.round(h / 0.3)));
+        if (kind === 'floor') geo.rotateX(-Math.PI / 2).translate(ma, c, mb);
+        else if (kind === 'ceiling') geo.rotateX(Math.PI / 2).translate(ma, c, mb);
+        else if (kind === '+z') geo.translate(ma, mb, c);
+        else if (kind === '-z') geo.rotateY(Math.PI).translate(ma, mb, c);
+        else if (kind === '+x') geo.rotateY(Math.PI / 2).translate(c, mb, ma);
+        else geo.rotateY(-Math.PI / 2).translate(c, mb, ma);
+        const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+        const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+        for (let k = 0; k < uv.count; k++) {
+          p.fromBufferAttribute(pos, k);
+          if (flat) uv.setXY(k, p.x / m, -p.z / m);
+          else uv.setXY(k, (kind[1] === 'x' ? p.z : p.x) / m, (p.y - b0) / (b1 - b0));
+        }
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.surface = 'concrete';
+        g.add(mesh);
+      }
+    this.group.add(g);
+    this.live.add(g);
+    this.kits.push({ region, g });
+  }
+
+  /** What's made of the lab's parts folded up, a mesh a finish for each room, and what its lamps throw worked out. */
+  private foldKits(): void {
+    this.group.updateMatrixWorld(true);
+    for (const [name, room] of this.regionGroups) {
+      const mine = this.kits.filter((k) => k.region === name);
+      if (!mine.length) continue;
+      this.shootables = mergeStatic(room, mine.filter((k) => !k.tag).map((k) => k.g), this.shootables, { cell: 1000 });
+      weld(room);
+      // The tables: each one's run of every mesh known, so it can be taken out again
+      const loose = mine.filter((k) => k.tag);
+      if (loose.length) {
+        const runs = loose.map((k) => {
+          const by = new Map<THREE.Material, number>();
+          k.g.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh) return;
+            const mat = m.material as THREE.Material;
+            by.set(mat, (by.get(mat) ?? 0) + (m.geometry.index?.count ?? m.geometry.attributes.position.count));
+          });
+          return by;
+        });
+        const was = new Set(room.children);
+        this.shootables = mergeStatic(room, loose.map((k) => k.g), this.shootables, { cell: 1000 });
+        for (const o of room.children) {
+          if (was.has(o)) continue;
+          const mesh = o as THREE.Mesh;
+          let start = 0;
+          loose.forEach((k, i) => {
+            const count = runs[i].get(mesh.material as THREE.Material) ?? 0;
+            if (count) this.tagPiece(k.tag!, { mesh, start, count });
+            start += count;
+          });
+        }
+      }
+      reorder(room);
+      bakeGlow(room, this.glows.filter((q) => q.region === name).map((q) => q.lamp));
+    }
   }
 
   private wp(x: number, z: number, links: number[] = []): number {
@@ -1125,8 +1455,25 @@ export class Level17Builder {
     for (const round of [true, false]) {
       const list = this.foodSpecs.filter((f) => f.round === round);
       if (!list.length) continue;
-      const geo = round ? new THREE.CylinderGeometry(1, 0.85, 1, 12) : new THREE.BoxGeometry(1, 1, 1);
-      const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 }), list.length);
+      // (heaped up, lumpy, darker in the hollows: still the shape it was as far as a round's concerned)
+      const geo = round ? new THREE.CylinderGeometry(1, 0.85, 1, 18, 3) : new THREE.BoxGeometry(1, 1, 1, 20, 1, 12);
+      {
+        const p = geo.getAttribute('position') as THREE.BufferAttribute;
+        const col = new Float32Array(p.count * 3);
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i);
+          const z = p.getZ(i);
+          const k = round ? 1 : 2;
+          const n = Math.sin(x * 9 * k + Math.sin(z * 11 * k) * 1.6) * Math.sin(z * 8 * k + x * 5) + 0.6 * Math.sin(x * 23 * k + 2) * Math.sin(z * 19 * k);
+          const edge = round ? 1 - Math.min(1, x * x + z * z) : Math.min(1, 6 * Math.min(0.5 - Math.abs(x), 0.5 - Math.abs(z)));
+          if (p.getY(i) > 0.4) p.setY(i, p.getY(i) + (round ? 0.7 * edge : 0.55 * edge) + 0.22 * n * (round ? 1 : edge));
+          const v = p.getY(i) < 0 ? 0.5 : 0.82 + 0.2 * n;
+          col.set([v, v * 0.97, v * 0.9], i * 3);
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        geo.computeVertexNormals();
+      }
+      const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.42 }), list.length);
       const m = new THREE.Matrix4();
       const q = new THREE.Quaternion();
       list.forEach((f, i) => {
@@ -1149,145 +1496,28 @@ export class Level17Builder {
   /** A canteen table: its top, its legs, six stools tucked in along its sides, a condiment set, and the leavings of the meals at it. */
   private tables: Table[] = [];
   private canteenTable(x: number, z: number, knocked = -1): void {
-    const tag = 'table' + this.tables.length;
-    const n0 = this.group.children.length;
-    const c0 = this.colliders.length;
-    this.canteenTableParts(x, z, knocked);
-    for (const o of this.group.children.slice(n0)) o.userData.tag = tag;
-    this.tables.push({ at: V(x, 0, z), tag, colliders: this.colliders.slice(c0), gone: false });
-  }
-  private canteenTableParts(x: number, z: number, knocked: number): void {
-    this.box(2.4, 0.05, 0.9, x, 0.75, z, this.M.deskTop, { solid: true });
-    // A steel edge round the top
-    for (const s of [-1, 1]) this.box(2.42, 0.03, 0.012, x, 0.75, z + s * 0.456, this.M.steel);
-    for (const [dx, dz] of [[-1.05, -0.35], [1.05, -0.35], [-1.05, 0.35], [1.05, 0.35]]) this.box(0.05, 0.72, 0.05, x + dx, 0.36, z + dz, this.M.darkSteel);
-    let n = 0;
-    for (const dz of [-L17_STOOL, L17_STOOL]) for (const dx of [-0.8, 0, 0.8]) {
-      // (one kicked over when the floor emptied in a hurry)
-      if (n++ === knocked) {
-        const g = new THREE.Group();
-        g.position.set(x + dx + 0.15, 0.18, z + dz * 1.45);
-        g.rotation.set(Math.PI / 2, 0, 0.6);
-        this.group.add(g);
-        const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 14), this.sm({ color: 0xb83a2a, roughness: 0.5 }));
-        seat.position.y = 0.22;
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.44, 6), this.M.darkSteel);
-        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.02, 12), this.M.darkSteel);
-        foot.position.y = -0.22;
-        g.add(seat, post, foot);
-        continue;
-      }
-      this.cyl(0.18, 0.18, 0.05, x + dx, 0.46, z + dz, this.sm({ color: 0xb83a2a, roughness: 0.5 }), { seg: 14 });
-      this.cyl(0.165, 0.18, 0.025, x + dx, 0.497, z + dz, this.sm({ color: 0xc8443a, roughness: 0.45 }), { seg: 14 });
-      this.cyl(0.19, 0.19, 0.012, x + dx, 0.44, z + dz, this.M.steel, { seg: 14 });
-      this.cyl(0.025, 0.025, 0.44, x + dx, 0.22, z + dz, this.M.darkSteel, { seg: 6 });
-      this.cyl(0.14, 0.16, 0.02, x + dx, 0.01, z + dz, this.M.darkSteel, { seg: 12 });
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.009, 6, 16), this.M.steel);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.set(x + dx, 0.2, z + dz);
-      this.group.add(ring);
-      for (let k = 0; k < 3; k++) {
-        const a = (k / 3) * Math.PI * 2;
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.01, 0.01), this.M.steel);
-        spoke.position.set(x + dx + Math.cos(a) * 0.06, 0.2, z + dz + Math.sin(a) * 0.06);
-        spoke.rotation.y = -a;
-        this.group.add(spoke);
-      }
-    }
-    // Trays, a plate, a cup, a can, a napkin or two
-    for (let k = 0; k < 3; k++) {
-      if (Math.random() < 0.35) continue;
-      const tx = x - 0.8 + k * 0.8 + (Math.random() - 0.5) * 0.2;
-      const tz = z + (Math.random() < 0.5 ? -0.2 : 0.2);
-      this.box(0.42, 0.02, 0.32, tx, 0.785, tz, this.M.plastic, { ry: (Math.random() - 0.5) * 0.4 });
-      this.cyl(0.11, 0.1, 0.015, tx - 0.05, 0.802, tz, this.M.beige, { seg: 14 });
-      if (Math.random() < 0.6) this.foodSpecs.push({ round: true, p: V(tx - 0.05, 0.825, tz), s: V(0.058, 0.035, 0.058), ry: 0, color: [0xc8a040, 0x8a3a1a, 0x4a7a2a][k] });
-      if (Math.random() < 0.5) this.mug(tx + 0.13, 0.795, tz + 0.05);
-      if (Math.random() < 0.6) this.paper(tx + 0.25, 0.78, tz - 0.1, Math.random() * 6);
-    }
-    if (Math.random() < 0.5) this.snack(x + (Math.random() - 0.5) * 1.6, 0.775, z + (Math.random() - 0.5) * 0.5);
-    // The condiments in the middle: ketchup, mustard, salt and pepper, the napkins
-    const cx = x + 0.38;
-    this.cyl(0.028, 0.032, 0.16, cx, 0.855, z - 0.04, this.sm({ color: 0xb8140e, roughness: 0.35 }), { seg: 10 });
-    this.cyl(0.012, 0.02, 0.03, cx, 0.95, z - 0.04, this.sm({ color: 0xf0f0ea, roughness: 0.4 }), { seg: 8 });
-    this.cyl(0.028, 0.032, 0.16, cx + 0.08, 0.855, z - 0.04, this.sm({ color: 0xe0b81a, roughness: 0.35 }), { seg: 10 });
-    this.cyl(0.012, 0.02, 0.03, cx + 0.08, 0.95, z - 0.04, this.sm({ color: 0xf0f0ea, roughness: 0.4 }), { seg: 8 });
-    this.cyl(0.018, 0.018, 0.07, cx + 0.03, 0.81, z + 0.06, this.sm({ color: 0xe8e8e4, roughness: 0.3, metalness: 0.2 }), { seg: 8 });
-    this.cyl(0.018, 0.018, 0.07, cx + 0.08, 0.81, z + 0.06, this.sm({ color: 0x2a2a2c, roughness: 0.3, metalness: 0.2 }), { seg: 8 });
-    this.box(0.1, 0.11, 0.07, cx - 0.12, 0.83, z + 0.03, this.M.steel);
-    this.box(0.085, 0.02, 0.055, cx - 0.12, 0.895, z + 0.03, this.sm({ color: 0xf6f4ee, roughness: 0.9 }));
-  }
-
-  /**
-   * A cold cabinet facing `ry` against a wall (the vending machines, the
-   * drinks fridge): a hollow shell with its lit back panel, wire shelves and
-   * what's on them, behind a glass front you can see them through.
-   */
-  private cooler(x: number, z: number, ry: number, o: { w: number; h: number; d: number; body: number; glow: number; rows: number; cols: number; cans: boolean; panel: boolean }): void {
-    const g = new THREE.Group();
-    g.position.set(x, 0, z);
-    g.rotation.y = ry;
-    this.group.add(g);
-    const p = (w: number, h: number, d: number, px: number, py: number, pz: number, m: THREE.Material): THREE.Mesh => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-      mesh.position.set(px, py, pz);
-      g.add(mesh);
-      return mesh;
-    };
-    const { w, h, d } = o;
-    const body = this.sm({ color: o.body, roughness: 0.4, metalness: 0.2 });
-    // The shell: back, sides, top, the plinth
-    p(w, h, 0.04, 0, h / 2, d / 2 - 0.02, body);
-    for (const s of [-1, 1]) p(0.05, h, d, s * (w / 2 - 0.025), h / 2, 0, body);
-    p(w, 0.08, d, 0, h - 0.04, 0, body);
-    p(w, 0.12, d, 0, 0.06, 0, this.M.black);
-    // The window: its opening (to the side of the coin panel on a vending machine)
-    const ww = o.panel ? w - 0.34 : w - 0.1;
-    const wx = o.panel ? -0.12 : 0;
-    const top = h - 0.1;
-    const bot = o.panel ? 0.5 : 0.14;
-    // The lit back of the cabinet, the shelves and what's on them
-    p(ww, top - bot, 0.01, wx, (top + bot) / 2, d / 2 - 0.05, this.sm({ color: 0x101820, emissive: o.glow, emissiveIntensity: 0.55, roughness: 0.6 }));
-    const cols = [0xe8c020, 0xc81a1a, 0x2a8a3a, 0xf0f0f0, 0x6a2aa8, 0x1a6ad8, 0xe86a1a];
-    for (let r = 0; r < o.rows; r++) {
-      const y = bot + 0.04 + (r * (top - bot - 0.06)) / o.rows;
-      p(ww - 0.02, 0.012, d - 0.12, wx, y, 0.01, this.M.steel);
-      for (let c = 0; c < o.cols; c++) {
-        const px = wx - ww / 2 + (ww / o.cols) * (c + 0.5);
-        const m = this.sm({ color: cols[(r * 3 + c) % cols.length], roughness: o.cans ? 0.3 : 0.5, metalness: o.cans ? 0.6 : 0 });
-        for (const pz of [-0.12, 0.06]) {
-          if (o.cans) {
-            const can = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.12, 10), m);
-            can.position.set(px, y + 0.066, pz);
-            g.add(can);
-          } else p((ww / o.cols) * 0.7, 0.15, 0.05, px, y + 0.081, pz, m);
+    const i = this.tables.length;
+    const tag = 'table' + i;
+    const top = this.collide(x - 1.2, 0.725, z - 0.45, x + 1.2, 0.775, z + 0.45);
+    const r = LP.dice(900 + i * 37);
+    this.putRoom('canteen', x, 0, z, 0, (k) => {
+      RM.diningTable(k, L17_STOOL, knocked, 40 + i * 7);
+      // What's been left at it: trays, their dinners; a mug, a can
+      for (let j = 0; j < 3; j++)
+        for (const side of [-1, 1]) {
+          if (r() < 0.52) continue;
+          const tx = -0.8 + j * 0.8 + (r() - 0.5) * 0.1;
+          const tz = side * 0.24;
+          if (j === 1 && side > 0) continue;
+          k.in(tx, 0.774, tz, 0, (side > 0 ? 0 : Math.PI) + (r() - 0.5) * 0.24, 0, () => RM.mealTray(k, [0x8a4a12, 0xe0c890, 0x9ac8e0][j], r() < 0.6));
+          const px = x + tx - side * 0.05;
+          if (r() < 0.8) this.foodSpecs.push({ round: true, p: V(px, 0.812, z + tz), s: V(0.064, 0.026, 0.064), ry: r() * 6, color: [0xc8862a, 0x8a3416, 0x5a7a2a, 0xd8b878][Math.floor(r() * 4)] });
         }
-      }
-    }
-    // The vending machine's coin panel and slot, and the tray at the bottom it drops into
-    if (o.panel) {
-      p(0.26, h - 0.4, 0.04, w / 2 - 0.18, h / 2 + 0.1, -d / 2 + 0.02, this.M.black);
-      p(0.16, 0.22, 0.01, w / 2 - 0.18, 1.35, -d / 2 - 0.005, this.sm({ color: 0x0a1a10, emissive: 0x2aff6a, emissiveIntensity: 0.6 }));
-      for (let k = 0; k < 4; k++) for (let j = 0; j < 3; j++) p(0.03, 0.03, 0.01, w / 2 - 0.23 + j * 0.05, 1.12 - k * 0.05, -d / 2 - 0.005, this.M.steel);
-      p(w - 0.1, 0.38, 0.04, 0, 0.31, -d / 2 + 0.02, body);
-      p(0.5, 0.14, 0.02, -0.12, 0.25, -d / 2, this.M.black);
-    } else {
-      // The fridge door's frame and handle
-      for (const s of [-1, 1]) p(0.04, h - 0.2, 0.03, s * (w / 2 - 0.03), h / 2, -d / 2, this.M.steel);
-      p(0.025, 0.4, 0.04, w / 2 - 0.08, h * 0.55, -d / 2 - 0.03, this.M.steel);
-    }
-    g.updateMatrixWorld(true);
-    // The glass: see-through, a faint cold sheen
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(ww, top - bot), new THREE.MeshStandardMaterial({ color: 0xbfe0ff, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0.2, depthWrite: false }));
-    glass.position.set(wx, (top + bot) / 2, -d / 2 + 0.005);
-    glass.rotation.y = Math.PI;
-    g.add(glass);
-    glass.userData.glass = true;
-    this.colliders.push({ box: new THREE.Box3().setFromObject(g) });
-    for (const c of g.children) if (c !== glass) this.shootables.push(c);
+      k.in(0.04 + r() * 0.1, 0.774, 0.3, 0, r() * 6, 0, () => LP.mugOf(k as unknown as LabKit, [0xe8e2d2, 0x3f7a72, 0xb52a1e][i % 3]));
+    }, tag);
+    this.tables.push({ at: V(x, 0, z), tag, colliders: [top], gone: false });
   }
 
-  /** A run of pallet racking from x0 along +x at z: uprights, beams, pallets and what's on them. */
   private palletRack(x0: number, z: number, len: number): void {
     const orange = this.sm({ color: 0xd8641c, roughness: 0.55, metalness: 0.3 });
     const blue = this.sm({ color: 0x1a4a9a, roughness: 0.5, metalness: 0.3 });
@@ -1352,55 +1582,33 @@ export class Level17Builder {
     this.group.add(g);
     this.live.add(g);
     this.toRegionNamed.push([g, 'stores']);
-    const wheels: THREE.Mesh[] = [];
-    const yel = this.sm({ color: 0xe8b21c, roughness: 0.45, metalness: 0.2 });
-    const p = (w: number, h: number, dd: number, px: number, py: number, pz: number, m: THREE.Material): void => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, dd), m);
-      mesh.position.set(px, py, pz);
-      g.add(mesh);
+    /** One part of it, folded to a mesh a finish: a shot's only tried on what of it is in the way. */
+    const part = (fn: (k: RM.RoomKit) => void, lamps: GlowLamp[] = []): THREE.Group => {
+      const k = RM.roomKit();
+      fn(k);
+      const out = new THREE.Group();
+      mergeStatic(out, [k.build(new THREE.Group(), 0.4)], [], { cell: 1000 });
+      weld(out);
+      reorder(out);
+      bakeGlow(out, lamps);
+      return out;
     };
-    p(1.1, 0.9, 1.9, 0, 0.65, 0.2, yel);
-    p(1.0, 0.5, 0.5, 0, 0.75, 1.05, this.M.darkSteel);
-    p(0.5, 0.08, 0.45, 0, 1.15, 0.35, this.M.black);
-    p(0.5, 0.5, 0.08, 0, 1.4, 0.6, this.M.black);
-    for (const s of [-1, 1]) {
-      p(0.06, 2.1, 0.06, s * 0.5, 2.05, -0.15, this.M.darkSteel);
-      p(0.06, 2.4, 0.08, s * 0.32, 1.2, -0.85, this.M.darkSteel);
-      p(0.12, 0.05, 1.2, s * 0.25, 0.1, -1.45, this.M.darkSteel);
-    }
-    p(1.1, 0.06, 1.1, 0, 3.1, 0.25, this.M.darkSteel);
-    p(0.8, 0.08, 0.1, 0, 0.3, -0.85, this.M.darkSteel);
-    for (const [wx, wz, r] of [[-0.5, -0.45, 0.3], [0.5, -0.45, 0.3], [-0.5, 0.75, 0.24], [0.5, 0.75, 0.24]]) {
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.22, 16), this.M.black);
-      w.rotation.z = Math.PI / 2;
+    const lampAt = (x: number, y: number, z: number, hex: number, k: number, r: number): GlowLamp => ({ p: V(x, y, z), c: new THREE.Color(hex).multiplyScalar(k), r });
+    g.add(part(RM.forkliftBody, [
+      lampAt(0.32, 2.42, 0.6, 0xff8a14, 0.16, 1.2),
+      lampAt(0, 1.9, 0.2, 0xffd9a0, 0.16, 1.6),
+      ...[-1, 1].flatMap((s) => [lampAt(s * 0.4, 2.15, -0.5, 0xfff0c8, 0.1, 1.4), lampAt(s * 0.4, 0.94, 1.5, 0xff2414, 0.05, 0.6)])
+    ]));
+    const forks = part(RM.forkliftForks, [-1, 1].map((s) => lampAt(s * 0.4, 2.1, -1.3, 0xfff0c8, 0.3, 2.4)));
+    g.add(forks);
+    const wheels: THREE.Object3D[] = [];
+    const tyres = [part((k) => RM.forkliftWheel(k, 0.3, 0.2)), part((k) => RM.forkliftWheel(k, 0.24, 0.18))];
+    for (const [wx, wz, r] of [[-0.51, -0.45, 0.3], [0.51, -0.45, 0.3], [-0.47, 0.75, 0.24], [0.47, 0.75, 0.24]]) {
+      const w = r > 0.27 ? tyres[0].clone() : tyres[1].clone();
+      tyres[r > 0.27 ? 0 : 1].children.forEach((c, i) => (w.children[i].raycast = c.raycast));
       w.position.set(wx, r, wz);
       g.add(w);
       wheels.push(w);
-      // (a hub on each, so they're seen to turn)
-      const hub = new THREE.Mesh(new THREE.BoxGeometry(0.24, r * 1.2, 0.08), yel);
-      w.add(hub);
-    }
-    // A beacon on its roof, a steering wheel, the levers
-    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 10), this.sm({ color: 0x603000, emissive: 0xff8a1a, emissiveIntensity: 2.0 }));
-    beacon.position.set(0.4, 3.18, 0.6);
-    g.add(beacon);
-    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.018, 6, 16), this.M.black);
-    wheel.position.set(0, 1.45, -0.05);
-    wheel.rotation.x = -1.0;
-    g.add(wheel);
-    for (const s of [-1, 1]) {
-      const lever = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.2, 0.02), this.M.black);
-      lever.position.set(0.25 + s * 0.05, 1.3, -0.25);
-      g.add(lever);
-    }
-    // The forks and their carriage ride on the mast (one piece, so they can go up)
-    const forks = new THREE.Group();
-    g.add(forks);
-    for (const c of [...g.children]) {
-      const m = c as THREE.Mesh;
-      if (!m.isMesh) continue;
-      const p = m.position;
-      if ((Math.abs(p.z + 1.45) < 0.01 && Math.abs(p.y - 0.1) < 0.01) || (Math.abs(p.z + 0.85) < 0.01 && Math.abs(p.y - 0.3) < 0.01)) forks.attach(m);
     }
     g.traverse((o) => {
       this.live.add(o);
@@ -3001,114 +3209,70 @@ export class Level17Builder {
   }
 
   /**
-   * A specimen tank at (x, z): a steel plinth with a lit ring, a glass
-   * column of glowing fluid, a cap and its pipes up into the ceiling, a lamp
-   * inside. The scene floats what's in it (`kind`) and breaks it.
+   * A specimen tank at (x, z), the laboratory's own kind (see LabTanks): its
+   * plinth and cap with their pipes and gauges, the glass, the lit fluid, a
+   * lamp inside. The scene hangs what's in it (`kind`) in `spec.body`.
    */
   private vats: Vat[] = [];
-  private vat(x: number, z: number, kind: 'hound' | 'spider', color: number): void {
-    const M = this.M;
+  private vat(x: number, z: number, kind: 'hound' | 'spider', color: number, open: number): void {
     const r = 0.78;
     const base = 0.36;
-    const top = 2.18;
-    this.cyl(r + 0.12, r + 0.16, base, x, base / 2, z, M.darkSteel, { seg: 28 });
-    this.cyl(r + 0.03, r + 0.03, 0.035, x, base + 0.017, z, this.sm({ color: 0x0a0a0a, emissive: color, emissiveIntensity: 1.6 }), { seg: 28 });
-    for (let k = 0; k < 10; k++) {
-      const a = (k / 10) * Math.PI * 2;
-      this.cyl(0.022, 0.022, 0.03, x + Math.cos(a) * (r + 0.09), base + 0.015, z + Math.sin(a) * (r + 0.09), M.steel, { seg: 6 });
-    }
-    this.cyl(r + 0.1, r + 0.14, 0.26, x, top + 0.13, z, M.steel, { seg: 28 });
-    this.cyl(r + 0.03, r + 0.03, 0.03, x, top - 0.005, z, M.darkSteel, { seg: 28 });
-    for (const s of [-1, 1]) this.cyl(0.05, 0.05, 2.6 - (top + 0.26), x + s * 0.35, (top + 0.26 + 2.6) / 2, z + 0.1, M.pipe, { seg: 8 });
-    this.cyl(0.09, 0.09, 0.12, x, top + 0.32, z, M.copper, { seg: 12 });
-    // Four steel ribs up the glass
-    for (let k = 0; k < 4; k++) {
-      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
-      this.box(0.045, top - base, 0.045, x + Math.cos(a) * (r + 0.025), (base + top) / 2, z + Math.sin(a) * (r + 0.025), M.steel);
-    }
+    const cap = 2.16;
+    const top = 2.42;
+    this.put('off', x, 0, z, 0, (k) => {
+      LP.tankFrame(k, r, base, cap, top, color, open, kind === 'hound' ? 'temp' : 'bar');
+      RM.hazardRing(k, 1.04, 1.18);
+      // Pipes from the cap up into the ceiling, a flange on each; a valve on one
+      for (const s of [-1, 1]) {
+        k.rod('metal', s < 0 ? LP.C.copper : 0x98a3a8, [s * 0.36, top - 0.04, 0.1], [s * 0.36, 2.6, 0.1], 0.045, 12);
+        k.cyl('metal', LP.C.gun, 0.075, 0.075, 0.03, s * 0.36, 2.46, 0.1, 0, 0, 0, 14);
+        k.cyl('metal', LP.C.gun, 0.085, 0.085, 0.016, s * 0.36, 2.592, 0.1, 0, 0, 0, 14);
+      }
+      k.cyl('metal', LP.C.brass, 0.05, 0.06, 0.09, 0, top + 0.045, -0.2, 0, 0, 0, 14);
+      k.ring('satin', LP.C.red, 0.06, 0.009, 0, top + 0.1, -0.2, Math.PI / 2, 0, 0, 20, 6);
+    });
     // Its plate on the plinth's front
-    this.board(x, 0.19, z + r + 0.165, 0, 0.56, 0.17, [kind === 'hound' ? 'K09-A · HOUND · H-01' : 'K09-A · BROOD · S-05'], 'sign');
-    const glass = new THREE.Mesh(
-      new THREE.CylinderGeometry(r, r, top - base, 36, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0xd8f4ff, transparent: true, opacity: 0.16, roughness: 0.04, metalness: 0.3, depthWrite: false, side: THREE.DoubleSide })
-    );
-    glass.position.set(x, (base + top) / 2, z);
-    glass.renderOrder = 2;
-    const lg = new THREE.CylinderGeometry(r - 0.025, r - 0.025, 1, 30);
-    lg.translate(0, 0.5, 0);
-    const liquid = new THREE.Mesh(lg, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.32, transparent: true, opacity: 0.4, roughness: 0.1, depthWrite: false }));
-    liquid.position.set(x, base, z);
-    liquid.scale.y = top - base - 0.14;
-    liquid.renderOrder = 1;
-    this.group.add(glass, liquid);
-    this.live.add(glass);
-    this.live.add(liquid);
-    this.toRegion.push(glass, liquid);
-    this.shootables.push(glass, liquid);
-    const lamp = new THREE.PointLight(color, 2.4, 4.5, 1.6);
-    lamp.position.set(x, 1.1, z);
-    this.group.add(lamp);
-    const collider: Collider = { box: new THREE.Box3(V(x - r - 0.16, 0, z - r - 0.16), V(x + r + 0.16, top + 0.26, z + r + 0.16)) };
-    this.colliders.push(collider);
-    const v: Vat = { glass, liquid, at: V(x, 0, z), base, top, r, kind, color, collider, broken: false, lamp };
-    glass.userData.vat = v;
-    liquid.userData.vat = v;
+    this.board(x + Math.sin(open + 0.62) * 0.915, 0.2, z + Math.cos(open + 0.62) * 0.915, open + 0.62, 0.46, 0.14, [kind === 'hound' ? 'K09-A · HOUND · H-01' : 'K09-A · BROOD · S-05'], 'sign');
+    const mats = labSet().mats;
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(r, r, cap - base - 0.02, 56, 1, true), mats.glass);
+    glass.position.set(x, (base + cap) / 2, z);
+    glass.renderOrder = 3;
+    const c = new THREE.Color(color);
+    const fluid = new THREE.Mesh(new THREE.CylinderGeometry(r - 0.025, r - 0.025, 1, 48).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: c.clone().multiplyScalar(0.34), emissive: c, emissiveIntensity: 0.62, transparent: true, opacity: 0.3, roughness: 0.1, depthWrite: false }));
+    fluid.position.set(x, base + 0.035, z);
+    fluid.renderOrder = 2;
+    const body = new THREE.Group();
+    const mid = kind === 'hound' ? 1.2 : 1.1;
+    body.position.set(x, mid, z);
+    // (the hound's fed through three lines from the cap)
+    const tubes: TankSpec['tubes'] = [];
+    if (kind === 'hound')
+      for (const [on, off] of [[V(0.02, 0.36, 0.2), V(-0.14, 0, 0.1)], [V(-0.1, 0.12, -0.12), V(0.1, 0, -0.16)], [V(0.12, 0.05, -0.1), V(0.22, 0, 0.06)]]) {
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 1, 7), this.sm({ color: 0x2a3430, roughness: 0.35 }));
+        this.group.add(mesh);
+        tubes.push({ mesh, on, top: V(x + off.x, cap, z + off.z) });
+      }
+    const own = [glass, fluid, body, ...tubes.map((t) => t.mesh)];
+    for (const o of own) {
+      this.group.add(o);
+      this.live.add(o);
+      this.toRegionNamed.push([o, 'off']);
+    }
+    this.shootables.push(glass);
     glass.userData.noDecal = true;
-    liquid.userData.noDecal = true;
+    const lamp = new THREE.PointLight(color, 3.2, 5, 1.6);
+    lamp.position.set(x, 1.25, z);
+    this.group.add(lamp);
+    this.collide(x - r - 0.14, 0, z - r - 0.14, x + r + 0.14, top, z + r + 0.14);
+    for (const y of [0.55, 1.2, 1.9]) this.glow('off', x, y, z, color, 0.62, 4.4);
+    const v: Vat = {
+      spec: { x, z, glass, fluid, r, rf: r - 0.025, y0: base + 0.035, y1: 2.03, cap, rim: { r: r + 0.08, y: base }, body, home: mid, draft: 0.06, lie: kind === 'hound' ? 0.5 : 0, tubes, color: c },
+      at: V(x, 0, z), base, top: cap, r, kind, color, lamp
+    };
+    glass.userData.vat = v;
     this.vats.push(v);
   }
 
-  /** A tall glass-fronted cabinet on the west wall at z, `len` long: shelves of specimen jars behind the glass. */
-  private specimenCabinet(x: number, z: number, len: number): void {
-    const M = this.M;
-    const d = 0.46;
-    const h = 2.0;
-    const cx = x + d / 2 - 0.2;
-    // The carcass: back, sides, top, plinth (the front is the glass)
-    this.box(0.03, h, len, x - 0.2, h / 2, z, M.beige);
-    for (const s of [-1, 1]) this.box(d, h, 0.03, cx, h / 2, z + s * len / 2, M.beige);
-    this.box(d, 0.05, len, cx, h, z, M.beige);
-    this.box(d, 0.12, len, cx, 0.06, z, M.darkSteel);
-    this.colliders.push({ box: new THREE.Box3(V(x - 0.22, 0, z - len / 2), V(x - 0.2 + d, h, z + len / 2)) });
-    const jarMats = [0x6ab89a, 0xb8a86a, 0x8ab0c8, 0xa8c86a].map((c) => this.sm({ color: c, roughness: 0.12, metalness: 0.25, emissive: c, emissiveIntensity: 0.08 }));
-    const things = [this.sm({ color: 0x8a3a5a, roughness: 0.3 }), this.sm({ color: 0xe8dfc2, roughness: 0.4 }), this.sm({ color: 0x4a2a3a, roughness: 0.3 })];
-    for (let k = 0; k < 4; k++) {
-      const y = 0.14 + k * 0.46;
-      this.box(d - 0.04, 0.025, len - 0.04, cx, y, z, M.steel);
-      if (k === 3) continue;
-      // Jars along the shelf, something pale or pink in each, a label on each
-      let a = -len / 2 + 0.16;
-      let i = 0;
-      while (a < len / 2 - 0.12) {
-        const jr = 0.06 + ((i * 7 + k * 3) % 4) * 0.012;
-        const jh = 0.2 + ((i * 5 + k) % 3) * 0.05;
-        const jx = cx + 0.02;
-        const jz = z + a;
-        this.cyl(jr, jr, jh, jx, y + 0.0125 + jh / 2, jz, jarMats[(i + k) % 4], { seg: 12 });
-        this.cyl(jr + 0.008, jr + 0.008, 0.03, jx, y + jh + 0.027, jz, M.black, { seg: 12 });
-        const thing = new THREE.Mesh(new THREE.SphereGeometry(jr * 0.62, 10, 8), things[(i + k * 2) % 3]);
-        thing.scale.set(1, 1.4, 0.8);
-        thing.position.set(jx + jr * 0.5, y + 0.0125 + jh * 0.45, jz);
-        this.group.add(thing);
-        this.box(0.004, jh * 0.35, jr * 1.2, jx + jr + 0.002, y + 0.0125 + jh * 0.4, jz, M.beige);
-        a += jr * 2 + 0.06;
-        i++;
-      }
-    }
-    // The two glass doors, and their steel edges and handles
-    for (const s of [-1, 1]) {
-      const pw = len / 2 - 0.04;
-      const pane = new BreakableGlass(pw, 1.7, 'z');
-      pane.group.position.set(x - 0.2 + d + 0.01, 1.0, z + (s * len) / 4);
-      this.group.add(pane.group);
-      this.shootables.push(pane.mesh);
-      this.glassPanes.push(pane);
-      this.box(0.025, 1.74, 0.025, x - 0.2 + d + 0.01, 1.0, z + s * 0.015, M.steel);
-      this.box(0.03, 0.2, 0.03, x - 0.2 + d + 0.04, 1.05, z + s * 0.08, M.steel);
-    }
-  }
-
-  /** A biohazard (or warning) sign: yellow, the black trefoil, two lines under it. */
   private hazardSign(x: number, y: number, z: number, ry: number, l1: string, l2: string): void {
     const t = canvas(384, 512, (g) => {
       g.fillStyle = '#f2c81a';
@@ -3486,7 +3650,15 @@ export class Level17Builder {
     // ============ R2 the specimen lab: x 12..24, z −26..−14; the observation glass across at z −20.
     // In front of the glass, the two tanks (the hound, the spiders) and their consoles; behind it the
     // dissection table, the specimen cabinet, the cold store, the paperwork
-    this.room(12, -26, 24, -14, 2.6, M.labFloor, [[22.3, -25.3, 23.3, -24.3]]);
+    const labWall = takesGlow(new THREE.MeshStandardMaterial({ map: labWallTex(), color: 0xc6d2d0, roughness: 0.42 }));
+    const labFloor = reflects(takesGlow(floorMat('lab', 0.24)), 0.3);
+    labFloor.color.setHex(0xa9b6b6);
+    const labCeiling = takesGlow(new THREE.MeshStandardMaterial({ map: ceilingTex([150, 160, 160]), roughness: 0.92 }));
+    this.room(12, -26, 24, -14, 2.6, labFloor, [[22.3, -25.3, 23.3, -24.3]], { region: 'off', ceiling: labCeiling });
+    this.sheet('off', labWall, '-z', -14.104, 12.1, 0, 23.9, 2.6, [[17.4, 0, 18.6, 2.2]], 2.4);
+    this.sheet('off', labWall, '+z', -25.896, 12.1, 0, 23.9, 2.6, [], 2.4);
+    this.sheet('off', labWall, '+x', 12.104, -25.9, 0, -14.1, 2.6, [], 2.4);
+    this.sheet('off', labWall, '-x', 23.896, -25.9, 0, -14.1, 2.6, [[-20.6, 0, -19.4, 2.2]], 2.4);
     this.wallX(-14, 11.9, 24.1, 2.6, [[17.4, 18.6, 0, 2.2]]);
     const officeDoor = this.kickDoor('x', -14, 17.4, 18.6, 'B-7.2', -1, 2);
     this.wallX(-26, 11.9, 24.1, 2.6);
@@ -3502,10 +3674,6 @@ export class Level17Builder {
       const r = this.box(0.12, 0.18, 0.04, 23.86, 1.3, -18.9, this.sm({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 1.6 }));
       r.rotation.y = -Math.PI / 2;
     }
-    // White tiled walls to shoulder height all round, a steel kick strip
-    const labTile = this.sm({ color: 0xdfe6e4, roughness: 0.3 });
-    for (const [x0, z0, x1, z1] of [[12.1, -25.9, 12.13, -14.1], [23.87, -25.9, 23.9, -21.0], [23.87, -19.0, 23.9, -14.1], [12.1, -25.93, 23.9, -25.9], [12.1, -14.13, 17.3, -14.1], [18.7, -14.13, 23.9, -14.1]] as [number, number, number, number][])
-      this.span(x0, 0, z0, x1, 1.5, z1, labTile, false);
     // The observation glass: a low wall, glass over it, a gap in its middle
     for (const [a0, a1] of [
       [12.1, 17.2],
@@ -3520,98 +3688,148 @@ export class Level17Builder {
       pane.colliderIndex = this.colliders.length;
       this.colliders.push({ box: new THREE.Box3(V(a0, 0.9, -20.06), V(a1, 2.4, -19.94)), glass: pane });
       this.box(a1 - a0, 0.05, 0.12, (a0 + a1) / 2, 2.42, -20, M.steel);
+      // Panels on the low wall, a steel sill, a frame of posts round the glass
+      this.put('off', (a0 + a1) / 2, 0, -20, 0, (k) => {
+        const L = a1 - a0;
+        const n = Math.round(L / 0.85);
+        k.slab('metal', 0xaab5ba, L + 0.02, 0.03, 0.26, 0, 0.912, 0, 0.3);
+        for (const s of [-1, 1]) {
+          k.slab('satin', LP.C.enamelDark, L, 0.78, 0.012, 0, 0.49, s * 0.087, 0.3);
+          k.slab('satin', LP.C.black, L, 0.1, 0.02, 0, 0.05, s * 0.09, 0.4);
+          for (let i = 0; i < n; i++) {
+            const x = -L / 2 + (L / n) * (i + 0.5);
+            k.box('satin', LP.C.enamel, L / n - 0.05, 0.66, 0.012, x, 0.5, s * 0.099, 0, 0, 0, 0.005);
+            for (const e of [-1, 1]) for (const u of [0.22, 0.78]) k.bolt(x + e * (L / n / 2 - 0.06), u, s * 0.106, 0.009, 0, s < 0 ? Math.PI : 0);
+            if (i === 1) k.print('vent', 0.42, 0.24, x, 0.42, s * 0.1065, 0, s < 0 ? Math.PI : 0);
+          }
+          k.box('glow', 0x2f6f78, L - 0.1, 0.008, 0.008, 0, 0.892, s * 0.115, 0, 0, 0, 0);
+          for (const e of [-1, 1]) k.box('metal', LP.C.steel, 0.05, 1.5, 0.05, e * (L / 2 - 0.025), 1.67, s * 0.035, 0, 0, 0, 0.008);
+        }
+        k.box('metal', LP.C.steel, L, 0.17, 0.16, 0, 2.51, 0, 0, 0, 0, 0.008);
+      });
     }
     const throwPane = this.glassPanes[this.glassPanes.length - 1];
     // ---- The tanks
-    this.vat(14.4, -17.0, 'hound', 0x2affb0);
-    this.vat(21.6, -17.0, 'spider', 0xffb02a);
+    this.vat(14.4, -17.0, 'hound', 0x2affb0, 0.85);
+    this.vat(21.6, -17.0, 'spider', 0xffa21e, -0.85);
     // Their consoles against the observation wall: a desk of instruments each, its screen on the tank
-    for (const [x, col] of [[14.7, 0x2affb0], [22.6, 0xffb02a]] as [number, number][]) {
-      this.desk(x, -19.5, 0, 1.4, 0.7, false);
-      this.monitor(x - 0.2, 0.76, -19.65, 0, this.sm({ color: 0x0a1a14, emissive: col, emissiveIntensity: 0.35, roughness: 0.3 }));
-      this.box(0.5, 0.04, 0.18, x - 0.2, 0.78, -19.3, M.plastic);
-      // A bank of dials and switches along its back
-      for (let k = 0; k < 4; k++) this.cyl(0.035, 0.035, 0.02, x + 0.25 + (k % 2) * 0.12, 0.79, -19.7 + Math.floor(k / 2) * 0.1, M.black, { seg: 10 });
-      this.box(0.06, 0.03, 0.04, x + 0.5, 0.79, -19.65, this.sm({ color: 0x400000, emissive: 0xff2a1a, emissiveIntensity: 1.2 }));
-      this.box(0.06, 0.03, 0.04, x + 0.5, 0.79, -19.55, this.sm({ color: 0x003000, emissive: 0x2aff4a, emissiveIntensity: 1.2 }));
-      this.chair(x + 0.1, -18.95, Math.PI + (Math.random() - 0.5) * 0.5);
-      for (let k = 0; k < 2; k++) this.paper(x - 0.55 + k * 0.15, 0.765 + k * 0.002, -19.35, Math.random() * 6);
+    for (const [x, col] of [[14.96, 0x2affb0], [22.86, 0xffa21e]] as [number, number][]) {
+      this.put('off', x, 0, -19.5, 0, (k) => RM.tankConsole(k, col));
+      this.collide(x - 0.7, 0, -19.86, x + 0.7, 0.76, -19.14);
+      this.monitor(x - 0.35, 0.76, -19.68, 0, this.sm({ color: 0x0a1a14, emissive: col, emissiveIntensity: 0.35, roughness: 0.3 }));
+      this.put('off', x - 0.16, 0, -18.93, 0.12, (k) => LP.swivelChair(k));
+      this.glow('off', x + 0.35, 1.05, -19.35, col, 0.09, 1.3);
     }
-    // Hoses from each tank's foot across the floor to the wall
-    for (const [x, z, wx] of [[14.4, -17.0, 12.15], [21.6, -17.0, 23.85]] as [number, number, number][]) {
-      const s = Math.sign(wx - x);
-      this.pipeRun(V(x + s * 0.85, 0.06, z + 0.3), V(wx, 0.06, z + 0.3), 0.045, M.black);
-      this.pipeRun(V(x + s * 0.85, 0.06, z - 0.3), V(wx, 0.06, z - 0.3), 0.035, this.sm({ color: 0x1a6a3a, roughness: 0.5 }));
-      this.pipeRun(V(wx, 0.06, z + 0.3), V(wx, 1.6, z + 0.3), 0.045, M.black);
-      this.box(0.1, 0.4, 0.5, wx - s * 0.05, 1.8, z, M.darkSteel);
+    // The pump on the wall each tank's lines run to, and the lines across the floor, clipped down
+    for (const [x, ry, col] of [[12.104, Math.PI / 2, 0x2affb0], [23.896, -Math.PI / 2, 0xffa21e]] as [number, number, number][]) {
+      this.put('off', x, 0, -17.0, ry, (k) => {
+        RM.tankPump(k, col);
+        for (const [a, c, r] of [[-0.24, LP.C.rubber, 0.034], [-0.13, 0x1c5a38, 0.026], [0.02, LP.C.rubber, 0.034], [0.2, 0x6a2418, 0.022]]) k.hose('matte', c, [[a, 0.14, 1.44], [a, 0.05, 1.3], [a + 0.02, 0.036, 0.9], [a - 0.02, 0.036, 0.45], [a, 0.1, 0.17], [a, 0.42, 0.13]], r, 26, 8);
+        for (const z of [0.5, 1.0]) {
+          k.box('satin', LP.C.yellow, 0.62, 0.012, 0.05, -0.01, 0.074, z, 0, 0, 0, 0.004);
+          for (const s of [-1, 1]) k.box('satin', LP.C.yellow, 0.012, 0.074, 0.05, -0.01 + s * 0.305, 0.037, z, 0, 0, 0, 0);
+        }
+        // Up from it to the ceiling, along to the rest of the pipes
+        k.rod('metal', LP.C.copper, [0.24, 1.04, 0.09], [0.24, 2.58, 0.09], 0.024, 10);
+        k.rod('metal', 0x98a3a8, [-0.24, 1.04, 0.09], [-0.24, 2.58, 0.09], 0.024, 10);
+        for (const y of [1.4, 2.1]) for (const a of [-0.24, 0.24]) k.box('metal', LP.C.gun, 0.09, 0.03, 0.1, a, y, 0.05, 0, 0, 0, 0.004);
+      });
+      this.collide(Math.min(x, x + Math.sin(ry) * 0.28), 0.35, -17.32, Math.max(x, x + Math.sin(ry) * 0.28), 1.1, -16.68);
+    }
+    // Two racks of instruments in the corner behind the hound's console
+    [-18.42, -19.44].forEach((z, i) => {
+      this.put('off', 12.46, 0, z, Math.PI / 2, (k) => {
+        const at = LP.instrumentRack(k, i * 2 + 1);
+        k.print(i ? 'vitals' : 'scan', at.w, at.h, at.x, at.y, at.z + 0.002, 0, 0, 0, true);
+        for (let c = 0; c < 4; c++) k.hose('matte', [LP.C.rubber, 0x6a2418, 0x243a5c, LP.C.rubber][c], [[-0.3 + c * 0.17, 2.24, -0.1], [-0.28 + c * 0.15, 2.4, -0.14], [-0.2 + c * 0.1, 2.59, -0.2]], 0.018 + (c % 2) * 0.007, 10, 6);
+      });
+      this.collide(12.1, 0, z - 0.5, 12.82, 2.3, z + 0.5);
+      this.glow('off', 13.05, 1.6, z, i ? 0x6fffb0 : 0x8fd8ff, 0.1, 1.7);
+    });
+    // Overhead: a tray of cables down the middle, off it to each tank; pipes along the walls
+    this.put('off', 18, 2.46, -17.05, 0, (k) => {
+      LP.cableTray(k, 5.8, 0.14);
+      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) k.hose('matte', [LP.C.rubber, 0x243a5c, 0x6a2418][i], [[s * 0.2, 0.03, 0.2 - i * 0.12], [s * 0.7, 0.07 - i * 0.03, 0.18 - i * 0.12], [s * 1.9, 0.04 - i * 0.02, 0.1 - i * 0.05], [s * 2.9, 0.05, 0.05 - i * 0.05], [s * 3.3, -0.04, 0.05 - i * 0.05]], 0.02 - i * 0.003, 26, 6);
+    });
+    for (const [z, back] of [[-14.28, 0.17], [-25.72, -0.17]]) {
+      this.put('off', 16.4, 2.44, z, 0, (k) => {
+        LP.pipeRun(k, 8.5, 0.05, 0x9aa5aa, LP.C.green, back);
+        k.in(0, -0.13, 0, 0, 0, 0, () => LP.pipeRun(k, 8.5, 0.028, LP.C.copper, LP.C.blue, back));
+      });
     }
     // ---- The way in: biohazard signs either side of the door, a whiteboard of notes on the tanks
     this.hazardSign(16.7, 1.55, -14.12, Math.PI, 'BIOHAZARD', 'SPECIMENS — LEVEL 3');
     this.hazardSign(19.3, 1.55, -14.12, Math.PI, 'NO ENTRY', 'WITHOUT CLEARANCE');
     this.board(12.12, 1.65, -16.4, Math.PI / 2, 2.1, 1.0, ['K09-A FAUNA — TANK 1', 'HOUND: SEDATED, DO NOT TAP', 'GLASS', 'TANK 2: BROOD (x5) FED 0300'], 'white');
     this.board(23.88, 1.6, -16.0, -Math.PI / 2, 1.2, 0.85, ['CLEAN ROOM', 'GLOVES', 'MASKS ON', 'NO FOOD'], true);
-    // An eyewash station and a hazard bin by the door
-    this.box(0.3, 0.4, 0.12, 13.0, 1.3, -14.2, this.sm({ color: 0x1a8a3a, roughness: 0.5 }));
-    this.cyl(0.06, 0.05, 0.05, 12.92, 1.08, -14.25, M.yellow, { seg: 10 });
-    this.cyl(0.06, 0.05, 0.05, 13.08, 1.08, -14.25, M.yellow, { seg: 10 });
-    this.cyl(0.22, 0.2, 0.6, 16.2, 0.3, -14.5, M.yellow, { seg: 14, solid: true });
-    this.cyl(0.23, 0.23, 0.04, 16.2, 0.62, -14.5, M.red, { seg: 14 });
+    // An emergency shower and eyewash, the bin for what's been touched, the suits hung up, what puts fires out
+    this.put('off', 13.0, 0, -14.4, Math.PI, (k) => LP.emergencyShower(k));
+    this.collide(12.86, 0, -14.34, 13.14, 2.2, -14.1);
+    this.put('off', 16.55, 0, -14.42, 0.6, (k) => RM.bioBin(k));
+    this.collide(16.31, 0, -14.66, 16.79, 0.68, -14.18);
+    this.put('off', 21.55, 0, -14.104, Math.PI, (k) => LP.hazardSuits(k));
+    this.collide(20.75, 0, -14.6, 22.35, 2.05, -14.1);
+    this.put('off', 19.95, 0.42, -14.104, Math.PI, (k) => LP.extinguisher(k));
+    this.put('off', 23.896, 1.62, -15.05, -Math.PI / 2, (k) => LP.firstAid(k));
+    this.put('off', 14.55, 1.62, -14.104, Math.PI, (k) => LP.plate(k, 'bio', 0.42, 0.28));
+    this.put('off', 23.4, 0, -14.75, 0.2, (k) => LP.dewar(k));
+    this.collide(23.18, 0, -14.97, 23.62, 0.93, -14.53);
     // ---- Behind the glass: the dissection table under its lamp, something from the far side open on it
-    this.box(2.0, 0.06, 0.9, 15.3, 0.9, -23.4, M.steel, { solid: true, surface: 'metal' });
-    this.box(2.04, 0.04, 0.04, 15.3, 0.94, -22.95, M.steel);
-    this.box(2.04, 0.04, 0.04, 15.3, 0.94, -23.85, M.steel);
-    this.cyl(0.08, 0.12, 0.86, 15.3, 0.43, -23.4, M.steel, { seg: 12 });
-    this.box(1.0, 0.04, 0.5, 15.3, 0.02, -23.4, M.darkSteel);
-    {
-      // A piece of a hound, opened up: wet flesh, a row of ribs, its glow
-      const flesh = this.sm({ color: 0x8a3a5a, roughness: 0.25, metalness: 0.05 });
-      const s = new THREE.Mesh(new THREE.SphereGeometry(0.3, 18, 12), flesh);
-      s.scale.set(1.6, 0.45, 0.9);
-      s.position.set(15.2, 1.03, -23.4);
-      this.group.add(s);
-      for (let k = 0; k < 6; k++) this.box(0.025, 0.12, 0.42, 14.9 + k * 0.1, 1.08, -23.4, M.beige, { rx: Math.PI / 2 - 0.4 });
-      this.cyl(0.08, 0.08, 0.02, 15.55, 1.12, -23.35, this.sm({ color: 0x30ff9a, emissive: 0x2aff8a, emissiveIntensity: 1.2 }), { seg: 10 });
-      // The instruments on a tray beside it
-      this.box(0.5, 0.02, 0.3, 16.55, 0.94, -23.5, M.steel);
-      for (let k = 0; k < 5; k++) this.box(0.015, 0.006, 0.22, 16.4 + k * 0.07, 0.955, -23.5, this.sm({ color: 0xd0d4da, roughness: 0.2, metalness: 0.9 }), { ry: (Math.random() - 0.5) * 0.2 });
-      // The lamp over it on its arm from the ceiling
-      this.cyl(0.02, 0.02, 0.8, 15.3, 2.2, -23.4, M.steel, { seg: 6 });
-      this.cyl(0.32, 0.36, 0.08, 15.3, 1.8, -23.4, M.beige, { seg: 20 });
-      this.cyl(0.28, 0.28, 0.01, 15.3, 1.755, -23.4, M.lamp, { seg: 20 });
-    }
-    // ---- The specimen cabinet on the west wall: glass doors, shelves of jars, things in them
-    this.specimenCabinet(12.32, -21.9, 2.6);
+    this.put('off', 15.3, 0, -23.4, Math.PI / 2, (k) => {
+      LP.operatingTable(k, false);
+      // The pan over it, lipped, to catch what comes out
+      k.box('metal', 0xaab5ba, 0.78, 0.012, 2.0, 0, 0.972, 0, 0, 0, 0, 0.004);
+      for (const s of [-1, 1]) {
+        k.box('metal', 0xc2ccd0, 0.014, 0.05, 2.0, s * 0.39, 0.992, 0, 0, 0, 0, 0.004);
+        k.box('metal', 0xc2ccd0, 0.79, 0.05, 0.014, 0, 0.992, s * 1.0, 0, 0, 0, 0.004);
+      }
+      k.hose('matte', 0x3a5a48, [[0.3, 0.97, 0.9], [0.44, 0.9, 0.98], [0.46, 0.4, 1.0], [0.4, 0.24, 0.98]], 0.018, 16, 7);
+    });
+    this.collide(14.3, 0, -23.85, 16.3, 1.0, -22.95);
+    this.put('off', 15.25, 0.979, -23.4, 0, (k) => RM.openedHound(k));
+    this.glow('off', 15.13, 1.32, -23.4, 0x2affa0, 0.07, 1.1);
+    this.put('off', 15.45, 1.92, -23.4, 0.9, (k) => LP.surgicalLamp(k, 0.68));
+    this.glow('off', 15.4, 1.78, -23.4, 0xf2f8ff, 0.7, 2.9);
+    this.put('off', 16.85, 0, -22.75, -2.2, (k) => LP.mayoStand(k, true));
+    this.collide(16.6, 0, -23.0, 17.1, 1.05, -22.5);
+    this.put('off', 13.5, 0, -24.35, 0.4, (k) => LP.stool(k));
+    // ---- The kept things in their cabinet along the west wall, lit
+    this.put('off', 12.104, 0, -21.9, Math.PI / 2, (k) => RM.jarCabinet(k, 2.6));
+    this.collide(12.1, 0, -23.2, 12.54, 2.06, -20.6);
+    for (const z of [-22.7, -21.9, -21.1]) for (const y of [0.8, 1.6]) this.glow('off', 12.85, y, z, 0xd8f4ff, 0.07, 1.5);
     this.filingCabinet(12.35, -24.0, Math.PI / 2, 1);
     this.filingCabinet(12.35, -24.65, Math.PI / 2);
-    // ---- The cold store against the south wall: a tall steel freezer, frost at its seals, its read-out
-    this.box(1.3, 2.1, 0.75, 17.6, 1.05, -25.55, this.sm({ color: 0xd8dcdc, roughness: 0.35, metalness: 0.4 }), { solid: true, surface: 'metal' });
-    this.box(0.02, 1.9, 0.02, 17.6, 1.05, -25.17, M.darkSteel);
-    for (const s of [-1, 1]) this.box(0.04, 0.5, 0.05, 17.6 + s * 0.1, 1.15, -25.15, M.steel);
-    this.box(0.3, 0.12, 0.02, 17.6, 1.75, -25.17, this.sm({ color: 0x001a10, emissive: 0x2aff8a, emissiveIntensity: 1.0 }));
-    this.board(18.6, 1.6, -25.13, Math.PI, 0.5, 0.35, ['−80°C', 'SAMPLES'], 'notice');
+    // ---- A bench along the south wall: what they've been doing to the bits of it
+    this.put('off', 14.75, 0, -25.5, 0, (k) => LP.bench(k, 3.9, 77, ['microscope', 'rack', 'conical', 'petri', 'balance', 'round', 'bottles', 'pipettes', 'notebook'], { sink: 1.25 }));
+    this.collide(12.8, 0, -25.9, 16.7, 0.94, -25.1);
+    for (const x of [13.4, 14.75, 16.1]) this.glow('off', x, 1.3, -25.4, 0xdff4ff, 0.16, 1.5);
+    // ---- The cold store: the fridge of samples, the chest, a dewar breathing beside them
+    this.put('off', 17.22, 0, -25.56, 0, (k) => LP.sampleFridge(k));
+    this.collide(16.85, 0, -25.9, 17.59, 2.0, -25.23);
+    this.glow('off', 17.22, 1.2, -25.05, 0x9ad8ff, 0.2, 1.7);
+    this.put('off', 18.22, 0, -25.55, 0, (k) => LP.cryoChest(k));
+    this.collide(17.67, 0, -25.9, 18.77, 0.95, -25.2);
+    this.put('off', 19.06, 0, -25.55, 0.8, (k) => LP.dewar(k));
+    this.board(18.22, 1.62, -25.87, 0, 0.62, 0.42, ['−80°C', 'SAMPLES'], 'notice');
     // The desk by the cold store: the log, the paperwork piled up, the specimen labels
     this.desk(20.2, -25.4, Math.PI, 1.6, 0.75, true);
     this.scatter(20.2, -24.3, 1.0, 9);
     this.box(0.3, 0.3, 0.3, 19.6, 0.9, -25.55, M.cardboard);
     this.books(20.7, 0.76, -25.55, Math.PI, 5);
     // ---- A centrifuge and a rack of sample tubes on a trolley, by the glass
-    this.box(0.7, 0.04, 0.5, 20.4, 0.82, -21.0, M.steel);
-    this.box(0.7, 0.04, 0.5, 20.4, 0.3, -21.0, M.steel);
-    for (const [dx, dz] of [[-0.32, -0.22], [0.32, -0.22], [-0.32, 0.22], [0.32, 0.22]]) this.box(0.03, 0.82, 0.03, 20.4 + dx, 0.41, -21.0 + dz, M.darkSteel);
-    this.cyl(0.2, 0.22, 0.28, 20.25, 0.98, -21.0, M.beige, { seg: 18 });
-    this.cyl(0.16, 0.16, 0.02, 20.25, 1.13, -21.0, this.sm({ color: 0x1a2a2a, roughness: 0.2 }), { seg: 18 });
-    for (let k = 0; k < 8; k++) this.cyl(0.012, 0.012, 0.1, 20.5 + (k % 4) * 0.04, 0.9, -21.1 + Math.floor(k / 4) * 0.05, this.sm({ color: [0x2affb0, 0xffb02a, 0xc8ff6a][k % 3], transparent: true, opacity: 0.75, roughness: 0.1 }), { seg: 6 });
+    this.put('off', 20.4, 0, -21.0, 0, (k) => {
+      LP.trolley(k);
+      k.in(-0.2, 0.866, 0, 0, 0.1, 0, () => LP.centrifuge(k));
+      k.in(0.24, 0.866, 0.08, 0, 0.2, 0, () => LP.tubeRack(k, 6, 5));
+      k.in(0.1, 0.366, 0, 0, -0.3, 0, () => LP.iceBucket(k));
+    });
+    this.collide(19.95, 0, -21.25, 20.85, 0.9, -20.75);
     // A gurney with a sheet over something long, a tag on its toe
-    this.box(1.9, 0.05, 0.7, 21.6, 0.8, -22.9, M.steel, { solid: true, surface: 'metal' });
-    for (const [dx, dz] of [[-0.85, -0.3], [0.85, -0.3], [-0.85, 0.3], [0.85, 0.3]]) this.box(0.03, 0.8, 0.03, 21.6 + dx, 0.4, -22.9 + dz, M.darkSteel);
-    {
-      const sheet = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 1.2, 6, 14), this.sm({ color: 0xe8ece8, roughness: 0.9 }));
-      sheet.rotation.z = Math.PI / 2;
-      sheet.scale.set(1, 1, 0.75);
-      sheet.position.set(21.6, 0.96, -22.9);
-      this.group.add(sheet);
-      this.box(0.08, 0.04, 0.003, 22.55, 0.95, -22.75, M.beige, { rx: 0.3 });
-    }
+    this.put('off', 21.6, 0, -22.9, 0, (k) => RM.gurney(k));
+    this.collide(20.65, 0, -23.25, 22.55, 0.86, -22.55);
+    this.put('off', 23.896, 1.62, -23.05, -Math.PI / 2, (k) => LP.lightBox(k));
+    this.glow('off', 23.5, 1.62, -23.05, 0xbfe6f8, 0.16, 2.0);
+    this.put('off', 19.4, 0, -22.35, 0, (k) => LP.ivStand(k, null, 0x4cff70));
     // The corner desk under the open hatch (the way on), its chair pushed back, a box on it to step from
     this.desk(22.8, -24.8, Math.PI, 1.4, 0.8, false);
     this.chair(21.4, -23.4, 0.8, true);
@@ -3619,19 +3837,29 @@ export class Level17Builder {
     this.box(1.0, 0.03, 1.0, 22.3, 2.15, -24.8, M.ceiling, { rz: Math.PI / 2 - 0.25 });
     this.camera(23.8, 2.5, -14.2, Math.PI * 0.75);
     // A coffee machine on a cabinet by the glass (somebody's always here)
-    this.box(0.6, 0.85, 0.5, 23.55, 0.425, -21.6, M.beige, { solid: true });
-    this.box(0.35, 0.45, 0.32, 23.6, 1.08, -21.6, M.black);
-    this.box(0.04, 0.06, 0.04, 23.42, 1.0, -21.6, M.steel);
-    this.mug(23.45, 0.85, -21.85);
-    this.mug(23.62, 0.85, -21.32);
-    // Lab lights: four long cold-white fittings, steady
-    for (const [x, z] of [
-      [15, -17.2],
-      [21, -17.2],
-      [15, -23.4],
-      [20.5, -23.4]
-    ])
-      this.light(x, 2.6, z, 5.0, 8, false, 0xe8f4ff);
+    this.putRoom('off', 23.62, 0, -21.6, -Math.PI / 2, (k) => {
+      k.box('satin', LP.C.enamel, 0.62, 0.8, 0.5, 0, 0.45, 0, 0, 0, 0, 0.01);
+      k.box('satin', LP.C.black, 0.58, 0.06, 0.44, 0, 0.03, 0, 0, 0, 0, 0);
+      k.box('metal', 0xaab5ba, 0.66, 0.03, 0.54, 0, 0.865, 0, 0, 0, 0, 0.006);
+      for (const e of [-1, 1]) {
+        k.box('satin', LP.C.enamelDark, 0.285, 0.7, 0.014, e * 0.15, 0.46, 0.254, 0, 0, 0, 0.005);
+        k.rod('metal', LP.C.steel, [e * 0.04, 0.55, 0.285], [e * 0.04, 0.72, 0.285], 0.006, 7);
+      }
+      k.in(0, 0.88, -0.02, 0, 0, 0, () => RM.coffeeMachine(k));
+    });
+    this.collide(23.34, 0, -21.93, 23.9, 1.42, -21.27);
+    this.mug(23.45, 0.88, -21.87);
+    this.mug(23.47, 0.88, -21.32);
+    // The lights: cold fittings, kept low so the tanks do the lighting; the table under its lamp
+    for (const [x, z, on] of [[16.9, -15.6, 'on'], [19.1, -18.4, 'on'], [16.9, -18.4, 'dead'], [19.1, -15.6, 'half'], [20.0, -23.6, 'on'], [17.6, -21.6, 'half'], [13.4, -21.6, 'dead']] as [number, number, 'on' | 'dead' | 'half'][]) {
+      this.put('off', x, 2.597, z, Math.PI / 2, (k) => LP.ceilingLight(k, on));
+      if (on !== 'dead') this.glow('off', x, 2.2, z, 0xcfe8ff, on === 'on' ? 0.5 : 0.24, 3.0);
+    }
+    for (const [x, z, k, c] of [[18, -15.8, 2.5, 0xc4deff], [18, -18.6, 2.3, 0xc4deff], [15.4, -23.2, 3.6, 0xf0f6ff], [20.4, -23.4, 3.0, 0xcfe4ff]]) {
+      const l = new THREE.PointLight(c, k, 7.5, 1.6);
+      l.position.set(x, 2.3, z);
+      this.group.add(l);
+    }
     {
       const w0 = this.wp(18, -15.2);
       const w1 = this.wp(16.4, -15.4);
@@ -3883,7 +4111,15 @@ export class Level17Builder {
       { pos: V(23.0, 0, 3.92), yaw: 0, act: 'table', gun: diningGun, gunAt: V(22.75, 0, 3.75) }
     ];
     // ============ R6 the canteen: x 25..41, z 7..21, through the records room's north door
-    this.room(25, 7, 41, 21, 3.2, M.quarry);
+    const eatWall = takesGlow(new THREE.MeshStandardMaterial({ map: canteenWallTex(), color: 0xd2c6b2, roughness: 0.6 }));
+    const eatFloor = reflects(takesGlow(floorMat('quarry', 0.38)), 0.16);
+    eatFloor.color.setHex(0xc6b8a8);
+    const eatCeiling = takesGlow(new THREE.MeshStandardMaterial({ map: ceilingTex([178, 168, 146]), roughness: 0.92 }));
+    this.room(25, 7, 41, 21, 3.2, eatFloor, [], { region: 'canteen', ceiling: eatCeiling });
+    this.sheet('canteen', eatWall, '+z', 7.104, 25.1, 0, 40.9, 3.2, [[33.6, 0, 34.8, 2.2]], 2.4);
+    this.sheet('canteen', eatWall, '-z', 20.896, 25.1, 0, 40.9, 3.2, [], 2.4);
+    this.sheet('canteen', eatWall, '+x', 25.104, 7.1, 0, 20.9, 3.2, [[15, 0, 16.2, 2.2]], 2.4);
+    this.sheet('canteen', eatWall, '-x', 40.896, 7.1, 0, 20.9, 3.2, [[11.1, 1.0, 13.7, 2.55], [16.4, 1.0, 18.6, 2.55], [18.9, 1.0, 20.6, 2.55]], 2.4);
     this.wallX(7, 24.9, 41.1, 3.2, [[33.6, 34.8, 0, 2.2]]);
     this.wallX(21, 24.9, 41.1, 3.2);
     // Its east wall: three windows on to the city at night
@@ -4042,48 +4278,42 @@ export class Level17Builder {
     }
     this.wallZ(25, 6.9, 21.1, 3.2, [[15, 16.2, 0, 2.2]]);
     const canteenDoor = this.kickDoor('x', 7, 33.6, 34.8, 'CANTEEN', 1, 6);
-    // A wainscot of tiles round the walls, the tables in three rows of three, pillars between them
-    for (const [x0, z0, x1, z1] of [[25.1, 7.1, 33.55, 7.13], [34.85, 7.1, 40.9, 7.13], [25.1, 20.87, 40.9, 20.9]]) this.span(x0, 0, z0, x1, 1.1, z1, this.sm({ color: 0x8aa8a0, roughness: 0.35 }), false);
-    for (const x of [30.75, 35.25]) for (const z of [11.8, 15.0]) this.span(x - 0.25, 0, z - 0.25, x + 0.25, 3.2, z + 0.25, M.wallDark);
+    // The tables in three rows of three, pillars between them
+    [30.75, 35.25].forEach((x, i) => [11.8, 15.0].forEach((z, j) => {
+      this.putRoom('canteen', x, 0, z, 0, (k) => RM.pillar(k, 3.2, i * 2 + j));
+      const c = this.collide(x - 0.25, 0, z - 0.25, x + 0.25, 3.2, z + 0.25);
+      this.occluders.push(this.hidden(c.box));
+      for (const [dx, dz] of [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]) this.glow('canteen', x + dx, 3.02, z + dz, 0xffb868, 0.1, 1.5);
+    }));
     const tableAt: [number, number][] = [];
     for (const x of [28.5, 33, 37.5]) for (const z of [10.2, 13.4, 16.4]) tableAt.push([x, z]);
     tableAt.forEach(([x, z], i) => this.canteenTable(x, z, i === 1 ? 4 : i === 6 ? 0 : -1));
     // The serving counter along the north wall: steel, the sneeze glass, the trays of food under heat lamps
-    this.box(9.0, 0.92, 0.85, 32.5, 0.46, 19.85, M.steel, { solid: true, surface: 'metal' });
-    this.box(9.1, 0.04, 0.95, 32.5, 0.94, 19.85, M.darkSteel);
-    for (let k = 0; k < 8; k++) {
-      const x = 28.6 + k * 1.1;
-      this.box(0.9, 0.08, 0.5, x, 0.98, 19.95, M.darkSteel);
-      this.foodSpecs.push({ round: false, p: V(x, 1.035, 19.95), s: V(0.8, 0.06, 0.42), ry: 0, color: [0xc8a040, 0x8a3a1a, 0x4a7a2a, 0xe8d8a8, 0xa8501a][k % 5] });
-      this.box(0.5, 0.06, 0.2, x, 1.86, 19.95, this.sm({ color: 0x401000, emissive: 0xff7a2a, emissiveIntensity: 1.4 }));
-    }
-    for (const x of [28.1, 36.9]) this.cyl(0.015, 0.015, 0.9, x, 1.42, 19.6, M.steel, { seg: 6 });
-    this.box(8.9, 0.05, 0.35, 32.5, 1.92, 19.95, M.darkSteel);
+    const wells = Array.from({ length: 8 }, (_, k) => 28.6 + k * 1.1);
+    this.putRoom('canteen', 32.5, 0, 19.85, Math.PI, (k) => RM.servery(k, wells.map((x) => 32.5 - x)));
+    this.collide(28, 0, 19.425, 37, 0.96, 20.275);
+    wells.forEach((x, k) => {
+      this.foodSpecs.push({ round: false, p: V(x, 0.99, 19.95), s: V(0.86, 0.05, 0.46), ry: 0, color: [0xc8862a, 0x8a3416, 0x5a8a2a, 0xe0cc94, 0xa8481a][k % 5] });
+      this.glow('canteen', x, 1.5, 19.9, 0xff9a4a, 0.34, 1.7);
+      this.glow('canteen', x, 0.9, 19.3, 0xffb060, 0.05, 1.0);
+    });
+    this.putRoom('canteen', 32.5, 0, 20.896, Math.PI, (k) => RM.kitchen(k, 9));
+    for (const x of [28.95, 30.15, 34.85, 36.05]) this.glow('canteen', x, 2.0, 20.45, 0xfff0d0, 0.3, 2.0);
     this.board(32.5, 2.62, 20.88, Math.PI, 2.6, 0.72, ['TODAY', 'CHICKEN CURRY|3.50', 'CHIPS|1.20', 'SOUP OF THE DAY|2.00', 'THE USUAL|2.80'], 'menu');
-    // The sneeze glass over the food, on its two posts
-    {
-      const sneeze = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 0.42), new THREE.MeshStandardMaterial({ color: 0xd8f0ff, transparent: true, opacity: 0.18, roughness: 0.05, metalness: 0.2, depthWrite: false, side: THREE.DoubleSide }));
-      sneeze.position.set(32.5, 1.5, 19.47);
-      sneeze.rotation.x = -0.35;
-      sneeze.userData.glass = true;
-      this.group.add(sneeze);
-      this.box(8.8, 0.02, 0.03, 32.5, 1.7, 19.54, M.steel);
-    }
-    // The tray and cutlery stand at the counter's end: a steel trolley, the trays stacked on it, the cutlery caddy
-    this.box(0.62, 0.04, 0.5, 27.25, 0.88, 19.9, M.steel, { solid: true, surface: 'metal' });
-    this.box(0.62, 0.04, 0.5, 27.25, 0.3, 19.9, M.steel);
-    for (const [dx, dz] of [[-0.28, -0.22], [0.28, -0.22], [-0.28, 0.22], [0.28, 0.22]]) this.box(0.03, 0.88, 0.03, 27.25 + dx, 0.44, 19.9 + dz, M.darkSteel);
-    for (let k = 0; k < 9; k++) this.box(0.45, 0.02, 0.35, 27.18 + (k % 2) * 0.01, 0.91 + k * 0.022, 19.88, M.plastic);
-    this.box(0.16, 0.1, 0.24, 27.42, 0.95, 19.72, M.steel);
-    for (let k = 0; k < 3; k++) for (let j = 0; j < 4; j++) this.box(0.006, 0.1, 0.004, 27.37 + k * 0.05, 1.02, 19.63 + j * 0.05, this.sm({ color: 0xc8ccd2, roughness: 0.25, metalness: 0.9 }), { rz: (Math.random() - 0.5) * 0.3 });
-    // The drinks fridge, lit, its cans behind the glass
-    this.cooler(25.95, 20.45, 0, { w: 0.9, h: 1.95, d: 0.75, body: 0x1a1c20, glow: 0x9ad0ff, rows: 4, cols: 5, cans: true, panel: false });
-    this.box(2.2, 0.9, 0.6, 27.6, 0.45, 7.45, M.wood, { solid: true });
-    this.box(0.35, 0.5, 0.35, 27.0, 1.15, 7.45, M.black);
-    this.box(0.35, 0.5, 0.35, 27.6, 1.15, 7.45, M.steel);
-    for (let k = 0; k < 5; k++) this.mug(28.0 + k * 0.12, 0.9, 7.5);
+    // The stand of trays at the counter's end; the drinks fridge, lit; the hot drinks by the way in
+    this.putRoom('canteen', 27.2, 0, 19.9, Math.PI, (k) => RM.trayStand(k));
+    this.collide(26.85, 0, 19.65, 27.55, 0.92, 20.15);
+    this.putRoom('canteen', 25.98, 0, 20.5, Math.PI, (k) => RM.drinksFridge(k));
+    this.collide(25.53, 0, 20.12, 26.43, 1.95, 20.9);
+    this.glow('canteen', 25.98, 1.1, 19.85, 0xa8dcff, 0.42, 2.4);
+    this.putRoom('canteen', 27.6, 0, 7.43, 0, (k) => RM.drinksStation(k));
+    this.collide(26.48, 0, 7.1, 28.72, 0.92, 7.75);
     // The vending machines on the east wall, the TV over the far end
-    for (const [z, col] of [[9.0, 0xc81a1a], [10.2, 0x1a4ac8]] as [number, number][]) this.cooler(40.5, z, Math.PI / 2, { w: 1.0, h: 1.9, d: 0.8, body: col, glow: 0xcfe4ff, rows: 5, cols: 4, cans: false, panel: true });
+    ([[9.0, 0xa81c16, 'snax', 0xffe0b0], [10.2, 0x1c469c, 'fizz', 0xa8ccff]] as [number, number, 'snax' | 'fizz', number][]).forEach(([z, col, name, c], i) => {
+      this.putRoom('canteen', 40.5, 0, z, -Math.PI / 2, (k) => RM.vending(k, col, name, 21 + i * 8));
+      this.collide(40.08, 0, z - 0.5, 40.9, 1.9, z + 0.5);
+      this.glow('canteen', 39.75, 1.25, z, c, 0.4, 2.4);
+    });
     const tvC = document.createElement('canvas');
     tvC.width = 256;
     tvC.height = 144;
@@ -4098,45 +4328,52 @@ export class Level17Builder {
       this.live.add(scr);
       this.tvScreen(scr);
     }
-    // Bins, a mop and its bucket, the wet floor sign, plants, a clock
-    for (const [x, z] of [[25.6, 12.4], [40.4, 18.6]]) this.cyl(0.25, 0.22, 0.75, x, 0.375, z, M.darkSteel, { seg: 14, solid: true });
-    this.cyl(0.2, 0.18, 0.3, 38.8, 0.15, 8.2, M.yellow, { seg: 12 });
-    this.cyl(0.17, 0.17, 0.01, 38.8, 0.24, 8.2, this.sm({ color: 0x6a6a5a, roughness: 0.2 }), { seg: 12 });
-    this.box(0.08, 0.06, 0.1, 38.55, 0.33, 8.2, M.darkSteel);
-    this.cyl(0.012, 0.012, 1.3, 38.67, 0.74, 8.2, M.wood, { seg: 5, rz: 0.2 });
-    this.cyl(0.06, 0.09, 0.14, 38.8, 0.17, 8.2, this.sm({ color: 0xd8d0b8, roughness: 0.95 }), { seg: 8, rz: 0.2 });
-    {
-      const sgn = new THREE.Group();
-      sgn.position.set(37.8, 0, 8.5);
-      this.group.add(sgn);
-      for (const s of [-1, 1]) {
-        const p = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.62, 0.01), M.yellow);
-        // (an A: the two boards meeting at the top, splayed at the foot)
-        p.position.set(0, 0.3, s * 0.1);
-        p.rotation.x = -s * 0.28;
-        sgn.add(p);
-      }
-    }
+    // Where the trays go, a mop in its bucket, the board that says so, plants, a clock, what they're told to do
+    this.putRoom('canteen', 25.104, 0, 12.4, Math.PI / 2, (k) => RM.trayBin(k));
+    this.collide(25.1, 0, 12.05, 25.6, 1.12, 12.75);
+    this.putRoom('canteen', 40.896, 0, 14.35, -Math.PI / 2, (k) => RM.trayBin(k));
+    this.collide(40.4, 0, 14.0, 40.9, 1.12, 14.7);
+    this.putRoom('canteen', 38.8, 0, 8.0, 0.4, (k) => RM.mopBucket(k));
+    this.putRoom('canteen', 37.7, 0, 8.5, 0.5, (k) => RM.wetSign(k));
+    this.putRoom('canteen', 25.104, 2.55, 13.4, Math.PI / 2, (k) => RM.wallClock(k));
+    (['hands', 'spill', 'greens', 'shift'] as const).forEach((n, i) => {
+      const [x, z, ry] = [[30.6, 7.104, 0], [32.0, 7.104, 0], [36.6, 7.104, 0], [25.104, 18.2, Math.PI / 2]][i];
+      this.putRoom('canteen', x, 1.72, z, ry, (k) => RM.framed(k, n, 0.56));
+    });
     // A tray dropped on the floor by the door, its dinner across the tiles
-    this.box(0.42, 0.02, 0.3, 33.1, 0.01, 8.6, M.plastic, { ry: 0.7 });
-    this.cyl(0.11, 0.1, 0.015, 33.5, 0.008, 8.9, M.beige, { seg: 14 });
-    this.cyl(0.16, 0.16, 0.003, 33.3, 0.002, 9.05, this.sm({ color: 0x8a4a1a, roughness: 0.2 }), { seg: 12 });
+    this.putRoom('canteen', 33.1, 0, 8.6, 0.7, (k) => {
+      k.in(0, 0.03, 0, Math.PI - 0.06, 0, 0, () => k.box('satin', 0x6a3a22, 0.44, 0.012, 0.33, 0, 0, 0, 0, 0, 0, 0.004));
+      k.turn('satin', 0xe8e6dc, [[0, 0], [0.07, 0.002], [0.118, 0.014], [0.116, 0.018], [0.07, 0.007], [0, 0.006]], 0.34, 0.001, 0.3, 18);
+      k.add('fluid', 0x7a3a12, new THREE.CircleGeometry(0.17, 22), 0.2, 0.006, 0.16, -Math.PI / 2, 0, 0, 1.4, 1, 1);
+      for (let i = 0; i < 9; i++) k.ball('satin', [0x9a4a16, 0xc8862a, 0x5a7a2a][i % 3], 0.014 + (i % 3) * 0.005, 0.2 + Math.cos(i * 2.4) * 0.05 * (1 + (i % 4)), 0.012, 0.16 + Math.sin(i * 2.4) * 0.04 * (1 + (i % 3)), 1.2, 0.7, 1, 7);
+    });
     this.plantPot(25.6, 7.6);
     this.plantPot(40.4, 20.4);
-    this.cyl(0.18, 0.18, 0.03, 25.12, 2.5, 13.0, M.black, { rz: Math.PI / 2 });
-    this.cyl(0.16, 0.16, 0.032, 25.13, 2.5, 13.0, M.beige, { rz: Math.PI / 2 });
     this.board(25.12, 1.65, 10.2, Math.PI / 2, 1.2, 0.8, ['STAFF NOTICE', 'WASH YOUR CUPS', 'BOSS: NO-ONE IN', 'AFTER 2AM'], true);
     this.scatter(30.5, 14.5, 1.5, 8);
     this.scatter(36, 11, 1.2, 6);
-    // The lights: a fitting over every table (and the counter), steady; only four of them real lights,
-    // spread to light the room evenly (the scene lifts the fill in here too)
-    for (const x of [28.5, 33, 37.5]) for (const z of [10.2, 13.4, 16.4, 19.0]) {
-      this.box(1.4, 0.05, 0.36, x, 3.17, z, M.lamp);
-      this.box(1.46, 0.03, 0.42, x, 3.19, z, M.darkSteel);
+    // The lights: an enamel lamp hung over every table, warm; the kitchen's end cooler; the city's blue in at the windows
+    tableAt.forEach(([x, z]) => {
+      this.putRoom('canteen', x, 1.98, z, 0, (k) => RM.pendant(k, 1.217));
+      this.glow('canteen', x, 1.94, z, 0xffc078, 1.15, 3.1);
+      this.glow('canteen', x, 1.2, z, 0xffc078, 0.12, 2.6);
+    });
+    for (const x of [28.8, 32.5, 36.2]) {
+      this.putRoom('canteen', x, 3.197, 18.5, 0, (k) => RM.troffer(k, true));
+      this.glow('canteen', x, 2.85, 18.5, 0xffeccc, 0.42, 3.2);
     }
-    for (const [x, z] of [[29.4, 11.0], [36.6, 11.0], [29.4, 17.2], [36.6, 17.2]]) {
-      const l = new THREE.PointLight(0xfff2e0, 6.0, 12, 1.4);
-      l.position.set(x, 2.9, z);
+    for (const [x, z] of [[30.75, 8.5], [35.25, 8.5], [39.6, 12.4], [26.4, 11.8]]) this.putRoom('canteen', x, 3.197, z, 0, (k) => RM.troffer(k, true));
+    for (const [x, z] of [[30.75, 8.5], [35.25, 8.5], [39.6, 12.4], [26.4, 11.8]]) this.glow('canteen', x, 2.8, z, 0xffe4c0, 0.42, 3.4);
+    for (const [x, z] of [[28.5, 11.8], [37.5, 14.9], [33, 18.4 - 3.5]]) this.putRoom('canteen', x, 3.197, z, 0, (k) => RM.diffuser(k));
+    for (const z of [9.1, 17.6]) this.putRoom('canteen', 33, 3.2, z, 0, (k) => RM.sprinklers(k, 15.4, 0.12));
+    for (const [z, w] of [[12.4, 1], [17.5, 0.9], [19.75, 0.7]]) {
+      this.glow('canteen', 40.7, 1.9, z, 0x5a8aff, 0.4 * w, 3.4);
+      this.glow('canteen', 39.8, 1.2, z, 0x5a8aff, 0.12 * w, 2.8);
+    }
+    this.glow('canteen', 40.2, 2.1, 15.2, 0x9ab8ff, 0.16, 2.6);
+    for (const [x, z, k, c] of [[29.4, 11.4, 5.2, 0xffd2a0], [36.6, 11.4, 5.2, 0xffd2a0], [29.4, 16.0, 4.6, 0xffd2a0], [36.6, 16.0, 4.6, 0xffd2a0], [32.5, 18.6, 4.2, 0xffe6c4]]) {
+      const l = new THREE.PointLight(c, k, 11, 1.5);
+      l.position.set(x, 2.5, z);
       this.group.add(l);
     }
     // A vent in the ceiling over the aisle between the tables: its grille (it comes down), the duct's dark mouth over it
@@ -4220,10 +4457,10 @@ export class Level17Builder {
     for (let k = 0; k < 2; k++) this.box(1.2, 0.12, 1.0, 20.3, 0.06 + k * 0.12, 29.6, M.wood, { solid: k === 0 });
     for (const x of [15.4, 21.0]) this.box(0.02, 1.0, 6.8, x, 0.5, 27.6, M.yellow);
     {
-      const l = new THREE.PointLight(0xffc080, 4.5, 9, 1.5);
-      l.position.set(18.2, 4.0, 27.5);
+      const l = new THREE.PointLight(0xffc888, 9, 10, 1.4);
+      l.position.set(18.2, 4.0, 26.3);
       this.group.add(l);
-      this.box(0.6, 0.08, 0.3, 18.2, 4.55, 27.5, M.lamp);
+      this.box(1.2, 0.08, 0.3, 18.2, 4.55, 26.3, M.lamp);
     }
     this.board(21.2, 2.6, 23.92, Math.PI, 1.6, 0.5, ['BAY 2', 'KEEP CLEAR — DOOR IN USE'], 'hazard');
     for (const [x0, z0, x1, z1] of [[21.9, 8.4, 22.0, 23.6], [24.4, 8.4, 24.5, 23.6], [13.0, 13.8, 21.6, 13.9], [13.0, 17.8, 21.6, 17.9]]) this.box(x1 - x0, 0.004, z1 - z0, (x0 + x1) / 2, 0.002, (z0 + z1) / 2, M.yellow);
@@ -4338,6 +4575,7 @@ export class Level17Builder {
     // ---- Everything that doesn't move, drawn as a few meshes (one per material)
     this.buildFood();
     this.bake();
+    this.foldKits();
     for (const [o, name] of this.toRegionNamed) this.regionGroups.get(name)!.attach(o);
     for (const o of this.toRegion) {
       const at = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());

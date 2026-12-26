@@ -78,6 +78,11 @@ export class Enemy {
     | ((e: Enemy, hitPoint: THREE.Vector3, bulletDir: THREE.Vector3, hitPart: string, impulseScale: number, opts: { wound?: boolean; keepWeapon?: boolean }) => boolean)
     | null = null;
   settled = false;
+
+  /** Where he is: his feet while he's on them, the middle of him once he's down. */
+  whereabouts(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(!this.living && this.ragdoll.length ? this.ragdoll[0].container.position : this.root.position);
+  }
   /** Times he's been landed on, lying there. */
   private jolts = 0;
 

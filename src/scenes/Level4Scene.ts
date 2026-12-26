@@ -20,6 +20,7 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { RaviThought } from '../ui/RaviThought';
 import { CaptiveHands } from '../entities/CaptiveHands';
+import { ShotgunV2Viewmodel } from '../entities/ShotgunV2Viewmodel';
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (v: number): number => {
@@ -249,6 +250,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
     this.flashPool = new MuzzleFlashPool(this.scene);
     Enemy.flashPool = this.flashPool;
 
+    this.ctx.audio.deadRoom = true;
     // Just the pistol on the walk in: the shotgun is Sanjay's, till he gives it.
     this.arsenal = new Arsenal(
       {
@@ -297,7 +299,8 @@ export class Level4Scene extends CombatScene<Level4Data> {
     }
 
     // The gun, across his lap, until he passes it up
-    this.propGun = this.shotgunProp();
+    // (the very gun he gets: the hand-over changes nothing about it)
+    this.propGun = ShotgunV2Viewmodel.prop();
     this.propGun.position.copy(this.level.woundedSpot).add(new THREE.Vector3(0.12, 0.28, 0.5));
     this.propGun.rotation.set(0, Math.PI / 2 + 0.25, 0.12);
     this.scene.add(this.propGun);
@@ -416,6 +419,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
   }
 
   exit(): void {
+    this.ctx.audio.deadRoom = false;
     this.lampBudget.dispose();
     for (const u of this.unsubs) u();
     document.removeEventListener('keydown', this.keyHandler);
@@ -455,38 +459,6 @@ export class Level4Scene extends CombatScene<Level4Data> {
   }
 
   // -------------------------------------------------------------- the scene
-
-  /**
-   * The shotgun as a world object, laid across his lap. Same proportions as
-   * the viewmodel so the hand-over does not change its shape.
-   */
-  private shotgunProp(): THREE.Group {
-    const g = new THREE.Group();
-    const blue = new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.5, metalness: 0.6 });
-    const wood = new THREE.MeshStandardMaterial({ color: 0x5a3d24, roughness: 0.8 });
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.62, 10), blue);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.052, -0.26);
-    g.add(barrel);
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.54, 8), blue);
-    tube.rotation.x = Math.PI / 2;
-    tube.position.set(0, 0.02, -0.24);
-    g.add(tube);
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.072, 0.24), blue);
-    receiver.position.set(0, 0.05, 0.06);
-    g.add(receiver);
-    const pump = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.17), wood);
-    pump.position.set(0, 0.026, -0.2);
-    g.add(pump);
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.085, 0.3), wood);
-    stock.position.set(0, 0.045, 0.32);
-    stock.rotation.x = -0.09;
-    g.add(stock);
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.05, 0.06), wood);
-    grip.position.set(0, 0.018, 0.18);
-    g.add(grip);
-    return g;
-  }
 
   /** Walking up on him hands control over to the script. */
   private beginTalk(): void {

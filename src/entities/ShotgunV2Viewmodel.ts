@@ -106,14 +106,10 @@ export class ShotgunV2Viewmodel {
     this.root.position.copy(this.basePos);
     this.root.add(this.gun);
     const V2 = ShotgunV2Viewmodel;
-    // gun-local point of the pump gun → where it lands on this one
-    const at = (x: number, y: number, z: number): THREE.Vector3 =>
-      new THREE.Vector3(x * V2.WIDE, V2.MODEL_Y + (y - V2.MODEL_Y) * V2.TALL, V2.MODEL_Z + (z - V2.MODEL_Z) * V2.LEN);
+    const at = V2.at;
 
     // The model: +X muzzle, so its X is the length, Z the width
-    this.model.rotation.y = Math.PI / 2;
-    this.model.scale.set(V2.SCALE * V2.LEN, V2.SCALE * V2.TALL, V2.SCALE * V2.WIDE);
-    this.model.position.set(0, V2.MODEL_Y, V2.MODEL_Z);
+    V2.seat(this.model);
     this.gun.add(this.model);
     this.model.add(this.forend);
 
@@ -138,7 +134,7 @@ export class ShotgunV2Viewmodel {
     this.load = new ShellReload(ShotgunV2Viewmodel.loading(this.gun, handShell()));
     this.load.onEvent = (e) => this.onReloadEvent?.(e);
 
-    this.buildBulk(at);
+    V2.buildBulk(this.gun);
 
     // The muzzle: on the bore, at the end of the barrel
     this.muzzle.position.set(0, at(0, 0.042, 0).y, at(0, 0, -0.509).z);
@@ -179,8 +175,34 @@ export class ShotgunV2Viewmodel {
     });
   }
 
+  /** gun-local point of the pump gun → where it lands on this one */
+  private static at(x: number, y: number, z: number): THREE.Vector3 {
+    const V2 = ShotgunV2Viewmodel;
+    return new THREE.Vector3(x * V2.WIDE, V2.MODEL_Y + (y - V2.MODEL_Y) * V2.TALL, V2.MODEL_Z + (z - V2.MODEL_Z) * V2.LEN);
+  }
+
+  /** The glb turned, stretched and placed in the gun's frame. */
+  private static seat(model: THREE.Group): void {
+    const V2 = ShotgunV2Viewmodel;
+    model.rotation.y = Math.PI / 2;
+    model.scale.set(V2.SCALE * V2.LEN, V2.SCALE * V2.TALL, V2.SCALE * V2.WIDE);
+    model.position.set(0, V2.MODEL_Y, V2.MODEL_Z);
+  }
+
+  /** The whole gun, saddle, shells and all, to lie about in the world or in somebody else's hands: the gun's own frame, muzzle down −Z. */
+  static prop(): THREE.Group {
+    const g = new THREE.Group();
+    const model = new THREE.Group();
+    ShotgunV2Viewmodel.seat(model);
+    g.add(model);
+    ShotgunV2Viewmodel.buildBulk(g);
+    withShotgun((glb) => model.add(glb));
+    return g;
+  }
+
   /** The prototype's add-ons, in gun-local metres. */
-  private buildBulk(at: (x: number, y: number, z: number) => THREE.Vector3): void {
+  private static buildBulk(gun: THREE.Group): void {
+    const at = ShotgunV2Viewmodel.at;
     const metal = new THREE.MeshStandardMaterial({ color: 0x2a2d32, metalness: 0.75, roughness: 0.42 });
     const rubber = new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.95 });
     const red = new THREE.MeshStandardMaterial({ color: 0xb32222, roughness: 0.55 });
@@ -189,7 +211,7 @@ export class ShotgunV2Viewmodel {
       const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
       b.position.set(x, y, z);
       b.frustumCulled = false;
-      this.gun.add(b);
+      gun.add(b);
       return b;
     };
     const zRecv = at(0, 0, 0.0).z;
@@ -205,7 +227,7 @@ export class ShotgunV2Viewmodel {
       const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0106, 0.0106, 0.011, 10), brass);
       b.position.y = 0.027;
       sh.add(b);
-      this.gun.add(sh);
+      gun.add(sh);
     }
 
     // A thick recoil pad on the butt

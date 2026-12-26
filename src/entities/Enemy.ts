@@ -3673,12 +3673,26 @@ export class Enemy {
     }
   }
 
-  launch(v: THREE.Vector3): void {
+  launch(v: THREE.Vector3, tumble = 0): void {
+    // (`tumble`, rad/s: head over heels the way he's going, about his middle)
+    const c = this.ragdollByName.get('torso')?.position;
+    const h = Math.hypot(v.x, v.z) || 1;
+    const wx = (tumble * v.z) / h;
+    const wz = (-tumble * v.x) / h;
     for (const { body } of this.ragdoll) {
       body.wakeUp();
       body.velocity.x += v.x;
       body.velocity.y += v.y;
       body.velocity.z += v.z;
+      if (!tumble || !c) continue;
+      const rx = body.position.x - c.x;
+      const ry = body.position.y - c.y;
+      const rz = body.position.z - c.z;
+      body.velocity.x -= wz * ry;
+      body.velocity.y += wz * rx - wx * rz;
+      body.velocity.z += wx * ry;
+      body.angularVelocity.x += wx;
+      body.angularVelocity.z += wz;
     }
   }
 

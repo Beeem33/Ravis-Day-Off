@@ -210,6 +210,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     Enemy.flashPool = this.flashPool;
     this.decals = new BloodDecalSystem(this.scene);
 
+    this.ctx.audio.deadRoom = true;
     // He walks in with the pistol out.
     // Built after the particles, which the arsenal holds on to.
     this.arsenal = new Arsenal(
@@ -348,6 +349,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
   }
 
   exit(): void {
+    this.ctx.audio.deadRoom = false;
     for (const u of this.unsubs) u();
     this.lights.dispose();
     for (const ai of this.agentAI) ai?.dispose();

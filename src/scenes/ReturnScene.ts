@@ -1147,6 +1147,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
   /** One of them by the gates turns, sees him, and calls it in. */
   private beginSpotted(): void {
     this.setStage('spotted');
+    // (no music under the tank, the round or the ceiling: it's back when he's got the can in front of him)
+    InvasionSong.quiet(this.ctx.audio, 1.4);
     this.setObjective('');
     const { audio } = this.ctx;
     this.slow.target = 0.55;
@@ -1917,7 +1919,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
 
   private beginDown(): void {
     this.setStage('down');
-    InvasionSong.hold(this.ctx.audio);
     this.ctx.audio.effortGrunt?.();
   }
 
@@ -1941,6 +1942,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
       if (this.canSpin) this.canSpin.rotation.x = k * (Math.PI * 4 + CAN_REST_ROLL);
       if (this.canT >= 1 && this.stage === 'down') {
         this.setStage('drinkQte');
+        InvasionSong.hold(this.ctx.audio);
         this.prompt.show(keyName(Controls.key('drink') ?? 'KeyG'), 'DRINK DEADBULL TO HEAL');
         this.heartT = 0;
       }

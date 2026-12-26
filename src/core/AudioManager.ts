@@ -304,6 +304,9 @@ export class AudioManager {
   }
   private static readonly GUNS = new Set(['pistol', 'ak', 'shotgun', 'others']);
 
+  /** Carpet, ceiling tiles and low rooms: his shotgun's a bang and that's all, without the long ring-out it was recorded with. */
+  deadRoom = false;
+
   private hushed = false;
 
   /** Every sound but the music faded out (Ravi's death), or back up to its level. */
@@ -406,7 +409,7 @@ export class AudioManager {
   }
 
   /** What's sounding now, by group: a gun talks over its own last shot. */
-  private recVoices = new Map<string, { src: AudioBufferSourceNode; g: GainNode; level: number }[]>();
+  private recVoices = new Map<string, { src: AudioBufferSourceNode; g: GainNode; level: number; /** When it's cut short (ctx time). */ ends: number }[]>();
 
   /**
    * Play a recording now; false if it isn't loaded yet. `group` is whose
@@ -457,7 +460,7 @@ export class AudioManager {
         old.g.gain.setTargetAtTime(0, t, cut);
         old.src.stop(t + cut * 7);
       }
-      const v = { src, g, level: gain };
+      const v = { src, g, level: gain, ends: o.length ? t + o.length * 0.5 : Infinity };
       live.push(v);
       src.onended = () => {
         const i = live.indexOf(v);
@@ -471,7 +474,7 @@ export class AudioManager {
   /** Bring a group's own ring-out down to `k` of itself, so what comes next is heard over it. */
   private duck(group: string, k: number): void {
     const t = this.ctx?.currentTime ?? 0;
-    for (const v of this.recVoices.get(group) ?? []) v.g.gain.setTargetAtTime(v.level * k, t, 0.02);
+    for (const v of this.recVoices.get(group) ?? []) if (t < v.ends) v.g.gain.setTargetAtTime(v.level * k, t, 0.02);
   }
 
   private lastCut = '';
@@ -1272,7 +1275,7 @@ export class AudioManager {
   /** `power` 2: V2, which hits like two of them. */
   shotgunBlast(power = 1): void {
     if (!this.ctx) return;
-    if (this.rec('shotgun', power > 1 ? SHOTGUN_V2_LEVEL : SHOTGUN_LEVEL, { rate: SHOTGUN_RATE * (0.985 + Math.random() * 0.03), bass: 4.5, lowpass: 9000, group: 'shotgun', cut: 0.09 })) return;
+    if (this.rec('shotgun', power > 1 ? SHOTGUN_V2_LEVEL : SHOTGUN_LEVEL, { rate: SHOTGUN_RATE * (0.985 + Math.random() * 0.03), bass: 4.5, lowpass: 9000, group: 'shotgun', cut: 0.09, length: this.deadRoom ? 0.36 : undefined })) return;
     if (power > 1) this.shotgunSynth();
     this.shotgunSynth();
   }

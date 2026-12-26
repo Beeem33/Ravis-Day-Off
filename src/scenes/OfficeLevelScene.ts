@@ -330,7 +330,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     this.caption = new Caption(this.ctx.uiRoot);
     if (this.hall) {
       this.peopleHall(this.hall);
-      InvasionSong.start(audio);
+      InvasionSong.hold(audio);
     }
     else this.wakeFloor();
 

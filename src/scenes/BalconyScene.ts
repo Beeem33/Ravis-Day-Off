@@ -14,7 +14,7 @@ import { stairBFloor } from '../environment/StairB';
 import { GalleryFx } from '../fx/GalleryFx';
 import { FPSPlayer } from '../entities/FPSPlayer';
 import { WeaponViewmodel } from '../entities/WeaponViewmodel';
-import { DropKickViewmodel } from '../entities/DropKickViewmodel';
+import { GalleryKick } from '../entities/GalleryKick';
 import { Enemy } from '../entities/Enemy';
 import { FloorPlanner } from '../entities/FloorPlanner';
 import { armWithAK } from '../entities/AkModel';
@@ -111,7 +111,9 @@ export class BalconyScene extends CombatScene<BalconyData> {
   static noVending = true;
 
   private weapon!: WeaponViewmodel;
-  private dropKick!: DropKickViewmodel;
+  private dropKick!: GalleryKick;
+  /** The boots are on the lookout's back: not off it, and over, yet. */
+  private booted = false;
   private hud!: FPSHUD;
   private prompt!: QtePrompt;
   private slow!: SlowMo;
@@ -131,6 +133,7 @@ export class BalconyScene extends CombatScene<BalconyData> {
   private lookout!: Enemy;
   /** The kick's fall: until he lands below. */
   private falling = false;
+  private fallT = 0;
   /** Seconds since the kick tore the top rail out (-1: it's whole). */
   private railT = -1;
   private fallVoice: { set(distance: number): void; stop(): void } | null = null;
@@ -208,15 +211,21 @@ export class BalconyScene extends CombatScene<BalconyData> {
       else if (e === 'rack') audio.slideRack();
       else if (e === 'done') this.ammo = MAG_SIZE;
     };
-    this.dropKick = new DropKickViewmodel(this.player.camera);
+    this.dropKick = new GalleryKick(this.scene, this.player.camera);
     this.dropKick.onEvent = (e) => {
-      if (e === 'launch') audio.kickWhoosh();
-      else if (e === 'impact') this.kickLands();
-      else if (e === 'land') audio.backLanding();
-      else if (e === 'up') audio.scuff();
+      if (e === 'step') audio.footstep(true, false);
+      else if (e === 'launch') audio.effortGrunt(0.8);
+      else if (e === 'fire') audio.kickWhoosh();
+      else if (e === 'impact') this.bootsOn();
+      else if (e === 'drive') this.kickLands();
+      else if (e === 'land') {
+        audio.backLanding();
+        // (and the world catches up with him)
+        this.slow.target = 0.8;
+        this.slow.rate = 3;
+      } else if (e === 'up') audio.scuff();
       else if (e === 'done') {
         this.player.cinematic = false;
-        this.endKickRun();
         this.setStage('after');
         this.setObjective('THE STAIRS — END OF THE GALLERY');
       }
@@ -412,6 +421,12 @@ export class BalconyScene extends CombatScene<BalconyData> {
   private poseLookout(): void {
     const e = this.lookout;
     if (!e.alive) return;
+    if (this.booted) {
+      // Both boots between his shoulder blades: chest out over the rail, head snapped back, hands off it
+      const k = Math.max(0, this.dropKick.planted);
+      e.pose = { handR: V(0.5, 1.3 + 0.15 * k, -0.3 + 0.2 * k), handL: V(-0.52, 1.34 + 0.12 * k, -0.26 + 0.2 * k), curl: 0.1, lean: -0.3 - 0.12 * k, head: new THREE.Euler(0.75, 0.1, 0) };
+      return;
+    }
     const point = (this.t % 7) > 5.6;
     const sway = Math.sin(this.t * 0.7) * 0.25;
     e.pose = point
@@ -648,15 +663,14 @@ export class BalconyScene extends CombatScene<BalconyData> {
     // Movement and the gun
     const free = this.stage === 'walk' || this.stage === 'after';
     const busy = this.dropKick.engaged || !free;
-    this.runKick(this.dropKick, dt);
-    this.dropKick.update(dt);
+    this.dropKick.update(this.realDt, this.player);
     const aiming = free && input.rightHeld && input.pointerLocked && !this.weapon.reloading && !busy && this.stage !== 'walk';
     this.player.aiming = aiming;
     this.player.update(dt, this.level.colliders);
-    this.dropKick.applyCamera(this.player);
+    this.dropKick.apply(this.player);
     this.weapon.stow = this.dropKick.engaged ? Math.min(1, this.weapon.stow + this.realDt * 6) : Math.max(0, this.weapon.stow - this.realDt * 4);
     this.weapon.update(dt, this.player, this.player.lastMouseDX, this.player.lastMouseDY, aiming);
-    const targetFov = this.stage === 'kickQte' ? 62 : 74 - 22 * this.weapon.aimBlend;
+    const targetFov = this.stage === 'kickQte' ? 62 : this.dropKick.engaged ? 70 : 74 - 22 * this.weapon.aimBlend;
     const fov = this.player.camera.fov + (targetFov - this.player.camera.fov) * Math.min(1, this.realDt * 8);
     if (Math.abs(this.player.camera.fov - fov) > 0.01) {
       this.player.camera.fov = fov;
@@ -693,6 +707,12 @@ export class BalconyScene extends CombatScene<BalconyData> {
   private updateStage(): void {
     const { input } = this.ctx;
     const p = this.player;
+    if (this.falling) {
+      const base = this.lookout.corpseBase();
+      this.fallVoice?.set(base.distanceTo(p.position));
+      this.fallT += this.realDt;
+      if (base.y < this.level.lowerY + 0.9 || this.fallT > 4) this.lookoutLands(base);
+    }
     switch (this.stage) {
       case 'walk': {
         // Through the fire door onto the gallery, and there he is
@@ -706,14 +726,8 @@ export class BalconyScene extends CombatScene<BalconyData> {
         if (input.wasPressed('KeyQ')) this.kick();
         break;
       }
-      case 'kicking': {
-        if (this.falling) {
-          const base = this.lookout.corpseBase();
-          this.fallVoice?.set(base.distanceTo(p.position));
-          if (base.y < this.level.lowerY + 0.9 || this.stageT > 4) this.lookoutLands(base);
-        }
+      case 'kicking':
         break;
-      }
       case 'after':
       case 'leaving':
         this.updateExit();
@@ -776,22 +790,32 @@ export class BalconyScene extends CombatScene<BalconyData> {
   }
 
   private kick(): void {
-    if (!this.dropKick.start()) return;
+    if (!this.dropKick.start(this.player, this.lookout.position)) return;
     this.prompt.hit();
     this.setStage('kicking');
     this.player.aiming = false;
-    this.beginKickRun(this.lookout);
-    // The run-up and the kick at a crawl; the world catches up as he goes over
-    this.slow.target = 0.35;
+    // The world at a crawl round him; it catches up as the man goes over
+    this.slow.target = 0.3;
     this.slow.rate = 6;
   }
 
-  /** Both boots in his back: through the glass, and over. */
+  /** Both boots in his back, and for a breath that's all there is. */
+  private bootsOn(): void {
+    if (!this.lookout.alive) return;
+    this.booted = true;
+    this.ctx.audio.kickImpact();
+    CameraFX.kick('shotgun');
+    this.slow.target = 0.3;
+    this.slow.rate = 20;
+  }
+
+  /** His legs drive out: through the glass, and over. */
   private kickLands(): void {
     const e = this.lookout;
     if (!e.alive) return;
     InvasionSong.go(this.ctx.audio);
-    this.dropKick.hit = true;
+    this.booted = false;
+    this.fallT = 0;
     const { audio } = this.ctx;
     const chest = e.position.clone().add(V(0, 1.27, 0));
     const fwd = this.player.forwardDir().setY(0).normalize();
@@ -811,15 +835,13 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.fx.kick(e.position, fwd);
     e.pose = null;
     this.killEnemy(e, chest, fwd.clone().multiplyScalar(0.55).setY(0.84), true, false, 'torso', 1.2, { wound: false });
-    // Out over the rail and down: up a little, mostly out
-    e.launch(V(fwd.x * 6.8, 3.6, fwd.z * 6.8 - 1.2));
-    audio.kickImpact();
+    // Out over the rail and down: up a little, mostly out, and head first
+    e.launch(V(fwd.x * 6.8, 3.2, fwd.z * 6.8 - 1.2), 3.4);
     this.fallVoice = audio.fallScream();
     this.falling = true;
-    CameraFX.kick('shotgun');
     // He's over: let the fall itself be slow
-    this.slow.target = 0.25;
-    this.slow.rate = 8;
+    this.slow.target = 0.32;
+    this.slow.rate = 12;
     this.ctx.bus.emit(Events.Sound, { position: e.position.clone(), radius: 30, kind: 'impact' });
   }
 

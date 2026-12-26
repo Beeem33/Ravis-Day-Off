@@ -26,6 +26,7 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { RangeTouchControls } from '../ui/RangeTouchControls';
 import { TOUCH } from '../core/Touch';
 import { RangeBlaster } from './RangeBlaster';
+import { RangeGunmen } from './RangeGunmen';
 import type { RangeGore } from './RangeGore';
 import type { DeathsHall, RangeDeaths } from './RangeDeaths';
 import type { RangeBlood } from './RangeBlood';
@@ -72,7 +73,8 @@ const ARMOUR_LETS = { torso: 0.6, head: 0.5 };
 
 /**
  * The testing range, from the admin panel: a long concrete hall with
- * dummies that stand where they're put and face Ravi, and everything he can
+ * dummies that face Ravi over a pistol, step about and fire blanks (the moves
+ * B filmed: RangeGunmen; M holds them all on one), and everything he can
  * carry: all three guns (the quad-barrel too), the launcher, the Uzis,
  * grenades that never run out, Deadbull and both vending drinks without
  * limit — Amped's dust clap included. Nothing here shoots back.
@@ -129,6 +131,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private uziFiring = false;
   /** Phones: the range's own buttons over the game's. */
   private touch: RangeTouchControls | null = null;
+  /** What the dummies do on their feet: B's own moves, off his video. M goes through them. */
+  private gunmen!: RangeGunmen;
   private enemies: Enemy[] = [];
   private corpses: Enemy[] = [];
   private pooled = new Set<Enemy>();
@@ -477,6 +481,13 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.hud.show();
     this.hud.setGrenades(this.arsenal.grenades);
     this.hud.setCounter('DUMMIES DOWN', 0);
+    this.gunmen = new RangeGunmen({
+      audio,
+      colliders: () => this.level.colliders,
+      player: () => this.player.position,
+      dropMag: (pose) => this.dropMagazine(pose),
+      bounds: { halfW: HALF_W, back: BACK, front: FRONT }
+    });
     this.buildUi();
     if (TOUCH) {
       // The help starts folded on a phone (RANGE → HELP opens it): the screen's busy enough
@@ -516,6 +527,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
             items: [
               { label: '+ DUMMY', code: 'KeyN', keep: true },
               { label: '+ ROW', code: 'KeyB', keep: true },
+              { label: 'MOVES', code: 'KeyM', keep: true, on: () => this.gunmen.move !== 'ALL' },
               { label: 'ARMOUR', code: 'KeyU', keep: true, on: () => this.armourMode },
               { label: 'SLOW DEATH', code: 'KeyY', keep: true, on: () => this.slowDeaths },
               { label: 'KICK V2', code: 'KeyZ', keep: true, on: () => this.kickV2Mode },
@@ -621,6 +633,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         `<b>TESTING RANGE</b>\n<span class="rh-body">` +
         `WEAPONS · DRINKS · RANGE: trays on the left\n` +
         `Uzis: FIRE shoots both\nAlien arms: FIRE grabs (hold, swing),\n  ACID spits\n` +
+        `MOVES: the dummies' animations, all or one at a time (${this.gunmen.move})\n` +
         `PROTO V2: shotgun prototype, limbs come off\nARMOUR: new dummies plated (${this.armourMode ? 'ON' : 'OFF'})\n` +
         `SLOW DEATH: shot, 2 in 5 clutch it and stagger (arm/leg: all, longer); V2 leg off, they crawl (${this.slowDeaths ? 'ON' : 'OFF'})\n` +
         `KICK V2: full-body tuck-and-fire drop kick (${this.kickV2Mode ? 'ON' : 'OFF'})\n` +
@@ -633,6 +646,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>TESTING RANGE</b>   [I] hide\n` +
       `<span class="rh-body">` +
       `<b>N</b>  dummy at crosshair\n<b>B</b>  row of 5 at crosshair\n<b>K</b>  clear the range\n` +
+      `<b>M</b>  their moves: all, or one at a time (now: ${this.gunmen.move})\n` +
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
       `<b>1-3</b> pistol · shotgun V2 (and the quad, L) · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
@@ -661,6 +675,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       this.hp.set(e, ARMOURED_HP);
     }
     this.scene.add(e.root);
+    this.gunmen.arm(e);
     this.enemies.push(e);
     for (const part of e.parts) this.level.shootables.push(part);
     return e;
@@ -685,6 +700,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private dropBody(e: Enemy): void {
     this.gore.dropFor(e);
     this.hp.delete(e);
+    this.gunmen.forget(e);
     e.removeCorpse();
     const parts = new Set<THREE.Object3D>(e.parts);
     this.level.shootables = this.level.shootables.filter((o) => !parts.has(o));
@@ -711,8 +727,11 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   }
 
   private updateDummies(dt: number): void {
+    this.gunmen.tick(dt);
     for (const e of this.enemies) {
-      if (e.alive && !e.beingExecuted && !this.blaster.owns(e) && !this.deaths.has(e) && !this.reacts.has(e) && !e.hold) e.faceToward(this.player.position, dt, 3);
+      const own = e.alive && !e.beingExecuted && !this.blaster.owns(e) && !this.deaths.has(e) && !this.reacts.has(e) && !e.hold;
+      if (own) e.faceToward(this.player.position, dt, 3);
+      this.gunmen.update(e, dt, own);
       e.update(dt);
     }
     // The dead moved on to the corpse list; settled ones get their pool
@@ -720,6 +739,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       const e = this.enemies[i];
       if (e.alive) continue;
       this.enemies.splice(i, 1);
+      this.gunmen.forget(e);
       this.corpses.push(e);
     }
     for (const c of this.corpses) {
@@ -1359,6 +1379,11 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       }
       if (input.wasPressed('KeyK')) {
         this.clearRange();
+        this.updateHelp();
+      }
+      if (input.wasPressed('KeyM')) {
+        this.gunmen.next();
+        audio.uiBeep(true);
         this.updateHelp();
       }
       if (input.wasPressed('KeyU')) {

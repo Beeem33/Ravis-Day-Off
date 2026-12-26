@@ -3374,6 +3374,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.ctx.audio.explosion(dist);
     this.flashPool.flash(at, 30);
     this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - dist / 30, 0, 1));
+    const torn: Enemy[] = [];
     for (const g of this.guards) {
       const e = g.e;
       if (!e.alive) continue;
@@ -3388,7 +3389,9 @@ export class Level18Scene extends CombatScene<Level18Data> {
       away.normalize();
       this.killEnemy(e, e.position.clone().add(V(0, 1, 0)), away.clone().setY(0.6).normalize(), true, false, 'torso', 4);
       e.launch(away.multiplyScalar(6 - Math.min(5, d)).add(V(0, 4, 0)));
+      torn.push(e);
     }
+    this.blowApart(at, r, torn);
     const pd = p.position.clone().add(V(0, 1, 0)).distanceTo(at);
     if (pd < r * 0.85 && p.alive) p.kill(what, at);
     else if (pd < r * 1.2 && p.alive) p.hit(what, at);

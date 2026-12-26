@@ -3,6 +3,7 @@ import { loadGlb } from '../core/loadGlb';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Enemy } from './Enemy';
 import { foldProp } from '../environment/foldProp';
+import { LevelGunman } from './LevelGunman';
 
 /**
  * The AK-47 model, loaded and parsed once for the whole game.
@@ -100,11 +101,11 @@ function floats(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): TH
   return new THREE.BufferAttribute(out, 3);
 }
 
-function bakeLite(t: THREE.Group): { geos: THREE.BufferGeometry[]; mats: THREE.Material[] } {
+function bakeLite(t: THREE.Group, to?: THREE.Matrix4): { geos: THREE.BufferGeometry[]; mats: THREE.Material[] } {
   t.updateMatrixWorld(true);
   // Template space → weapon space, as the agents carry it: turned so the
   // barrel runs down −Z, and at their scale
-  const toWeapon = new THREE.Matrix4()
+  const toWeapon = to ?? new THREE.Matrix4()
     .makeRotationY(Math.PI / 2)
     .multiply(new THREE.Matrix4().makeScale(AK_SCALE, AK_SCALE, AK_SCALE))
     .multiply(t.matrixWorld.clone().invert());
@@ -168,9 +169,11 @@ function fullAK(copy: THREE.Group): THREE.Group {
 /**
  * Put a real AK in an agent's hands, in place of the stand-in rifle: baked
  * down, or with `full` the whole model — for the few seen from a couple of
- * metres away in a cutscene, where the wood grain shows.
+ * metres away in a cutscene, where the wood grain shows. One of the
+ * Collective's men comes with the moves to go with it (LevelGunman).
  */
 export function armWithAK(e: Enemy, full = false): void {
+  if (LevelGunman.give(e, full)) return;
   const equip = (model: THREE.Group): void => e.equipWeapon(model, akPoint(AK_GRIP), akPoint(AK_GUARD), akPoint(AK_MUZZLE));
   if (full) withAK((copy) => equip(fullAK(copy)));
   else withTemplate((t) => equip(liteAK(t)));
@@ -221,7 +224,9 @@ function issueParts(t: THREE.Group): { geo: THREE.BufferGeometry; mat: THREE.Mat
  * it, each a group of its own in the gun's frame. Baked once, shared by every copy.
  */
 let worked: Record<'body' | 'mag' | 'bolt', THREE.Group> | null = null;
-export function withWorkedAK(fn: (gun: Record<'body' | 'mag' | 'bolt', THREE.Group>) => void): void {
+/** The same, baked down as liteAK is, for a level full of them. */
+let workedLite: Record<'body' | 'mag' | 'bolt', THREE.Group> | null = null;
+export function withWorkedAK(fn: (gun: Record<'body' | 'mag' | 'bolt', THREE.Group>) => void, light = false): void {
   withTemplate((t) => {
     if (!worked) {
       const copy = t.clone(true);
@@ -246,7 +251,17 @@ export function withWorkedAK(fn: (gun: Record<'body' | 'mag' | 'bolt', THREE.Gro
       for (const g of Object.values(out)) foldProp(g);
       worked = out;
     }
-    fn({ body: worked.body.clone(true), mag: worked.mag.clone(true), bolt: worked.bolt.clone(true) });
+    if (light && !workedLite) {
+      const plain = (g: THREE.Group): THREE.Group => {
+        const b = bakeLite(g, new THREE.Matrix4());
+        const o = new THREE.Group();
+        b.geos.forEach((geo, i) => o.add(new THREE.Mesh(geo, b.mats[i])));
+        return o;
+      };
+      workedLite = { body: plain(worked.body), mag: plain(worked.mag), bolt: plain(worked.bolt) };
+    }
+    const g = light ? workedLite! : worked;
+    fn({ body: g.body.clone(true), mag: g.mag.clone(true), bolt: g.bolt.clone(true) });
   });
 }
 

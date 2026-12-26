@@ -107,7 +107,7 @@ export class RangeGore {
   private static stumpMat: THREE.Material | null = null;
   private static boneMat: THREE.Material | null = null;
   private static boneGeo: THREE.BufferGeometry | null = null;
-  private static MAX_PIECES = 16;
+  private static MAX_PIECES = 24;
   private m = new THREE.Matrix4();
   private m2 = new THREE.Matrix4();
   private v = new THREE.Vector3();
@@ -134,8 +134,10 @@ export class RangeGore {
   /**
    * Take a limb off a man who has just died (call straight after die()).
    * `dir` the shot's direction; `power` how hard the piece is thrown.
+   * `far`: how far off he is to hear it, and one of several coming off at
+   * once (a blast's: the blood they share is the blast's own).
    */
-  sever(e: Enemy, cutName: string, point: THREE.Vector3, dir: THREE.Vector3, power = 1): boolean {
+  sever(e: Enemy, cutName: string, point: THREE.Vector3, dir: THREE.Vector3, power = 1, far: number | null = null): boolean {
     const cut = CUTS[cutName];
     if (!cut) return false;
     const done = this.cut.get(e) ?? new Set<string>();
@@ -186,20 +188,47 @@ export class RangeGore {
     const floor = this.host.floorAt(point);
     // (a lighter burst than the kill's own: two limbs off one man was four big clouds at once, a
     // screenful of red from close in, and the cost of it on the frame)
-    this.host.spatter(point, dir, false);
-    particles.bloodMist(point, dir, false, floor);
+    if (far === null) {
+      this.host.spatter(point, dir, false);
+      particles.bloodMist(point, dir, false, floor);
+    }
     // (on along the shot and up, away from whoever fired it: thrown back at him, or across, from
     // close in it was a screenful of it)
     particles.bloodSpray(point, dir.clone().setY(Math.max(0.35, dir.y + 0.45)).normalize(), false, floor);
     this.host.decals().place('pool', new THREE.Vector3(point.x, floor + 0.012, point.z), new THREE.Vector3(0, 1, 0), 0.9 + Math.random() * 0.6);
-    audio.gooSplat(0);
-    audio.neckCrack();
+    if (far === null) {
+      audio.gooSplat(0);
+      audio.neckCrack();
+    }
     if (stumpAt) {
       const out = new THREE.Vector3().subVectors(point, pb.position as unknown as THREE.Vector3).normalize();
       this.bleeds.push({ at: stumpAt, out, t: 1.3, next: 0 });
     }
     this.chunks(point, dir);
     return true;
+  }
+
+  /** Where each of a dead man's limbs (and his head) joins on, and what cuts there are to make in it: at the joint, then halfway. */
+  limbs(e: Enemy): { cuts: string[]; at: THREE.Vector3; head: boolean }[] {
+    const parts = e.ragdollParts();
+    const done = this.cut.get(e);
+    const out: { cuts: string[]; at: THREE.Vector3; head: boolean }[] = [];
+    for (const [limb, cuts] of [
+      ['legL', ['UpperLeg_L', 'LowerLeg_L']],
+      ['legR', ['UpperLeg_R', 'LowerLeg_R']],
+      ['armL', ['UpperArm_L', 'LowerArm_L']],
+      ['armR', ['UpperArm_R', 'LowerArm_R']],
+      ['head', ['Head']]
+    ] as [string, string[]][]) {
+      const b = parts.get(limb);
+      if (b && !done?.has(limb)) out.push({ cuts, at: new THREE.Vector3(b.position.x, b.position.y, b.position.z), head: limb === 'head' });
+    }
+    return out;
+  }
+
+  /** Lumps of him, thrown. */
+  meat(point: THREE.Vector3, dir: THREE.Vector3, times: number): void {
+    for (let i = 0; i < times; i++) this.chunks(point, dir);
   }
 
   /**
@@ -477,7 +506,7 @@ export class RangeGore {
     return out;
   }
 
-  private static meat(): void {
+  private static makeMeat(): void {
     if (RangeGore.meatGeos.length) return;
     for (let i = 0; i < 5; i++) RangeGore.meatGeos.push(RangeGore.lump(i + 1));
     const tex = RangeGore.meatTexture();
@@ -492,7 +521,7 @@ export class RangeGore {
 
   /** A torn red end with a knob of bone in it, sized in world metres whatever the bone's scale. */
   private stump(_on: THREE.Object3D, at: THREE.Vector3, r: number, boneScale: number): THREE.Object3D {
-    RangeGore.meat();
+    RangeGore.makeMeat();
     const g = new THREE.Group();
     g.position.copy(at);
     const k = 1 / Math.max(1e-6, boneScale);
@@ -523,7 +552,7 @@ export class RangeGore {
    * the first limb shot off then compiles nothing.
    */
   static samples(): THREE.Group {
-    RangeGore.meat();
+    RangeGore.makeMeat();
     const g = new THREE.Group();
     for (const m of [...RangeGore.meatMats, RangeGore.stumpMat!]) g.add(new THREE.Mesh(RangeGore.meatGeos[0], m));
     g.add(new THREE.Mesh(RangeGore.boneGeo!, RangeGore.boneMat!));
@@ -532,7 +561,7 @@ export class RangeGore {
 
   /** A lump or two of meat thrown off with the limb: big ones, and few (each is a body in the physics). */
   private chunks(point: THREE.Vector3, dir: THREE.Vector3): void {
-    RangeGore.meat();
+    RangeGore.makeMeat();
     const n = Math.random() < 0.5 ? 1 : 2;
     for (let i = 0; i < n; i++) {
       const s = 0.05 + Math.random() * 0.035;

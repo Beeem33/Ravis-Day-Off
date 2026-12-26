@@ -4,6 +4,7 @@ import type { FPSPlayer } from './FPSPlayer';
 import type { Waypoint, Collider } from '../environment/OfficeLevelBuilder';
 import { EventBus, Events } from '../core/EventBus';
 import type { AudioManager } from '../core/AudioManager';
+import { LevelGunman } from './LevelGunman';
 
 export type AIState = 'patrol' | 'suspicious' | 'attack';
 
@@ -12,6 +13,21 @@ const VISION_HALF_ANGLE = THREE.MathUtils.degToRad(55); // 110° cone
 const PATROL_SPEED = 1.7;
 const INVESTIGATE_SPEED = 2.9;
 const REACTION_TIME = 0.5; // seconds between acquiring and the first shot
+/** Off to kneel behind something: how fast, and how far he'll go for it. */
+const DASH = 3.4;
+const DASH_FAR = 7.5;
+/** Knelt behind it: how far in from its edge, and back from it; and how tall it has to be. */
+const IN = 0.24;
+const BEHIND = 0.44;
+const COVER_H = 0.95;
+
+/** Somewhere to kneel: behind `box`, with its edge on his left (1) or his right (−1), and where that has him lean out to. */
+interface Slot {
+  box: THREE.Box3;
+  side: 1 | -1;
+  at: THREE.Vector3;
+  out: THREE.Vector3;
+}
 
 /**
  * Somewhere to fight from out in the open: crouched behind `box` (a parked
@@ -48,6 +64,7 @@ export interface AIDeps {
  */
 export class EnemyAI {
   state: AIState = 'patrol';
+  private readonly gun: LevelGunman | null;
   private awareness = 0; // 0..1 — fills while the player is in the cone
   private targetWp: number;
   /** Remaining waypoints of the current patrol route. */
@@ -90,6 +107,14 @@ export class EnemyAI {
     private enemy: Enemy,
     private deps: AIDeps
   ) {
+    // The testing range's moves, and what being shot in the arm does for his temper
+    this.gun = LevelGunman.give(enemy);
+    if (this.gun) {
+      this.gun.mobile = true;
+      this.gun.onHurt = () => {
+        if (this.state !== 'attack') this.alert(deps.player.position);
+      };
+    }
     this.targetWp = this.nearestWaypoint();
     this.unsub = deps.bus.on<{ position: THREE.Vector3; radius: number; kind: string }>(
       Events.Sound,
@@ -100,6 +125,7 @@ export class EnemyAI {
   dispose(): void {
     this.unsub();
     this.releaseSpot();
+    this.leaveSlot();
   }
 
   /**
@@ -119,6 +145,7 @@ export class EnemyAI {
    */
   holdGround(): void {
     this.usesCover = false;
+    if (this.gun) this.gun.mobile = false;
   }
 
   /**
@@ -236,6 +263,13 @@ export class EnemyAI {
         enemy.pose = null;
       }
       this.releaseSpot();
+      this.leaveSlot();
+      return;
+    }
+    // Hit in the arm, or throwing himself out of the way: nothing else till he's done
+    if (this.gun?.busy) {
+      enemy.setWalk(0);
+      this.resolveCollisions();
       return;
     }
     const player = this.deps.player;
@@ -449,7 +483,7 @@ export class EnemyAI {
     if (this.usesCover && this.deps.coverSpots && this.updateSpotFight(dt)) return;
     this.crouchTo(0, dt);
 
-    if (seen || this.coverPhase === 'inCover' || this.coverPhase === 'toCover') {
+    if (seen || this.coverPhase === 'inCover' || this.coverPhase === 'toCover' || this.slot) {
       if (seen) this.lostSightTimer = 0;
 
       // Cover fighters cycle: shoot exposed → duck behind something → pop
@@ -480,7 +514,7 @@ export class EnemyAI {
         return;
       }
       this.fireTimer -= dt;
-      if (this.fireTimer <= 0) {
+      if (this.fireTimer <= 0 && this.canShoot) {
         this.fireTimer = this.nextShot();
         this.deps.enemyFire(enemy);
       }
@@ -573,7 +607,7 @@ export class EnemyAI {
 
   /** Roughly half the squad fights from cover; the rest stand in the open. */
   private usesCover = Math.random() < 0.55;
-  private coverPhase: 'expose' | 'toCover' | 'inCover' | 'toPeek' = 'expose';
+  private coverPhase: 'expose' | 'toCover' | 'inCover' | 'toPeek' | 'toSlot' | 'knelt' = 'expose';
   private coverTimer = 1.2 + Math.random();
   private coverPos: THREE.Vector3 | null = null;
   private peekPos: THREE.Vector3 | null = null;
@@ -634,13 +668,16 @@ export class EnemyAI {
           break;
         }
         this.fireTimer -= dt;
-        if (seen && this.fireTimer <= 0) {
+        if (seen && this.fireTimer <= 0 && this.canShoot) {
           this.fireTimer = this.relentless ? this.nextShot() : 0.95 + Math.random() * 0.5;
           this.deps.enemyFire(enemy);
         }
-        if (this.coverTimer <= 0) {
-          const cover = this.findCover();
-          if (cover) {
+        if (this.coverTimer <= 0 && !this.gun?.reloading) {
+          // Something to get down behind and lean out from, for choice
+          const slot = Math.random() < 0.8 ? this.findSlot() : null;
+          const cover = slot ? null : this.findCover();
+          if (slot) this.takeSlot(slot);
+          else if (cover) {
             this.coverPos = cover;
             this.peekPos = enemy.position.clone();
             this.coverPhase = 'toCover';
@@ -653,6 +690,12 @@ export class EnemyAI {
         }
         break;
       }
+      case 'toSlot':
+        this.runToSlot(dt);
+        break;
+      case 'knelt':
+        this.kneltFight(dt, seen);
+        break;
       case 'toCover':
         if (this.moveToward(this.coverPos!, INVESTIGATE_SPEED * 1.15, dt, 0.3)) {
           this.coverPhase = 'inCover';
@@ -684,6 +727,207 @@ export class EnemyAI {
     }
   }
 
+  // ------------------------------------------------- down behind something, leaning out of it
+
+  private slot: Slot | null = null;
+  /** What's left of this lean: rounds (bursts) to fire, and how long till the next. */
+  private shots = 0;
+  private wait = 0;
+  /** Out of his cover's shelter this long, and with nobody to shoot at this long. */
+  private bare = 0;
+  private blind = 0;
+  private lookT = 0;
+  private open = false;
+
+  private get canShoot(): boolean {
+    return this.gun?.canShoot ?? true;
+  }
+
+  /** Something solid within `r` of a point, that a man would be stood in. */
+  private solidAt(p: THREE.Vector3, r: number): boolean {
+    return this.deps.colliders.some(({ box: b, disabled }) => !disabled && b.max.y > p.y + 0.3 && b.min.y < p.y + 1.6 && p.x > b.min.x - r && p.x < b.max.x + r && p.z > b.min.z - r && p.z < b.max.z + r);
+  }
+
+  /** Whether there's a clear line from there to Ravi's eyes. */
+  private lineFrom(from: THREE.Vector3): boolean {
+    const { player, occluders } = this.deps;
+    const target = player.eyePosition(EnemyAI.tmpB);
+    const to = target.clone().sub(from);
+    const dist = to.length();
+    to.normalize();
+    this.raycaster.set(from, to);
+    this.raycaster.far = dist - 0.1;
+    if (this.raycaster.intersectObjects(occluders, false).length > 0) return false;
+    this.raycaster.set(target, to.negate());
+    this.raycaster.far = dist - 0.1;
+    return this.raycaster.intersectObjects(occluders, false).length === 0;
+  }
+
+  /** The two places to kneel behind a box as things stand, one by each edge of it as he'd face Ravi. */
+  private slotsOf(box: THREE.Box3): Slot[] {
+    const eye = this.deps.player.position;
+    const y = this.enemy.position.y;
+    const d = box.getCenter(new THREE.Vector3()).sub(eye).setY(0);
+    if (d.length() < 3) return [];
+    d.normalize();
+    const across = new THREE.Vector3(-d.z, 0, d.x); // to Ravi's right, so to the left of a man facing him
+    const corners = [box.min.x, box.max.x].flatMap((x) => [box.min.z, box.max.z].map((z) => new THREE.Vector3(x, y, z)));
+    const out: Slot[] = [];
+    for (const side of [1, -1] as const) {
+      const edge = corners.reduce((a, c) => (c.dot(across) * side > a.dot(across) * side ? c : a));
+      const at = edge.clone().addScaledVector(across, -side * IN);
+      // Straight back from there till he's clear of it
+      const within = (): boolean => at.x > box.min.x - BEHIND && at.x < box.max.x + BEHIND && at.z > box.min.z - BEHIND && at.z < box.max.z + BEHIND;
+      let k = 0;
+      while (k < 4 && within()) {
+        at.addScaledVector(d, 0.06);
+        k += 0.06;
+      }
+      // Room for him, and for him to lean out past the edge
+      const lean = at.clone().addScaledVector(across, side * 0.75);
+      if (k >= 4 || this.solidAt(at, 0.4) || this.solidAt(lean, 0.05)) continue;
+      out.push({ box, side, at, out: at.clone().addScaledVector(across, side * 0.5).setY(y + 0.98) });
+    }
+    return out;
+  }
+
+  /** The closest place to kneel that nobody's in, that he can run straight to, and shoot from once he's there. */
+  private findSlot(): Slot | null {
+    if (!this.gun?.on) return null;
+    const me = this.enemy.position;
+    const pp = this.deps.player.position;
+    if (Math.abs(pp.y - me.y) > 1.2) return null;
+    const list: { s: Slot; d: number }[] = [];
+    for (const { box: b, disabled, glass } of this.deps.colliders) {
+      if (disabled || glass || b.min.y > me.y + 0.25 || b.max.y < me.y + COVER_H || b.max.x - b.min.x > 8 || b.max.z - b.min.z > 8) continue;
+      if (Math.max(b.min.x - me.x, me.x - b.max.x, b.min.z - me.z, me.z - b.max.z) > DASH_FAR) continue;
+      for (const s of this.slotsOf(b)) {
+        const d = Math.hypot(s.at.x - me.x, s.at.z - me.z);
+        if (d < DASH_FAR && s.at.distanceTo(pp) > 3.2) list.push({ s, d });
+      }
+    }
+    list.sort((a, b) => a.d - b.d);
+    for (const { s, d } of list.slice(0, 6)) {
+      if (LevelGunman.taken(s.at, this.enemy)) continue;
+      const dir = s.at.clone().sub(me).setY(0);
+      if (d > 0.05) dir.divideScalar(d);
+      if (d > 0.9 && !this.pathClear(dir, d - 0.7)) continue;
+      if (!this.gun.canStep(me, s.at) || !this.lineFrom(s.out)) continue;
+      return s;
+    }
+    return null;
+  }
+
+  private takeSlot(slot: Slot): void {
+    this.slot = slot;
+    this.gun!.claim = slot.at;
+    this.coverPhase = 'toSlot';
+    this.coverTimer = 1.2 + this.enemy.position.distanceTo(slot.at) / DASH;
+  }
+
+  /** Up off his knee, wherever he's got to, and back to the ordinary fight. */
+  private leaveSlot(): void {
+    if (!this.slot) return;
+    this.slot = null;
+    if (this.gun) {
+      this.gun.claim = null;
+      this.gun.kneel(null);
+    }
+    this.coverPhase = 'expose';
+    this.coverTimer = 2.2 + Math.random() * 1.5;
+    this.fireTimer = 0.6 + Math.random() * 0.4;
+  }
+
+  /** Flat out to it, bent low, and down on his knee over the last of it. */
+  private runToSlot(dt: number): void {
+    const enemy = this.enemy;
+    const to = this.slot!.at;
+    const p = enemy.position;
+    const left = Math.hypot(to.x - p.x, to.z - p.z);
+    const go = Math.min(left, DASH * Math.min(1, 0.4 + left * 0.8) * dt);
+    if (left > 1e-3) {
+      if (left > 0.4) enemy.faceToward(EnemyAI.tmpC.copy(p).add(EnemyAI.tmpD.set((to.x - p.x) / left, 0, (to.z - p.z) / left).multiplyScalar(4)), dt, 11);
+      p.x += ((to.x - p.x) / left) * go;
+      p.z += ((to.z - p.z) / left) * go;
+      this.resolveCollisions();
+    }
+    enemy.setWalk(1);
+    this.stepTimer -= dt;
+    if (this.stepTimer <= 0) {
+      this.stepTimer = 0.28;
+      this.deps.audio.enemyFootstep(this.playerDistance());
+    }
+    if (left < 0.3) {
+      this.coverPhase = 'knelt';
+      this.gun!.kneel(this.slot!.side);
+      this.shots = 0;
+      this.bare = this.blind = 0;
+      this.coverTimer = 0.9 + Math.random() * 0.8;
+    } else if (this.coverTimer <= 0) this.leaveSlot(); // (couldn't get there)
+  }
+
+  /** Behind it: sit tight, lean out and fire a few, back in; reload in there when he's nearly dry. */
+  private kneltFight(dt: number, seen: boolean): void {
+    const enemy = this.enemy;
+    const g = this.gun!;
+    const a = g.anim;
+    const p = enemy.position;
+    enemy.setWalk(0);
+    if (!g.on) return this.leaveSlot();
+    const player = this.deps.player;
+    if ((this.lookT -= dt) <= 0) {
+      this.lookT = 0.2;
+      // (Ravi's moved round a little: shuffled along to stay behind it)
+      if (!a.leaning) {
+        const now = this.slotsOf(this.slot!.box).find((s) => s.side === this.slot!.side);
+        if (now && now.at.distanceTo(p) < 0.9) {
+          this.slot = now;
+          g.claim = now.at;
+        }
+      }
+      this.open = this.lineFrom(this.slot!.out);
+    }
+    const s = this.slot!;
+    enemy.faceToward(seen || this.open || this.relentless ? player.position : this.lastKnownPlayerPos, dt, 9);
+    if (!a.leaning) {
+      const off = Math.hypot(s.at.x - p.x, s.at.z - p.z);
+      if (off > 0.02) {
+        const k = Math.min(1, (dt * (a.down ? 1.1 : 2.6)) / off);
+        p.x += (s.at.x - p.x) * k;
+        p.z += (s.at.z - p.z) * k;
+      }
+    }
+    // Got round the side of him, or right on top of him, or gone: up and at it
+    const from = player.eyePosition(EnemyAI.tmpB);
+    const chest = EnemyAI.tmpC.set(p.x, p.y + 0.45, p.z).sub(from).normalize();
+    this.spotRay.set(from, chest);
+    this.bare = a.leaning || this.spotRay.intersectBox(s.box, EnemyAI.tmpD) ? 0 : this.bare + dt;
+    this.blind = this.open ? 0 : this.blind + dt;
+    if ((this.bare > 0.7 || this.blind > 3 || this.playerDistance() < 2.4 || Math.abs(player.position.y - p.y) > 1.4) && a.tucked && !a.reloading) return this.leaveSlot();
+    if (a.reloading) return;
+    this.wait -= dt;
+    if (a.leaning) {
+      if ((this.shots <= 0 || this.blind > 0.5) && this.canShoot) {
+        a.leaning = false;
+        this.coverTimer = 1.1 + Math.random() * 1.7;
+      } else if (a.out && this.wait <= 0 && this.canShoot && this.shots > 0 && this.open) {
+        this.shots--;
+        this.wait = 0.6 + Math.random() * 0.35;
+        this.deps.enemyFire(enemy);
+      }
+      return;
+    }
+    if (!a.tucked) return;
+    if (g.dry && !g.limp) {
+      g.reload();
+      this.coverTimer = a.reloadTime + 0.3 + Math.random() * 0.6;
+    } else if (this.coverTimer <= 0 && this.open) {
+      a.leaning = true;
+      this.shots = 2 + Math.floor(Math.random() * 3);
+      this.wait = 0;
+    }
+  }
+
   // ------------------------------------------------- cover in the open
 
   private spot: CoverSpot | null = null;
@@ -700,6 +944,17 @@ export class EnemyAI {
 
   /** Down into a crouch (or back up out of one), eased. */
   private crouchTo(want: number, dt: number): void {
+    if (this.gun) {
+      // Down on a knee, turned in behind it, on whichever side its nearer edge is
+      if (want === 0) {
+        if (!this.slot) this.gun.kneel(null);
+      } else if (!this.gun.anim.cover && this.spot) {
+        const c = this.spot.box.getCenter(EnemyAI.tmpC).sub(this.enemy.position);
+        const left = -c.x * Math.cos(this.enemy.yaw) + c.z * Math.sin(this.enemy.yaw);
+        this.gun.kneel(left > 0 ? -1 : 1);
+      }
+      return;
+    }
     if (!this.posed && want === 0) return;
     this.crouch += (want - this.crouch) * Math.min(1, dt * 8);
     if (this.crouch > 0.02) {
@@ -839,7 +1094,7 @@ export class EnemyAI {
         this.fireTimer -= dt;
         if (this.fireTimer <= 0) {
           this.fireTimer = 0.5 + Math.random() * 0.45;
-          if (dist < 50 && this.visibleFrom(enemy.position)) this.deps.enemyFire(enemy);
+          if (dist < 50 && !this.gun?.down && this.visibleFrom(enemy.position)) this.deps.enemyFire(enemy);
         }
         if (this.spotT <= 0) {
           this.pops--;

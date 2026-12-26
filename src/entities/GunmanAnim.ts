@@ -273,6 +273,8 @@ const DODGE: Record<1 | -1, Dodge> = {
 } as Record<1 | -1, Dodge>;
 const LOW_HOLD = gk(0, V(0.07, -0.27, -0.24), V(-0.4, -0.35, -0.85), V(0, 0.9, -0.3));
 const CLOSE_HOLD = V(0.07, 0.0, -0.3);
+/** Not expecting anything: the gun across in front of him, pointing at the floor. */
+const EASY_HOLD = gk(0, V(0.1, -0.27, -0.2), V(-0.46, -0.6, -0.65), V(-0.1, 0.76, -0.64));
 
 export type GunmanEvent = 'slideBack' | 'magOut' | 'magIn' | 'slideHome';
 const RELOAD_EVENTS: [number, GunmanEvent][] = [
@@ -589,6 +591,16 @@ export class GunmanAnim {
   leaning = false;
   /** Radians up (+) or down to what he's aiming at. */
   pitch = 0;
+  /** Off, he's nothing to shoot at: stood easier, the gun held low in front of him. */
+  ready = true;
+  private easy = 0;
+  /** How fast his feet take up a change of step (1/s). */
+  quick = 7;
+  /** Round to one side, and up: what's caught his eye, over where he's facing. */
+  lookYaw = 0;
+  lookTilt = 0;
+  /** This step's length in time (s): quicker, going faster. */
+  private cycle = CYCLE;
   /** His left arm's no use to him any more: it hangs, he shoots one-handed, and he can't reload. */
   limp = false;
   /** Since it was hit. */
@@ -643,7 +655,7 @@ export class GunmanAnim {
     return this.kit.reload.time;
   }
 
-  constructor(private readonly e: Enemy, readonly carries: GunmanGun = 'pistol') {
+  constructor(private readonly e: Enemy, readonly carries: GunmanGun = 'pistol', lite = false) {
     this.kit = KITS[carries];
     const body = new THREE.Group();
     this.gun.add(body, this.slideG, this.magG);
@@ -652,7 +664,7 @@ export class GunmanAnim {
         body.add(ak.body);
         this.slideG.add(ak.bolt);
         this.magG.add(ak.mag);
-      });
+      }, lite);
       e.equipWeapon(this.gun, this.kit.grip, this.kit.hold.at, this.kit.muzzle);
     } else this.glock(body);
     this.legs = this.measure();
@@ -841,7 +853,7 @@ export class GunmanAnim {
     this.slip = was < A.DODGE_TIME ? -this.dodgeTo * this.dodgeFar * (gone(this.dodgeT) - gone(was)) : 0;
 
     // ---- Which way, and how much of a walk it is
-    this.vel.lerp(this.move, 1 - Math.exp(-dt * 7));
+    this.vel.lerp(this.move, 1 - Math.exp(-dt * this.quick));
     if (this.cover && this.kneel < 0.02) this.side = this.cover;
     const toward = (v: number, to: number, s: number): number => (v < to ? Math.min(to, v + dt / s) : Math.max(to, v - dt / s));
     this.runK = toward(this.runK, this.running ? 1 : 0, 0.25);
@@ -856,7 +868,10 @@ export class GunmanAnim {
     const speed = this.vel.length();
     this.stride += (c01(speed / 0.35) - this.stride) * (1 - Math.exp(-dt * 10));
     const w = this.stride;
-    if (w > 0.02) this.phase = (this.phase + dt / mix(CYCLE, RUN.cycle, rn)) % 1;
+    this.cycle = mix(CYCLE / Math.max(1, speed / 0.9) ** 0.36, RUN.cycle * THREE.MathUtils.clamp(3.4 / Math.max(speed, 0.1), 0.72, 1), rn);
+    if (w > 0.02) this.phase = (this.phase + dt / this.cycle) % 1;
+    this.easy = toward(this.easy, this.ready ? 0 : 1, this.ready ? 0.32 : 0.6);
+    const ez = ease(this.easy) * (1 - rn) * (1 - kn);
 
     // ---- The reload's clock
     let rt = this.reloadT;
@@ -881,7 +896,7 @@ export class GunmanAnim {
     const drift = Math.sin(this.t * 0.62) * 0.012 * (1 - w);
     const step = Math.cos(this.phase * Math.PI * 4 - 0.6); // twice a cycle: lowest as each foot lands
     const pelvis = rig.pelvis;
-    pelvis.position.set(drift + Math.sin(this.phase * Math.PI * 2) * 0.016 * w, 0.96 - 0.045 - 0.03 * w - 0.12 * rn - 0.016 * step * w * (1 + rn), 0.02 + 0.025 * w);
+    pelvis.position.set(drift + Math.sin(this.phase * Math.PI * 2) * 0.016 * w, 0.96 - 0.045 + 0.025 * ez - 0.03 * w - 0.12 * rn - 0.016 * step * w * (1 + rn), 0.02 + 0.025 * w);
     // Winged: how far through the reeling he is (straight to the end of it, if he was down or running), and how
     // much of that is him: none of it while he runs or kneels
     const [wa, wb, wt] = span(kit.wing.body, this.reel > 0.5 ? this.limpT : WING_TIME);
@@ -937,7 +952,7 @@ export class GunmanAnim {
     const turned = sd * TUCK_YAW * kn * (1 - pk);
     const swing = Math.sin(this.phase * Math.PI * 2) * 0.16 * rn * w;
     const yaw = mix(mix(mix(key('yaw'), wing('yaw'), hurt), swing, rn), turned + (kit.peekYaw[sd] * pk + (key('yaw') - kit.yaw) * 0.5), kn);
-    const bend = duck('bend') + mix(mix(mix(10 * DEG, wing('bend'), hurt) + 7 * DEG * w, 34 * DEG, rn), mix(42 * DEG, 9 * DEG, pk), kn) + breathe * 0.006 - kk.rock * DEG * kick;
+    const bend = duck('bend') + mix(mix(mix(10 * DEG, wing('bend'), hurt) * (1 - 0.6 * ez) + 7 * DEG * w, 34 * DEG, rn), mix(42 * DEG, 9 * DEG, pk), kn) + breathe * 0.006 - kk.rock * DEG * kick;
     const tip = this.dodgeTo * duck('side') + mix(-key('side'), sd * 31 * DEG * pk, kn);
     rig.torso.quaternion.setFromEuler(A._e.set(-bend, yaw + duck('yaw') * (this.limp ? 0.3 : kit.dodgeTurn), tip, 'YXZ'));
     rig.torso.position.set(0, 0.31, 0).applyQuaternion(rig.torso.quaternion).add(pelvis.position);
@@ -948,13 +963,13 @@ export class GunmanAnim {
     const busy = rt >= 0 ? ease(rt / 0.3) * (1 - ease((rt - kit.reload.up) / 0.32)) : 0;
     const nod = rifle ? 1 - 0.75 * busy : rt >= 0 ? 0.35 : 1;
     // (a rifle's sights are only any use with his cheek down on the stock)
-    const weld = rifle ? (1 - busy) * (1 - rn) * (1 - hurt * (1 - kn)) * mix(1, pk, kn) * (1 - duck('low')) : 0;
+    const weld = rifle ? (1 - busy) * (1 - rn) * (1 - hurt * (1 - kn)) * mix(1, pk, kn) * (1 - duck('low')) * (1 - ez) : 0;
     const peer = (kit.head.dip + 0.1) * weld;
     rig.head.quaternion.setFromEuler(
       A._e.set(
-        mix(mix(mix(-0.1 + peer, wing('dip'), hurt), -0.06, rn), mix(-0.68, -0.04 + peer, pk), kn) + key('dip') * (1 - 0.5 * kn) + 0.07 * kick,
-        turned * 0.85 + mix(key('look') + kit.head.turn, wing('look') * (1 - kn), hurt) * (1 - rn),
-        this.dodgeTo * duck('side') * 0.55 + mix(kit.head.roll * nod * (1 - rn) * (1 - 1.5 * hurt), (sd * 0.3 + kit.head.roll * 0.6 * weld) * pk, kn),
+        mix(mix(mix(-0.1 + peer, wing('dip'), hurt), -0.06, rn), mix(-0.68, -0.04 + peer, pk), kn) + key('dip') * (1 - 0.5 * kn) + 0.07 * kick + 0.08 * ez + this.lookTilt,
+        turned * 0.85 + mix(key('look') + kit.head.turn, wing('look') * (1 - kn), hurt) * (1 - rn) + this.lookYaw,
+        this.dodgeTo * duck('side') * 0.55 + mix(kit.head.roll * nod * (1 - rn) * (1 - 1.5 * hurt) * (1 - 0.85 * ez), (sd * 0.3 + kit.head.roll * 0.6 * weld) * pk, kn),
         'YXZ'
       )
     );
@@ -976,6 +991,11 @@ export class GunmanAnim {
         at.x += Math.sin(this.t * 2.3) * 0.006;
         at.y += Math.sin(this.t * 3.1) * 0.007;
       }
+    }
+    if (ez > 0) {
+      // Nothing to shoot at: down in front of him, the muzzle to the floor ahead
+      at.lerp(EASY_HOLD.p, ez * (1 - hurt));
+      gq.slerp(EASY_HOLD.q, ez);
     }
     if (dg) {
       at.lerp(kit.close, duck('close'));
@@ -1003,7 +1023,7 @@ export class GunmanAnim {
       gq.slerp(new THREE.Quaternion().slerpQuaternions(a.q, b.q, k), in01);
     }
     if (this.pitch !== 0) {
-      const up = this.pitch * (1 - rn) * (1 - kn * (1 - pk)) * (rt >= 0 ? 0 : 1);
+      const up = this.pitch * (1 - rn) * (1 - kn * (1 - pk)) * (rt >= 0 ? 0 : 1) * (1 - ez);
       gq.premultiply(A._q2.setFromEuler(A._e.set(up, 0, 0, 'YXZ')));
       at.y += Math.sin(up) * kit.arm;
     }
@@ -1034,7 +1054,7 @@ export class GunmanAnim {
     R.palm.set(-1, 0, 0).applyQuaternion(gq);
     // Elbow out to the side on the sights, tucked down with the gun up by his face
     const tuck = rt >= 0 ? ease((rt - kit.reload.elbow[0]) / 0.3) * (1 - ease((rt - kit.reload.elbow[1]) / 0.4)) : 0;
-    const drop = Math.max(tuck, rn, kn * (1 - pk));
+    const drop = Math.max(tuck, rn, kn * (1 - pk), 0.75 * ez);
     const el = kit.elbow;
     R.pole.set(el.x - 0.55 * drop, mix(el.y - 0.4 * drop, sd > 0 ? (rifle ? -0.45 : 0.05) : -0.6, kn * pk * (rt >= 0 ? 0 : 1)), el.z + 0.3 * rn).applyQuaternion(frame);
     if (hurt) {
@@ -1209,7 +1229,7 @@ export class GunmanAnim {
     const shuffle = Math.sin(stand.f * Math.PI) * 0.07 + this.feet[i].up;
     const ph = (this.phase + (i === 0 ? 0 : 0.5)) % 1;
     const grounded = mix(GROUNDED, RUN.grounded, rn);
-    const reach = mix(CYCLE, RUN.cycle, rn) * grounded;
+    const reach = this.cycle * grounded;
     let k: number;
     let up = 0;
     let flat = 1;

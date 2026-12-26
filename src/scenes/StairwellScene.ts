@@ -777,7 +777,7 @@ export class StairwellScene extends CombatScene<StairwellData> {
    * rubble between the rifle and his chest, most of it goes into that.
    */
   protected enemyFire(enemy: Enemy): void {
-    if (enemy.hold) return; // (in the air off Ravi's fist)
+    if (enemy.hold || !this.pullsTrigger(enemy)) return; // (in the air off Ravi's fist)
     const { audio, bus } = this.ctx;
     const player = this.player;
     const dist = player.position.distanceTo(enemy.position);

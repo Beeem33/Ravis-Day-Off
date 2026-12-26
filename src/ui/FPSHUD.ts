@@ -134,6 +134,8 @@ export class FPSHUD {
       this.bus.on<{ killer: string }>(Events.PlayerDied, (e) => {
         const cause = this.deathOverlay.querySelector('#death-cause')!;
         cause.textContent = `${e.killer.toUpperCase()} put you down. Ravi's shift ends here.`;
+        // (killed in a cutscene, with the HUD put away — eaten, say: this much of it's still wanted)
+        if (this.hud.style.display === 'none') this.showDeathOnly();
         window.setTimeout(() => {
           this.deathOverlay.style.display = 'flex';
         }, 900);

@@ -7,6 +7,7 @@ import type { Collider } from '../environment/OfficeLevelBuilder';
 import type { BreakableGlass } from '../environment/BreakableGlass';
 import type { FPSPlayer } from '../entities/FPSPlayer';
 import { Enemy } from '../entities/Enemy';
+import { LevelGunman } from '../entities/LevelGunman';
 import type { ParticleManager } from '../fx/ParticleManager';
 import type { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import type { BloodDecalSystem } from '../fx/BloodDecalSystem';
@@ -309,6 +310,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
    * bodies; glass is skipped because a pane can vanish mid-fight.
    */
   protected createPhysicsWorld(colliders: Collider[]): CANNON.World {
+    this.upGunmen();
     const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -19, 0) });
     world.broadphase = new SweepAndPrune(world);
     world.allowSleep = true;
@@ -330,6 +332,68 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       );
     }
     return world;
+  }
+
+  /** The Collective's men in this level, with the testing range's moves (LevelGunman). */
+  private upGunmen(): void {
+    LevelGunman.begin({
+      scene: this.scene,
+      audio: this.ctx.audio,
+      player: () => this.player.position,
+      eye: () => this.player.eyePosition(),
+      dropMag: (pose) => this.dropMagazine(pose),
+      clear: (a, b) => !this.staggerBlocked(a, b),
+      wide: (e) => this.wideRound(e)
+    });
+  }
+
+  /**
+   * Another round of an enemy's burst. The first is the one that might have hit (enemyFire): these
+   * go wide of Ravi, into whatever's behind him — and never through one of his own.
+   */
+  private wideRound(e: Enemy): void {
+    const p = this.player;
+    if (!p.alive || p.cinematic || e.hold) return;
+    const { audio } = this.ctx;
+    const eye = p.eyePosition();
+    const muzzle = e.muzzleWorld(new THREE.Vector3());
+    const off = 0.4 + Math.random() * 0.8;
+    const dir = eye.add(new THREE.Vector3((Math.random() - 0.5) * off * 2, (Math.random() - 0.4) * off, (Math.random() - 0.5) * off * 2)).sub(muzzle).normalize();
+    this.raycaster.set(muzzle, dir);
+    this.raycaster.far = 80;
+    const first = this.raycaster.intersectObjects(this.level.shootables, false).find((h) => h.distance > 0.02 && h.object.userData.enemy !== e);
+    if (first?.object.userData.enemy) return;
+    e.flashMuzzle();
+    audio.enemyGunshot(p.position.distanceTo(e.position), e.gunKind);
+    this.particles.tracer(muzzle, this.castBullet(muzzle, dir, e), 0xffe0b0);
+  }
+
+  /**
+   * One of Ravi's rounds in the arm that isn't holding the gun: it hangs from there on, and he fights
+   * on one-handed (LevelGunman.wing). False if it's the other arm, or he's in no state to.
+   */
+  private wingEnemy(e: Enemy, point: THREE.Vector3, dir: THREE.Vector3): boolean {
+    const v = e.visual;
+    const g = e.gunman;
+    if (!g || !v || e.hold || e.beingExecuted) return false;
+    const bone = v.boneNear(point);
+    if (!bone.name.endsWith('_L')) return false;
+    const again = g.limp;
+    if (!g.wing(dir)) return false;
+    const { audio, bus } = this.ctx;
+    audio.fleshHit();
+    bus.emit(Events.HitMarker, { lethal: false });
+    this.spatter(point, dir, false);
+    e.woundAlive(point, dir);
+    if (again) return true; // (the rest of the same burst: more of the same)
+    const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
+    audio.enemyScream(0.8 * near);
+    e.flinch(1);
+    e.setMood(0.18, 0.6, 0, 0.95);
+    // It bleeds a good while, down the arm and off the fingers, and slows
+    const inv = bone.getWorldQuaternion(new THREE.Quaternion()).invert();
+    this.staggerBlood().start(e, 'arm', bone, bone.worldToLocal(point.clone()), dir.clone().negate().applyQuaternion(inv), ['Hand_L'], 9);
+    return true;
   }
 
   /** Break a pane and take it out of the world: used by bullets and by vaulting. */
@@ -382,6 +446,13 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   }
 
   protected castBullet(origin: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null): THREE.Vector3 {
+    const end = this.flyBullet(origin, dir, shooter);
+    // (one of Ravi's: whoever it only just missed has something to say about it)
+    if (!shooter) LevelGunman.shotAt(origin, end);
+    return end;
+  }
+
+  private flyBullet(origin: THREE.Vector3, dir: THREE.Vector3, shooter: Enemy | null): THREE.Vector3 {
     const { audio, bus } = this.ctx;
     let from = origin.clone();
     let remaining = 80;
@@ -454,7 +525,10 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       // ---- A hit on somebody alive: usually the end of him
       if (enemyRef) {
         const part = (obj.userData.part as string) ?? 'torso';
+        if (shooter === null && part === 'arm' && !Volley.hits && this.wingEnemy(enemyRef, point, dir)) return point;
         if (this.absorbHit(enemyRef, point, dir, shooter, part)) return point;
+        // (an arm shot dead earlier has had its bleeding: this wound's the one that matters now)
+        if (enemyRef.gunman?.limp) this.bleeders?.forget(enemyRef);
         // One round from Ravi into the body (not the head): two in five he doesn't drop, but
         // clutches it and staggers off a few steps first — every time, if it's only an arm or a
         // leg. A blast's pellets: held till they're all in (settleVolley), in case it's taken a
@@ -585,6 +659,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       !e.ragdollFromPose &&
       e.standing &&
       !e.rooted &&
+      !e.gunman?.down &&
       e.root.parent === this.scene &&
       !!this.level.colliders
     );
@@ -754,6 +829,83 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   }
 
   /**
+   * A grenade or a rocket's gone off at `at`, and killed these men (thrown,
+   * already): what it does to them. The nearer they were the more of them
+   * comes off — right by it, arms, legs and as likely as not the head; out at
+   * the edge of its `reach`, a hand or a foot — flung out from the middle of
+   * it, with the blood and meat to go with it. Anyone in reach of it who was
+   * staggering or crawling off his last wound goes the same way.
+   */
+  protected blowApart(at: THREE.Vector3, reach: number, men: Enemy[]): void {
+    const gore = this.shotgunGore();
+    const flat = (e: Enemy): THREE.Vector3 => {
+      const d = new THREE.Vector3(e.position.x - at.x, 0, e.position.z - at.z);
+      return d.lengthSq() < 1e-4 ? d.set(1, 0, 0) : d;
+    };
+    for (const e of this.staggers?.men ?? []) {
+      const away = flat(e);
+      const d = away.length();
+      if (men.includes(e) || d > reach || Math.abs(e.position.y - at.y) > 3) continue;
+      away.normalize();
+      this.dropDying(e, e.position.clone().setY(e.position.y + 0.6), away.clone().setY(0.6).normalize(), 'torso', 2);
+      const k = (1 - d / reach) * 7 + 2;
+      e.launch(new THREE.Vector3(away.x * k, 3 + k * 0.5, away.z * k));
+      men.push(e);
+    }
+    const eye = this.player.camera.getWorldPosition(new THREE.Vector3());
+    // (so many to a blast: every piece is a copy of him to draw)
+    let left = 12;
+    let heard = Infinity;
+    for (const [e, d] of men.map((e) => [e, flat(e).length()] as [Enemy, number]).sort((a, b) => a[1] - b[1])) {
+      if (e.alive || !e.ragdollParts().size) continue;
+      const k = THREE.MathUtils.clamp(1 - d / reach, 0, 1);
+      const away = flat(e).normalize();
+      const far = e.position.distanceTo(eye);
+      heard = Math.min(heard, far);
+      // The nearest of him to it goes first, more or less
+      const limbs = gore
+        .limbs(e)
+        .filter((l) => !l.head || Math.random() < 0.08 + 0.55 * k)
+        .map((l) => ({ ...l, d: l.at.distanceTo(at) * (0.75 + Math.random() * 0.5) }))
+        .sort((a, b) => a.d - b.d);
+      let n = Math.min(left, k > 0.6 ? 4 : k > 0.3 ? 2 + Math.floor(Math.random() * 2) : 1 + Math.floor(Math.random() * 2));
+      for (const l of limbs) {
+        if (n <= 0) break;
+        const cut = l.cuts[l.cuts.length > 1 && Math.random() > 0.35 + 0.6 * k ? 1 : 0];
+        const dir = l.at.clone().sub(at).normalize().addScaledVector(away, 0.5);
+        dir.x += (Math.random() - 0.5) * 0.7;
+        dir.z += (Math.random() - 0.5) * 0.7;
+        dir.y = Math.max(0.35, dir.y) + Math.random() * 0.5;
+        if (!gore.sever(e, cut, l.at, dir.normalize(), 0.7 + 0.5 * k, far)) continue;
+        n--;
+        left--;
+      }
+      // And the rest of what was in him: up in a mist, over whatever's behind him, and in lumps
+      const chest = e.position.clone().setY(e.position.y + 1.1);
+      const out = away.clone().setY(0.25).normalize();
+      const floor = this.surfaceBelow(chest, 6)?.point.y ?? e.position.y;
+      this.particles.bloodMist(chest, out, true, floor);
+      this.spatter(chest, out, true);
+      const up = new THREE.Vector3(0, 1, 0);
+      this.particles.bloodSpray(chest, out.clone().lerp(up, 0.6).normalize(), true, floor);
+      gore.meat(chest, out, k > 0.3 ? 2 : 1);
+      const stains = 3 + Math.round(4 * k);
+      for (let i = 0; i < stains; i++) {
+        // (flung out over the floor the way he went, thinner the further)
+        const a = (Math.random() - 0.5) * 2.4;
+        const r = 0.5 + Math.random() * (1.5 + 2 * k);
+        const q = new THREE.Vector3(e.position.x + (away.x * Math.cos(a) - away.z * Math.sin(a)) * r, e.position.y + 0.8, e.position.z + (away.x * Math.sin(a) + away.z * Math.cos(a)) * r);
+        const s = this.surfaceBelow(q, 2.5);
+        if (s && !s.object.userData.noDecal) this.decals.place('blood', s.point, s.normal, (0.9 - 0.13 * r) * (0.7 + Math.random() * 0.6), undefined, 1, s.object);
+      }
+    }
+    if (heard < 25) {
+      this.ctx.audio.gooSplat(heard);
+      if (heard < 12) this.ctx.audio.neckCrack();
+    }
+  }
+
+  /**
    * Shotgun V2's blast, all its pellets down (they went through castBullet,
    * so the level's own rules have already said who died): the men it killed
    * are thrown back, harder the more of it they took and the closer they
@@ -809,11 +961,19 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
    * roll — distance, your speed and crouching all make you harder to hit —
    * and a miss is cast as a real bullet so it can break things behind you.
    */
+  /** Whether he's got the gun up and something in it. If he has, there's a burst after the round he's about to fire. */
+  protected pullsTrigger(enemy: Enemy): boolean {
+    const g = enemy.gunman;
+    if (g && !g.canShoot) return false;
+    g?.follow();
+    return true;
+  }
+
   /** How well this level's enemies shoot: their chance to hit him, scaled. */
   protected enemyAim = 1;
 
   protected enemyFire(enemy: Enemy): void {
-    if (enemy.hold) return; // (in the air off Ravi's fist)
+    if (enemy.hold || !this.pullsTrigger(enemy)) return; // (in the air off Ravi's fist)
     const { audio, bus } = this.ctx;
     const player = this.player;
     const dist = player.position.distanceTo(enemy.position);

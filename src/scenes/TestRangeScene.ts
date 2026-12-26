@@ -1250,6 +1250,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.shake = Math.max(this.shake, THREE.MathUtils.clamp((big ? 1.3 : 1) - dist / 40, 0, 1));
     this.decals.place('pool', V(at.x, 0.01, at.z), V(0, 1, 0), big ? 2 : 1.6);
     const kill = big ? ROCKET_KILL : NADE_KILL;
+    const torn: Enemy[] = [];
     for (const e of [...this.enemies]) {
       if (!e.alive || e.beingExecuted) continue;
       const d = Math.hypot(e.position.x - at.x, e.position.z - at.z);
@@ -1265,7 +1266,9 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       this.killEnemy(e, chest, away.clone().setY(0.6).normalize(), true, false, 'torso', 2.4, { wound: false });
       const k = (1 - d / kill) * (big ? 9 : 7) + 2;
       e.launch(V(away.x * k, 3 + k * 0.5, away.z * k));
+      torn.push(e);
     }
+    this.blowApart(at, kill, torn);
   }
 
   private fireRocket(): void {

@@ -186,6 +186,11 @@ export class RangeDeaths {
     }
   ) {}
 
+  /** All of them. */
+  get men(): Enemy[] {
+    return [...this.dying.keys(), ...this.crawling.keys()];
+  }
+
   has(e: Enemy): boolean {
     return this.dying.has(e) || this.crawling.has(e);
   }

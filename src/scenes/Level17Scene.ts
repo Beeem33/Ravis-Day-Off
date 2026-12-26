@@ -3402,6 +3402,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
         const dir = where.clone().sub(at).setY(0.8).normalize();
         if (live) this.killEnemy(D.guard, D.guard.position.clone().add(V(0, 1.0, 0)), dir, false, false, 'torso', 4.5);
         D.guard.launch(dir.clone().multiplyScalar(live ? 7 : 4).add(V(0, live ? 5 : 3, 0)));
+        this.blowApart(at, 4, [D.guard]);
       }
       this.decals.place('pool', V(at.x, 0.01, at.z), V(0, 1, 0), 1.6);
     }
@@ -4224,6 +4225,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       if (Math.hypot(dx, dz) < 1.6) this.wreckTable(tb, at);
     }
     for (const v of this.level.vats) if (!v.broken && Math.hypot(at.x - v.at.x, at.z - v.at.z) < 3) this.breakVat(v, V(v.at.x, 1.2, v.at.z), V(v.at.x - at.x, 0, v.at.z - at.z).normalize());
+    const torn: Enemy[] = [];
     for (const g of this.guards) {
       const e = g.e;
       if (!e.alive) continue;
@@ -4238,7 +4240,9 @@ export class Level17Scene extends CombatScene<Level17Data> {
       away.normalize();
       this.killEnemy(e, e.position.clone().add(V(0, 1.0, 0)), away.clone().setY(0.6).normalize(), true, false, 'torso', 4);
       e.launch(away.multiplyScalar(6 - d).add(V(0, 4, 0)));
+      torn.push(e);
     }
+    this.blowApart(at, 4, torn);
     const rr = regionAt(at);
     const room = this.level.rooms.findIndex((r) => r.box.containsPoint(V(at.x, 1, at.z)));
     if (room > 0 && rr) this.wakeRoom(room);

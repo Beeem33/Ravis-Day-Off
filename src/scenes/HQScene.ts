@@ -2107,6 +2107,7 @@ export class HQScene extends CombatScene<HQData> {
       const dir = vel.clone().normalize();
       this.killEnemy(e, e.position.clone().setY(Math.max(0.6, e.position.y + 0.8)), dir, this.jetByRavi.get(j) ?? true, false, 'torso', 1.6, { wound: false });
       e.launch(V(vel.x * 0.3 + (Math.random() - 0.5) * 3, 6 + Math.random() * 3, vel.z * 0.3 + (Math.random() - 0.5) * 3));
+      this.blowApart(ground, NADE_KILL, [e]);
     }
   }
 
@@ -2186,7 +2187,7 @@ export class HQScene extends CombatScene<HQData> {
    * their fire at the end.
    */
   protected enemyFire(enemy: Enemy): void {
-    if (enemy.hold) return; // (in the air off Ravi's fist)
+    if (enemy.hold || !this.pullsTrigger(enemy)) return; // (in the air off Ravi's fist)
     const { audio, bus } = this.ctx;
     const player = this.player;
     const dist = player.position.distanceTo(enemy.position);
@@ -2455,6 +2456,7 @@ export class HQScene extends CombatScene<HQData> {
     }
     // The men round it
     const kill = big ? ROCKET_KILL : NADE_KILL;
+    const torn: Enemy[] = [];
     for (const a of this.agents) {
       const e = a.e;
       if (!e.alive) continue;
@@ -2478,15 +2480,19 @@ export class HQScene extends CombatScene<HQData> {
       this.killEnemy(e, chest, away.clone().setY(0.6).normalize(), byRavi, false, 'torso', 2.4, { wound: false });
       const k = (1 - d / kill) * (big ? 9 : 7) + 2;
       e.launch(V(away.x * k, 3 + k * 0.5, away.z * k));
+      torn.push(e);
     }
     // The crew: caught close by it, they're killed and thrown (all but Sanjay, who has to get Ravi inside); further out, they duck
     for (let i = 0; i < this.crew.length; i++) {
       const c = this.crew[i];
       if (!c.alive || c.root.parent !== this.scene) continue;
       const d = Math.hypot(c.position.x - at.x, c.position.z - at.z);
-      if (d < kill && c !== this.sanjay && !this.inCutscene) this.killCrew(i, at, kill, big);
-      else if (d < 7) this.crewAI[i].flinch();
+      if (d < kill && c !== this.sanjay && !this.inCutscene) {
+        this.killCrew(i, at, kill, big);
+        torn.push(c);
+      } else if (d < 7) this.crewAI[i].flinch();
     }
+    this.blowApart(at, kill, torn);
     // A rocket among the cars throws them: the nearest blow up, the rest flip (none onto Ravi)
     // Among the cars it throws them: the nearest blow up, the rest flip (none onto Ravi); a grenade's reach is shorter
     this.cars.rocketBlast(at, big ? 7.5 : 4.8, p.alive ? p.position : null);

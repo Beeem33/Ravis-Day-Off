@@ -7,6 +7,7 @@ import { woundCanvas } from '../fx/BulletHoleArt';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { HitmanVisual, type HandGoal, type HitmanDrive, type PoseSnapshot } from './HitmanVisual';
 import { addLimbContacts } from './LimbContacts';
+import type { LevelGunman } from './LevelGunman';
 
 /** The joints an animator poses, all in the body's own frame (see Enemy.animator). */
 export interface EnemyRig {
@@ -2224,6 +2225,37 @@ export class Enemy {
     this.aimTarget = aiming ? 1 : 0;
   }
   private aimTarget = 0;
+  /** What's been asked of him, for whatever poses him in the ordinary animation's place (LevelGunman). */
+  get aiming(): boolean {
+    return this.aimTarget > 0;
+  }
+  get aimTilt(): number {
+    return this.aimPitch;
+  }
+  get walking(): number {
+    return this.walkSpeed;
+  }
+  get neck(): [number, number] {
+    return [this.headYaw, this.headPitch];
+  }
+  /** Stood up with a rifle in his hands, and nothing else asked of them. */
+  get rifleInHand(): boolean {
+    return (
+      this.rifle.visible &&
+      !this.pistolOn &&
+      !this.turret &&
+      !this.rooted &&
+      this.sitTarget === 0 &&
+      this.sitBlend < 0.05 &&
+      this.handsUpTarget === 0 &&
+      this.handsUp < 0.05 &&
+      this.earsTarget === 0 &&
+      this.earsBlend < 0.05 &&
+      !(this.restCarry && this.aimTarget === 0)
+    );
+  }
+  /** The range's moves, in a level (LevelGunman). */
+  gunman: LevelGunman | null = null;
 
   faceToward(target: THREE.Vector3, dt: number, turnRate = 7): void {
     if (this.hold) return;
@@ -2238,6 +2270,7 @@ export class Enemy {
   flashMuzzle(): void {
     this.flashTime = 0.05;
     this.kick = 1;
+    this.gunman?.fired();
     Enemy.flashPool?.flash(this.muzzleWorld());
   }
 
@@ -2259,6 +2292,8 @@ export class Enemy {
     opts: { wound?: boolean; keepWeapon?: boolean; /** Nothing dropped where he fell (he's going down the road at sixty). */ noDrop?: boolean; /** Not dead yet (thrown about, screaming): the face he had. */ liveFace?: boolean } = {}
   ): void {
     if (!this.living) return;
+    // Down behind cover: he goes over from there, not stood back up to do it
+    if (this.gunman?.down) this.ragdollFromPose = this.ragdollKeepBends = true;
     if (!this.staggering && Enemy.deferDeath?.(this, hitPoint, bulletDir, hitPart, impulseScale, opts)) {
       this.staggering = true;
       return;
@@ -2549,7 +2584,7 @@ export class Enemy {
     }
   }
 
-  /** Poses him in place of the ordinary animation, if a level has given him one (the testing range's GunmanAnim). */
+  /** Poses him in place of the ordinary animation, if he's been given one (GunmanAnim: the testing range's, and by LevelGunman every level's). */
   animator: EnemyAnimator | null = null;
   private animRig: EnemyRig | null = null;
 
@@ -2597,6 +2632,7 @@ export class Enemy {
     // The model is posed off the rig once the rig is done for the frame,
     // takedown and cutscene poses included. Dead, updateDead does it.
     if (this.living && this.hitman) this.poseHitman(dt);
+    if (this.living) this.gunman?.settle(dt);
     // A footfall from the walk cycle, told once the whole of him is posed:
     // whoever is listening can ask where the foot is and get where it landed
     if (this.stepPending) {

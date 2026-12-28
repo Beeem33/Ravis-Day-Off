@@ -8,3 +8,6 @@ sim/out/
 
 desktop/out/
 desktop/game/
+
+# built by tools/character-preview/build.mjs
+/character-preview.html

@@ -3,7 +3,8 @@ import { Colognes } from '../entities/Colognes';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { Level8Builder } from '../environment/Level8Builder';
+import { TOUCH } from '../core/Touch';
+import { Level8Builder, LEVEL8_ATMOSPHERE } from '../environment/Level8Builder';
 import { bossCar, civic, CAR_SPECS } from '../environment/VehicleProps';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
@@ -241,7 +242,14 @@ export class Level8Scene extends CombatScene<Level8Data> {
 
   enter(): void {
     const { bus, input, audio } = this.ctx;
-    this.scene.background = new THREE.Color(0x9fbbd8);
+    const air = LEVEL8_ATMOSPHERE;
+    this.scene.background = new THREE.Color(air.background);
+    this.scene.fog = new THREE.Fog(air.fog.color, air.fog.near, air.fog.far);
+    // The sun throws real shadows here (a phone does without). Drawn every other frame: see render()
+    const shadows = this.ctx.engine.renderer.shadowMap;
+    shadows.enabled = !TOUCH;
+    shadows.type = THREE.PCFSoftShadowMap;
+    shadows.autoUpdate = false;
 
     this.level = new Level8Builder().build();
     this.scene.add(this.level.group);
@@ -432,12 +440,34 @@ export class Level8Scene extends CombatScene<Level8Data> {
     input.requestPointerLock();
 
     this.ctx.audio.readyTrackMusic(FIGHT_SONG.url, FIGHT_SONG.loopStart, FIGHT_SONG.loopEnd);
+    this.castShadows();
     if (this.retry) this.skipToFight();
     else this.startOpening();
   }
 
+  /** What the sun's light stops at: everything solid on the lot throws a shadow, everything lit takes one. */
+  private castShadows(): void {
+    const visit = (o: THREE.Object3D): void => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        m.receiveShadow = mats.some((x) => (x as THREE.MeshLambertMaterial).isMeshLambertMaterial || (x as THREE.MeshStandardMaterial).isMeshStandardMaterial);
+        m.castShadow = !m.userData.flat && mats.every((x) => !x.transparent && x.depthWrite);
+      }
+      for (const c of o.children) if (c !== this.player.camera) visit(c);
+    };
+    visit(this.scene);
+    // (the guns in his hands take the shade he's stood in, and throw none)
+    this.player.camera.traverse((o) => {
+      o.receiveShadow = true;
+    });
+  }
+
   exit(): void {
     for (const u of this.unsubs) u();
+    this.ctx.engine.renderer.shadowMap.enabled = false;
+    this.ctx.engine.renderer.shadowMap.autoUpdate = true;
+    this.level.sun.shadow.dispose();
     document.removeEventListener('click', this.clickHandler);
     document.removeEventListener('keydown', this.keyHandler);
     this.ctx.audio.stopTrackMusic(0.4);
@@ -1802,7 +1832,11 @@ export class Level8Scene extends CombatScene<Level8Data> {
 
   // ---------------------------------------------------------------- render
 
+  private frames = 0;
+
   render(renderer: THREE.WebGLRenderer): void {
+    // Half as often as the picture's quite often enough for a shadow
+    if (this.frames++ % 2 === 0) renderer.shadowMap.needsUpdate = true;
     this.warmUp(renderer, this.player.camera);
     renderer.render(this.scene, this.player.camera);
   }

@@ -181,6 +181,8 @@ export interface Level8Data {
   gate: { collider: Collider; centre: THREE.Vector3 };
   /** Unit vector toward the sun. */
   sunDir: THREE.Vector3;
+  /** The sun itself, its shadow map laid over the lot. */
+  sun: THREE.DirectionalLight;
 }
 
 // ------------------------------------------------------------------ the General

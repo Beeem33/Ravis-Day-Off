@@ -3,6 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Collider } from './OfficeLevelBuilder';
 import { mergeStatic } from './mergeStatic';
 import { leafyShrub, leafyTree } from './LeafyTree';
+import { cloudSky } from './Level8Sky';
+import { dressLevel8, townCentre } from './Level8Dressing';
 import { Kit } from './WorkstationProps';
 import type { CarKind, Level8Data, ParkedSlot, PileSlot } from '../scenes/Level8Contracts';
 
@@ -44,18 +46,19 @@ export const L8 = {
 const LOT_CENTRE = new THREE.Vector3(-50, 0, 12);
 
 /**
- * Toward the sun: low in the east, a little south of it, about 25° up — the
- * morning after the raid. Behind the building, so its west face is in shade
- * and everything Ravi looks at down the lot (the General included) has the
- * light on its front.
+ * Toward the sun: low in the south-east, about 25° up — the morning after
+ * the raid. The building's west face is in shade, and its shadow lies out
+ * over the lot's north-east corner, so Ravi comes out of the stairwell in
+ * the cool of it and runs into the light; everything he looks at down the
+ * lot (the General included) has the sun raking across its front.
  */
-const SUN_DIR = new THREE.Vector3(0.84, 0.42, 0.34).normalize();
+const SUN_DIR = new THREE.Vector3(0.52, 0.43, 0.7).normalize();
 
 /** Everything the scene needs to set itself for this level's daylight. */
 export const LEVEL8_ATMOSPHERE = {
-  background: 0x9fbbd8,
-  /** Optional haze toward the horizon; the sky and the sun are unfogged. */
-  fog: { color: 0xd0cfc4, near: 150, far: 560 },
+  background: 0xc9cfd2,
+  /** Haze toward the horizon; the sky and the sun are unfogged. */
+  fog: { color: 0xd8cfc0, near: 70, far: 620 },
   /** Far enough to see the inside of the sky sphere from anywhere in the lot. */
   cameraFar: 600
 } as const;
@@ -430,7 +433,7 @@ function bakeShade(geo: THREE.BufferGeometry, shade: (nx: number, ny: number, nz
 
 /** Sky above, the sun from the east: the shading for anything that never turns. */
 const sunShade = (nx: number, ny: number, nz: number): number =>
-  0.56 + 0.44 * Math.max(0, nx * SUN_DIR.x + ny * SUN_DIR.y + nz * SUN_DIR.z) + 0.1 * ny;
+  0.46 + 0.6 * Math.max(0, nx * SUN_DIR.x + ny * SUN_DIR.y + nz * SUN_DIR.z) + 0.1 * ny;
 /** For the backdrop cars, which face both ways: the same either side, so turning one round can't light its shady flank. */
 const carShade = (nx: number, ny: number, nz: number): number =>
   ny > 0.5 ? 1 : ny < -0.5 ? 0.4 : 0.72 + 0.12 * Math.abs(nz) + 0.08 * Math.max(0, ny);
@@ -577,21 +580,6 @@ function stripesCanvas(): HTMLCanvasElement {
   return c;
 }
 
-/** The sky: the same gradient Level 7's windows looked out on, so the morning matches. */
-function skyCanvas(): HTMLCanvasElement {
-  const c = makeCanvas(16, 256);
-  const g = c.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#5f86b8');
-  grad.addColorStop(0.42, '#9fbbd8');
-  grad.addColorStop(0.5, '#e4d9c4');
-  grad.addColorStop(0.56, '#c8c2b0');
-  grad.addColorStop(1, '#6d7a5a');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 16, 256);
-  return c;
-}
-
 /** The sun: a white-hot point in a wide warm glow, added over the sky. */
 function sunCanvas(): HTMLCanvasElement {
   const c = makeCanvas(128, 128);
@@ -669,16 +657,29 @@ function glassCanvas(): HTMLCanvasElement {
   return c;
 }
 
-/** Far office blocks: one storey and one bay of their windows, 3.0 m by 3.3 m. */
+/** Far office blocks: four storeys and four bays of their windows, each 3.0 m by 3.3 m, no two rooms the same. */
 function windowsCanvas(): HTMLCanvasElement {
-  const c = makeCanvas(64, 64);
+  const c = makeCanvas(256, 256);
   const g = c.getContext('2d')!;
+  const rnd = lcg(87);
   g.fillStyle = '#d7d2c6';
-  g.fillRect(0, 0, 64, 64);
-  g.fillStyle = '#4c5866';
-  g.fillRect(6, 10, 52, 32);
-  g.fillStyle = 'rgba(200,210,220,0.35)';
-  g.fillRect(31, 10, 2, 32);
+  g.fillRect(0, 0, 256, 256);
+  for (let j = 0; j < 4; j++) {
+    for (let i = 0; i < 4; i++) {
+      const x = i * 64;
+      const y = j * 64;
+      const r = rnd();
+      g.fillStyle = r < 0.14 ? '#d9b26c' : r < 0.45 ? '#5d6f80' : r < 0.75 ? '#4c5866' : '#3a4550';
+      g.fillRect(x + 6, y + 10, 52, 32);
+      // The sky in the top of it, or a blind part down
+      g.fillStyle = rnd() < 0.35 ? '#b9b6a8' : 'rgba(196,212,228,0.4)';
+      g.fillRect(x + 6, y + 10, 52, 5 + rnd() * 12);
+      g.fillStyle = 'rgba(200,210,220,0.35)';
+      g.fillRect(x + 31, y + 10, 2, 32);
+      g.fillStyle = 'rgba(70,66,58,0.35)';
+      g.fillRect(x + 4, y + 42, 56, 3);
+    }
+  }
   return c;
 }
 
@@ -867,7 +868,7 @@ function mats(): Mats {
     lens: new THREE.MeshLambertMaterial({ color: 0xd9dde0 }),
     yellow: new THREE.MeshLambertMaterial({ color: 0xd6ad2e }),
     stripes: new THREE.MeshLambertMaterial({ map: once(stripesCanvas()) }),
-    sky: new THREE.MeshBasicMaterial({ map: once(skyCanvas()), side: THREE.BackSide, fog: false, depthWrite: false }),
+    sky: new THREE.MeshBasicMaterial({ map: once(cloudSky(SUN_DIR)), side: THREE.BackSide, fog: false, depthWrite: false }),
     sun: new THREE.MeshBasicMaterial({
       map: once(sunCanvas()),
       transparent: true,
@@ -883,6 +884,22 @@ function mats(): Mats {
     proxy: new THREE.MeshBasicMaterial({ visible: false })
   };
   return shared;
+}
+
+/** The sun's shadow map cut to the lot: everything from the road's near kerb to the building's foot, as high as the lamps. */
+function sunBounds(sun: THREE.DirectionalLight): void {
+  const cam = sun.shadow.camera;
+  sun.updateMatrixWorld(true);
+  const view = new THREE.Matrix4().lookAt(sun.position, sun.target.position, new THREE.Vector3(0, 1, 0)).setPosition(sun.position).invert();
+  const box = new THREE.Box3();
+  for (const x of [-103, 2]) for (const y of [0, 7]) for (const z of [-19, 44]) box.expandByPoint(new THREE.Vector3(x, y, z).applyMatrix4(view));
+  cam.left = box.min.x;
+  cam.right = box.max.x;
+  cam.bottom = box.min.y;
+  cam.top = box.max.y;
+  cam.near = 20;
+  cam.far = 260;
+  cam.updateProjectionMatrix();
 }
 
 // ---------------------------------------------------------------- builder
@@ -925,6 +942,7 @@ export class Level8Builder {
   private proxies: THREE.BufferGeometry[] = [];
   private gateCollider!: Collider;
   private doorPivot!: THREE.Object3D;
+  private sun!: THREE.DirectionalLight;
 
   build(): Level8Data {
     this.m = mats();
@@ -940,6 +958,7 @@ export class Level8Builder {
     this.buildLamps();
     this.buildTrees();
     this.buildBackdropCars();
+    this.dress();
     this.buildSkyline();
     this.buildSky();
     this.buildLighting();
@@ -992,7 +1011,8 @@ export class Level8Builder {
       pile: pileSlots(),
       arena: { minX: L8.lot.x0, maxX: 0, minZ: L8.lot.z0, maxZ: L8.lot.z1 },
       gate: { collider: this.gateCollider, centre: V(-100, 0, (L8.gate.z0 + L8.gate.z1) / 2) },
-      sunDir: SUN_DIR.clone()
+      sunDir: SUN_DIR.clone(),
+      sun: this.sun
     };
   }
 
@@ -1058,6 +1078,7 @@ export class Level8Builder {
   /** A flat-built geometry as a mesh in the level, optionally a bullet target. */
   private flat(geo: THREE.BufferGeometry, mat: THREE.Material, surface: string | null): THREE.Mesh {
     const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.flat = true; // (throws no shadow)
     this.group.add(mesh);
     if (surface) {
       mesh.userData.surface = surface;
@@ -1263,39 +1284,6 @@ export class Level8Builder {
     // Tyre-worn bands down the lane where everybody drives
     for (const z of [10.6, 13.4]) {
       s.flatQuad([[-99, z - 0.8], [-99, z + 0.8], [-5, z + 0.8], [-5, z - 0.8]], 0.007, [[b0, 0], [b0, 1], [b1, 1], [b1, 0]], [1, 1, 1, 0.14]);
-    }
-
-    // The building's shade, soft, thrown west and a little north across the
-    // footpath and the first few metres of tarmac. The sun is low enough that
-    // the real shadow would cover half the lot; this is the part the eye
-    // expects at its foot
-    const [r0, r1] = SOFT.ramp;
-    const reach = 12;
-    const lean = reach * (SUN_DIR.z / SUN_DIR.x);
-    const F = L8.facade;
-    s.flatQuad(
-      [[0, F.z0], [0, F.z1], [-reach, F.z1 - lean], [-reach, F.z0 - lean]],
-      0.016,
-      [[r0, 1], [r1, 1], [r1, 0], [r0, 0]],
-      [1, 1, 1, 0.46]
-    );
-    // ... and over the kerb's top, which stands above it, at the same depth of
-    // shade: the ramp's v at either edge of the kerb, its u along the
-    // parallelogram as it has leaned by then
-    const kx = L8.apronX;
-    const vAt = (x: number): number => 1 + x / reach;
-    const shift = lean * (-kx / reach);
-    const u = (zz: number): number => r0 + ((zz - (F.z0 - shift)) / (F.z1 - F.z0)) * (r1 - r0);
-    for (const [za, zb] of [[L8.lot.z0, 8.6], [15.4, L8.lot.z1]] as [number, number][]) {
-      const zl = Math.max(za, F.z0 - shift);
-      const zr = Math.min(zb, F.z1 - shift);
-      if (zr <= zl) continue;
-      s.flatQuad(
-        [[kx + 0.1, zl], [kx + 0.1, zr], [kx - 0.1, zr], [kx - 0.1, zl]],
-        0.152,
-        [[u(zl), vAt(kx + 0.1)], [u(zr), vAt(kx + 0.1)], [u(zr), vAt(kx - 0.1)], [u(zl), vAt(kx - 0.1)]],
-        [1, 1, 1, 0.46]
-      );
     }
   }
 
@@ -1921,7 +1909,7 @@ export class Level8Builder {
     for (let z = -15; z <= 1; z += 5.5 + rnd() * 2) spots.push({ x: -101.55 - rnd() * 0.2, y: 0, z, s: 0.6 + rnd() * 0.08 });
     for (let z = 24; z <= 40; z += 5.5 + rnd() * 2) spots.push({ x: -101.55 - rnd() * 0.2, y: 0, z, s: 0.6 + rnd() * 0.08 });
     // The far side of the road
-    for (let z = -170; z <= 220; z += 7 + rnd() * 4) spots.push({ x: -119 - rnd() * 4, y: 0, z, s: 1 + rnd() * 0.5 });
+    for (let z = -170; z <= 220; z += 15 + rnd() * 9) spots.push({ x: -120.2 - rnd() * 1.6, y: 0, z, s: 0.85 + rnd() * 0.3 });
     // Round the outer edges of the car park
     for (let x = -98; x <= -2; x += 7 + rnd() * 3) {
       spots.push({ x, y: 0, z: -63 - rnd() * 3, s: 0.9 + rnd() * 0.5 });
@@ -1958,10 +1946,11 @@ export class Level8Builder {
         mtx.compose(p.set(t.x, t.y, t.z), q, sc.set(t.s, t.s * (0.9 + rnd() * 0.25), t.s));
         trunks.setMatrixAt(i, mtx);
         crowns.setMatrixAt(i, mtx);
-        crowns.setColorAt(i, col.setHSL(0.24 + rnd() * 0.06, 0.4 + rnd() * 0.2, 0.2 + rnd() * 0.08));
+        crowns.setColorAt(i, col.setHSL(0.2 + rnd() * 0.07, 0.36 + rnd() * 0.16, 0.145 + rnd() * 0.06));
         trunks.setColorAt(i, col.setHSL(0.07 + rnd() * 0.03, 0.22 + rnd() * 0.1, 0.14 + rnd() * 0.05));
       });
       for (const im of [trunks, crowns]) {
+        im.userData.flat = !detail;
         im.frustumCulled = false;
         this.group.add(im);
       }
@@ -2023,6 +2012,9 @@ export class Level8Builder {
       }
     }
 
+    // Along the far kerb of the road, clear of the gate and the ways out of it
+    for (const z of [-96, -89.5, -71, -52, -46, -28, 56, 62.4, 81, 88, 101, 122]) spots.push({ x: -112.9, z, yaw: Math.PI, c: PAINT[Math.floor(rnd() * PAINT.length) % PAINT.length] });
+
     // One model, in the cars' shared frame (front to −Z)
     const body = new THREE.BoxGeometry(1.8, 0.72, 4.4);
     body.translate(0, 0.66, 0);
@@ -2080,9 +2072,33 @@ export class Level8Builder {
       bodies.setColorAt(i, col.setHex(s.c));
     });
     for (const im of [shadows, bodies, trims]) {
+      im.userData.flat = true;
       im.frustumCulled = false;
       this.group.add(im);
     }
+  }
+
+  // -------------------------------------------------------------- dressing
+
+  /** The wear, the raid's damage, the clutter round the edges and the street over the road (Level8Dressing). */
+  private dress(): void {
+    const m = this.m;
+    dressLevel8(
+      {
+        group: this.group,
+        put: (o, x, z, yaw, y) => this.put(o, x, z, yaw, y),
+        blk: (x, z, w, d, h, y) => this.blk(x, z, w, d, h, y),
+        shade: sunShade,
+        mats: { galv: m.galv, dark: m.lampHead, kerb: m.kerb, apron: m.apron, asphalt: m.asphalt, yellow: m.yellow },
+        rows: ROWS.map((r) => r.x),
+        bays: [...bayCentres(L8.north), ...bayCentres(L8.south)],
+        pairs: PAIRS,
+        lampsX: ISLANDS.filter((i) => i.lamp !== undefined && i.z1 < 20).map((i) => i.lamp!),
+        sills: { sill: L8.sill, head: L8.head, storey: L8.facade.storey, floors: L8.facade.floors, windows: L8.windows }
+      },
+      (seed) => leafyShrub(sunShade, lcg(seed)),
+      m.crown
+    );
   }
 
   // --------------------------------------------------------------- skyline
@@ -2092,9 +2108,9 @@ export class Level8Builder {
     const rnd = lcg(71);
     const geos: THREE.BufferGeometry[] = [];
     const tints = [0xc9c3b6, 0xa9b0b6, 0x8e8a80, 0xd8d2c4, 0x9aa4ae, 0xb7a58e, 0x7f8a94];
-    const add = (x: number, z: number, w: number, d: number, h: number): void => {
+    const add = (x: number, z: number, w: number, d: number, h: number, y0 = 0): void => {
       const g = new THREE.BoxGeometry(w, h, d);
-      g.translate(x, h / 2, z);
+      g.translate(x, y0 + h / 2, z);
       const p = g.attributes.position;
       const n = g.attributes.normal;
       const uv = g.attributes.uv;
@@ -2103,8 +2119,8 @@ export class Level8Builder {
       for (let i = 0; i < p.count; i++) {
         // Their windows a storey and a bay a repeat; the roofs plain wall
         if (Math.abs(n.getY(i)) > 0.5) uv.setXY(i, 0.02, 0.02);
-        else if (Math.abs(n.getX(i)) > 0.5) uv.setXY(i, (p.getZ(i) - za) / 3.0, p.getY(i) / 3.3);
-        else uv.setXY(i, (p.getX(i) - xa) / 3.0, p.getY(i) / 3.3);
+        else if (Math.abs(n.getX(i)) > 0.5) uv.setXY(i, (p.getZ(i) - za) / 12, p.getY(i) / 13.2);
+        else uv.setXY(i, (p.getX(i) - xa) / 12, p.getY(i) / 13.2);
       }
       bakeShade(g, sunShade, linear(tints[Math.floor(rnd() * tints.length) % tints.length]));
       geos.push(g);
@@ -2126,8 +2142,10 @@ export class Level8Builder {
     sector(8, -260, 160, -340, -150);
     sector(8, -260, 160, 175, 350);
     sector(7, 90, 300, -150, 190);
+    geos.push(townCentre(sunShade, add));
     if (!geos.length) return;
     const mesh = new THREE.Mesh(mergeGeometries(geos, false), this.m.skyline);
+    mesh.userData.flat = true;
     mesh.frustumCulled = false;
     this.group.add(mesh);
   }
@@ -2137,13 +2155,13 @@ export class Level8Builder {
   /**
    * The sky sphere, inside the camera's reach (the scene sets far to 600),
    * drawn first and never in the depth buffer; and the sun low over the
-   * building, where the tower's bulk hides it from most of the lot and it
-   * comes out over the roofline from the General's end.
+   * lot's far corner, just clear of the building.
    */
   private buildSky(): void {
     const sky = new THREE.Mesh(new THREE.SphereGeometry(520, 32, 16), this.m.sky);
     sky.position.copy(LOT_CENTRE);
     sky.renderOrder = -1;
+    sky.userData.flat = true;
     sky.frustumCulled = false;
     this.group.add(sky);
     const sun = new THREE.Mesh(new THREE.PlaneGeometry(70, 70), this.m.sun);
@@ -2155,19 +2173,26 @@ export class Level8Builder {
   // -------------------------------------------------------------- lighting
 
   /**
-   * Daylight, and only daylight: the sky's fill, a little ambient, and the
-   * low sun from the east. No shadows (the renderer has none) and no point
-   * lights — every point light costs on every lit pixel. All three exist
+   * Daylight, and only daylight: the sky's cool fill, a little ambient, and
+   * the low warm sun, the one thing that casts a shadow (one long map laid
+   * over the whole lot, see sunBounds; the scene says when it's drawn). No
+   * point lights — every one costs on every lit pixel. All three exist
    * from the first frame and are only ever driven by intensity: the number
    * of lights is baked into every shader, and changing it recompiles the lot.
    */
   private buildLighting(): void {
-    this.group.add(new THREE.AmbientLight(0xbfc8d2, 0.5));
-    this.group.add(new THREE.HemisphereLight(0xcfe0f2, 0x6b6358, 1.25));
-    const sun = new THREE.DirectionalLight(0xffe4c2, 2.9);
+    this.group.add(new THREE.AmbientLight(0xaebfd6, 0.28));
+    this.group.add(new THREE.HemisphereLight(0xb8cdec, 0x786a56, 1.35));
+    const sun = new THREE.DirectionalLight(0xffdcb2, 5.2);
     sun.position.copy(LOT_CENTRE).addScaledVector(SUN_DIR, 150);
     sun.target.position.copy(LOT_CENTRE);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 2048);
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.05;
+    sunBounds(sun);
     this.group.add(sun, sun.target);
+    this.sun = sun;
   }
 
   // ---------------------------------------------------------------- finish

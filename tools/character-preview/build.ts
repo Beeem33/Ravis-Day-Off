@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { bake, noise, type Baked, type Part } from './kit';
-import { EYE, EYES, headParts, strands, type Face } from './head';
+import { BIG, EYE, EYES, headParts, type Face } from './head';
 import { bodyParts, openNeck } from './body';
 
 export const FACES: Record<'enemy' | 'coworker', Face> = {
-  enemy: { skin: 0xb98562, hair: 0x2a1c14, jaw: 1.06, chin: 1.12, nose: 1, noseLong: 1.04, brow: 1.18, lips: 0.85, cheek: 1, stubble: 0.75, open: 0.82, smile: -0.25, cut: 'swept', iris: 0x5a4630 },
-  coworker: { skin: 0x6e4a36, hair: 0x15100e, jaw: 0.97, chin: 0.95, nose: 1.18, noseLong: 0.98, brow: 0.9, lips: 1.25, cheek: 1.06, stubble: 0.3, open: 0.9, smile: 0.6, cut: 'curls', iris: 0x3a2214 }
+  enemy: { skin: 0xc08c68, hair: 0x33221a, jaw: 1.07, chin: 1.12, nose: 1, noseLong: 0.96, brow: 1.12, browAt: 0.0235, browTilt: 0.0045, lips: 0.72, cheek: 1, stubble: 0.4, open: 0.8, smile: -0.35, cut: 'swept', iris: 0x5a4630 },
+  coworker: { skin: 0x7a5038, hair: 0x1b1412, jaw: 0.93, chin: 0.88, nose: 1.1, noseLong: 0.92, brow: 0.92, browAt: 0.0255, browTilt: -0.002, lips: 1.02, cheek: 1.1, stubble: 0.12, open: 0.92, smile: 1.1, cut: 'curls', iris: 0x4a2a16 }
 };
 
 function tile(size: number, draw: (x: number, y: number) => number): THREE.DataTexture {
@@ -76,8 +76,8 @@ export function materials(): Record<string, THREE.Material> {
   const locks = tile(N, (x) => 0.5 + 0.2 * streak[x] + 0.3 * streak[(x >> 2) % 64]);
   const std = (o: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
   mats = {
-    skin: std({ roughness: 0.52, bumpMap: pores, bumpScale: 0.55 }),
-    hair: std({ roughness: 0.5, bumpMap: locks, bumpScale: 0.7 }),
+    skin: std({ roughness: 0.56, bumpMap: pores, bumpScale: 0.1 }),
+    hair: std({ roughness: 0.58, bumpMap: locks, bumpScale: 0.16 }),
     suit: std({ roughness: 0.82, bumpMap: twill, bumpScale: 0.3 }),
     cotton: std({ roughness: 0.86, bumpMap: weave, bumpScale: 0.22 }),
     silk: std({ roughness: 0.42, map: stripes(), bumpMap: twill, bumpScale: 0.2 }),
@@ -87,7 +87,7 @@ export function materials(): Record<string, THREE.Material> {
     shine: std({ roughness: 0.16 }),
     metal: std({ roughness: 0.28, metalness: 0.9 }),
     lens: std({ roughness: 0.06, metalness: 0.35 }),
-    strand: new THREE.MeshStandardMaterial({ color: 0x0d0908, roughness: 1, side: THREE.DoubleSide })
+    brow: std({ roughness: 0.8 })
   };
   return mats;
 }
@@ -106,21 +106,21 @@ export function geometry(b: Baked): THREE.BufferGeometry {
 /** The balls of his eyes: white with a little red to it, the iris under its clear bulge. */
 export function eyes(F: Face): Baked {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
-  const iris = new THREE.Color(F.iris), white = new THREE.Color(0xd9d2c8), c = new THREE.Color();
+  const iris = new THREE.Color(F.iris), white = new THREE.Color(0xe4dfd6), c = new THREE.Color();
   for (const sd of [-1, 1]) {
     const at = pos.length / 3;
     const R = 18, S = 26;
     for (let i = 0; i <= R; i++) for (let j = 0; j <= S; j++) {
-      const th = (i / R) ** 1.25 * 1.75, ph = (j / S) * Math.PI * 2;
+      const th = (i / R) ** 1.25 * 1.6, ph = (j / S) * Math.PI * 2;
       const n = new THREE.Vector3(Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th));
       const rr = EYE.r + 0.0007 * Math.exp(-((th / 0.42) ** 4));
-      pos.push(sd * EYE.x + n.x * rr, EYES.y + EYE.y + n.y * rr, EYES.z + EYE.z + n.z * rr);
+      pos.push(BIG * (sd * EYE.x + n.x * rr), EYES.y + BIG * (EYE.y + n.y * rr), EYES.z + BIG * (EYE.z + n.z * rr));
       nor.push(n.x, n.y, n.z);
-      if (th < 0.175) c.setHex(0x050404);
-      else if (th < 0.46) c.copy(iris).multiplyScalar((0.7 + 0.6 * Math.abs(Math.sin(ph * 11 + Math.sin(ph * 5)))) * (th > 0.4 ? 0.4 : 1) * (0.75 + 0.7 * Math.max(0, -Math.sin(ph))));
-      else c.copy(white).lerp(new THREE.Color(0xb0604c), Math.min(0.5, Math.max(0, (th - 0.75) * 0.9)));
+      if (th < 0.2) c.setHex(0x050404);
+      else if (th < 0.46) c.copy(iris).multiplyScalar((0.7 + 0.6 * Math.abs(Math.sin(ph * 11 + Math.sin(ph * 5)))) * (th > 0.41 ? 0.4 : 1) * (0.75 + 0.7 * Math.max(0, -Math.sin(ph))));
+      else c.copy(white).lerp(new THREE.Color(0xb0604c), Math.min(0.3, Math.max(0, (th - 0.85) * 0.6)));
       // (the upper lid's shadow on it)
-      c.multiplyScalar(1 - 0.62 * Math.max(0, Math.min(1, (n.y * rr - 0.0008) / 0.0058)));
+      c.multiplyScalar(1 - 0.62 * Math.max(0, Math.min(1, (n.y * rr - 0.003) / 0.0085)));
       col.push(c.r, c.g, c.b);
       if (i < R && j < S) { const a = at + i * (S + 1) + j; idx.push(a, a + S + 1, a + 1, a + 1, a + S + 1, a + S + 2); }
     }
@@ -142,7 +142,6 @@ export function sculptPerson(who: 'enemy' | 'coworker', only?: string[]): Baked[
     const z = (y: number): number => 0.129 + (1.13 - y) * 0.03 + 0.0017, w = 0.0275, a = 1.0935, b = 1.1765;
     out.push({ name: 'print', mat: 'pass', pos: Float32Array.from([-w, a, z(a), w, a, z(a), w, b, z(b), -w, b, z(b)]), nor: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), col: new Float32Array(0), uv: Float32Array.from([0, 0, 1, 0, 1, 1, 0, 1]), idx: Uint32Array.from([0, 1, 2, 0, 2, 3]) });
   }
-  if (!only || only.includes('strands')) { const h = strands(F); out.push({ name: 'strands', mat: 'strand', pos: Float32Array.from(h.pos), nor: Float32Array.from(h.nor), col: new Float32Array(0), uv: new Float32Array(0), idx: Uint32Array.from(h.idx) }); }
   return out;
 }
 

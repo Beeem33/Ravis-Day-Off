@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { egg, limb } from '../../src/entities/sculpt';
-import { EYES, type Face } from './head';
+import { BIG, EYES, at as onHead, type Face } from './head';
 import { M, V, bump, fold, loft, noise, poly, ramp, smax, smin, type Field, type P2, type Paint, type Part } from './kit';
 
 const flat = (hex: number, vary = 0.04): Paint => { const b = new THREE.Color(hex); return (p, _n, _ao, c) => void c.copy(b).multiplyScalar(1 + vary * noise(p.x * 14, p.y * 14, p.z * 14)); };
@@ -33,20 +33,26 @@ const sleeveFolds = (x: number, y: number, z: number, k: number): number => {
 
 const legs = (o: number, brk: number): Field => {
   const hip = V(0.088, 0.9, -0.012), knee = V(0.096, 0.505, 0.004), foot = V(0.1, 0.095, -0.022);
-  const a = limb(hip, knee, 0.0835 + o, 0.0635 + o), b = limb(knee, foot, 0.0635 + o, 0.0565 + o);
-  const seat = loft([[0.77, 0.05, 0.035, 0.045], [0.8, 0.115, 0.075, 0.09], [0.87, 0.157 + o, 0.092 + o, 0.114 + o], [0.94, 0.16 + o, 0.098 + o, 0.115 + o], [1.03, 0.152 + o, 0.1 + o, 0.094 + o], [1.07, 0.149 + o, 0.098 + o, 0.092 + o]], 2.4);
+  const a = limb(hip, knee, 0.0855 + o, 0.0635 + o), b = limb(knee, foot, 0.0635 + o, 0.0565 + o);
+  const seat = loft([[0.79, 0.05, 0.03, 0.03], [0.86, 0.125 + o, 0.07 + o, 0.076 + o], [0.93, 0.155 + o, 0.096 + o, 0.098 + o], [1.03, 0.152 + o, 0.1 + o, 0.094 + o], [1.07, 0.149 + o, 0.098 + o, 0.092 + o]], 2.4);
+  const cheek = egg(M(0.073, 0.892, -0.044, 0.16), 0.076 + o, 0.118 + o, 0.061 + o);
+  const gusset = limb(V(0, 0.866, -0.05), V(0, 0.872, 0.012), 0.038, 0.034);
   return (x, y, z) => {
     const ax = Math.sqrt(x * x + 1e-6);
     let d = smin(a(ax, y, z), b(ax, y, z), 0.005);
-    d = smin(d, seat(x, y, z), 0.055);
+    d = smin(d, seat(x, y, z), 0.05);
+    d = smin(d, cheek(ax, y, z), 0.04);
+    d = smin(d, gusset(x, y, z), 0.035);
     if (Math.abs(d) > 0.05) return d;
     // The pressed crease, front and back; the folds behind the knee, at the crotch, breaking over the shoe
     const cx = 0.094 + (0.5 - y) * 0.012;
     d -= 0.0055 * bump(ax - cx, 0.011) * ramp(0.86, 0.72, y) * (z > 0 ? 1 : 0.7);
     d += 0.0016 * bump(y - 0.5, 0.07) * Math.sin(y * 130 + ax * 70 + 5 * noise(x * 10, y * 10, z * 10)) * (z < 0 ? 1 : 0.4);
-    d += 0.0024 * bump(y - 0.82, 0.05) * Math.sin((y - Math.abs(ax - 0.02) * 0.75) * 110 + 3 * noise(x * 12, y * 12, 2)) * (z > 0 ? 1 : 0.5) * bump(ax - 0.05, 0.06);
+    d += 0.0009 * bump(y - 0.82, 0.05) * Math.sin((y - Math.abs(ax - 0.02) * 0.75) * 110 + 3 * noise(x * 12, y * 12, 2)) * (z > 0 ? 1 : 0.5) * bump(ax - 0.05, 0.06);
     d += 0.0036 * brk * bump(y - 0.125, 0.045) * Math.sin(y * 125 + ax * 50 + z * 30 + 6 * noise(x * 9, y * 7, z * 9)) * (z > -0.02 ? 1 : 0.6);
     d += 0.003 * fold(x * 8, y * 5, z * 9 + 2);
+    // The seam up the back, and the cloth drawn into it; a soft crease where the seat meets the leg
+    if (z < 0) d += (0.0045 * bump(x, 0.02) + 0.0012 * bump(x, 0.0022)) * ramp(0.82, 0.87, y) * ramp(1.0, 0.93, y) + 0.0009 * bump(y - 0.812 + (ax - 0.09) * 0.25, 0.01) * bump(ax - 0.075, 0.05);
     return Math.max(d, 0.066 - 0.014 * ramp(0.02, -0.06, z) - y);
   };
 };
@@ -281,7 +287,7 @@ function shades(): { frame: Field; lens: Field; metal: Field } {
 function enemyParts(): Part[] {
   const s = suit();
   const g = shades();
-  const hd = (f: Field): Field => (x, y, z) => f(x, y - EYES.y, z - EYES.z);
+  const hd = onHead;
   const h = hand();
   const k = shoe();
   const wool = flat(SUIT);
@@ -297,7 +303,7 @@ function enemyParts(): Part[] {
   const wire: Field = (x, y, z) => {
     // The coil behind his ear, down into the collar
     const t = Math.min(1, Math.max(0, (1.625 - y) / 0.125));
-    const cx = -0.0755 + 0.0165 * ramp(0, 0.5, t), cz = -0.034 - 0.008 * t, a = y * 620;
+    const cx = -0.0795 + 0.0205 * ramp(0, 0.5, t), cz = -0.034 - 0.008 * t, a = y * 620;
     return Math.max((Math.hypot(x - cx - 0.0021 * Math.cos(a), z - cz - 0.0021 * Math.sin(a)) - 0.0012) * 0.6, Math.abs(y - 1.562) - 0.066);
   };
   return [
@@ -314,10 +320,10 @@ function enemyParts(): Part[] {
     { name: 'soles', mat: 'leather', f: k.sole, box: [0.03, -0.01, -0.13, 0.18, 0.03, 0.21], cell: 0.0028, tris: 350, paint: flat(0x1c1815), uv: 14, mirror: true },
     { name: 'gloves', mat: 'leather', f: leather, box: [0.2, 0.66, -0.03, 0.31, 0.925, 0.12], cell: 0.002, tris: 2300, paint: glove, uv: 20, mirror: true },
     { name: 'cuffs', mat: 'cotton', f: cuff, box: [0.21, 0.88, -0.02, 0.305, 0.92, 0.075], cell: 0.0022, tris: 400, paint: flat(0xeeece6), uv: 60, mirror: true },
-    { name: 'frames', mat: 'shine', f: hd(g.frame), box: [-0.09, 1.61, -0.03, 0.09, 1.69, 0.135], cell: 0.0013, tris: 3000, paint: flat(0x0b0b0c) },
-    { name: 'lenses', mat: 'lens', f: hd(g.lens), box: [-0.08, 1.61, 0.06, 0.08, 1.69, 0.135], cell: 0.0013, tris: 700, paint: (p, _n, _a, c) => void c.setHex(0x0c0d10).lerp(new THREE.Color(0x3a332c), ramp(EYES.y + 0.004, EYES.y - 0.02, p.y) * 0.7) },
-    { name: 'hinges', mat: 'metal', f: hd(g.metal), box: [-0.075, 1.656, 0.085, 0.075, 1.672, 0.1], cell: 0.0009, tris: 160, paint: flat(0xc8c8cc) },
-    { name: 'wire', mat: 'shine', f: wire, box: [-0.09, 1.49, -0.055, -0.045, 1.64, -0.02], cell: 0.001, tris: 1500, paint: flat(0xb8b2a4) }
+    { name: 'frames', mat: 'shine', f: hd(g.frame), box: [-0.098, 1.62, -0.035, 0.098, 1.7, 0.145], cell: 0.0013, tris: 3000, paint: flat(0x0b0b0c) },
+    { name: 'lenses', mat: 'lens', f: hd(g.lens), box: [-0.085, 1.62, 0.06, 0.085, 1.7, 0.145], cell: 0.0013, tris: 700, paint: (p, _n, _a, c) => void c.setHex(0x0c0d10).lerp(new THREE.Color(0x3a332c), ramp(EYES.y + 0.004, EYES.y - 0.02 * BIG, p.y) * 0.7) },
+    { name: 'hinges', mat: 'metal', f: hd(g.metal), box: [-0.08, 1.664, 0.09, 0.08, 1.682, 0.11], cell: 0.0009, tris: 160, paint: flat(0xc8c8cc) },
+    { name: 'wire', mat: 'shine', f: wire, box: [-0.094, 1.49, -0.055, -0.045, 1.64, -0.02], cell: 0.001, tris: 1500, paint: flat(0xb8b2a4) }
   ];
 }
 

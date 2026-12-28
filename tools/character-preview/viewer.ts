@@ -79,8 +79,9 @@ orbit.maxPolarAngle = 1.75;
 const state: { who: Who; both: boolean; shot: string; light: keyof typeof LIGHTS; spin: boolean } = { who: 'enemy', both: true, shot: 'body', light: 'studio', spin: false };
 const SHOTS: Record<string, { at: number[]; dir: number[]; w: number; h: number }> = {
   body: { at: [0, 0.89, 0], dir: [0.22, 0.09, 1], w: 0.92, h: 1.95 },
-  face: { at: [0, 1.635, 0.02], dir: [0.42, 0.03, 1], w: 0.33, h: 0.42 },
+  face: { at: [0, 1.645, 0.02], dir: [0.42, 0.03, 1], w: 0.33, h: 0.42 },
   outfit: { at: [0, 1.2, 0], dir: [0.25, 0.06, 1], w: 0.66, h: 0.8 },
+  back: { at: [0, 0.89, 0], dir: [-0.35, 0.09, -1], w: 0.92, h: 1.95 },
   hands: { at: [0.25, 0.83, 0.03], dir: [1, 0.14, 0.72], w: 0.3, h: 0.36 }
 };
 const want = { on: false, p: new THREE.Vector3(), t: new THREE.Vector3() };

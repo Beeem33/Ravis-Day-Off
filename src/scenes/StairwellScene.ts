@@ -879,10 +879,8 @@ export class StairwellScene extends CombatScene<StairwellData> {
     if (plated) {
       this.particles.concreteChips(point, StairwellScene.tmpB.copy(dir).negate(), 0x6e747c);
       this.particles.electricSparks(point, 3);
-      audio.armourHit(d);
     } else {
       this.particles.bloodSpray(point, dir, false, -1);
-      if (byRavi) audio.fleshHit();
     }
     if (byRavi) {
       bus.emit(Events.HitMarker, { lethal: false });

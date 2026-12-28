@@ -978,7 +978,6 @@ export class Level6Scene extends CombatScene<Level6Data> {
         this.arrived = true;
         this.aimT = 0;
         a.setAiming(true);
-        audio.enemyShout(2);
       }
       a.setHeadLook(this.walkLeg >= this.walkPts.length - 2 ? chairEye : null);
     }
@@ -1278,7 +1277,6 @@ export class Level6Scene extends CombatScene<Level6Data> {
     const b = this.agents[1];
     b.faceToward(this.player.position, 1, 10);
     b.setAiming(true);
-    audio.enemyShout(3);
   }
 
   // ------------------------------------------------------------ the AK in the air

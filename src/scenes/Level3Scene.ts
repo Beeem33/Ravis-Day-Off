@@ -591,7 +591,6 @@ export class Level3Scene extends CombatScene<Level3Data> {
       for (const p of this.gunner!.parts) this.level.shootables.push(p);
       this.remaining++;
     });
-    this.beat('gunnerShout', T_GUNNER + 0.2, () => audio.enemyShout(8));
     this.beat('rack', T_FIRE - 0.5, () => audio.slideRack());
     if (t >= T_STOP) this.updateGunner(dt);
 
@@ -1514,7 +1513,6 @@ export class Level3Scene extends CombatScene<Level3Data> {
     const { audio, bus } = this.ctx;
     if (enemy.civilian) this.staffDown(enemy);
     enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
-    if (opts.wound !== false) audio.fleshHit(); // a boot is not a bullet
     // A kick leaves no wound, so there is nothing to throw on the walls
     if (opts.wound !== false) this.spatter(point, dir, true);
 
@@ -1526,7 +1524,6 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
     this.remaining = Math.max(0, this.remaining - 1);
     if (byPlayer) {
-      audio.killConfirm();
       bus.emit(Events.HitMarker, { lethal: true });
     }
     bus.emit(Events.EnemyKilled, {

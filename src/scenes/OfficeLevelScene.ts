@@ -968,7 +968,6 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
   ): void {
     const { audio, bus } = this.ctx;
     enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
-    if (opts.wound !== false) audio.fleshHit(); // a boot is not a bullet
     // A kick leaves no wound, so there is nothing to throw on the walls
     if (opts.wound !== false) this.spatter(point, dir, true);
 
@@ -988,7 +987,6 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     // The man in the hallway isn't one of the floor's
     if (enemy !== this.ambush?.enemy) this.remaining--;
     if (byPlayer) {
-      audio.killConfirm();
       bus.emit(Events.HitMarker, { lethal: true });
     }
 

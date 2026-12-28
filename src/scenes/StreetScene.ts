@@ -2787,7 +2787,6 @@ export class StreetScene implements GameScene {
     this.hanging = new WindowSlump(this.bossRig, man, at, dir);
     if (this.spareMen > 0) this.swapT = 0;
     this.hitMark = 1;
-    audio.killConfirm();
     audio.tyreSqueal(1.1, this.camera.position.distanceTo(this.boss.car.position));
     this.boss.swerve(Math.random() < 0.5 ? -1 : 1);
     this.setObjective(this.spareMen > 0 ? "HIS MAN'S DOWN — ANOTHER'S CLIMBING INTO THE SEAT" : "THAT'S THE LAST OF HIS MEN — NO MORE MISSILES");
@@ -3591,7 +3590,6 @@ export class StreetScene implements GameScene {
     e.die(at, dir, this.ensureRunWorld(), part, 1.3);
     this.runOvers.push({ e, t: 0, cracked: true, ravi: false });
     this.particles.bloodSpray(at, StreetScene.tmpC.copy(dir), true, off.at.y);
-    this.ctx.audio.fleshHit();
     this.hitMark = 1;
   }
 
@@ -4242,7 +4240,6 @@ export class StreetScene implements GameScene {
         this.trunkMan.hit();
         this.oilCd = 16 + Math.random() * 12;
         this.hitMark = 1;
-        audio.killConfirm();
         break;
       case 'dead':
         this.particles.bloodSpray(end, dir, false, end.y - 1);
@@ -4476,7 +4473,6 @@ export class StreetScene implements GameScene {
     } else this.setObjective('HELICOPTER DOWN — STAY ON THE BOSS');
     this.heliBar.classList.remove('on');
     // (back on Ravi's tail: updateDrive keeps his gap from here)
-    this.ctx.audio.killConfirm();
   }
 
   // ------------------------------------------------------------- the world

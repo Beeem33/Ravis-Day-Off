@@ -926,7 +926,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
     const shoulder = lm.group.getWorldPosition(new THREE.Vector3());
     const muzzleLocalZ = lm.muzzle.position.z;
     lm.group.lookAt(muzzleLocalZ < 0 ? shoulder.clone().multiplyScalar(2).sub(aimAt) : aimAt);
-    if (t > 0.5 && t - this.lastSdt <= 0.5) this.ctx.audio.enemyShout(9);
     if (!bs.fired && t >= 1.05) {
       bs.fired = true;
       bs.tRel = t;

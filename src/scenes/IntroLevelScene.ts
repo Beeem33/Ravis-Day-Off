@@ -1614,9 +1614,7 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
   ): void {
     const { audio, bus } = this.ctx;
     enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
-    if (opts.wound !== false) audio.fleshHit(); // a boot is not a bullet
     if (byPlayer) {
-      audio.killConfirm();
       bus.emit(Events.HitMarker, { lethal: true });
     }
     // A kick leaves no wound, so there is nothing to throw on the walls

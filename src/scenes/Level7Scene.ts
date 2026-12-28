@@ -821,7 +821,6 @@ export class Level7Scene extends CombatScene<Level7Data> {
     const { audio } = this.ctx;
     if (lift) audio.elevatorDing();
     else audio.doorOpen();
-    audio.enemyShout(from.distanceTo(p));
     this.floorAlert = true;
     this.hud.setAlert(true);
     this.bannerT = 2.2;
@@ -1206,10 +1205,8 @@ export class Level7Scene extends CombatScene<Level7Data> {
     if (plated) {
       this.particles.concreteChips(at, Level7Scene.tmpE.copy(dir).negate(), 0x6e747c);
       this.particles.electricSparks(at, 3);
-      audio.armourHit(d);
     } else {
       this.particles.bloodSpray(at, dir, false, 0.02);
-      if (byRavi) audio.fleshHit();
     }
     if (byRavi) bus.emit(Events.HitMarker, { lethal: false });
     e.flinch(1);

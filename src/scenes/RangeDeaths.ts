@@ -67,7 +67,6 @@ interface Dying {
   nextLook: number;
   floorY: number;
   /** When he next makes a sound (seconds into his dying). */
-  nextVoice: number;
 }
 
 /**
@@ -89,7 +88,6 @@ interface Crawler {
   stroke: number;
   /** How far through the strokes he is (whole strokes and the part of one). */
   phase: number;
-  nextVoice: number;
   /** Where he last left blood on the floor. */
   bledAt: THREE.Vector3;
   seed: number;
@@ -177,8 +175,6 @@ export class RangeDeaths {
       owned: (e: Enemy) => boolean;
       /** He's down: the ragdoll from here. */
       fall: (e: Enemy, at: THREE.Vector3, dir: THREE.Vector3, part: string, impulse: number) => void;
-      /** A sound out of him: a groan or a scream, 0..1 how much of one (how far off he is, the scene's to say). */
-      voice: (e: Enemy, kind: 'groan' | 'scream', k: number) => void;
       /** Blood off him onto the floor, there. */
       bleed: (at: THREE.Vector3) => void;
       /** The wound he's clutching (on box, at local, out of him there: its frame), and the hands on it, by bone: it bleeds. */
@@ -263,7 +259,6 @@ export class RangeDeaths {
       endT: 0.9,
       stroke: 1.5 + 0.4 * Math.random(),
       phase: 0,
-      nextVoice: 0.7,
       bledAt: e.position.clone(),
       seed: Math.random() * 100,
       y0: e.position.y,
@@ -279,7 +274,6 @@ export class RangeDeaths {
     e.root.rotation.order = 'YXZ';
     e.flinch(1);
     e.setAgony(1);
-    this.o.voice(e, 'scream', 1);
     return true;
   }
 
@@ -384,19 +378,11 @@ export class RangeDeaths {
       }
     }
 
-    // ---- Sounds: screaming as he hits the floor, then sobbing groans and the odd scream as he pulls, fading
-    if (t >= c.nextVoice && end < 0.6) {
-      const weak = 1 - 0.5 * crawlOn;
-      this.o.voice(e, Math.random() < 0.38 ? 'scream' : 'groan', (0.6 + 0.4 * Math.random()) * weak);
-      c.nextVoice = t + 0.75 + 0.8 * Math.random();
-    }
-
     // ---- Still
     if (end >= 1) {
       this.crawling.delete(e);
       e.ragdollFromPose = true;
       e.ragdollKeepBends = true;
-      this.o.voice(e, 'groan', 0.4);
       const at0 = e.root.localToWorld(V(0, 1.2, 0));
       this.o.fall(e, at0, V(0, -1, 0), 'torso', 0.05);
       e.pose = null;
@@ -466,7 +452,6 @@ export class RangeDeaths {
       deferred,
       nextLook: 0,
       floorY: e.position.y,
-      nextVoice: 0.6 + 0.6 * Math.random()
     };
     d.legs = this.plan(d, flat);
     // Reeling back from it straight off: the round's shove behind it
@@ -479,8 +464,6 @@ export class RangeDeaths {
     this.o.wounded(e, kind, box, local, out, hands);
     e.flinch(1);
     e.setAgony(1);
-    // The round: a scream more often than not
-    this.o.voice(e, Math.random() < 0.65 ? 'scream' : 'groan', 1);
     return true;
   }
 
@@ -826,13 +809,6 @@ export class RangeDeaths {
     e.pose = pose;
     e.setAgony(0.75 + 0.25 * Math.abs(Math.sin(t * 1.7 + d.seed)));
 
-    // ---- Sounds: groaning as he goes, screaming as he stumbles, weaker as he goes on; a last groan going down
-    if (t >= d.nextVoice && buck < 0.5) {
-      const scream = dip > 0.3 || reel > 0.3 ? Math.random() < 0.6 : Math.random() < 0.3;
-      this.o.voice(e, scream ? 'scream' : 'groan', (0.55 + 0.45 * Math.random()) * (1 - 0.4 * stag));
-      d.nextVoice = t + (scream ? 0.6 : 0.85) + 0.8 * Math.random();
-    }
-
     // ---- Down
     if (buck >= 1) {
       this.dying.delete(e);
@@ -842,7 +818,6 @@ export class RangeDeaths {
       const dir = fwd.clone().multiplyScalar(0.7);
       dir.addScaledVector(V(Math.cos(e.yaw), 0, -Math.sin(e.yaw)), 0.4 * d.side).setY(-0.3).normalize();
       const at0 = e.root.localToWorld(V(0, 1.15, -0.1));
-      this.o.voice(e, 'groan', 0.5);
       this.o.fall(e, at0, dir, d.kind === 'leg' ? 'leg' : 'torso', d.knees ? 0.3 : 0.55);
       e.pose = null;
       e.walkDir = 0;

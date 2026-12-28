@@ -418,11 +418,9 @@ export class ReturnScene extends CombatScene<PrologueData> {
   ): void {
     enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
     if (opts.wound !== false) {
-      this.ctx.audio.fleshHit();
       this.spatter(point, dir, true);
     }
     if (byPlayer && !enemy.civilian) {
-      this.ctx.audio.killConfirm();
       this.ctx.bus.emit(Events.HitMarker, { lethal: true });
     }
   }
@@ -1146,7 +1144,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
     const { audio } = this.ctx;
     this.slow.target = 0.55;
     this.slow.rate = 3;
-    audio.enemyShout(10);
     this.later(0.1, () => this.dialogue.play([{ speaker: 'AGENT', text: 'CORRIDOR! THERE — HE’S IN THE CORRIDOR!', pitch: 0.8 }], () => {}, 1.2));
     this.rumble?.set(0.9);
   }

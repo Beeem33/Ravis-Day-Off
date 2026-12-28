@@ -3460,8 +3460,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
       s.phase = 'startle';
       s.t = 0;
     }
-    this.later(0.25, () => this.ctx.audio.enemyShout(4));
-    this.later(0.6, () => this.ctx.audio.enemyShout(6));
   }
 
   /** On him, and staying on him: no wandering, no standing about. */
@@ -4013,7 +4011,6 @@ export class Level17Scene extends CombatScene<Level17Data> {
     // Hit, still up: he jerks, he bleeds, he's angrier
     enemy.flinch(1);
     this.spatter(point, dir, false);
-    this.ctx.audio.fleshHit();
     this.ctx.bus.emit(Events.HitMarker, { lethal: false });
     this.wakeRoom(g.room);
     return true;

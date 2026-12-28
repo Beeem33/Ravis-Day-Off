@@ -1315,7 +1315,6 @@ export class BalconyScene extends CombatScene<BalconyData> {
     if (r && shooter && r.hitsLeft > 1) {
       r.hitsLeft--;
       enemy.flinch(1);
-      this.ctx.audio.fleshHit();
       this.particles.bloodMist(point, dir, false, this.level.lowerY + 0.02);
       return true;
     }
@@ -1335,11 +1334,9 @@ export class BalconyScene extends CombatScene<BalconyData> {
     const { audio, bus } = this.ctx;
     enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
     if (opts.wound !== false) {
-      audio.fleshHit();
       this.spatter(point, dir, true);
     }
     if (byPlayer && !enemy.civilian) {
-      audio.killConfirm();
       bus.emit(Events.HitMarker, { lethal: true });
       bus.emit(Events.EnemyKilled, { name: enemy.name, remaining: 0, headshot, by: 'RAVI' });
     }

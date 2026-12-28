@@ -82,7 +82,6 @@ export class EnemyAI {
   private strafePhase = Math.random() * 10;
   private unsub: () => void;
   private raycaster = new THREE.Raycaster();
-  private hasShouted = false;
   /** Which way they committed to going round the last obstacle, and for how long. */
   private avoidSide = 0;
   private avoidHold = 0;
@@ -309,11 +308,7 @@ export class EnemyAI {
       this.state = 'attack';
       this.reactionTimer = REACTION_TIME;
       this.fireTimer = 0;
-      if (!this.hasShouted) {
-        this.hasShouted = true;
-        this.deps.audio.enemyShout(this.playerDistance());
-      }
-      // Yell alerts nearby buddies
+      // Alerts nearby buddies (without a sound out of him)
       this.deps.bus.emit(Events.Sound, {
         position: this.enemy.position.clone(),
         radius: 12,

@@ -393,14 +393,11 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     if (!bone.name.endsWith('_L')) return false;
     const again = g.limp;
     if (!g.wing(dir)) return false;
-    const { audio, bus } = this.ctx;
-    audio.fleshHit();
+    const { bus } = this.ctx;
     bus.emit(Events.HitMarker, { lethal: false });
     this.spatter(point, dir, false);
     e.woundAlive(point, dir);
     if (again) return true; // (the rest of the same burst: more of the same)
-    const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
-    audio.enemyScream(0.8 * near);
     e.flinch(1);
     e.setMood(0.18, 0.6, 0, 0.95);
     // It bleeds a good while, down the arm and off the fingers, and slows
@@ -504,7 +501,6 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
           if (!this.blasted.has(enemyRef)) {
             this.blasted.set(enemyRef, {});
             this.spatter(point, dir, true);
-            audio.fleshHit();
             bus.emit(Events.HitMarker, { lethal: true });
           }
           return point;
@@ -516,7 +512,6 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         this.finishStagger(enemyRef, point, dir, (obj.userData.part as string) ?? 'torso');
         if (firstOfBlast) {
           this.spatter(point, dir, true);
-          audio.fleshHit();
           if (shooter === null) bus.emit(Events.HitMarker, { lethal: true });
         }
         return point;
@@ -529,7 +524,6 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         if (firstOfBlast && !downedByBlast) enemyRef.hitCorpse(point, dir);
         if (firstOfBlast && !downedByBlast) {
           this.spatter(point, dir, false); // same exit jet + splatter fan as a kill, a little smaller
-          audio.fleshHit();
           if (shooter === null) bus.emit(Events.HitMarker, { lethal: false });
         }
         return point;
@@ -557,9 +551,8 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         } finally {
           Enemy.deferDeath = null;
         }
-        // The blood and the sound of it, in a level that's left it to us (none when it's a war off in the distance)
+        // The blood of it, in a level that's left it to us (none when it's a war off in the distance)
         if (!enemyRef.alive && this.spatters === bled && (shooter === null || point.distanceTo(this.player.position) < 25)) {
-          if (shooter === null) audio.fleshHit();
           this.spatter(point, dir, true);
         }
         // Ravi's round dropped him: the crosshair flashes red (every level, whether or not it says so itself)
@@ -712,12 +705,6 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         fall: (e, at, dir, part, impulse) => {
           e.die(at, dir, this.world, part, impulse, { wound: false });
           this.levelGore?.afterDeath(e);
-        },
-        // (as loud as he is near)
-        voice: (e, kind, k) => {
-          const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
-          if (kind === 'scream') this.ctx.audio.enemyScream(k * near);
-          else this.ctx.audio.groan(k * near);
         },
         wounded: (e, kind, box, local, out, hands) => this.staggerBlood().start(e, kind, box, local, out, hands),
         bleed: (at) => {

@@ -1374,7 +1374,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   private hurtTrap(m: MawTrap, dmg: number, point: THREE.Vector3, dir: THREE.Vector3): void {
     this.drops.burst(point, dir.clone().negate().setY(0.5), 10, 2.5, 0xa01828);
-    this.ctx.audio.fleshHit();
     if (m.state === 'dead') return;
     m.hp -= dmg;
     this.ctx.bus.emit(Events.HitMarker, { lethal: m.hp <= 0 });
@@ -1934,7 +1933,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
   private hurtHound(h: Hound, dmg: number, point: THREE.Vector3, dir: THREE.Vector3, acid = false, o: { knock?: number; mercy?: boolean } = {}): void {
     if (!acid) {
       this.drops.burst(point, dir.clone().negate().setY(0.3), 12, 3, ALIEN_BLOOD);
-      this.ctx.audio.fleshHit();
       this.alienSpatter(point, dir, h.alive ? dmg >= 2 || h.hp - dmg <= 0 : dmg >= 1.5);
     }
     if (!h.alive) {
@@ -2078,7 +2076,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.ctx.audio.gooSplat(point.distanceTo(this.player.position));
       this.greening.push({ root: s.group, t: 0, mats: null });
     } else {
-      this.ctx.audio.fleshHit();
       this.alienSpatter(point, dir, false);
     }
     const v = acid ? V((Math.random() - 0.5) * 1.2, 0.8, (Math.random() - 0.5) * 1.2) : V(dir.x, 0, dir.z).normalize().multiplyScalar(6 * k + 2.5).add(V(0, 3 + Math.random() * 2.5, 0));

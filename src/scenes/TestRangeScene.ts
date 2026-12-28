@@ -824,7 +824,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
       this.gore.afterDeath(enemy);
       if (opts.wound !== false) {
-        audio.fleshHit();
         this.spatter(point, dir, true);
       }
       if (byPlayer) bus.emit(Events.HitMarker, { lethal: true });
@@ -853,16 +852,14 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     this.scoreKill(enemy, point, dir, byPlayer, headshot, opts.wound !== false);
   }
 
-  /** A dummy down (or as good as): the blood and the sound of it, the count, the marker. */
+  /** A dummy down (or as good as): the blood of it, the count, the marker. */
   private scoreKill(enemy: Enemy, point: THREE.Vector3, dir: THREE.Vector3, byPlayer: boolean, headshot: boolean, wound: boolean): void {
     const { audio, bus } = this.ctx;
     if (wound) {
-      audio.fleshHit();
       this.spatter(point, dir, true);
     }
     this.kills++;
     if (byPlayer) {
-      audio.killConfirm();
       bus.emit(Events.HitMarker, { lethal: true });
     }
     bus.emit(Events.EnemyKilled, { name: enemy.name, remaining: 0, headshot, by: 'RAVI' });
@@ -910,14 +907,11 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (!bone.name.endsWith('_L')) return false;
     const again = this.gunmen.limp(e);
     if (!this.gunmen.wing(e, dir)) return false;
-    const { audio, bus } = this.ctx;
-    audio.fleshHit();
+    const { bus } = this.ctx;
     bus.emit(Events.HitMarker, { lethal: false });
     this.spatter(point, dir, false);
     e.woundAlive(point, dir);
     if (again) return true; // (the rest of the same burst: more of the same)
-    const near = THREE.MathUtils.clamp(1.25 - e.position.distanceTo(this.player.position) / 28, 0.15, 1);
-    audio.enemyScream(0.8 * near);
     e.flinch(1);
     e.setMood(0.18, 0.6, 0, 0.95);
     // It bleeds a good while, down the arm and off the fingers, and slows
@@ -931,10 +925,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (plated) {
       this.particles.concreteChips(point, dir.clone().negate(), 0x6e747c);
       this.particles.electricSparks(point, 3);
-      audio.armourHit(point.distanceTo(this.player.position));
     } else {
       this.particles.bloodSpray(point, dir, false, -1);
-      audio.fleshHit();
     }
     bus.emit(Events.HitMarker, { lethal: false });
     e.flinch(1);
@@ -1024,7 +1016,6 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   private countKill(e: Enemy, headshot: boolean): void {
     const { audio, bus } = this.ctx;
     this.kills++;
-    audio.killConfirm();
     bus.emit(Events.HitMarker, { lethal: true });
     bus.emit(Events.EnemyKilled, { name: e.name, remaining: 0, headshot, by: 'RAVI' });
     this.hud.setCounter('DUMMIES DOWN', this.kills);

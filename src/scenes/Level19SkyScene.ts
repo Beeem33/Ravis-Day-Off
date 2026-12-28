@@ -135,8 +135,6 @@ interface Diver {
   burst: number;
   burstT: number;
   deadT: number;
-  /** Shot: his yell, for as long as the blood's coming out of him. */
-  yell?: { set(distance: number): void; stop(): void } | null;
   /** How his body lies on the air. */
   pose: DiverPose;
   spin: THREE.Vector3;
@@ -495,7 +493,6 @@ export class Level19SkyScene implements GameScene {
     this.wisps?.dispose();
     this.wind?.stop();
     this.scream?.stop();
-    for (const d of this.divers) d.yell?.stop();
     this.surf?.stop();
     this.under?.stop();
     this.jetSound?.stop();
@@ -1680,7 +1677,6 @@ export class Level19SkyScene implements GameScene {
     d.hp -= bestCore ? 2 : 1;
     const at = d.e.chest.getWorldPosition(new THREE.Vector3());
     this.particles.bloodSpray(at, dir.clone().negate(), bestCore, -1e9);
-    audio.fleshHit();
     bus.emit(Events.HitMarker, { lethal: d.hp <= 0 });
     if (d.hp <= 0) this.killDiver(d, dir);
     else d.e.flinch(1);
@@ -1736,11 +1732,6 @@ export class Level19SkyScene implements GameScene {
     const wild = (): number => (Math.random() < 0.5 ? -1 : 1) * (4.5 + Math.random() * 5);
     d.spin.set(wild(), wild() * 0.7, wild());
     d.e.hideWeapon();
-    audio.killConfirm();
-    // He yells the whole time it's pumping out of him (stopped when the blood stops)
-    d.yell?.stop();
-    d.yell = audio.fallScream();
-    d.yell.set(Math.min(40, d.e.root.getWorldPosition(Level19SkyScene._c).distanceTo(this.camera.position)) / 5);
     this.downed++;
     this.hud.setCounter('FBI DOWN', this.downed);
   }
@@ -1988,11 +1979,6 @@ export class Level19SkyScene implements GameScene {
             const dirB = Level19SkyScene._b.copy(up).add(V((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5)).normalize();
             this.particles.bloodSpray(neck, dirB, true, -1e5);
           }
-          // (heard all the way: he goes off on the wind fast, so the falloff is eased right down)
-          d.yell?.set(Math.min(40, e.root.getWorldPosition(Level19SkyScene._c).distanceTo(this.camera.position)) / 5);
-        } else if (d.yell) {
-          d.yell.stop();
-          d.yell = null;
         }
         pose.aimK = Math.max(0, pose.aimK - dt * 6);
         d.rel.addScaledVector(d.vel, dt);

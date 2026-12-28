@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SkinWounds } from './SkinWounds';
 import { labCoatGeometry } from './labCoat';
+import { closeFront, tidyBody, tuckFront } from './BodyTidy';
 import { loadGlb } from '../core/loadGlb';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -410,6 +411,7 @@ export class HitmanVisual {
       const src = m.material as THREE.MeshStandardMaterial;
       if (!HitmanVisual.shared.has(src.name)) HitmanVisual.shared.set(src.name, HitmanVisual.plain(src));
     });
+    tidyBody(scene);
     HitmanVisual.faceOnHead(scene);
     HitmanVisual.openMouth(scene);
     HitmanVisual.addMouthShapes(scene);
@@ -1193,7 +1195,7 @@ export class HitmanVisual {
   private static staffSuit(src: THREE.BufferGeometry): THREE.BufferGeometry {
     const { shirt, trousers } = HitmanVisual.suitParts(src);
     const g = HitmanVisual.reindexed(src, [shirt, trousers]);
-    HitmanVisual.reshaped(g, shirt, 0);
+    closeFront(g);
     return g;
   }
 
@@ -1270,9 +1272,9 @@ export class HitmanVisual {
   }
 
   /**
-   * The model's shirt for the staff: its collar and cuffs, and the front of
-   * it brought forward to sit just behind the closed-up V so the two read as
-   * one shirt. The pocket square goes.
+   * The model's shirt for the staff: its collar and cuffs. The front of it,
+   * which showed in the jacket's V, goes in just behind (closeFront has closed
+   * that up). The pocket square goes.
    */
   private static staffShirt(src: THREE.BufferGeometry): THREE.BufferGeometry {
     const { of, top, bottom } = HitmanVisual.pieces(src);
@@ -1285,7 +1287,7 @@ export class HitmanVisual {
     }
     const g = HitmanVisual.reindexed(src, [keep]);
     g.clearGroups();
-    HitmanVisual.reshaped(g, keep, 0.0015);
+    tuckFront(g, (HitmanVisual.template!.getObjectByName('HitmanBody_1') as THREE.Mesh).geometry);
     return g;
   }
 

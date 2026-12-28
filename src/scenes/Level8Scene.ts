@@ -1407,14 +1407,12 @@ export class Level8Scene extends CombatScene<Level8Data> {
     g.damage(dmg, part, point);
     if (d > (gun === 'shotgun' ? PELLET_SPARK_RANGE : SPARK_RANGE)) {
       this.particles.sparks(point, Level8Scene.tmpB.copy(dir).negate(), 6);
-      audio.armourHit(d);
       if (!this.toldTooFar && this.phase === 'fight') {
         this.toldTooFar = true;
         this.setObjective('TOO FAR — GET CLOSER');
       }
     } else {
       this.particles.bloodSpray(point, dir, false, 0.02);
-      audio.fleshHit();
     }
     bus.emit(Events.HitMarker, { lethal: g.hp <= 0 });
     if (g.hp <= 0) this.generalDown(part === 'head');

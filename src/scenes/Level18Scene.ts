@@ -1277,7 +1277,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
         this.beats.add('grilleB');
         this.pullGrille(N.grilleB, Y21, 4.5);
         for (const g of this.guards) if (g.fireT > 20) g.fireT = 0.9 + Math.random() * 0.7;
-        this.later(0.2, () => this.ctx.audio.enemyShout(4));
       } });
     if (this.beats.has('grilleB') && !this.beats.has('eastDoor'))
       list.push({ at: N.eastDoor, text: '[ E ]  OPEN', act: () => {
@@ -1537,7 +1536,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       m.e.pose = { handR: V(0.2, 1.0, -0.5), handL: V(-0.2, 1.0, -0.5), lean: -0.3 };
       this.later(0.6, () => (m.e.pose = null));
     }
-    this.ctx.audio.enemyShout(6);
     this.glance(() => (this.barrel ? this.barrel.p.clone() : V(S.SW.L.x, S.SW.L.y, S.SW.L.z)), 0.9);
   }
 
@@ -1806,7 +1804,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
         this.laserPhase('spent');
         return;
       }
-      this.ctx.audio.enemyShout(dist);
     }
     if (ph === 'ffire') {
       z.lockY = Lz.yaw.rotation.y;
@@ -1963,7 +1960,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       const e = this.spawnEnemy(V(S.SE.L.x + local.x, S.SE.L.y, S.SE.L.z + local.z), 0);
       this.board(this.addGuard(e, 'rider', 2), S.SE);
     }
-    this.ctx.audio.enemyShout(16);
     this.rocketT = 0;
     this.seT = this.t;
   }
@@ -2202,7 +2198,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.particles.smokeColumn(at.clone().add(V(0, 0, -0.8)), 1.0, 3);
     this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - dist / 30, 0, 0.5));
     this.slab = { m, v: V(0.4, 2.6, -4.6), w: V(-2.4, 0.5, 0.8), t: 0 };
-    this.later(0.25, () => this.ctx.audio.enemyShout(dist));
   }
 
   /** A rope: a thin cylinder from its root up its +Y, a hairline down it. */
@@ -2482,7 +2477,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       this.scene.add(lamp);
       this.rappellers.push({ g, rope, local: V(lx, 0, lz), y, on: true, lamp, lift: s });
     }
-    this.later(0.5, () => this.ctx.audio.enemyShout(14));
   }
 
   private updateRappeller(r: Rappeller, dt: number): void {
@@ -3498,7 +3492,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
     if (g.hp <= 0) return false;
     enemy.flinch(1);
     this.spatter(point, dir, false);
-    this.ctx.audio.fleshHit();
     this.ctx.bus.emit(Events.HitMarker, { lethal: false });
     if (g.ai) g.ai.hunt(this.player.position.clone());
     return true;

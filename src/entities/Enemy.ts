@@ -1529,7 +1529,7 @@ export class Enemy {
   private gunEquipped = false;
   /**
    * One of the staff with a real gun in his hands (the crew): he holds it the
-   * way the Collective's men do — fist on the grip, the other hand under the
+   * way Camo Company's men do — fist on the grip, the other hand under the
    * handguard — rather than the unarmed staff's empty hands.
    */
   private get armedStaff(): boolean {

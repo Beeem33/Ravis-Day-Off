@@ -711,7 +711,7 @@ function signCanvas(
 
 /** The company's name along the top of the building: white on navy, a little orange headset to the left of it. */
 function companyCanvas(): HTMLCanvasElement {
-  const c = signCanvas(2048, 192, '#1b2740', [{ text: 'RAVI-CALL SYSTEMS', px: 132, y: 100, colour: '#f2f0ea' }]);
+  const c = signCanvas(2048, 192, '#1b2740', [{ text: 'DIAL CENTRAL', px: 132, y: 100, colour: '#f2f0ea' }]);
   const g = c.getContext('2d')!;
   // The mark: an orange disc with a headset's band and mouthpiece cut out of it
   const x = 150;
@@ -851,7 +851,7 @@ function mats(): Mats {
     staffSign: sign(
       signCanvas(384, 256, '#f2f1ec', [
         { text: 'STAFF PARKING', px: 46, y: 50, colour: '#1b2740' },
-        { text: 'RAVI-CALL SYSTEMS', px: 32, y: 104, colour: '#e8792b' },
+        { text: 'DIAL CENTRAL', px: 32, y: 104, colour: '#e8792b' },
         { text: 'PERMIT HOLDERS ONLY', px: 28, y: 156, colour: '#1b2740' },
         { text: "Vehicles left at owner's risk", px: 20, y: 206, colour: '#555b63', bold: false }
       ], '#1b2740')
@@ -888,7 +888,7 @@ function mats(): Mats {
 // ---------------------------------------------------------------- builder
 
 /**
- * Level8Builder — the staff car park behind Ravi-Call Systems, the morning
+ * Level8Builder — the staff car park behind Dial Central, the morning
  * after the raid: what Level 7's windows looked down on, now from the ground.
  *
  * A fenced lot of tarmac west of the tower, rows of parked cars across it

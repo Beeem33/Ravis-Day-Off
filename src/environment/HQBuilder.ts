@@ -7,7 +7,7 @@ import { CAR_COLOURS } from './VehicleProps';
 import { makeCanvas, tiling, noiseTile, asphaltCanvas } from './Level8Builder';
 
 /**
- * HQBuilder — the Exterminator Collective's headquarters at night, in the
+ * HQBuilder — Camo Company's headquarters at night, in the
  * rain: the security gates, the parking lot in front of it — four outpost
  * towers, rows of parked cars, blast walls, barriers, containers and sandbag
  * nests — and the building itself, a black tower going straight up into the
@@ -91,7 +91,7 @@ export interface HQData extends CombatLevel {
   starts: { pos: THREE.Vector3; yaw: number }[];
   /** The crew's places: round the van to start, then further up as the towers fall, then on to the stairs. */
   posts: { van: Post[]; mid: Post[]; far: Post[]; stairs: Post[]; charge: Post[] };
-  /** Where the Collective's men come from: by the towers, and out of the podium. */
+  /** Where Camo Company's men come from: by the towers, and out of the podium. */
   spawns: { near: HQSpawn[]; far: HQSpawn[]; podium: HQSpawn[] };
   /** Oil drums left burning about the lot: where the flames go. */
   burning: THREE.Vector3[];
@@ -286,7 +286,7 @@ function skylineCanvas(): HTMLCanvasElement {
   return c;
 }
 
-/** The Collective's mark: a hexagon round a stylised E over C, and the name under it. Red on black. */
+/** Camo Company's mark: a hexagon round its two Cs, and the name under it. Red on black. */
 function logoCanvas(): HTMLCanvasElement {
   const c = makeCanvas(1024, 512);
   const g = c.getContext('2d')!;
@@ -310,9 +310,9 @@ function logoCanvas(): HTMLCanvasElement {
   g.font = 'bold 170px Arial, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText('EC', cx, cy + 6);
+  g.fillText('CC', cx, cy + 6);
   g.font = 'bold 64px Arial, sans-serif';
-  g.fillText('EXTERMINATOR  COLLECTIVE', cx, 440);
+  g.fillText('CAMO COMPANY', cx, 440);
   return c;
 }
 
@@ -704,7 +704,7 @@ export class HQBuilder {
     // The drive: dashed centre line from the gate to the stairs, edge lines
     for (let z = -4; z > STAIR_FOOT + 4; z -= 6) strip(white, 0, z, 0.16, 3);
     for (const sx of [-1, 1]) strip(white, sx * 8.6, (STAIR_FOOT + 2) / 2, 0.14, -STAIR_FOOT - 2);
-    // A stop line and EC hatching at the gate
+    // A stop line and hatching at the gate
     strip(yellow, 0, -3, 15, 0.4);
     for (let k = -6; k <= 6; k++) strip(yellow, k * 1.15, -1.4, 0.35, 2.4, 0.6);
     // Arrows down the drive
@@ -761,7 +761,7 @@ export class HQBuilder {
     this.group.add(wire);
 
     // Signs on the wall either side of the gate
-    const signMat = new THREE.MeshStandardMaterial({ map: tiling(signCanvas(['RESTRICTED AREA', 'EXTERMINATOR', 'COLLECTIVE'])), roughness: 0.4 });
+    const signMat = new THREE.MeshStandardMaterial({ map: tiling(signCanvas(['RESTRICTED AREA', 'CAMO COMPANY', 'KEEP OUT'])), roughness: 0.4 });
     signMat.map!.wrapS = signMat.map!.wrapT = THREE.ClampToEdgeWrapping;
     for (const sx of [-1, 1]) {
       const s = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.5), signMat);
@@ -1089,8 +1089,8 @@ export class HQBuilder {
   }
 
   /**
-   * What the fight has already left lying about, and more to get behind: the
-   * Collective's own black vans parked across the lot, stacked concrete
+   * What the fight has already left lying about, and more to get behind: Camo
+   * Company's own black vans parked across the lot, stacked concrete
    * blocks, oil drums (a few of them burning), and the litter of it all —
    * broken concrete, tyres, planks and sheet metal. Returns where the fires are.
    */
@@ -1117,7 +1117,7 @@ export class HQBuilder {
       return null;
     };
 
-    // ---- The Collective's vans: black, the logo down the sides; hard cover, head high
+    // ---- Camo Company's vans: black, the logo down the sides; hard cover, head high
     const logoTex = new THREE.CanvasTexture(logoCanvas());
     logoTex.colorSpace = THREE.SRGBColorSpace;
     logoTex.anisotropy = 4;
@@ -1784,7 +1784,7 @@ export class HQBuilder {
   }
 
   /**
-   * What blocks the Collective's line of sight: a plain box for everything
+   * What blocks Camo Company's line of sight: a plain box for everything
    * solid that stands taller than a crouching man and wider than a pole —
    * never drawn, only raycast. Raycasting the drawn meshes meant testing
    * every triangle of the wall, the stairs and the podium on every look.

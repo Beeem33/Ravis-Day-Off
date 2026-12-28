@@ -174,7 +174,7 @@ function plyTexture(): THREE.Texture {
   return t;
 }
 
-/** The plan, in marker on the bulkhead's whiteboard: the Collective's building, the way in, who goes where. */
+/** The plan, in marker on the bulkhead's whiteboard: Camo Company's building, the way in, who goes where. */
 function planTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -194,7 +194,7 @@ function planTexture(): THREE.Texture {
     g.fillText(s, 0, 0);
     g.restore();
   };
-  hand('EXTERMINATOR COLLECTIVE — HQ', 24, 44, 26, '#1c3d8f', -0.01);
+  hand('CAMO COMPANY — HQ', 24, 44, 26, '#1c3d8f', -0.01);
   // The building, its floors, the way in
   g.strokeStyle = '#1b1c1e';
   g.lineWidth = 4;
@@ -792,15 +792,15 @@ export function grenade(): THREE.Group {
   return g;
 }
 
-/** Where the Exterminator Collective works from: on Todd's badge, and the crew's objective. */
+/** Where Camo Company works from: on Todd's badge, and the crew's objective. */
 export const EC_ADDRESS = ['1 KESTREL HEIGHTS', 'BLACKMOOR INDUSTRIAL PARK, EAST GATE'] as const;
 
 /**
- * Todd's ID: the Exterminator Collective's badge Sanjay found on one of
+ * Todd's ID: Camo Company's badge Sanjay found on one of
  * them, on a short lanyard strap. Portrait, its face toward +Z, origin in
  * its middle; 8.6 × 12 cm.
  */
-export function exterminatorBadge(): THREE.Group {
+export function camoBadge(): THREE.Group {
   const g = new THREE.Group();
   const w = 0.086;
   const h = 0.12;
@@ -821,9 +821,9 @@ export function exterminatorBadge(): THREE.Group {
 }
 
 /**
- * The badge's face: the Collective's header with its logo, Todd's photo
+ * The badge's face: Camo Company's header with its logo, Todd's photo
  * (black suit, sunglasses, a very small smile), his details, where he
- * reports to — the Collective's headquarters, its address gone over with a
+ * reports to — Camo Company's headquarters, its address gone over with a
  * highlighter (Sanjay's) — a barcode, the fine print, and a cute sticker
  * stuck on slightly crooked.
  */
@@ -852,53 +852,36 @@ function badgeTexture(): THREE.Texture {
   // Header band
   g.fillStyle = '#16463d';
   g.fillRect(0, 50, 512, 150);
-  // Logo: a bug in a red circle, struck through
+  // Logo: the hexagon round its two Cs
   const lx = 78;
   const ly = 125;
-  g.fillStyle = '#f4f3ee';
   g.beginPath();
-  g.arc(lx, ly, 50, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#222';
-  g.beginPath();
-  g.ellipse(lx, ly + 6, 16, 22, 0, 0, Math.PI * 2);
-  g.fill();
-  g.beginPath();
-  g.arc(lx, ly - 22, 10, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = '#222';
-  g.lineWidth = 4;
-  for (const s of [-1, 1]) {
-    for (const k of [-10, 4, 18]) {
-      g.beginPath();
-      g.moveTo(lx + s * 12, ly + k);
-      g.lineTo(lx + s * 30, ly + k - 8);
-      g.stroke();
-    }
-    g.beginPath();
-    g.moveTo(lx + s * 5, ly - 30);
-    g.lineTo(lx + s * 16, ly - 44);
-    g.stroke();
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI / 6 + (i * Math.PI) / 3;
+    g.lineTo(lx + Math.cos(a) * 50, ly + Math.sin(a) * 50);
   }
+  g.closePath();
+  g.fillStyle = '#f4f3ee';
+  g.fill();
   g.strokeStyle = '#c4262e';
   g.lineWidth = 9;
-  g.beginPath();
-  g.arc(lx, ly, 44, 0, Math.PI * 2);
   g.stroke();
-  g.beginPath();
-  g.moveTo(lx - 31, ly - 31);
-  g.lineTo(lx + 31, ly + 31);
-  g.stroke();
+  g.fillStyle = '#c4262e';
+  g.font = 'bold 46px Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('CC', lx, ly + 3);
+  g.textAlign = 'left';
   // Name of the outfit
   g.fillStyle = '#f4f3ee';
   g.textBaseline = 'alphabetic';
   g.font = 'bold 50px Impact, "Arial Black", sans-serif';
-  g.fillText('EXTERMINATOR', 146, 118);
+  g.fillText('CAMO', 146, 118);
   g.font = 'bold 44px Impact, "Arial Black", sans-serif';
-  g.fillText('COLLECTIVE', 146, 166);
+  g.fillText('COMPANY', 146, 166);
   g.font = 'bold 15px Arial, sans-serif';
   g.fillStyle = '#9fd3c4';
-  g.fillText('DISCREET REMOVAL SERVICES  ·  EST. 1997', 146, 190);
+  g.fillText('DISCREET REMOVAL SERVICES  ·  EST. 2003', 146, 190);
 
   // Photo: grey-blue backdrop, black suit, sunglasses
   const px = 34;
@@ -957,7 +940,7 @@ function badgeTexture(): THREE.Texture {
     g.font = 'bold 22px Arial, sans-serif';
     g.fillText(value, tx, y + 26);
   };
-  field('ID NO.', 'EC-0451', 356);
+  field('ID NO.', 'CC-0451', 356);
   field('GRADE', 'FIELD OPERATIVE II', 414);
   g.fillStyle = '#6b6f73';
   g.font = 'bold 15px Arial, sans-serif';

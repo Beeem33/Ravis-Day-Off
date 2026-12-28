@@ -1027,7 +1027,7 @@ export class IntroOfficeBuilder {
       g.fillRect(0, 0, 512, 288);
       g.fillStyle = '#e8a33a';
       g.font = 'bold 24px Arial';
-      g.fillText('RAVI-CALL  ·  FLOOR 1  ·  LIVE', 20, 36);
+      g.fillText('DIAL CENTRAL  ·  FLOOR 1  ·  LIVE', 20, 36);
       g.fillStyle = '#9fb0c8';
       g.font = '18px Arial';
       g.fillText('CALLS TODAY', 20, 82);

@@ -1396,7 +1396,7 @@ function signAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, Regio
         g.beginPath();
         g.arc(70, h / 2, 34, 0, Math.PI * 2);
         g.fill();
-        text(g, 'RAVI-CALL SYSTEMS', w / 2 + 40, h / 2 + 3, 66, '#f2f0ea');
+        text(g, 'DIAL CENTRAL', w / 2 + 40, h / 2 + 3, 66, '#f2f0ea');
       }
     },
     {
@@ -1406,7 +1406,7 @@ function signAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, Regio
       draw: (g, w, h) => {
         plate(g, w, h, '#f2f1ec', '#1b2740');
         text(g, 'STAFF PARKING', w / 2, 50, 46, '#1b2740');
-        text(g, 'RAVI-CALL SYSTEMS', w / 2, 104, 32, '#e8792b');
+        text(g, 'DIAL CENTRAL', w / 2, 104, 32, '#e8792b');
         text(g, 'PERMIT HOLDERS ONLY', w / 2, 156, 28, '#1b2740');
         text(g, 'Exit — turn right only', w / 2, 206, 22, '#555b63', false);
       }
@@ -1615,7 +1615,7 @@ function billboardAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, 
       }
     },
     {
-      key: 'ravicall',
+      key: 'dialcentral',
       draw: () => {
         g.fillStyle = '#10161f';
         g.fillRect(0, 0, PW, PH);
@@ -1627,7 +1627,7 @@ function billboardAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, 
         g.fillStyle = '#3ad18b';
         g.fillRect(52, 160, 34, 70);
         g.fillRect(214, 160, 34, 70);
-        say('RAVI-CALL SYSTEMS', 290, 125, 84, '#ffffff');
+        say('DIAL CENTRAL', 290, 125, 84, '#ffffff');
         say("WE'RE ALWAYS LISTENING.", 294, 225, 50, '#3ad18b');
       }
     },
@@ -2868,7 +2868,7 @@ export class StreetBuilder {
   /**
    * The staff car park Ravi comes out of, east of the avenue: tarmac, the
    * chain-link round it, the gateway in its west fence with the barrier arm
-   * stood up out of the way, and Ravi-Call's tower behind it.
+   * stood up out of the way, and Dial Central's tower behind it.
    */
   private buildLot(): void {
     const ch = this.r.cityVis;
@@ -2910,7 +2910,7 @@ export class StreetBuilder {
     tube(g, [h[0], 0.95, h[2]], [h[0] + 0.4, 7.4, h[2] - 0.6], 0.05, 0.05, 4, C.red);
     const sg = pt(ch.at(LOT.gate0 - 2.6), LOT.lat0 - 0.1, 0);
     this.postSign(sg, yaw - Math.PI / 2, 'staff', 0.8, 1.0);
-    // Ravi-Call Systems' tower, behind the lot: nine floors and a parapet
+    // Dial Central's tower, behind the lot: nine floors and a parapet
     const tf = ch.at(-29);
     const tc = pt(tf, 108, 0);
     this.building(tc[0], tc[2], [tf.tangent.x, tf.tangent.z], [tf.right.x, tf.right.z], 42, 32, 9 * 3.3 + 1.8, rgba(0xc8c3b8), false);
@@ -3363,7 +3363,7 @@ export class StreetBuilder {
       'fallingcars', 'dayoff', 'lawyer',
       'heli', 'speedcam', 'doughnut',
       'brakes', 'dents', 'scrap',
-      'probablyfine', 'missedexit', 'ravicall',
+      'probablyfine', 'missedexit', 'dialcentral',
       'jets'
     ].filter((k) => k in ad.regions);
     let n = 0;

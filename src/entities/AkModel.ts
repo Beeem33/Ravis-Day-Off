@@ -169,8 +169,8 @@ function fullAK(copy: THREE.Group): THREE.Group {
 /**
  * Put a real AK in an agent's hands, in place of the stand-in rifle: baked
  * down, or with `full` the whole model — for the few seen from a couple of
- * metres away in a cutscene, where the wood grain shows. One of the
- * Collective's men comes with the moves to go with it (LevelGunman).
+ * metres away in a cutscene, where the wood grain shows. One of Camo
+ * Company's men comes with the moves to go with it (LevelGunman).
  */
 export function armWithAK(e: Enemy, full = false): void {
   if (LevelGunman.give(e, full)) return;

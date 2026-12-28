@@ -21,7 +21,7 @@ import { smooth, clamp01, wrapAngle, yawPitchTo } from './cutscene';
 
 /**
  * Level 18 part 2 — THE ROOF. Out of the stairhouse at the top of the tower
- * into the sunrise: the Collective's own runway along the roof, and on it the
+ * into the sunrise: Camo Company's own runway along the roof, and on it the
  * boss's widebody, engines turning, the airstair at its door. The boss going
  * up it with his escort, the last of them turning on the top step to put a
  * burst into the deck at Ravi's feet; the door shut, the stairs driven off,
@@ -284,7 +284,7 @@ export class Level18RoofScene extends CombatScene<RoofData> {
     this.boss = new Enemy(foot.clone(), 0, 7, { name: 'THE BOSS', boss: true });
     this.scene.add(this.boss.root);
     for (let i = 0; i < 2; i++) {
-      const g = new Enemy(foot.clone().add(V(0, 0, 1.6 + i * 1.6)), 0, 40 + i, { name: 'EC SECURITY' });
+      const g = new Enemy(foot.clone().add(V(0, 0, 1.6 + i * 1.6)), 0, 40 + i, { name: 'CAMO SECURITY' });
       armWithAK(g);
       this.scene.add(g.root);
       this.guards.push(g);

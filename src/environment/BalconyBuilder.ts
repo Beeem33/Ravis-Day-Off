@@ -214,7 +214,7 @@ function lockdownCanvas(): HTMLCanvasElement {
     g.textAlign = 'left';
     g.fillStyle = '#ffffff';
     g.font = 'bold 34px Arial, sans-serif';
-    g.fillText('RAVI-CALL SYSTEMS', 96, 39);
+    g.fillText('DIAL CENTRAL', 96, 39);
     g.font = '26px Arial, sans-serif';
     g.fillStyle = '#b8c4d8';
     g.textAlign = 'right';

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
- * The Collective's quad-barrel shotgun, the one in the crate in the lab:
+ * Camo Company's quad-barrel shotgun, the one in the crate in the lab:
  * four barrels in a square, a long top rail with flip-up sights, a blocky
  * receiver of bolted plates, a loop pump under the barrels, a pistol grip
  * and a skeleton stock — worn black steel and polymer, with red slits that

@@ -67,7 +67,7 @@ const NX = -Math.PI / 2;
 export const SPOTS: Record<string, Spot[]> = {
   'THE CALL FLOOR': [S(-5.5, 0, 2.44, NZ)],
   'TESTING RANGE': [S(17.4, 0, 7, NX)],
-  'LEVEL 2 — RAVI-CALL SYSTEMS': [S(-17.63, 0, -4.1, PX), S(11.74, 0, -11.41, NX), S(4.59, 0, 11.74, NZ)],
+  'LEVEL 2 — DIAL CENTRAL': [S(-17.63, 0, -4.1, PX), S(11.74, 0, -11.41, NX), S(4.59, 0, 11.74, NZ)],
   'LEVEL 3 — THE OTHER FLOOR': [S(-31.12, 0, -1.63, PZ), S(12.43, 0, -11.12, NX), S(-6.62, 0, 7.43, NZ)],
   'LEVEL 4 — LIGHTS OUT': [S(-37.12, 0, 1.63, NZ), S(14.88, 0, -12.43, PZ), S(-15.62, 0, -12.43, PZ)],
   'THE SERVICE LIFT': [S(156.38, 0, 14.43, NZ)],
@@ -75,7 +75,7 @@ export const SPOTS: Record<string, Spot[]> = {
   'LEVEL 7 — THE TOP FLOOR': [S(23.88, 0, 32.65, NZ), S(0.57, 0, 10.18, PX)],
   'LEVEL 8 — STAIRWELL B': [S(0.7, 35.2, 0.45, PZ)],
   'LEVEL 9 — THE PARKING LOT': [S(-0.45, 0, 8.5, NX), S(-60.5, 0, 41.55, NZ)],
-  'LEVEL 12 — THE EXTERMINATOR COLLECTIVE': [S(10.55, 0, -5, NX), S(-1.5, 0, -92.5, PX), S(8.5, 0, -129.5, PX)],
+  'LEVEL 12 — CAMO COMPANY': [S(10.55, 0, -5, NX), S(-1.5, 0, -92.5, PX), S(8.5, 0, -129.5, PX)],
   'LEVEL 13 — THE UNDERWORKS': [S(-132.55, 29.25, 0, PX), S(-61.5, 46, -28.45, NZ)],
   'LEVEL 14 — THE LABORATORY': [S(-11.4, 0, -3, PX), S(11.4, 0, -5, NX)],
   'LEVEL 15 — THE PORTAL ROOM': [S(-11.15, 0, 14.54, PZ), S(4.67, 0, -16.65, NX)],

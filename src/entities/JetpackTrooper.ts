@@ -3,7 +3,7 @@ import type { Enemy } from './Enemy';
 import type { ParticleManager } from '../fx/ParticleManager';
 
 /**
- * JetpackTrooper — one of the Collective's men on a jetpack: he comes in
+ * JetpackTrooper — one of Camo Company's men on a jetpack: he comes in
  * high over the lot, drops to hover a few storeys up off to one side of
  * Ravi, drifts from one firing point to the next round him and puts bursts
  * down on him. He has to be shot out of the air.

@@ -163,7 +163,7 @@ const PRINTS = {
   truck: [320, 72, (g, w, h) => {
     g.fillStyle = '#17191c';
     g.fillRect(0, 0, w, h);
-    text(g, 'EC LOGISTICS', w * 0.41, h * 0.53, 35, '#ffffff');
+    text(g, 'CAMO LOGISTICS', w * 0.4, h * 0.53, 29, '#ffffff');
     text(g, '07', w * 0.89, h * 0.53, 46, '#f2b21c');
   }],
   stripes: [256, 48, (g, w, h) => {

@@ -10,7 +10,7 @@ import {
 } from './Level18Props';
 
 /**
- * Level 18 — THE LIFT LOBBY. The Collective's lift shaft: a concrete well
+ * Level 18 — THE LIFT LOBBY. Camo Company's lift shaft: a concrete well
  * eighteen metres across and twenty-two levels deep, steel columns and ring
  * beams up its walls, cold work lamps, the fog closing it in above and below.
  * Nine open works lifts fill it in a grid, each hung on four wires from the

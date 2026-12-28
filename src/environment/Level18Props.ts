@@ -912,7 +912,7 @@ function beamCanvas(): HTMLCanvasElement {
  * against the east rail, the DJ's table against the south one, the beer
  * between the speakers, fairy lights round the rail; the north and west
  * gaps in the rail, the way on and off, left clear. And, leant on a
- * speaker, the rocket launcher they took off the Collective's armoury.
+ * speaker, the rocket launcher they took off Camo Company's armoury.
  */
 export function discoRig(launcherModel: THREE.Object3D): DiscoRig {
   const g = new THREE.Group();

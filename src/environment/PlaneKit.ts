@@ -214,7 +214,7 @@ const PRINTS = {
   emergency: [384, 512, pic(() => C.noticeCanvas('IN AN EMERGENCY', ['1. REMAIN SEATED', '2. OXYGEN FIRST', '3. EXITS FWD + AFT', '4. FOLLOW THE CREW'], { bg: '#f2f2ee', accent: '#b01818' }))],
   crewNotice: [384, 512, pic(() => C.noticeCanvas('CREW NOTICE', ['SECURE THE GALLEY', 'FOR TAKEOFF', 'AND LANDING', 'REPORT ALL FAULTS', 'TO THE CAPTAIN'], { bg: '#f2f2ee', accent: '#1c2741' }))],
   airworthy: [256, 320, pic(() => C.noticeCanvas('AIRWORTHINESS', ['CERTIFICATE', '', 'REG. N-41XB', 'VALID TO 2031'], { w: 256, h: 320, bg: '#fbf5e2' }))],
-  registration: [256, 320, pic(() => C.noticeCanvas('REGISTRATION', ['N-41XB', '', 'OPERATOR:', 'RAVI-CALL', 'HOLDINGS'], { w: 256, h: 320, bg: '#fbf5e2' }))],
+  registration: [256, 320, pic(() => C.noticeCanvas('REGISTRATION', ['N-41XB', '', 'OPERATOR:', 'DIAL CENTRAL', 'HOLDINGS'], { w: 256, h: 320, bg: '#fbf5e2' }))],
   pleaseNote: [384, 230, pic(() => C.noticeCanvas('PLEASE NOTE', ['NO SMOKING', 'IN THE LAVATORY', 'RETURN TO SEAT'], { w: 384, h: 230, bg: '#141414', fg: '#e8cf80', accent: '#c9a24a' }))],
   menu: [512, 238, pic(() => C.noticeCanvas('IN-FLIGHT MENU', ['Oscietra caviar, blinis', 'Lobster thermidor', 'Wagyu, pommes purée', 'Krug 2008'], { w: 512, h: 238, bg: '#14181e', fg: '#e8e2d0', accent: '#c9a24a' }))],
   route: [384, 192, pic(() => C.noticeCanvas('ROUTE', ['HQ — ISLA', '5,940 NM', 'FL410'], { w: 384, h: 192, bg: '#1c1208', fg: '#f2d68a', accent: '#c9a24a' }))],
@@ -260,7 +260,7 @@ const PRINTS = {
     }
     g.fillStyle = '#f2e6c8';
     g.font = 'bold 26px Arial';
-    g.fillText('RAVI-CALL SYSTEMS — Q3', 20, 40);
+    g.fillText('DIAL CENTRAL — Q3', 20, 40);
     const line = [[30, 90], [140, 120], [220, 110], [320, 190], [400, 230], [490, 275]];
     g.fillStyle = 'rgba(224,64,64,0.2)';
     g.beginPath();

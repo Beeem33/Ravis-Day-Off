@@ -9,7 +9,7 @@ import type { CarRig, CivicRig } from './Level8Contracts';
 import { civic, bossCar, WHEEL_RIM } from '../environment/VehicleProps';
 import { privateJet } from '../environment/StreetProps';
 import { buildAirside, type Airside } from '../environment/AirsideProps';
-import { crewVan, exterminatorBadge, grenade, EC_ADDRESS, type VanRig } from '../environment/VanProps';
+import { crewVan, camoBadge, grenade, EC_ADDRESS, type VanRig } from '../environment/VanProps';
 import { rackAK } from '../entities/AkModel';
 import { FootPaths, SEATED_HANDS, WALK } from '../entities/FootPaths';
 import { RoadNet } from '../entities/RoadNet';
@@ -36,13 +36,13 @@ import { CrewActor, type Talk, type Way } from './RunwayActing';
  * security team — all of it through his windscreen — and skids round to a
  * stop broadside across his front. He gets out and goes over to it as his
  * coworkers get up off its benches and climb down out of it. Sanjay has been
- * doing some research on the bodies: Todd's ID, from the Exterminator
- * Collective — the hunters the boss told Ravi he had hired — with the
+ * doing some research on the bodies: Todd's ID, from Camo
+ * Company — the hunters the boss told Ravi he had hired — with the
  * address of their headquarters on it. That is where the boss will be, and
- * where the hunt is run from: they go there, find him, take the Collective
+ * where the hunt is run from: they go there, find him, take Camo Company
  * apart and end it. Into the van, and as the
  * sun goes down on the highway, the crew suit up out of the arsenal in the
- * back for the Collective's headquarters.
+ * back for Camo Company's headquarters.
  *
  * All of it a cutscene; the lines wait for a click as they do everywhere.
  */
@@ -560,7 +560,7 @@ export class RunwayScene implements GameScene {
     this.sanjay.addChestPatch(stain);
     this.seatIn(this.wheelman, v.seats.driver, 0);
     // Todd's badge, in Sanjay's fist until it changes hands
-    this.sanjayBadge = exterminatorBadge();
+    this.sanjayBadge = camoBadge();
     const holder = new THREE.Group();
     holder.add(this.sanjayBadge);
     this.sanjayBadge.position.set(0, 0.06, 0);
@@ -653,7 +653,7 @@ export class RunwayScene implements GameScene {
   private buildViewmodels(): void {
     this.camera.add(this.badgeRoot);
     this.badgeRoot.add(this.badgeAnchor);
-    const badge = exterminatorBadge();
+    const badge = camoBadge();
     this.badgeAnchor.add(badge);
     badge.visible = false;
     this.badgeAnchor.userData.badge = badge;
@@ -727,7 +727,7 @@ export class RunwayScene implements GameScene {
         <div style="font-size:12px;letter-spacing:4px;color:#9fd3c4">NEW OBJECTIVE</div>
         <div style="font-size:17px;letter-spacing:3px;font-weight:bold">TRAVEL TO ${EC_ADDRESS[0]}</div>
         <div style="font-size:13px;letter-spacing:2px;color:#c9d6cf">${EC_ADDRESS[1]}</div>
-        <div style="font-size:13px;letter-spacing:2px;margin-top:6px">▸ FIND THE BOSS<br/>▸ DESTROY THE EXTERMINATOR COLLECTIVE<br/>▸ STOP THE HUNT</div>
+        <div style="font-size:13px;letter-spacing:2px;margin-top:6px">▸ FIND THE BOSS<br/>▸ DESTROY CAMO COMPANY<br/>▸ STOP THE HUNT</div>
       </div>
     `;
     this.ctx.uiRoot.appendChild(el);
@@ -1205,7 +1205,7 @@ export class RunwayScene implements GameScene {
           { speaker: 'SANJAY', text: 'One Kestrel Heights. That is where they work from. Their headquarters.', pitch: SANJAY },
           { speaker: 'SANJAY', text: 'They are paying the boss to empty the call center. He will be there, waiting to hear the job is done.', pitch: SANJAY },
           { speaker: 'DEV', text: 'And while that place is standing they will keep coming. For you, for us, for all of us.', pitch: DEV },
-          { speaker: 'RAVI', text: 'Then we go there. We find the boss, we tear the Collective down, and the hunt ends tonight.', pitch: RAVI },
+          { speaker: 'RAVI', text: 'Then we go there. We find the boss, we tear Camo Company down, and the hunt ends tonight.', pitch: RAVI },
           { speaker: 'SANJAY', text: 'We brought everything we could carry.', pitch: SANJAY }
         ] satisfies DialogueLine[],
         () => this.setBeat('board')

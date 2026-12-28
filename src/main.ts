@@ -112,7 +112,7 @@ const LEVEL_SCENES: Record<LevelId, { title: string; make: (cp: number, handed: 
   intro: { title: 'THE CALL FLOOR', make: (cp) => new IntroLevelScene(ctx, cp === 0) },
   return: { title: 'THE WAY OUT', make: () => new ReturnScene(ctx) },
   balcony: { title: 'THE GALLERY', make: () => new BalconyScene(ctx) },
-  office: { title: 'LEVEL 2 — RAVI-CALL SYSTEMS', make: (cp) => new OfficeLevelScene(ctx, cp > 0 ? 'floor' : 'hall') },
+  office: { title: 'LEVEL 2 — DIAL CENTRAL', make: (cp) => new OfficeLevelScene(ctx, cp > 0 ? 'floor' : 'hall') },
   level3: { title: 'LEVEL 3 — THE OTHER FLOOR', make: () => new Level3Scene(ctx) },
   // (1: in the corridor with the shotgun already in hand — nobody wants to sit
   // through Sanjay's send-off on every death)
@@ -128,7 +128,7 @@ const LEVEL_SCENES: Record<LevelId, { title: string; make: (cp: number, handed: 
   well: { title: 'LEVEL 9 PART 2 — MAUT KA KUAN', make: () => new WellScene(ctx) },
   street: { title: 'LEVEL 10 — THE STREET', make: (cp) => new StreetScene(ctx, cp) },
   runway: { title: 'LEVEL 11 — LEFT ON THE RUNWAY', make: () => new RunwayScene(ctx) },
-  hq: { title: 'LEVEL 12 — THE EXTERMINATOR COLLECTIVE', make: (cp) => new HQScene(ctx, cp) },
+  hq: { title: 'LEVEL 12 — CAMO COMPANY', make: (cp) => new HQScene(ctx, cp) },
   level13: { title: 'LEVEL 13 — THE UNDERWORKS', make: (cp) => new Level13Scene(ctx, cp) },
   level14: { title: 'LEVEL 14 — THE LABORATORY', make: (cp) => new Level14Scene(ctx, cp) },
   level15: { title: 'LEVEL 15 — THE PORTAL ROOM', make: () => new Level15Scene(ctx) },

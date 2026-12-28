@@ -14,7 +14,7 @@ import * as LP from './LabProps';
 import * as RM from './Level17Rooms';
 
 /**
- * Level17Builder — back on Earth, the Collective's lab floor, the night his
+ * Level17Builder — back on Earth, Camo Company's lab floor, the night his
  * coworkers storm it.
  *
  * The arrival lab: a small receiver on its pad, the lights failing, papers
@@ -340,7 +340,7 @@ const paperTex = (lines: string[], stamp?: string): THREE.CanvasTexture =>
     g.fillRect(0, 0, 128, 166);
     g.fillStyle = '#20242a';
     g.font = 'bold 10px Arial';
-    g.fillText(lines[0] ?? 'EXTERMINATOR COLLECTIVE', 8, 16);
+    g.fillText(lines[0] ?? 'CAMO COMPANY', 8, 16);
     g.font = '7px Arial';
     for (let i = 0; i < 16; i++) {
       g.fillStyle = 'rgba(40,44,52,0.6)';
@@ -392,7 +392,7 @@ export function drawTV(g: CanvasRenderingContext2D, t: number): void {
   g.fillRect(0, 104, W, 18);
   g.fillStyle = '#ffffff';
   g.font = 'bold 12px Arial';
-  g.fillText('BREAKING: EXTERMINATOR COLLECTIVE HQ STORMED', 6, 117);
+  g.fillText('BREAKING: CAMO COMPANY HQ STORMED', 6, 117, 244);
   g.fillStyle = '#0a0a0a';
   g.fillRect(0, 122, W, 22);
   g.fillStyle = '#f0d040';
@@ -1877,7 +1877,7 @@ export class Level17Builder {
   private paper(x: number, y: number, z: number, ry: number): void {
     if (!Level17Builder.paperMats.length) {
       const docs: [string[], string?][] = [
-        [['EXTERMINATOR COLLECTIVE', 'ATOM WARPER — RUN LOG', 'RECEIVER NODE 3'], 'CLASSIFIED'],
+        [['CAMO COMPANY', 'ATOM WARPER — RUN LOG', 'RECEIVER NODE 3'], 'CLASSIFIED'],
         [['INCIDENT REPORT', 'SUBJECT: R. (CALL FLOOR)', 'STATUS: UNACCOUNTED'], 'URGENT'],
         [['MEMO — ALL STAFF', 'EVACUATION OF LAB 3', 'IS CANCELLED']],
         [['K09-A SURVEY', 'FAUNA: HOSTILE', 'DO NOT OPEN THE HOLE'], 'DENIED'],
@@ -3439,8 +3439,8 @@ export class Level17Builder {
       g.fillStyle = '#2a5a3a';
       g.fillRect(0, 0, 256, 64);
       g.fillStyle = '#e8e0c0';
-      g.font = 'bold 30px monospace';
-      g.fillText('EC ARMORY  ×2', 14, 42);
+      g.font = 'bold 28px monospace';
+      g.fillText('CAMO ARMORY  ×2', 13, 42, 230);
     }), roughness: 0.8 }));
     stencil.position.set(-0.05, 0.28, 0.352);
     crate.add(stencil);

@@ -8,7 +8,7 @@ import { grip, type Grip } from './RaviVisual';
  *
  * Shell-local metres: its axis along X, the brass head at +X, the printing
  * facing +Z (read left to right, head on the right). Fat for a shell: it's
- * the Collective's own, and it has to be read from a hand's length off.
+ * Camo Company's own, and it has to be read from a hand's length off.
  */
 
 export const SHELL = { R: 0.0138, X0: -0.052, X1: 0.034, HEAD: 0.02 };

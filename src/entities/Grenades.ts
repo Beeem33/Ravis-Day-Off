@@ -5,7 +5,7 @@ import { FirstPersonArms, grip, mixGrip } from './RaviVisual';
 
 /**
  * Grenades: Ravi throwing one (T), the ones in the air and on the ground
- * with their fuses burning, and the ones the Collective's men drop, lying
+ * with their fuses burning, and the ones Camo Company's men drop, lying
  * where they fell for him to walk over and pick up.
  *
  * The throw, from his eyes: the gun drops out of the way, his right hand

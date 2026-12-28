@@ -11,7 +11,7 @@ import { cargoTexture, scissorGateTexture, monitor, screenPanel, poster, orderSh
 import { shelfUnit, shelfTops, cleanerJug, sprayBottle, paintCan, cardboardBox, rollPack, mopBucket, mop, broom, wetFloorSign, toolbox, pegboard, hoseReel, hardHat, rubberBoots, workbench, janitorCart, doorSign, warnPlate, ecMug, wallClock, whiteboardStand, penCup, binderShelf, coatRack, fireExtinguisher, headset, stickyNotes } from './Level13Props';
 
 /**
- * Level13Builder — inside the Exterminator Collective.
+ * Level13Builder — inside Camo Company.
  *
  *  The sewers (floor y 30): a tube's outlet high in the end wall of the first
  *  tunnel drops Ravi into a channel of green sludge. Tunnels, a junction, a
@@ -290,7 +290,7 @@ function crateCanvas(): HTMLCanvasElement {
   g.fillRect(40, 146, 176, 6);
   g.font = 'bold 16px Courier New, monospace';
   g.fillStyle = '#e8e4d8';
-  g.fillText('E.C. PROPERTY — LEVEL 5', 128, 178);
+  g.fillText('CAMO PROPERTY — LEVEL 5', 128, 178);
   g.fillText('DO NOT OPEN', 128, 200);
   // A biohazard trefoil, roughly
   g.strokeStyle = '#d8b21a';
@@ -323,7 +323,7 @@ function hazardCanvas(): HTMLCanvasElement {
   return c;
 }
 
-/** The door: heavy steel, rivets, the EC hex, a warning. */
+/** The door: heavy steel, rivets, the company hex, a warning. */
 function doorCanvas(): HTMLCanvasElement {
   const c = noiseTile(512, [72, 76, 80], { fine: 14, blobs: 12, blobAmp: 10 });
   const g = c.getContext('2d')!;
@@ -348,7 +348,7 @@ function doorCanvas(): HTMLCanvasElement {
   g.font = 'bold 90px Arial, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText('EC', 256, 204);
+  g.fillText('CC', 256, 204);
   g.font = 'bold 26px Courier New, monospace';
   g.fillStyle = '#d8d2c4';
   g.fillText('CONTAINMENT LEVEL 5', 256, 350);
@@ -2709,7 +2709,7 @@ export class Level13Builder {
     put(sodaCan(), 52.75, dt, -15.45);
     put(penCup(), 51.3, dt, -14.95);
 
-    // ---- The terminal: a desk against the east wall under the company's name, EC NET up on its screen.
+    // ---- The terminal: a desk against the east wall under the company's name, CAMO NET up on its screen.
     // Walkway 7's ladder lock is in there now (it used to be a lever)
     const tz = -21.0;
     put(officeDesk(1.3), east - 0.4, y, tz, -Math.PI / 2);
@@ -2745,17 +2745,17 @@ export class Level13Builder {
       g.fillStyle = '#e0302a';
       g.font = 'bold 20px Arial';
       g.textAlign = 'center';
-      g.fillText('EC', 44, 42);
+      g.fillText('CC', 44, 42);
       g.textAlign = 'left';
       g.fillStyle = '#fff';
       g.font = 'bold 26px Arial';
-      g.fillText('EXTERMINATOR COLLECTIVE ▾', 84, 44);
+      g.fillText('CAMO COMPANY ▾', 84, 44);
       g.fillStyle = '#222';
       g.font = 'bold 30px Arial';
       g.fillText('Welcome back, OPERATOR 7', 30, 130);
       g.font = '18px Arial';
       g.fillStyle = '#666';
-      g.fillText('EC NET · session restored', 30, 160);
+      g.fillText('CAMO NET · session restored', 30, 160);
       for (let k = 0; k < 4; k++) {
         g.fillStyle = '#fff';
         g.fillRect(30 + (k % 2) * 295, 190 + Math.floor(k / 2) * 95, 280, 80);
@@ -2780,11 +2780,11 @@ export class Level13Builder {
     term.add(kb, mouse);
     put(officeChair(), east - 1.1, y, tz + 0.8, Math.PI / 2 + 0.7);
     // The company's name over it, and a note stuck to the wall
-    const sign = warnPlate('EXTERMINATOR COLLECTIVE — EC NET TERMINAL', 1.5, 0.2);
+    const sign = warnPlate('CAMO COMPANY — CAMO NET TERMINAL', 1.5, 0.2);
     sign.rotation.y = -Math.PI / 2;
     sign.position.set(east - 0.01, y + 1.75, tz);
     this.group.add(sign);
-    const note = warnPlate('W7 LADDER: NO LEVER ANY MORE — USE EC NET', 0.7, 0.12);
+    const note = warnPlate('W7 LADDER: NO LEVER ANY MORE — USE CAMO NET', 0.7, 0.12);
     note.rotation.y = -Math.PI / 2;
     note.position.set(east - 0.012, y + 1.45, tz + 0.35);
     note.rotation.z = 0.04;
@@ -2867,7 +2867,7 @@ export class Level13Builder {
     g.fillRect(0, 0, 512, 128);
     g.fillStyle = '#d8d2b4';
     g.font = 'bold 54px Arial';
-    g.fillText('EC ARMORY', 20, 62);
+    g.fillText('CAMO ARMORY', 20, 62);
     g.font = 'bold 28px Arial';
     g.fillText('QB-4 — PRESSURE-ASSIST', 20, 108);
     const tx = new THREE.CanvasTexture(c);
@@ -2916,7 +2916,7 @@ export class Level13Builder {
   /**
    * Waste Processing 2, through the hall's west wall: a tall concrete box
    * with no floor — under it a hopper, and in the hopper two toothed rollers
-   * turning into each other. Chutes in the ceiling drop the Collective's
+   * turning into each other. Chutes in the ceiling drop Camo Company's
    * scrap into it. The way through is what's left of a gantry: a ledge
    * inside each door, three girders and a platform between them, each one
    * higher than the last; three of the chutes drop straight onto it.

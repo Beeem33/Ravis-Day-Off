@@ -317,7 +317,7 @@ const banner = (bg: string, fg: string, top: string, a: string[], small: string)
   mark(g, w * 0.62, h * 0.7, w * 0.62, fg, bg);
   g.restore();
   mark(g, w / 2, h * 0.13, w * 0.25, fg, bg);
-  text(g, top, w / 2, h * 0.275, 30, fg);
+  text(g, top, w / 2, h * 0.275, 25, fg);
   a.forEach((s, i) => text(g, s, w / 2, h * 0.42 + i * 62, s.length > 6 ? 47 : 62, fg));
   g.fillStyle = fg;
   g.fillRect(w * 0.3, h * 0.42 + a.length * 62 - 30, w * 0.4, 5);
@@ -378,13 +378,13 @@ const PRINTS = {
   walnut: [192, 384, timber([92, 62, 42], 7)],
   walnutH: [384, 96, timber([92, 62, 42], 19, true)],
   // -------------------------------------------------------------- banners
-  bannerA: [224, 672, banner(NAVY, CREAM, 'RAVI-CALL', ['KEEP', 'THEM', 'TALKING'], 'Your voice is our product')],
-  bannerB: [224, 672, banner('#d86620', '#fff6e8', 'RAVI-CALL', ['ONE', 'MORE', 'CALL'], 'Quarter three · 1.2 million calls')],
-  bannerC: [224, 672, banner('#e9e4d6', NAVY, 'RAVI-CALL', ['SMILE', 'THEY', 'HEAR IT'], 'People Team')],
+  bannerA: [224, 672, banner(NAVY, CREAM, 'DIAL CENTRAL', ['KEEP', 'THEM', 'TALKING'], 'Your voice is our product')],
+  bannerB: [224, 672, banner('#d86620', '#fff6e8', 'DIAL CENTRAL', ['ONE', 'MORE', 'CALL'], 'Quarter three · 1.2 million calls')],
+  bannerC: [224, 672, banner('#e9e4d6', NAVY, 'DIAL CENTRAL', ['SMILE', 'THEY', 'HEAR IT'], 'People Team')],
   wordmark: [512, 96, (g, w, h) => {
     mark(g, 48, 48, 42, AMBER, CREAM);
     g.textBaseline = 'middle';
-    text(g, 'RAVI-CALL', 108, h / 2 + 3, 68, CREAM, 'bold', 'left');
+    text(g, 'DIAL CENTRAL', 106, h / 2 + 3, 54, CREAM, 'bold', 'left');
     void w;
   }],
   mark: [160, 160, (g, w) => mark(g, w / 2, w / 2, w / 2 - 2, AMBER, CREAM)],

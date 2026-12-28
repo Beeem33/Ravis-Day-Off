@@ -5,7 +5,7 @@ import type { ParticleManager } from '../fx/ParticleManager';
 import type { Debris } from '../fx/Debris';
 
 /**
- * OutpostTower — one of the four watchtowers in the Collective's car park: a
+ * OutpostTower — one of the four watchtowers in Camo Company's car park: a
  * concrete footing, four steel legs braced up to a platform, an armoured
  * cabin on it and, on the cabin roof, an automated turret — a twin-barrelled
  * gun on a slewing mount with a searchlight beside it.

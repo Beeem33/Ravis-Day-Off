@@ -248,7 +248,7 @@ export class CrewActor {
       return { r: hand([0.32 + 0.05 * Math.sin(talk.t * 10), 1.5, -0.26], [-0.15, 0, -1], [-1, 0.25, 0], 0.08), l: other(HANG) };
     }
     if (talk.key === 'talk2:3' && this.i === 3 && talk.progress > 0.45) {
-      // "We tear the Collective down": a fist into his palm
+      // "We tear Camo Company down": a fist into his palm
       const hit = Math.max(0, Math.cos((talk.t - 0.4) * 4.2)) ** 3;
       return { r: hand([0.07 + 0.13 * hit, 1.16, -0.3], [-1, 0, 0.1], [0, 1, 0], 1.6), l: hand([-0.05, 1.15, -0.31], [1, 0, 0.1], [0, 1, 0], 0.4), lean: -0.04 };
     }

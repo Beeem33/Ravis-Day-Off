@@ -39,8 +39,8 @@ import { AlienReticle } from '../ui/AlienReticle';
 import { quadShotgunModel, type QuadShotgun } from '../entities/QuadShotgun';
 
 /**
- * Level 17 — THE B WING. Home through the receiver into a dead lab on the
- * Collective's floor, the night his coworkers come for the boss: the horde
+ * Level 17 — THE B WING. Home through the receiver into a dead lab on Camo
+ * Company's floor, the night his coworkers come for the boss: the horde
  * past the glass, two Uzis in a crate, Sanjay kicking the door in (and very
  * nearly shooting him), the fights up and down the hallway, and room B-7 —
  * five tight rooms, the way through them his to find, and at the end of them
@@ -563,7 +563,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     }
     // The one right behind the offices' door, a hand out for its handle as the boot comes through it
     if (this.checkpoint <= 2) {
-      const e = new Enemy(L.thrown.from, Math.PI, 40, { name: 'EC SECURITY' });
+      const e = new Enemy(L.thrown.from, Math.PI, 40, { name: 'CAMO SECURITY' });
       e.slingWeapon(true);
       armWithAK(e);
       e.setCalm();
@@ -2245,7 +2245,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       const clear = Math.hypot(p.position.x - at.x, p.position.z - at.z) > 2.2;
       if (!clear || (V0.inT < 5 || (left > 3 && V0.inT < 14))) return;
       // Up in the duct, his feet over the hole
-      const e = new Enemy(V(at.x, 3.3, at.z), 0, 90, { name: 'EC SECURITY' });
+      const e = new Enemy(V(at.x, 3.3, at.z), 0, 90, { name: 'CAMO SECURITY' });
       armWithAK(e);
       e.slingWeapon(true);
       e.setSerious();
@@ -2353,7 +2353,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.fork = { phase: 'out', t: 0, driver: null, leg: 0, gear: 1, speed: 0, yaw: 0, door: 0, doorCol, fireT: 2, wheelA: 0 };
     // Its driver, sat up in it with his pistol (unless the stores are already done with)
     if (ORDER.indexOf(7) + 1 >= Math.max(1, this.checkpoint)) {
-      const e = new Enemy(F.group.position.clone(), 0, 95, { name: 'EC SECURITY' });
+      const e = new Enemy(F.group.position.clone(), 0, 95, { name: 'CAMO SECURITY' });
       e.equipPistol();
       e.setSitting(true, true);
       e.setCalm();
@@ -3142,7 +3142,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       fire: () => {}
     };
     L.brawls.forEach((b, i) => {
-      const guard = new Enemy(north.clone(), 0, 80 + i, { name: 'EC SECURITY' });
+      const guard = new Enemy(north.clone(), 0, 80 + i, { name: 'CAMO SECURITY' });
       armWithAK(guard);
       const crew = new Enemy(south.clone(), Math.PI, 90 + i, { name: CREW_NAMES[(i + 3) % CREW_NAMES.length], civilian: true });
       crew.restyleCrew({ cap: i === 0 });
@@ -3168,7 +3168,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
       [7.1, 21.6, true],
       [9.1, 22.4, true]
     ] as [number, number, boolean][]) {
-      const e = new Enemy(crewSide ? south.clone() : north.clone(), crewSide ? Math.PI : 0, crewSide ? 70 + x : 50 + x, crewSide ? { name: 'CREW', civilian: true } : { name: 'EC SECURITY' });
+      const e = new Enemy(crewSide ? south.clone() : north.clone(), crewSide ? Math.PI : 0, crewSide ? 70 + x : 50 + x, crewSide ? { name: 'CREW', civilian: true } : { name: 'CAMO SECURITY' });
       if (crewSide) {
         e.restyleCrew({});
         e.wearCrewKit();
@@ -3189,7 +3189,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     const dc = new Enemy(south.clone(), Math.PI, 99, { name: 'TOMMY', civilian: true });
     dc.restyleCrew({ cap: false });
     dc.wearCrewKit();
-    const dg = new Enemy(north.clone(), 0, 98, { name: 'EC SECURITY' });
+    const dg = new Enemy(north.clone(), 0, 98, { name: 'CAMO SECURITY' });
     armWithAK(dg);
     for (const e of [dc, dg]) {
       this.scene.add(e.root);
@@ -3500,7 +3500,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
    * their door goes in.
    */
   private spawnTasker(rg: RoomGuard, i: number, special?: 'armchair' | 'dive'): void {
-    const e = new Enemy(rg.pos, rg.yaw, 120 + i, { name: 'EC SECURITY' });
+    const e = new Enemy(rg.pos, rg.yaw, 120 + i, { name: 'CAMO SECURITY' });
     armWithAK(e);
     const armour = i % 5 === 2;
     if (armour) e.wearArmour();

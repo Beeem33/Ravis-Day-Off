@@ -40,7 +40,7 @@ function wrap(g: CanvasRenderingContext2D, text: string, x: number, y: number, w
   return y + lh;
 }
 
-/** The Collective's red hexagon with EC in it. */
+/** Camo Company's red hexagon with CC in it. */
 function ecHex(g: CanvasRenderingContext2D, x: number, y: number, r: number, color = '#c4261c'): void {
   g.save();
   g.strokeStyle = color;
@@ -59,7 +59,7 @@ function ecHex(g: CanvasRenderingContext2D, x: number, y: number, r: number, col
   g.font = `bold ${Math.round(r * 0.95)}px Arial, sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText('EC', x, y + r * 0.04);
+  g.fillText('CC', x, y + r * 0.04);
   g.restore();
 }
 
@@ -345,7 +345,7 @@ export function orderSheetTexture(i: number): THREE.CanvasTexture {
   g.fillStyle = '#222';
   g.textAlign = 'left';
   g.font = 'bold 20px Arial, sans-serif';
-  g.fillText('E.C. CANTEEN SERVICES', 80, 42);
+  g.fillText('CAMO CANTEEN SERVICES', 80, 42);
   g.font = '13px Arial, sans-serif';
   g.fillText('CATERING REQUISITION — FORM 7B', 80, 62);
   g.fillRect(20, 84, 344, 2);
@@ -544,7 +544,7 @@ export function comic(i: number, w = 0.5): THREE.Mesh {
 
 let mugParts: { side: THREE.Material; top: THREE.Material; plain: THREE.Material; body: THREE.BufferGeometry; handle: THREE.BufferGeometry } | null = null;
 
-/** EXTERMINATOR COLLECTIVE, EST. 2003 — on both sides, the handle toward +Z. */
+/** CAMO COMPANY, EST. 2003 — on both sides, the handle toward +Z. */
 export function ecMug(full = true): THREE.Group {
   if (!mugParts) {
     const c = makeCanvas(1024, 256);
@@ -555,10 +555,10 @@ export function ecMug(full = true): THREE.Group {
       ecHex(g, cx, 76, 42);
       g.fillStyle = '#1d1d1f';
       g.textAlign = 'center';
+      g.font = 'bold 34px Arial, sans-serif';
+      g.fillText('CAMO', cx, 160);
       g.font = 'bold 30px Arial, sans-serif';
-      g.fillText('EXTERMINATOR', cx, 160);
-      g.font = 'bold 26px Arial, sans-serif';
-      g.fillText('COLLECTIVE', cx, 192);
+      g.fillText('COMPANY', cx, 193);
       g.fillStyle = '#c4261c';
       g.font = 'bold 22px Arial, sans-serif';
       g.fillText('EST. 2003', cx, 224);
@@ -601,7 +601,7 @@ export function screenTexture(kind: ScreenKind, w = 512, h = 320): THREE.CanvasT
   g.font = 'bold 18px Courier New, monospace';
   if (kind === 'sentries') {
     g.fillStyle = green;
-    g.fillText('E.C. SECTOR 7 — SENTRY NETWORK', 16, 30);
+    g.fillText('CAMO SECTOR 7 — SENTRY NETWORK', 16, 30);
     g.fillStyle = dim;
     g.fillRect(16, 40, w - 32, 2);
     g.font = '17px Courier New, monospace';
@@ -731,7 +731,7 @@ export function screenTexture(kind: ScreenKind, w = 512, h = 320): THREE.CanvasT
     g.fillStyle = '#2b4a7a';
     g.fillRect(0, 0, w, 34);
     g.fillStyle = '#fff';
-    g.fillText('E.C. MAIL — INBOX (14)', 12, 24);
+    g.fillText('CAMO MAIL — INBOX (14)', 12, 24);
     g.font = '15px Arial, sans-serif';
     ['RE: RE: RE: Who took my sandwich', 'Mandatory fun: team-building seminar', 'Your parking permit for Hangar 2 has expired', 'FW: Canteen menu — pizza week', 'Turret S3 shot the vending machine again', 'Lost: one (1) red stapler. Answers to Kevin.'].forEach((l, i) => {
       g.fillStyle = i < 2 ? '#111' : '#555';
@@ -805,7 +805,7 @@ export function cargoTexture(i: number): THREE.CanvasTexture {
   g.fillText(b, 128, 142);
   g.fillStyle = '#f3efe3';
   g.font = '12px Courier New, monospace';
-  g.fillText('E.C. LOGISTICS — SECTOR 7', 128, 170);
+  g.fillText('CAMO LOGISTICS — SECTOR 7', 128, 170);
   ecHex(g, 210, 40, 18, '#f3efe3');
   // ↑↑
   g.fillStyle = '#f3efe3';

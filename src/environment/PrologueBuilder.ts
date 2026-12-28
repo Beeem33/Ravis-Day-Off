@@ -307,12 +307,9 @@ function logoCanvas(): HTMLCanvasElement {
     g.fill();
     g.restore();
     g.fillStyle = '#f2e6c6';
-    g.font = 'bold 118px "Arial Black", Arial, sans-serif';
+    g.font = 'bold 92px "Arial Black", Arial, sans-serif';
     g.textBaseline = 'middle';
-    g.fillText('RAVI-CALL', 250, 108);
-    g.font = '42px Arial, sans-serif';
-    g.fillStyle = '#cdbb90';
-    g.fillText('S Y S T E M S', 256, 196);
+    g.fillText('DIAL CENTRAL', 244, 132, 764);
   });
 }
 
@@ -326,9 +323,9 @@ function directoryCanvas(): HTMLCanvasElement {
     g.fillRect(34, 80, 444, 3);
     const rows: [string, string][] = [
       ['G', 'Reception · Security'],
-      ['1', 'Ravi-Call Systems — Call Floor'],
-      ['1', 'Ravi-Call Systems — Back Office'],
-      ['2', 'Ravi-Call Systems — Floor 2'],
+      ['1', 'Dial Central — Call Floor'],
+      ['1', 'Dial Central — Back Office'],
+      ['2', 'Dial Central — Floor 2'],
       ['3', 'Meridian Freight Brokers'],
       ['4', 'Halverson & Pike LLP'],
       ['5', 'Let to: —'],

@@ -211,7 +211,7 @@ export function paperTexture(): THREE.CanvasTexture {
   // Letterhead
   g.fillStyle = '#2a2a2a';
   g.font = 'bold 30px "Courier New", Courier, monospace';
-  g.fillText('EXTERMINATOR COLLECTIVE — BIOLOGICAL DIVISION', 80, 110);
+  g.fillText('CAMO COMPANY — BIOLOGICAL DIVISION', 80, 110);
   g.fillRect(80, 128, W - 160, 3);
   g.font = '24px "Courier New", Courier, monospace';
   g.fillText('INTERNAL — NOT FOR DISTRIBUTION', 80, 165);
@@ -315,7 +315,7 @@ function poster(title: string, sub: string, draw: (g: CanvasRenderingContext2D, 
   g.fillStyle = '#b8c8bf';
   g.font = '13px Arial, sans-serif';
   g.textAlign = 'center';
-  g.fillText('EC BIOLOGICAL DIVISION  •  REFERENCE ' + (100 + Math.floor(Math.random() * 800)) + '  •  RESTRICTED', W / 2, H - 18);
+  g.fillText('CAMO BIOLOGICAL DIVISION  •  REFERENCE ' + (100 + Math.floor(Math.random() * 800)) + '  •  RESTRICTED', W / 2, H - 18);
   // Wear: a torn corner, tape at the top
   g.fillStyle = 'rgba(220,210,170,0.7)';
   g.fillRect(W / 2 - 40, -6, 80, 22);

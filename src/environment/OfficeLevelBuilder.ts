@@ -593,7 +593,7 @@ export class OfficeLevelBuilder {
     counter.position.set(0, 0, 7);
     this.group.add(counter);
     this.screen(0.6, 0.4, 0.5, 1.4, 6.9, Math.PI);
-    // "RAVI-CALL SYSTEMS" over reception, lettered both sides, hung on rods
+    // "DIAL CENTRAL" over reception, lettered both sides, hung on rods
     this.companySign(0, 2.42, 6.2);
 
     // Cubicle farm: pods centered x {-13.5,-9.5,-5.5,-1.5}, banks at z -1.9 / 2.1
@@ -1155,7 +1155,7 @@ export class OfficeLevelBuilder {
     g.fillStyle = '#f2f4f6';
     g.textAlign = 'left';
     g.font = 'bold 66px Arial';
-    g.fillText('RAVI-CALL SYSTEMS', 150, 62);
+    g.fillText('DIAL CENTRAL', 150, 62);
     g.fillStyle = '#9fb0c8';
     g.font = 'italic 26px Georgia, serif';
     g.fillText("We'll call you.", 154, 116);
@@ -1283,7 +1283,7 @@ export class OfficeLevelBuilder {
       g.fillStyle = '#e8a33a';
       g.font = 'bold 30px Arial';
       g.textAlign = 'center';
-      g.fillText('RAVI-CALL', 128, 62);
+      g.fillText('DIAL CENTRAL', 128, 62);
       g.fillStyle = '#9aa2ab';
       g.font = '16px Arial';
       g.fillText('PLEASE WIPE YOUR FEET', 128, 92);

@@ -103,7 +103,7 @@ export const Events = {
   RunwayComplete: 'runway-complete',
   /** {checkpoint: number} — the HQ assault again: 0 the gate crash, 1 the towers, 2 the advance, 3 past the breach. */
   RestartHQ: 'restart-hq',
-  /** In under the stairs of the Exterminator Collective's headquarters. */
+  /** In under the stairs of Camo Company's headquarters. */
   HQComplete: 'hq-complete',
   /** {checkpoint: number} — Level 13 again: 0 the tube and the sewer, 1 the hall, 2 the lever, 3 the last ladder. */
   RestartLevel13: 'restart-level13',
@@ -166,7 +166,7 @@ export const LEVELS = [
   { id: 'intro', n: '1', name: 'THE CALL FLOOR', blurb: 'The desk, the drawer, the first agent' },
   { id: 'return', n: '1 PT 2', name: 'THE WAY OUT', blurb: 'Back across the call floor, the lobby theirs, the tank, the ceiling' },
   { id: 'balcony', n: '1 PT 3', name: 'THE GALLERY', blurb: 'Up the fire stairs, the man on the rail, the atrium fighting back' },
-  { id: 'office', n: '2', name: 'RAVI-CALL SYSTEMS', blurb: 'The call floor proper — pistol, shotgun, AK' },
+  { id: 'office', n: '2', name: 'DIAL CENTRAL', blurb: 'The call floor proper — pistol, shotgun, AK' },
   { id: 'level3', n: '3', name: 'THE OTHER FLOOR', blurb: 'Upstairs, and whoever is still up there' },
   { id: 'level4', n: '4', name: 'LIGHTS OUT', blurb: 'The dark floor, by torchlight' },
   { id: 'level5', n: '5', name: 'THE SERVICE LIFT', blurb: 'Down to the basement' },
@@ -177,7 +177,7 @@ export const LEVELS = [
   { id: 'well', n: '9 PT 2', name: 'MAUT KA KUAN', blurb: 'After him into the Well of Death, mid-race, round and round the wall' },
   { id: 'street', n: '10', name: 'THE STREET', blurb: 'After him, through traffic, to the airport' },
   { id: 'runway', n: '11', name: 'LEFT ON THE RUNWAY', blurb: 'The jet gets away, and the van turns up' },
-  { id: 'hq', n: '12', name: 'THE EXTERMINATOR COLLECTIVE', blurb: 'Through the gates, the towers, and up to the headquarters' },
+  { id: 'hq', n: '12', name: 'CAMO COMPANY', blurb: 'Through the gates, the towers, and up to the headquarters' },
   { id: 'level13', n: '13', name: 'THE UNDERWORKS', blurb: 'Down the tube, through the sewers, across the walkways over the abyss' },
   { id: 'level14', n: '14', name: 'THE LABORATORY', blurb: 'The report, the scientists, the rocket and the hallway' },
   { id: 'level15', n: '15', name: 'THE PORTAL ROOM', blurb: 'The suit, the three buttons, the Atom Warper' },

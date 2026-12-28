@@ -1230,7 +1230,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
           this.particles.sparks(w, V(w.x > 0 ? -0.5 : 0.5, -0.6, 0), 5, -1);
           if (dist < 25 && Math.random() < 0.25) {
             this.flashPool.flash(w, 7);
-            this.ctx.audio.electricCrackle(dist + 6);
           }
         }
       }

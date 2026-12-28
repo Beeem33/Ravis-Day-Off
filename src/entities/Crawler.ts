@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { foldNodes } from '../environment/AlienAir';
-import { Hound, wetFlesh, paint, profiledTube, toothMat } from './AlienCreatures';
+import { Hound, wetFlesh } from './AlienCreatures';
+import { CRAWLER, chitinTexture, crawlerAbdomen, crawlerClaw, crawlerEyes, crawlerFemur, crawlerForearm, crawlerHand, crawlerHead, crawlerJaw, crawlerPalp, crawlerThorax, crawlerTibia, crawlerUpperArm } from './CrawlerHide';
 
 /**
  * A cave crawler: what lives in the cave instead of the hounds. A spider's
@@ -19,10 +19,9 @@ import { Hound, wetFlesh, paint, profiledTube, toothMat } from './AlienCreatures
  * Local frame as the hound's: +Z forward, the feet at y 0, the body at 0.72.
  */
 
-let chitin: THREE.MeshPhysicalMaterial | null = null;
+let chitin: THREE.MeshStandardMaterial | null = null;
 let pale: THREE.MeshPhysicalMaterial | null = null;
-let eyeMat: THREE.MeshPhysicalMaterial | null = null;
-let mouthMat: THREE.MeshStandardMaterial | null = null;
+let eyeMat: THREE.MeshStandardMaterial | null = null;
 
 export type CrawlerMode = 'ceiling' | 'drop' | 'floor' | 'reach' | 'grab' | 'recoil';
 
@@ -58,10 +57,14 @@ export class Crawler extends Hound {
   constructor() {
     super(true);
     if (!chitin) {
-      chitin = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.02, clearcoat: 0.6, clearcoatRoughness: 0.35 });
-      pale = wetFlesh(2, { clearcoat: 1, rough: 0.3 });
-      eyeMat = new THREE.MeshPhysicalMaterial({ color: 0x050306, roughness: 0.02, clearcoat: 1, clearcoatRoughness: 0, emissive: 0x3a0606, emissiveIntensity: 0.5 });
-      mouthMat = new THREE.MeshStandardMaterial({ color: 0x3a0608, emissive: 0x2a0204, roughness: 0.25 });
+      const shell = chitinTexture();
+      chitin = new THREE.MeshStandardMaterial({ vertexColors: true, map: shell.map, bumpMap: shell.bump, bumpScale: 1.6, roughness: 0.34, metalness: 0.04 });
+      // (the cave's dark: its shell has to give back what light there is, or it's a hole in the picture)
+      chitin.color.setScalar(1.6);
+      pale = wetFlesh(1, { clearcoat: 0.9, rough: 0.36 });
+      pale.sheen = 0;
+      pale.side = THREE.FrontSide;
+      eyeMat = new THREE.MeshStandardMaterial({ color: 0x08040a, roughness: 0.06, metalness: 0.2, emissive: 0x5a0808, emissiveIntensity: 0.55 });
     }
     this.legHalf = 0.3;
     this.tibiaHalf = 0.7;
@@ -69,232 +72,73 @@ export class Crawler extends Hound {
     const g = this.group;
     g.add(this.body);
     this.body.position.y = 0.72;
-    const plate = (n: THREE.Vector3, c: THREE.Color, q: THREE.Vector3, base: number): void => {
-      // Dark plated chitin, a sheen down the ridges, paler underneath
-      c.setHex(base).lerp(new THREE.Color(0x120806), Math.max(0, n.y) * 0.5).lerp(new THREE.Color(0x5a4038), Math.max(0, -n.y) * 0.6);
-      c.multiplyScalar(0.85 + 0.15 * Math.sin(q.z * 60));
-    };
-
-    // ---- Thorax: plated, ridged, a little hunched
-    const thorax = profiledTube(
-      new THREE.CatmullRomCurve3([new THREE.Vector3(0, -0.02, -0.18), new THREE.Vector3(0, 0.03, 0.08), new THREE.Vector3(0, 0.02, 0.36)]),
-      30,
-      18,
-      (u, a) => (0.15 + 0.03 * Math.sin(u * Math.PI)) * (1 - 0.15 * Math.abs(Math.cos(a))) * (1 + 0.05 * Math.max(0, Math.sin(u * 28)))
-    );
-    paint(thorax, (q, n, c) => plate(n, c, q, 0x2e2622));
-    this.body.add(new THREE.Mesh(thorax, chitin));
-    // A row of spines down its back
-    for (let k = 0; k < 6; k++) {
-      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.09 + (k % 2) * 0.04, 6), toothMat);
-      sp.position.set(0, 0.17, -0.12 + k * 0.08);
-      sp.rotation.x = -0.4;
-      this.body.add(sp);
-    }
-
-    // ---- Abdomen: swollen, pale, mottled and striped, slick; it breathes
+    // (all of it out of CrawlerHide: a mesh a joint, shared by every one of them)
+    this.body.add(new THREE.Mesh(crawlerThorax(), chitin));
     this.abdomen.position.set(0, 0.05, -0.2);
+    this.abdomen.add(new THREE.Mesh(crawlerAbdomen(), pale!));
     this.body.add(this.abdomen);
-    const abd = new THREE.SphereGeometry(0.3, 32, 24);
-    const ap = abd.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < ap.count; i++) {
-      const x = ap.getX(i);
-      const y = ap.getY(i);
-      const z = ap.getZ(i);
-      const k = 1 + 0.06 * Math.sin(z * 30) * Math.max(0, y / 0.3) + 0.04 * Math.sin(x * 25 + y * 20);
-      ap.setXYZ(i, x * 0.85 * k, y * 0.8 * k + 0.08, (z - 0.32) * 1.35);
-    }
-    abd.computeVertexNormals();
-    paint(abd, (q, n, c) => {
-      // Sick grey-white, dark bands across its back, blotches
-      c.setHex(0xb8aea0);
-      const band = Math.max(0, Math.sin(q.z * 22)) * Math.max(0, n.y);
-      c.lerp(new THREE.Color(0x2a1a1e), band * 0.8);
-      c.lerp(new THREE.Color(0x5a3a40), Math.max(0, Math.sin(q.x * 40) * Math.sin(q.z * 33)) * 0.5);
-      c.lerp(new THREE.Color(0x8a7a6a), Math.max(0, -n.y) * 0.5);
-    });
-    this.abdomen.add(new THREE.Mesh(abd, pale!));
-    // Bristles on it
-    for (let k = 0; k < 18; k++) {
-      const a = (k / 18) * Math.PI * 2;
-      const h = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.08, 4), chitin);
-      h.position.set(Math.cos(a) * 0.2, 0.2 + Math.sin(a * 3) * 0.04, -0.3 + Math.sin(a) * 0.2);
-      h.rotation.set(-0.8 + Math.sin(a) * 0.4, 0, Math.cos(a) * 0.6);
-      this.abdomen.add(h);
-    }
-
     // ---- The head: on the neck at the thorax's front, a long wedge angled down
     this.neck.position.set(0, 0.06, 0.36);
     this.body.add(this.neck);
     this.neck.add(this.head);
     this.head.rotation.x = 0.55;
-    const skull = profiledTube(
-      new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.0, -0.02), new THREE.Vector3(0, 0.02, 0.12), new THREE.Vector3(0, -0.01, 0.28)]),
-      24,
-      16,
-      (u, a) => (0.11 - 0.05 * u) * (1 + 0.25 * Math.abs(Math.cos(a))) * (1 - 0.3 * Math.max(0, -Math.sin(a)))
-    );
-    skull.scale(1, 0.75, 1);
-    paint(skull, (q, n, c) => plate(n, c, q, 0x3a302a));
-    this.head.add(new THREE.Mesh(skull, chitin));
-    // A crest of plates back off it
-    for (const s of [-1, 1]) {
-      const crest = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.16, 5), chitin);
-      crest.position.set(s * 0.06, 0.07, 0.0);
-      crest.rotation.set(-1.9, 0, s * 0.4);
-      this.head.add(crest);
-    }
-    // Eyes: two big wet black ones, four small round them
-    const eyes: [number, number, number, number][] = [
-      [0.05, 0.05, 0.16, 0.026],
-      [-0.05, 0.05, 0.16, 0.026],
-      [0.085, 0.035, 0.11, 0.014],
-      [-0.085, 0.035, 0.11, 0.014],
-      [0.03, 0.07, 0.2, 0.012],
-      [-0.03, 0.07, 0.2, 0.012]
-    ];
-    for (const [x, y, z, r] of eyes) {
-      const e = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), eyeMat!);
-      e.position.set(x, y, z);
-      e.scale.set(1, 0.8, 1);
-      this.head.add(e);
-    }
-    // The mouth: wet red behind, the palps, the mandibles either side
-    const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.045, 14, 10), mouthMat!);
-    mouth.position.set(0, -0.035, 0.27);
-    mouth.scale.set(1.2, 0.8, 0.7);
-    this.head.add(mouth);
+    this.head.add(new THREE.Mesh(crawlerHead(), chitin), new THREE.Mesh(crawlerEyes(), eyeMat!));
     this.mouthPt.position.set(0, -0.03, 0.33);
     this.head.add(this.mouthPt);
     for (const s of [-1, 1]) {
       const m = new THREE.Group();
       m.position.set(s * 0.06, -0.035, 0.25);
+      m.add(new THREE.Mesh(crawlerJaw(s), chitin));
       this.head.add(m);
-      // A curved hook of a jaw, serrated along its inner edge
-      const crv = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(s * 0.04, -0.005, 0.07), new THREE.Vector3(s * 0.01, -0.012, 0.15), new THREE.Vector3(-s * 0.04, -0.015, 0.19)]);
-      const jaw = profiledTube(crv, 20, 8, (u) => 0.022 * (1 - u * 0.85) + 0.003);
-      paint(jaw, (q, n, c) => plate(n, c, q, 0x4a3022));
-      m.add(new THREE.Mesh(jaw, chitin));
-      for (let k = 0; k < 5; k++) {
-        const p = crv.getPointAt(0.25 + k * 0.15);
-        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.006, 0.026, 5), toothMat);
-        tooth.position.copy(p).add(new THREE.Vector3(-s * 0.012, 0, 0));
-        tooth.rotation.z = s * Math.PI / 2;
-        m.add(tooth);
-      }
       this.mandibles.push(m);
-      // A palp: two jointed little feelers between the jaws
       const pg = new THREE.Group();
       pg.position.set(s * 0.025, -0.05, 0.26);
+      pg.add(new THREE.Mesh(crawlerPalp(), chitin));
       this.head.add(pg);
-      const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.06, 6), chitin);
-      seg1.position.set(0, -0.025, 0.015);
-      seg1.rotation.x = 0.6;
-      pg.add(seg1);
-      const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.007, 0.05, 6), pale!);
-      seg2.position.set(0, -0.058, 0.04);
-      seg2.rotation.x = 1.1;
-      pg.add(seg2);
       this.palps.push(pg);
     }
-
     // ---- Eight legs: up and out of the thorax's sides in a high arch, down to a hooked tip
-    const FEMUR = 0.6;
-    const TIBIA = 1.4;
-    const zs = [0.26, 0.12, -0.02, -0.16];
     for (const s of [-1, 1]) {
-      zs.forEach((z, i) => {
+      CRAWLER.hips.forEach((z, i) => {
         const hip = new THREE.Group();
         hip.position.set(s * 0.13, 0.0, z);
         this.body.add(hip);
-        const spread = (1.5 - i) * 0.42 * s;
-        const rest = { hy: spread, hz: s * 2.45, kz: -s * 1.93 };
+        const rest = { hy: CRAWLER.splay[i] * s, hz: s * 2.45, kz: -s * 1.93 };
         hip.rotation.set(0, rest.hy, rest.hz);
         this.legRest.push(rest);
-        const femur = profiledTube(
-          new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -FEMUR * 0.5, 0.01), new THREE.Vector3(0, -FEMUR, 0)]),
-          16,
-          8,
-          (u) => 0.03 * (1 - u * 0.35) + 0.008 * Math.sin(u * Math.PI)
-        );
-        paint(femur, (q, n, c) => plate(n, c, q, 0x2a221e));
-        hip.add(new THREE.Mesh(femur, chitin!));
+        hip.add(new THREE.Mesh(crawlerFemur(s), chitin!));
         const knee = new THREE.Group();
-        knee.position.y = -FEMUR;
+        knee.position.y = -CRAWLER.femur;
         knee.rotation.z = rest.kz;
         hip.add(knee);
-        const kb = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), chitin!);
-        knee.add(kb);
-        const tibia = profiledTube(
-          new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -TIBIA * 0.5, 0.015), new THREE.Vector3(0, -TIBIA, 0)]),
-          22,
-          7,
-          (u) => 0.022 * (1 - u * 0.75) + 0.003
-        );
-        paint(tibia, (q, n, c) => plate(n, c, q, 0x241c18));
-        knee.add(new THREE.Mesh(tibia, chitin!));
-        // Hairs along it, a hooked tip
-        for (let k = 0; k < 4; k++) {
-          const hr = new THREE.Mesh(new THREE.ConeGeometry(0.004, 0.05, 4), chitin!);
-          hr.position.set(0, -TIBIA * (0.2 + k * 0.17), 0.012);
-          hr.rotation.x = 0.9;
-          knee.add(hr);
-        }
+        knee.add(new THREE.Mesh(crawlerTibia(s), chitin!));
         const paw = new THREE.Group();
-        paw.position.y = -TIBIA;
+        paw.position.y = -CRAWLER.tibia;
         knee.add(paw);
-        // (its hooked tip one with the shin: bone-pale, the same mesh)
-        const tipG = new THREE.ConeGeometry(0.008, 0.07, 6);
-        paint(tipG, (_q, _n, c) => void c.setHex(0xd8ccb0));
-        const tip = new THREE.Mesh(tipG, chitin!);
-        tip.position.y = -TIBIA - 0.03;
-        tip.rotation.x = Math.PI;
-        knee.add(tip);
         this.legs.push({ hip, knee, paw, front: i < 2, side: s });
       });
     }
-
     // ---- Two arms under its head: thin as bones, long, three hooked claws on each
     for (const s of [-1, 1]) {
       const shoulder = new THREE.Group();
       shoulder.position.set(s * 0.09, -0.08, 0.3);
       this.body.add(shoulder);
-      const UP = 0.4;
-      const LOW = 0.44;
-      const upper = profiledTube(
-        new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, UP * 0.5), new THREE.Vector3(0, 0, UP)]),
-        14,
-        7,
-        (u) => 0.02 + 0.008 * Math.sin(u * Math.PI) + (u < 0.1 ? 0.01 : 0)
-      );
-      paint(upper, (q, n, c) => void c.setHex(0x9a8a80).lerp(new THREE.Color(0x3a2a2a), Math.max(0, n.y) * 0.5));
-      shoulder.add(new THREE.Mesh(upper, pale!));
+      shoulder.add(new THREE.Mesh(crawlerUpperArm(), pale!));
       const elbow = new THREE.Group();
-      elbow.position.z = UP;
+      elbow.position.z = CRAWLER.upper;
       shoulder.add(elbow);
-      elbow.add(new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 8), pale!));
-      const lower = profiledTube(
-        new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, LOW * 0.5), new THREE.Vector3(0, 0, LOW)]),
-        14,
-        7,
-        (u) => 0.016 + 0.004 * Math.sin(u * Math.PI * 2)
-      );
-      paint(lower, (q, n, c) => void c.setHex(0x8a7a72).lerp(new THREE.Color(0x2a1a1a), Math.max(0, n.y) * 0.5));
-      elbow.add(new THREE.Mesh(lower, pale!));
+      elbow.add(new THREE.Mesh(crawlerForearm(), pale!));
       const hand = new THREE.Group();
-      hand.position.z = LOW;
+      hand.position.z = CRAWLER.fore;
       elbow.add(hand);
-      hand.add(new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), pale!));
+      hand.add(new THREE.Mesh(crawlerHand(), pale!));
       const claws: THREE.Group[] = [];
       for (let k = 0; k < 3; k++) {
         const cg = new THREE.Group();
         const a = (k - 1) * 0.5;
         cg.rotation.set(0, a * s * 0.6, a);
+        cg.add(new THREE.Mesh(crawlerClaw(), chitin));
         hand.add(cg);
-        const crv = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.02, 0.09), new THREE.Vector3(0, -0.01, 0.17), new THREE.Vector3(0, -0.05, 0.21)]);
-        const claw = profiledTube(crv, 14, 6, (u) => 0.009 * (1 - u * 0.9) + 0.0015);
-        paint(claw, (q, n, c) => void c.setHex(0x1a1410).lerp(new THREE.Color(0xd8ccb0), Math.min(1, q.z * 5)));
-        cg.add(new THREE.Mesh(claw, chitin));
         claws.push(cg);
       }
       this.arms.push({ shoulder, elbow, hand, claws, side: s });
@@ -311,9 +155,6 @@ export class Crawler extends Hound {
     hh.userData.head = true;
     g.add(hb, hh);
     this.hitboxes.push(hb, hh);
-    // (its parts drawn together, joint by joint: a fraction of the draw calls)
-    foldNodes(this.group, new Set(this.hitboxes));
-    // ...and painted white where they had no paint (the teeth's own colour comes from their material)
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) m.castShadow = false;

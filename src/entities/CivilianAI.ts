@@ -644,11 +644,6 @@ export class CivilianAI {
         if (this.variant === 2 && !duck) {
           // On the phone, a hand round it so it doesn't carry
           civ.speaking = Math.sin(t * 1.1) > -0.35;
-          if (civ.speaking && (this.beat -= dt) <= 0) {
-            this.beat = 2 + Math.random() * 2.4;
-            const d = civ.position.distanceTo(ravi);
-            if (d < 7) this.world!.audio.murmur(d + 9, this.side > 0);
-          }
           return {
             rate: 6,
             pose: {

@@ -209,7 +209,6 @@ export class MenuUI {
 
     // The display case: only the bottles that have been found are offered
     this.el.querySelectorAll<HTMLElement>('.cg-cell.got').forEach((cell) => {
-      cell.addEventListener('mouseenter', () => this.audio.uiBeep());
       cell.addEventListener('click', () => {
         this.audio.unlock();
         this.audio.uiBeep(true);
@@ -220,7 +219,6 @@ export class MenuUI {
 
     // The save slots: a new game over an old one, and a delete, each ask first
     this.el.querySelectorAll<HTMLButtonElement>('.sv-card').forEach((card) => {
-      card.addEventListener('mouseenter', () => this.audio.uiBeep());
       card.addEventListener('click', () => {
         const slot = Number(card.dataset.slot);
         this.audio.unlock();
@@ -248,7 +246,6 @@ export class MenuUI {
     });
 
     this.el.querySelectorAll<HTMLButtonElement>('.menu-item').forEach((btn) => {
-      btn.addEventListener('mouseenter', () => this.audio.uiBeep());
       btn.addEventListener('click', () => {
         this.audio.unlock();
         const act = btn.dataset.act as string;

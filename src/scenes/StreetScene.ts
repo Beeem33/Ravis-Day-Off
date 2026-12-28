@@ -47,9 +47,9 @@ import { DustBlow } from '../fx/DustBlow';
 /** m/s → mph, for the speedo and the radar. */
 const MPH = 2.237;
 /** Past this far ahead of Ravi (route metres) the boss is getting away; held there this long, he's gone. */
-const LOSING_GAP = 200;
-const LOST_GAP = 280;
-const LOST_TIME = 4;
+const LOSING_GAP = 220;
+const LOST_GAP = 310;
+const LOST_TIME = 6;
 /** The cop cutscene starts with the boss this far short of the cop (route metres). */
 const COP_LEAD = 170;
 /** And Ravi this far behind the boss, both flat out. */
@@ -61,14 +61,14 @@ const CHECKPOINT_AHEAD = 140;
 /** The airport cutscene takes over with the boss this far short of the gate (the end of the airport road). */
 const AIRPORT_CUT = 130;
 /** The passenger's missiles: seconds from the tube to the ring; seconds between volleys, and between missiles in one. */
-const MISSILE_T = 1.45;
-const VOLLEY_EVERY: [number, number] = [2.2, 3.6];
-const VOLLEY_GAP = 0.8;
+const MISSILE_T = 1.6;
+const VOLLEY_EVERY: [number, number] = [3.4, 5];
+const VOLLEY_GAP = 0.95;
 /** A missile going off this near the middle of the Civic is the end of it: the ring's own radius. */
 const BLAST_KILL = 2.3;
 /** Ravi's own blood (the helicopter's gunner): what he has, and what a round that finds him costs. */
 const RAVI_HP = 100;
-const HELI_ROUND = 2.9;
+const HELI_ROUND = 2.2;
 /** Where on the highway each helicopter comes in (the run is 5.7 km now: a third one out on the long middle stretch). */
 const HELI_AT = [720, 2500, 4150];
 /** Highway checkpoints past the helicopters (1, past the cop, is set by the level). */
@@ -138,7 +138,7 @@ const EJECT_SPEED = 20;
 /** The storm's bearing, turned this far from straight off the highway's left (+: round toward its start). */
 const STORM_TURN = 0.0;
 /** Closing speed (m/s) into another car that kills him; under it, it's a knock — damage, not death. */
-const SLAM_SPEED = 11;
+const SLAM_SPEED = 14;
 /** Into a roadblock cruiser this fast (m/s) and it's knocked out of the way, not a wall. */
 const SMASH_SPEED = 12;
 /** Half a hole's length along the road (HighwayCollapse's HALF). */
@@ -560,7 +560,7 @@ export class StreetScene implements GameScene {
     // Light: a car to get round now and then, not a jam to thread
     this.traffic = new Traffic(this.net, {
       seed: (Math.random() * 1e6) | 0,
-      density: { city: 0.3, onramp: 0.24, highway: 0.36, exit: 0, airport: 0 },
+      density: { city: 0.25, onramp: 0.2, highway: 0.29, exit: 0, airport: 0 },
       maxCars: 110
     });
     this.scene.add(this.traffic.object);
@@ -3017,7 +3017,7 @@ export class StreetScene implements GameScene {
     if (can) {
       this.volleyCd -= dt;
       if (this.volleyCd <= 0 && this.volleyLeft === 0 && this.lean > 0.92) {
-        this.volleyLeft = this.heliIndex >= 2 ? 4 : 3;
+        this.volleyLeft = this.heliIndex >= 2 ? 3 : 2;
         this.volleyGap = 0.25;
         this.ctx.audio.lockBeep();
       }
@@ -3916,7 +3916,7 @@ export class StreetScene implements GameScene {
     h.gunner.flashMuzzle();
     audio.enemyGunshot(this.camera.position.distanceTo(muzzle));
     this.particles.muzzleFlash(muzzle, StreetScene.tmpA.copy(this.camera.position).sub(muzzle).normalize());
-    const hit = Math.random() < 0.7;
+    const hit = Math.random() < 0.6;
     const at = StreetScene.tmpB.copy(this.camera.position);
     if (hit) {
       at.x += (Math.random() - 0.5) * 1.4;

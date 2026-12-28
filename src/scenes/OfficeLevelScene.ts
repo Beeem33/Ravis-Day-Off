@@ -495,8 +495,7 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
     this.squelchT -= dt;
     if (this.squelchT <= 0 && this.player.grounded && (this.player.bob.amount > 0.3) && h.leaks.some((l) => l.radius > 0 && Math.hypot(l.at.x - p.x, l.at.z - p.z) < l.radius * 0.8)) {
       this.squelchT = 0.34;
-      audio.drip(0);
-      audio.drip(1.5);
+      audio.splash(false);
     }
     // The cable ends
     this.spitT -= dt;
@@ -506,18 +505,16 @@ export class OfficeLevelScene extends CombatScene<LevelData> {
       const d = s.distanceTo(eye);
       if (d < 16) {
         this.particles.electricSparks(s, 7 + Math.floor(Math.random() * 8));
-        audio.electricCrackle(d);
       }
     }
     // What's going on beyond the doors, before he gets there
     if (!this.awake) {
       this.farT -= dt;
       if (this.farT <= 0) {
-        this.farT = 2.5 + Math.random() * 6;
+        this.farT = 8 + Math.random() * 8;
         const d = Math.max(9, 30 + (p.x + 18.4) * -0.3);
         const n = 1 + Math.floor(Math.random() * 3);
         for (let i = 0; i < n; i++) window.setTimeout(() => !this.awake && audio.npcPistol(d + 6), i * 210);
-        if (Math.random() < 0.35) audio.enemyShout(d);
       }
       // Up to the doors, with nobody on his back
       if (p.x > -20.7 && p.z < HALL.C.z1 && !this.ambush!.active) {

@@ -1336,7 +1336,6 @@ export class Level7Scene extends CombatScene<Level7Data> {
       this.sparkT = 0.9 + Math.random() * 2.8;
       const at = L.sparks[Math.floor(Math.random() * L.sparks.length)];
       this.particles.electricSparks(at, 5 + Math.floor(Math.random() * 8));
-      this.ctx.audio.electricCrackle(at.distanceTo(this.player.position));
     }
     this.water.update(dt);
     // Snow on the dead feeds: a dozen frames a second, and only while he is near enough to see it

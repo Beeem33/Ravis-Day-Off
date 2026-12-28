@@ -1521,7 +1521,6 @@ export class Level19SkyScene implements GameScene {
           b.gone = true;
           this.feathers.emit(p, V(d.drift.x, -d.v * 0.5, d.drift.z), 7, 24);
           const dist = p.distanceTo(this.camera.position);
-          if (Math.random() < 0.7) this.ctx.audio.gullCry(dist * 0.25);
           this.ctx.audio.bodyThud(Math.min(60, dist * 0.5));
           this.carcass(p, d);
         }
@@ -1858,7 +1857,6 @@ export class Level19SkyScene implements GameScene {
             this.feathers.emit(p, V(this.hv.x, -FALL_V * 0.55, this.hv.z), 6, 26);
             this.ctx.audio.fleshHit();
             this.ctx.audio.bodyThud(2);
-            if (Math.random() < 0.6) this.ctx.audio.gullCry(4);
             this.hurt(1, 'A SEAGULL', 0.9, p.clone().sub(this.pos).cross(V(0, 1, 0)));
             if (!this.alive) return;
           }

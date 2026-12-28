@@ -393,14 +393,19 @@ export class AudioManager {
   private static readonly RECORDINGS = [
     'ak-player', 'ak-1', 'ak-2', 'ak-3', 'ak-4', 'ak-5', 'ak-6', 'shotgun',
     'pistol-1', 'pistol-2', 'pistol-3', 'pistol-4', 'pistol-5', 'pistol-6', 'pistol-7', 'pistol-8', 'pistol-9', 'pistol-10',
-    'pump-back', 'pump-forward', 'pump-back-slow', 'pump-forward-slow', 'can-open', 'mouse-click'
+    'pump-back', 'pump-forward', 'pump-back-slow', 'pump-forward-slow', 'can-open', 'mouse-click',
+    'alien-hound.mp3', 'cave-spider.mp3',
+    // (the men's voices: drawn by tools/voices.mjs)
+    'yell-1', 'yell-2', 'yell-3', 'yell-4', 'yell-5', 'yell-6', 'pain-1', 'pain-2', 'pain-3', 'oof-1', 'oof-2', 'oof-3',
+    'strain-1', 'strain-2', 'groan-1', 'fall-1'
   ];
   private recordings = new Map<string, AudioBuffer>();
 
   private loadRecordings(): void {
-    for (const name of AudioManager.RECORDINGS) {
+    for (const file of AudioManager.RECORDINGS) {
+      const name = file.replace('.mp3', '');
       if (this.recordings.has(name)) continue;
-      const url = `audio/fx/${name}.wav`;
+      const url = `audio/fx/${file === name ? `${name}.wav` : file}`;
       void this.sample(url).then((buf) => {
         if (buf) this.recordings.set(name, buf);
         else this.samples.delete(url); // (it didn't come: ask again next time)
@@ -417,7 +422,7 @@ export class AudioManager {
    * quickly under the new one, so a gun firing faster than its recording
    * rings out sounds like one gun firing, not a pile of echoes.
    */
-  private rec(name: string, gain: number, o: { rate?: number; lowpass?: number; /** Lift under 150 Hz, dB. */ bass?: number; group?: string; voices?: number; cut?: number; length?: number } = {}): boolean {
+  private rec(name: string, gain: number, o: { rate?: number; lowpass?: number; /** Lift under 150 Hz, dB. */ bass?: number; group?: string; voices?: number; cut?: number; length?: number; /** Seconds into it to start. */ from?: number; /** How much of it goes to the echo. */ echo?: number } = {}): boolean {
     const ctx = this.ctx;
     const buf = this.recordings.get(name);
     if (!ctx || !buf) return false;
@@ -445,7 +450,12 @@ export class AudioManager {
       tail = f;
     }
     tail.connect(g).connect(this.spaceGuns && o.group && AudioManager.GUNS.has(o.group) ? this.spaceGuns : this.sfxBus);
-    src.start(t);
+    if (o.echo) {
+      const send = ctx.createGain();
+      send.gain.value = o.echo;
+      g.connect(send).connect(this.echoBus(ctx));
+    }
+    src.start(t, o.from ?? 0);
     if (o.length) {
       g.gain.setTargetAtTime(0, t + o.length * 0.5, o.length * 0.12);
       src.stop(t + o.length * 1.2);
@@ -475,6 +485,23 @@ export class AudioManager {
   private duck(group: string, k: number): void {
     const t = this.ctx?.currentTime ?? 0;
     for (const v of this.recVoices.get(group) ?? []) if (t < v.ends) v.g.gain.setTargetAtTime(v.level * k, t, 0.02);
+  }
+
+  private lastSaid = '';
+  private lastYell = -9;
+
+  /**
+   * One of the men's voices, `n` recordings of that kind to pick from: never
+   * the same one twice running, a little up or down in pitch (which makes him
+   * a bigger or a smaller man too), duller the further off he is.
+   */
+  private man(kind: string, n: number, dist: number, gain: number, max: number, group = 'men', voices = 3): boolean {
+    const a = this.atten(Math.max(0, fin(dist, 0)), max);
+    if (a <= 0.02) return true;
+    let i = 1 + Math.floor(Math.random() * n);
+    if (`${kind}-${i}` === this.lastSaid) i = (i % n) + 1;
+    this.lastSaid = `${kind}-${i}`;
+    return this.rec(this.lastSaid, gain * a * (0.35 + 0.65 * a), { rate: 0.92 + Math.random() * 0.16, lowpass: 2200 + 9000 * a * a, group, voices, cut: 0.05 });
   }
 
   private lastCut = '';
@@ -1365,6 +1392,7 @@ export class AudioManager {
   distantGrunt(distance: number): void {
     const a = this.atten(distance, 20);
     if (a <= 0.05) return;
+    if (this.man('oof', 3, distance, 0.3, 20, 'grunt', 2)) return;
     const base = 105 + Math.random() * 40;
     this.voice({
       D: 0.18,
@@ -1389,24 +1417,14 @@ export class AudioManager {
 
   killConfirm(): void {
     if (!this.ctx) return;
-    this.tone('sine', 880, 880, 0.05, 0.12);
-    const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(1320, t + 0.05);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.setValueAtTime(0.1, t + 0.05);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
-    osc.connect(g).connect(this.sfxBus);
-    osc.start(t);
-    osc.stop(t + 0.25);
+    // (a soft low knock: it used to ring like a shop door)
+    this.tone('sine', 210, 120, 0.07, 0.16);
+    this.noise(0.03, 'lowpass', 900, 0.1);
   }
 
   ricochet(distance: number): void {
     const a = this.atten(distance, 30) * 0.8 + 0.1;
     this.noise(0.05, 'highpass', 3000, 0.3 * a);
-    if (Math.random() < 0.35) this.tone('sine', 2600 + Math.random() * 1200, 400, 0.25, 0.06 * a);
   }
 
   /**
@@ -1422,7 +1440,6 @@ export class AudioManager {
     // 1. The crack — short, loud, full-band with a resonant ping
     this.noise(0.05, 'highpass', 1800, 0.7 * a);
     this.noise(0.12, 'bandpass', 5200, 0.45 * a, true, 1.2);
-    this.tone('triangle', 3600, 2400, 0.09, 0.18 * a);
 
     // 2. Splintering: the pane breaking up — a crackling burst of tiny clicks
     for (let i = 0; i < 14; i++) {
@@ -1443,23 +1460,23 @@ export class AudioManager {
       src.stop(t + 0.08);
     }
 
-    // 3. Shards raining down: inharmonic glassy chimes, denser early, thinning out
+    // 3. Shards raining down: small brittle ticks, denser early, thinning out (no pure notes: those chimed)
     for (let i = 0; i < 26; i++) {
       const t = now + 0.08 + Math.pow(Math.random(), 0.6) * 1.1;
       const base = 2200 + Math.random() * 6000;
-      for (const ratio of [1, 2.76, 5.4]) {
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.value = base * ratio;
-        const g = ctx.createGain();
-        const vol = (0.035 / ratio) * a * (1 - (t - now) / 1.5);
-        g.gain.setValueAtTime(0.0001, now);
-        g.gain.setValueAtTime(Math.max(0.0002, vol), t);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08 + Math.random() * 0.2);
-        osc.connect(g).connect(this.sfxBus);
-        osc.start(t);
-        osc.stop(t + 0.35);
-      }
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = base;
+      bp.Q.value = 9;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.setValueAtTime(Math.max(0.0002, 0.17 * a * (1 - (t - now) / 1.5)), t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03 + Math.random() * 0.06);
+      src.connect(bp).connect(g).connect(this.sfxBus);
+      src.start(t, Math.random());
+      src.stop(t + 0.12);
     }
 
     // 4. Body of the pane folding — a low whump underneath it all
@@ -1477,8 +1494,13 @@ export class AudioManager {
     this.noise(0.07, 'lowpass', 260 + Math.random() * 120, 0.09 * a);
   }
 
+  /** One of them shouting: "hey", "there", or no word at all. */
   enemyShout(distance: number): void {
     if (!this.ctx) return;
+    // (a room full of them all seeing him at once is one or two voices, not a pile)
+    if (this.ctx.currentTime - this.lastYell < 0.3) return;
+    this.lastYell = this.ctx.currentTime;
+    if (this.man('yell', 6, distance, 0.42, 45)) return;
     const a = this.atten(distance, 30) * 0.8 + 0.1;
     // Gruff "hey!" — pitch-swept sawtooth through a formant-ish bandpass
     const t = this.ctx.currentTime;
@@ -1596,6 +1618,26 @@ export class AudioManager {
     muffle.type = 'lowpass';
     muffle.frequency.value = 7000;
     out.connect(muffle).connect(this.sfxBus);
+    const said = this.recordings.get('fall-1');
+    if (said) {
+      const src = ctx.createBufferSource();
+      src.buffer = said;
+      src.playbackRate.value = 0.94 + Math.random() * 0.12;
+      src.connect(out);
+      src.start(t);
+      src.onended = () => out.disconnect();
+      return {
+        set: (d: number) => {
+          const k = this.atten(Math.max(0, d), 45);
+          out.gain.setTargetAtTime(0.5 * k * k, ctx.currentTime, 0.05);
+          muffle.frequency.setTargetAtTime(900 + 7000 * k * k, ctx.currentTime, 0.08);
+        },
+        stop: () => {
+          out.gain.setTargetAtTime(0, ctx.currentTime, 0.015);
+          src.stop(ctx.currentTime + 0.12);
+        }
+      };
+    }
     const voice = ctx.createGain();
     for (const [f, q, g] of [[820, 5, 1.0], [1180, 6, 0.8], [2700, 8, 0.45]] as const) {
       const bp = ctx.createBiquadFilter();
@@ -1671,6 +1713,8 @@ export class AudioManager {
    * second stab — shorter, lower, choked off.
    */
   enemyScream(strength = 1): void {
+    const k = Math.max(0, Math.min(1, strength));
+    if (this.man('pain', 3, 0, 0.14 + 0.36 * k, 1, 'pain', 2)) return;
     const base = 165 + Math.random() * 30;
     this.voice({
       D: 0.35 + 0.6 * strength,
@@ -1837,6 +1881,7 @@ export class AudioManager {
   }
 
   enemyGrunt(kind: 'strain' | 'oof'): void {
+    if (this.man(kind, kind === 'oof' ? 3 : 2, 0, 0.34, 1, 'grunt', 2)) return;
     const base = 110 + Math.random() * 20;
     if (kind === 'strain') {
       this.voice({
@@ -2065,8 +2110,8 @@ export class AudioManager {
 
   /** Small metal on metal: a grenade's pin ring, a buckle. */
   clink(): void {
-    this.tone('sine', 3400, 3300, 0.12, 0.08);
-    this.tone('sine', 4700, 4600, 0.08, 0.05);
+    this.noise(0.03, 'bandpass', 3600, 0.14, true, 5);
+    this.tone('sine', 2300, 2250, 0.05, 0.025);
   }
 
   /** Something pushed down into a trouser pocket: two soft brushes of cloth. */
@@ -2107,7 +2152,6 @@ export class AudioManager {
   /** A blade drawn fast through the air: a thin bright whoosh with a ring of steel on it. */
   knifeSlash(): void {
     this.whoosh(0.16, 1400, 5200, 1800, 0.3, 2.2);
-    this.tone('sine', 4200, 6100, 0.09, 0.035);
   }
 
   /** The blade through him: a wet cut and the give of the body behind it. */
@@ -2171,8 +2215,7 @@ export class AudioManager {
   /** A drink taking hold: a rising swell. */
   boostOn(amped: boolean): void {
     if (amped) {
-      this.tone('sawtooth', 70, 420, 0.7, 0.08);
-      this.tone('square', 140, 840, 0.7, 0.03);
+      this.tone('triangle', 70, 420, 0.7, 0.12);
       this.noise(0.6, 'bandpass', 4200, 0.08, true, 2);
     } else {
       this.tone('sine', 220, 660, 0.55, 0.12);
@@ -2570,7 +2613,9 @@ export class AudioManager {
   }
 
   uiBeep(high = false): void {
-    this.tone('square', high ? 1150 : 740, high ? 1150 : 740, 0.06, 0.06);
+    // (a soft key, not an alarm clock)
+    this.noise(0.012, 'bandpass', 2600, 0.12, true, 1.2);
+    this.tone('sine', high ? 520 : 390, high ? 500 : 375, 0.06, 0.07);
   }
 
   /** A mouse button on one of the computers: down and up. */
@@ -2892,12 +2937,16 @@ export class AudioManager {
    * A short arc across the water: a hard snap of broadband noise with a buzz
    * under it, quieter the further off it is.
    */
+  private lastCrackle = -9;
   electricCrackle(distance: number): void {
     if (!this.ctx) return;
-    const a = this.atten(distance, 22);
+    const a = this.atten(distance, 16);
     if (a < 0.03) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    // (a dozen things spitting at once is one crackle, not a dozen)
+    if (t - this.lastCrackle < 0.28) return;
+    this.lastCrackle = t;
     const n = ctx.createBufferSource();
     n.buffer = this.noiseBuffer;
     n.playbackRate.value = 1.6;
@@ -3025,6 +3074,7 @@ export class AudioManager {
   /** Ravi straining at something: a short voiced grunt with breath under it. */
   effortGrunt(strength = 1): void {
     if (!this.ctx) return;
+    if (this.man('strain', 2, 0, 0.3 * strength, 1, 'ravi', 1)) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const len = 0.32 + 0.12 * strength;
@@ -3078,7 +3128,8 @@ export class AudioManager {
     boom.start(t);
     boom.stop(t + 1.35);
     this.noise(0.5, 'lowpass', 380, 0.4);
-    for (const f of [740, 784]) {
+    // (a low note over it; it was a sour high pair)
+    for (const f of [98]) {
       const o = ctx.createOscillator();
       o.type = 'sine';
       o.frequency.value = f;
@@ -3114,7 +3165,9 @@ export class AudioManager {
     this.noise(0.06, 'bandpass', 2300, 0.9, true, 1.2);
     this.noise(0.16, 'lowpass', 850, 0.8);
     // Tinnitus: one thin tone, and a second a hair off it that beats against it
-    for (const [f, g0] of [[3720, 0.045], [3736, 0.03]] as const) {
+    // (barely there, and lower than it was: a thin whistle for seconds on end was only unpleasant)
+    ring *= 0.6;
+    for (const [f, g0] of [[2210, 0.009], [2216, 0.006]] as const) {
       const o = ctx.createOscillator();
       o.type = 'sine';
       o.frequency.value = f;
@@ -3134,7 +3187,7 @@ export class AudioManager {
     if (!this.ctx) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    for (const [f, g0] of [[3720, 0.028], [3738, 0.018]] as const) {
+    for (const [f, g0] of [[2210, 0.007], [2217, 0.005]] as const) {
       const o = ctx.createOscillator();
       o.type = 'sine';
       o.frequency.value = f;
@@ -3152,6 +3205,7 @@ export class AudioManager {
   /** A low, dazed groan: a voiced tone sliding down through a dull vowel. */
   groan(strength = 1): void {
     if (!this.ctx) return;
+    if (this.man('groan', 1, 0, 0.32 * strength, 1, 'groan', 1)) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const len = 0.9;
@@ -4414,7 +4468,6 @@ export class AudioManager {
       this.partial(out, { at, D: 0.1 + r() * 0.08, type: 'triangle', f: 160 + r() * 340, f1: 80 + r() * 40, gain: 0.12 * w });
       this.burst(out, { at, D: 0.04, type: 'bandpass', f: 1200 + r() * 1800, q: 2, gain: 0.18 * w, attack: 0.001 });
     }
-    if (r() < 0.3) this.hubcap(out, 0.3 + r() * 0.4, 0.09 * w);
     if (heavy) this.burst(out, { D: 1.2, type: 'lowpass', f: 110, gain: 1.3, attack: 0.01, rate: 0.5 });
   }
 
@@ -6064,8 +6117,8 @@ export class AudioManager {
     const t = ctx.currentTime;
     for (const at of [0, 0.12]) {
       const o = ctx.createOscillator();
-      o.type = 'square';
-      o.frequency.value = 1760;
+      o.type = 'triangle';
+      o.frequency.value = 880;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t + at);
       g.gain.exponentialRampToValueAtTime(0.09, t + at + 0.01);
@@ -6525,9 +6578,9 @@ export class AudioManager {
     lp.frequency.value = 5000;
     lp.connect(out);
     const notes: [number, number, number][] = [
-      [0, 0.07, 2350],
-      [0.11, 0.07, 2350],
-      [0.22, 0.55, 2800]
+      [0, 0.07, 1170],
+      [0.11, 0.07, 1170],
+      [0.22, 0.3, 1400]
     ];
     for (const [at, D, f] of notes) {
       const o = ctx.createOscillator();
@@ -6941,7 +6994,7 @@ export class AudioManager {
   chargeBeep(urgent: boolean): void {
     if (!this.ctx) return;
     const out = this.place(this.ctx, 0, 0.3, 0.2);
-    this.partial(out, { D: 0.09, type: 'square', f: urgent ? 2200 : 1700, gain: 0.3, attack: 0.002 });
+    this.partial(out, { D: 0.09, type: 'triangle', f: urgent ? 1180 : 880, gain: 0.34, attack: 0.002 });
   }
 
   /** A jetpack: a ragged blowtorch roar and hiss, no turbine whine; sputters when setThrust jumps about. */
@@ -7192,6 +7245,23 @@ export class AudioManager {
    */
   houndScreech(dist = 0, kind?: 'growl' | 'snarl' | 'bark'): void {
     if (!this.ctx) return;
+    const what = kind ?? (['growl', 'snarl', 'bark'] as const)[Math.floor(Math.random() * 3)];
+    // Low and slow for a growl; sharper and cut short for a bark
+    const o = what === 'growl' ? { rate: 0.8, gain: 0.5 } : what === 'snarl' ? { rate: 1, gain: 0.72 } : { rate: 1.14, gain: 0.66, length: 1.1 };
+    if (this.hound(dist, 70, o)) return;
+    this.beastCall(dist, what);
+  }
+
+  /** The hounds' own recording, near or far; two of them at most at once. */
+  private hound(dist: number, max: number, o: { rate: number; gain: number; length?: number; echo?: number }): boolean {
+    const a = this.atten(this.far(dist), max);
+    if (a <= 0.02) return true;
+    return this.rec('alien-hound', o.gain * (0.12 + 0.88 * a * a), { from: 0.08, rate: o.rate * (0.94 + Math.random() * 0.12), lowpass: 1800 + 14000 * a * a, length: o.length, echo: o.echo ?? 0.12, group: 'hound', voices: 2, cut: 0.08 });
+  }
+
+  /** Something far bigger than a hound: the big one's own voice. */
+  beastCall(dist = 0, kind?: 'growl' | 'snarl' | 'bark'): void {
+    if (!this.ctx) return;
     const out = this.place(this.ctx, dist, 0.62 * (0.25 + 0.75 * this.atten(dist, 70)), 0.32);
     const r = Math.random;
     const f = 0.88 + r() * 0.26;
@@ -7220,6 +7290,7 @@ export class AudioManager {
   /** The pack's leader, head up: a long hoarse howl climbing over the canyon, and breaking. */
   houndHowl(dist = 0): void {
     if (!this.ctx) return;
+    if (this.hound(dist, 90, { rate: 0.68, gain: 0.8, echo: 0.4 })) return;
     const out = this.place(this.ctx, dist, 0.7 * (0.3 + 0.7 * this.atten(dist, 90)), 0.75);
     const f = 0.95 + Math.random() * 0.1;
     this.beast(out, { D: 2.1, pitch: [112, 178, 262, 292, 284, 270, 196, 120].map((v) => v * f), mouth: [0.05, 0.3, 0.55, 0.5, 0.55, 0.45, 0.3, 0.05], loud: [0.3, 0.7, 1, 1, 0.95, 0.85, 0.5, 0.1], rattle: 31, rough: 0.34, breath: 0.28, gain: 0.72 });
@@ -7230,6 +7301,7 @@ export class AudioManager {
   /** One of them, hit: a yelp, cut off. */
   houndYelp(dist = 0): void {
     if (!this.ctx) return;
+    if (this.hound(dist, 60, { rate: 1.42, gain: 0.55, length: 0.5 })) return;
     const out = this.place(this.ctx, dist, 0.6 * (0.3 + 0.7 * this.atten(dist, 60)), 0.3);
     const f = 0.9 + Math.random() * 0.25;
     this.beast(out, { D: 0.3, pitch: [240 * f, 430 * f, 330 * f, 190 * f], mouth: [0.5, 0.9, 0.7, 0.3], loud: [1, 1, 0.6, 0.1], rattle: 40, rough: 0.4, breath: 0.4, gain: 0.75 });
@@ -7287,16 +7359,24 @@ export class AudioManager {
     this.partial(out, { D: 0.07, type: 'sine', f, f1: f * 2.1, gain: 0.5, attack: 0.002 });
   }
 
-  /** Its jaws snapping shut: a heavy wet crunch. */
-  /** A cave crawler: a fast dry chittering of its jaws, a breathy rasp under it. */
-  crawlerChitter(dist = 0): void {
+  private lastChitter = -9;
+
+  /** A cave spider going for him; `idle`, only letting him know it's there (and never two of them on top of each other). */
+  crawlerChitter(dist = 0, idle = false): void {
     if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastChitter < (idle ? 5 : 0.35)) return;
+    const a = this.atten(this.far(dist), 26);
+    if (a <= 0.02) return;
+    this.lastChitter = now;
+    if (this.rec('cave-spider', (idle ? 0.26 : 0.62) * (0.1 + 0.9 * a * a), { rate: (idle ? 0.86 : 1) * (0.95 + Math.random() * 0.1), lowpass: 1800 + 14000 * a * a, length: 1.8, echo: 0.22, group: 'spider', voices: 2, cut: 0.08 })) return;
     const out = this.place(this.ctx, dist, 0.5, 0.35);
     const n = 8 + Math.floor(Math.random() * 9);
     for (let i = 0; i < n; i++) this.burst(out, { at: i * 0.034 + Math.random() * 0.012, D: 0.018, type: 'bandpass', f: 2000 + Math.random() * 2200, q: 6, gain: 0.32, attack: 0.001 });
     this.partial(out, { D: 0.55, type: 'sawtooth', f: 170 + Math.random() * 40, f1: 110, gain: 0.05, attack: 0.06 });
   }
 
+  /** Its jaws snapping shut: a heavy wet crunch. */
   houndBite(dist = 0): void {
     if (!this.ctx) return;
     const out = this.place(this.ctx, dist, 0.6, 0.2);

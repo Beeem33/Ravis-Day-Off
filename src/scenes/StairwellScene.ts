@@ -136,7 +136,6 @@ export class StairwellScene extends CombatScene<StairwellData> {
   private burning = 0;
   private crackleT = 0;
   private sparkT = 1;
-  private rumbleT = 18;
   private flick: number[] = [];
   private leaving = false;
   private leaveT = 0;
@@ -464,7 +463,7 @@ export class StairwellScene extends CombatScene<StairwellData> {
         const d = c.tip.position.distanceTo(p.position);
         if (d > 24) continue;
         this.particles.electricSparks(c.tip.position, 2 + Math.floor(Math.random() * 3));
-        if (Math.random() < 0.25) this.ctx.audio.electricCrackle(d);
+        if (d < 6 && Math.random() < 0.25) this.ctx.audio.electricCrackle(d);
       }
     }
     const feet = tmpA.set(p.position.x, p.position.y + 0.1, p.position.z);
@@ -947,8 +946,8 @@ export class StairwellScene extends CombatScene<StairwellData> {
     });
     this.crackleT -= dt;
     if (this.crackleT <= 0) {
-      this.crackleT = 0.18 + Math.random() * 0.35;
-      if (nearest < 14) this.ctx.audio.fireCrackle(nearest);
+      this.crackleT = 0.5 + Math.random() * 0.9;
+      if (nearest < 6) this.ctx.audio.fireCrackle(nearest);
     }
     this.sparkT -= dt;
     if (this.sparkT <= 0 && L.sparks.length) {
@@ -956,14 +955,7 @@ export class StairwellScene extends CombatScene<StairwellData> {
       const at = L.sparks[Math.floor(Math.random() * L.sparks.length)];
       if (at.distanceTo(p) < 20) {
         this.particles.electricSparks(at, 5 + Math.floor(Math.random() * 7));
-        this.ctx.audio.electricCrackle(at.distanceTo(p));
       }
-    }
-    // Now and then something gives, somewhere in the building
-    this.rumbleT -= dt;
-    if (this.rumbleT <= 0) {
-      this.rumbleT = 16 + Math.random() * 18;
-      this.ctx.audio.stomp(45 + Math.random() * 20);
     }
   }
 

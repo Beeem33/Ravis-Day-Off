@@ -145,7 +145,7 @@ export class Level3Life {
           if (w.clatter <= 0 && w.heard < 0) {
             w.clatter = 0.6 + Math.random() * 2.2;
             const d = e.position.distanceTo(ravi);
-            if (d < 9) this.audio.keyClatter(d);
+            if (d < 4) this.audio.keyClatter(d);
           }
           break;
         case 'call': {

@@ -170,7 +170,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private room: { set(k: number): void; stop(): void } | null = null;
   /** All of them talking at once, low and worried. */
   private worry: { set(k: number): void; stop(): void } | null = null;
-  private nextWord = 0;
   private wreckage!: BlastDebris;
   private doorKick!: DoorKickViewmodel;
   private officeDoor: THREE.Group | null = null;
@@ -642,7 +641,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
           s.clatter -= dt;
           if (s.clatter <= 0) {
             s.clatter = 0.6 + Math.random() * 2.2;
-            if (d < 9) this.ctx.audio.keyClatter(d);
+            if (d < 4) this.ctx.audio.keyClatter(d);
           }
         } else {
           const g = Math.sin(t * 1.3 + ph);
@@ -813,11 +812,6 @@ export class ReturnScene extends CombatScene<PrologueData> {
         : (Math.floor(w / long + ph) % 2 === 0)
         ? { handR: V(0.24 + 0.05 * g, 1.08 + 0.06 * g2, -0.3), handL: V(-0.24 - 0.04 * g2, 1.04 + 0.05 * g, -0.28), curl: 0.15, palmR: V(0, 1, 0), thumbR: V(1, 0, 0), palmL: V(0, 1, 0), thumbL: V(-1, 0, 0) }
         : { handR: V(0.22 + 0.06 * g, 1.12 + 0.05 * g2, -0.32), handL: V(-0.05, 1.28, -0.14), curl: 0.25 };
-      // One voice at a time picked out of the lot of them, somebody near; the rest is the room (worriedCrowd)
-      if (d < 7 && this.t > this.nextWord) {
-        this.nextWord = this.t + 2.4 + Math.random() * 3.2;
-        this.ctx.audio.murmur(d + 3, (Math.floor(ph * 10) % 2) === 0);
-      }
     } else {
       // Listening: arms folded or a hand to the mouth, nodding
       const nod = Math.sin(w * 4.2 + ph) * 0.08;
@@ -1124,14 +1118,13 @@ export class ReturnScene extends CombatScene<PrologueData> {
     } else if (s.alive && this.stage === 'corridor') s.pose = this.t % 9 < 2.5 ? { handL: V(-0.12, 1.62, -0.05), curl: 0.6 } : null;
     else if (s.alive) s.pose = null;
     for (const h of this.hostages) if (h.alive && Math.random() < dt * 0.4) h.flinch(0.5);
-    // Shouting in there, a burst into the ceiling now and then
+    // A shot into the ceiling in there, now and then
     if (this.stage === 'corridor' || this.stage === 'floor') {
       this.ambientT -= dt;
       if (this.ambientT <= 0) {
-        this.ambientT = 2.5 + Math.random() * 4;
+        this.ambientT = 8 + Math.random() * 9;
         const d = Math.max(4, 80 - this.player.position.x);
-        if (Math.random() < 0.5) audio.enemyShout(d);
-        else audio.enemyGunshot(d + 8);
+        audio.enemyGunshot(d + 8);
       }
     }
     // Engines idling: the exhausts, the beacons

@@ -744,7 +744,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
           p.clatter -= dt;
           if (p.clatter <= 0) {
             p.clatter = 0.6 + Math.random() * 2.2;
-            if (d < 9) this.ctx.audio.keyClatter(d);
+            if (d < 4) this.ctx.audio.keyClatter(d);
           }
           break;
         }

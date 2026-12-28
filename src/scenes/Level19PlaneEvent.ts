@@ -1580,7 +1580,7 @@ export class PlaneEvent {
       p.e.update(dt);
       p.next -= dt;
       if (p.next <= 0 && (this.stage === 'smash' || this.stage === 'run')) {
-        p.next = 1.6 + Math.random() * 3.5;
+        p.next = 5 + Math.random() * 9;
         const dist = p.e.root.position.distanceTo(look);
         if (dist < 14) this.ctx.audio.enemyScream(Math.max(0.25, 1 - dist / 14));
       }

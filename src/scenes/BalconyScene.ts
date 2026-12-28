@@ -654,10 +654,9 @@ export class BalconyScene extends CombatScene<BalconyData> {
     this.updateRail(dt);
     this.ambientT -= dt;
     if (this.ambientT <= 0) {
-      // Gunfire from somewhere else in the building, now and then a scream
-      this.ambientT = 1.5 + Math.random() * 3.5;
+      // Gunfire from somewhere else in the building, now and then
+      this.ambientT = 7 + Math.random() * 8;
       this.ctx.audio.enemyGunshot(28 + Math.random() * 20);
-      if (Math.random() < 0.3) this.ctx.audio.enemyScream(0.35);
     }
 
     // Movement and the gun

@@ -2021,7 +2021,7 @@ export class Level13Builder {
     this.crate(32.9, H2, 31.2, 1.1, 1.1);
     ladders.push({ base: V(30, H2, 39.0), face: Math.PI, top: H3, off: V(30, H3, 41.4) });
     this.ladderMesh(V(30, H2, 39.8), Math.PI, H3 - H2 + 1.1, 'lamp', true);
-    // ---- 7, and the last long walkway east under the turret
+    // ---- 7, and the last long walkway east
     this.platform(26, 40, 34, 48, H3, 'w');
     this.walkRail(26, 47.92, 29, 48, H3);
     this.walkRail(31, 47.92, 34, 48, H3);
@@ -2039,12 +2039,8 @@ export class Level13Builder {
       // Each sweeps one walkway and nothing else: the platforms between them are never in two beams
       // (or any), so there's always somewhere to wait. S1 only — not the first junction:
       { pos: V(-44.5, H1 + 7, -50), yaw: Math.PI + 0.1, half: 0.3, rate: 0.5, pitch: -0.3, mount: 'post' },
-      // S2's middle stretch, clear of both ends
-      { pos: V(-17, H1 + 6, -15), yaw: 1.75, half: 0.42, rate: 0.42, pitch: -0.28, mount: 'post' },
       // S4, short of the platforms at either end
-      { pos: V(17, H2 + 7, 22), yaw: 1.57, half: 0.42, rate: 0.45, pitch: -0.35, mount: 'post' },
-      // S5
-      { pos: V(34, H3 + 8, 25), yaw: Math.PI, half: 0.22, rate: 0.45, pitch: -0.34, mount: 'post' }
+      { pos: V(17, H2 + 7, 22), yaw: 1.57, half: 0.42, rate: 0.45, pitch: -0.35, mount: 'post' }
     ];
     // Their posts: steel columns up from the abyss, a bracket out to the gun
     for (const t of turrets) {

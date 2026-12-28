@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fold, foldNodes } from '../environment/AlienAir';
+import { HOUND_LEG, houndBody, houndMaw, houndNeck, houndPaw, houndShin, houndTail, houndThigh } from './HoundHide';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
@@ -611,71 +612,10 @@ export class Droplets {
 let houndSkin: THREE.MeshPhysicalMaterial | null = null;
 
 /**
- * A smooth limb: a thigh that's one muscled tube, sunk into a fleshy ball at
- * the hip, a ball at the knee the same size as the tube where it meets it, a
- * shin, a pad of a paw with hooked claws. Built along −Y from the hip; each
- * joint its own group so it can bend.
- */
-function houndLeg(skin: THREE.Material, front: boolean): { hip: THREE.Group; knee: THREE.Group; paw: THREE.Group } {
-  const hip = new THREE.Group();
-  const knee = new THREE.Group();
-  const paw = new THREE.Group();
-  const L1 = front ? 0.34 : 0.33;
-  const L2 = front ? 0.4 : 0.44;
-  const col = (q: THREE.Vector3, n: THREE.Vector3, c: THREE.Color): void => {
-    c.setHex(0x6e6070).lerp(new THREE.Color(0xa898a4), Math.max(0, n.z) * 0.25).lerp(new THREE.Color(0x3a2e3c), smooth(-q.y / 0.4) * 0.5);
-  };
-  const thigh = profiledTube(
-    new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.06, 0), new THREE.Vector3(0, -L1 * 0.4, front ? 0.02 : -0.03), new THREE.Vector3(0, -L1, 0)]),
-    24,
-    14,
-    (u, a) => (front ? 0.07 : 0.095) * (1 - 0.45 * u) * (1 + 0.12 * Math.sin(a * 2) * (1 - u)) + 0.012
-  );
-  paint(thigh, col);
-  hip.add(new THREE.Mesh(thigh, skin));
-  const hipBall = new THREE.SphereGeometry(front ? 0.085 : 0.11, 18, 14);
-  hipBall.scale(1, 1.1, 1.25);
-  paint(hipBall, col);
-  hip.add(new THREE.Mesh(hipBall, skin));
-  knee.position.y = -L1;
-  hip.add(knee);
-  const kneeBall = new THREE.SphereGeometry(0.048, 16, 12);
-  paint(kneeBall, col);
-  knee.add(new THREE.Mesh(kneeBall, skin));
-  const shin = profiledTube(
-    new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -L2 * 0.5, front ? -0.01 : 0.02), new THREE.Vector3(0, -L2, 0)]),
-    24,
-    12,
-    (u) => 0.044 - 0.016 * u + 0.008 * Math.sin(u * Math.PI)
-  );
-  paint(shin, col);
-  knee.add(new THREE.Mesh(shin, skin));
-  paw.position.y = -L2;
-  knee.add(paw);
-  const pad = new THREE.SphereGeometry(0.045, 16, 10);
-  pad.scale(1, 0.55, 1.35);
-  pad.translate(0, -0.012, 0.025);
-  paint(pad, col);
-  paw.add(new THREE.Mesh(pad, skin));
-  for (let t = -1; t <= 1; t++) {
-    const c = new THREE.ConeGeometry(0.011, 0.07, 6);
-    const p = c.getAttribute('position') as THREE.BufferAttribute;
-    for (let k = 0; k < p.count; k++) {
-      const y = p.getY(k) / 0.07 + 0.5;
-      p.setZ(k, p.getZ(k) + y * y * 0.02);
-    }
-    const cm = new THREE.Mesh(c, toothMat);
-    cm.position.set(t * 0.024, -0.025, 0.075);
-    cm.rotation.x = Math.PI / 2 + 0.5;
-    paw.add(cm);
-  }
-  return { hip, knee, paw };
-}
-
-/**
  * A hound. A long low body, ribs showing, a ridge of spines down its back;
  * four long legs, the back ones bent like a dog's; a whip of a tail. No head
- * to speak of: the neck ends in a mouth that gapes wider as it lunges.
+ * to speak of: the neck ends in a mouth that gapes wider as it lunges. (Its
+ * hide's grown in HoundHide: a mesh a joint, shared by the whole pack.)
  */
 export class Hound {
   readonly group = new THREE.Group();
@@ -712,7 +652,7 @@ export class Hound {
   /** Spin while it's swung or thrown. */
   readonly spin = new THREE.Vector3();
   /** Half the length of the upper part of a leg (its ragdoll's stick). */
-  legHalf = 0.38;
+  legHalf = 0.34;
   /** Half the length of the lower part, if its ragdoll is jointed at the knee too (0: one stick). */
   tibiaHalf = 0;
   air = 0;
@@ -721,63 +661,52 @@ export class Hound {
   /** `bare`: none of the hound's own body (a creature built on it makes its own). */
   constructor(bare = false) {
     if (bare) return;
-    if (!houndSkin) houndSkin = wetFlesh(1.5, { clearcoat: 0.6, rough: 0.45 });
+    if (!houndSkin) {
+      houndSkin = wetFlesh(1, { clearcoat: 0.7, rough: 0.5 });
+      // (no sheen: a second look at every light that nobody'd see on it)
+      houndSkin.sheen = 0;
+      houndSkin.side = THREE.FrontSide;
+    }
     const skin = houndSkin;
     const g = this.group;
     g.add(this.body);
     this.body.position.y = 0.72;
-    const torsoCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.04, -0.66), new THREE.Vector3(0, 0.06, -0.2), new THREE.Vector3(0, 0.02, 0.25), new THREE.Vector3(0, 0.1, 0.58)]);
-    const torso = profiledTube(torsoCurve, 48, 22, (u, a) => {
-      const chest = 0.16 + 0.12 * smooth(u / 0.65) - 0.08 * smooth((u - 0.86) / 0.14);
-      const rib = u > 0.4 && u < 0.84 ? 1 + 0.07 * Math.pow(Math.max(0, Math.sin(u * 70)), 2) * Math.max(0, Math.cos(a - Math.PI / 2) + 0.3) : 1;
-      return chest * rib * (1 - 0.12 * Math.abs(Math.cos(a)));
-    });
-    torso.scale(0.85, 1.15, 1);
-    paint(torso, (_q, n, c) => void c.setHex(0x6a5c6e).lerp(new THREE.Color(0x3a2c3e), Math.max(0, n.y) * 0.6).lerp(new THREE.Color(0xb48a96), Math.max(0, -n.y) * 0.6));
-    this.body.add(new THREE.Mesh(torso, skin));
-    for (let k = 0; k < 11; k++) {
-      const u = 0.08 + k * 0.08;
-      const c = torsoCurve.getPointAt(u);
-      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.1 + Math.sin(u * Math.PI) * 0.1, 6), toothMat);
-      sp.position.set(c.x, c.y + 0.31 * (0.6 + 0.5 * Math.sin(u * Math.PI)), c.z);
-      sp.rotation.x = -0.6;
-      this.body.add(sp);
-    }
+    this.body.add(new THREE.Mesh(houndBody(), skin));
     this.neck.position.set(0, 0.14, 0.55);
     this.body.add(this.neck);
-    const neckCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, -0.02, -0.12), new THREE.Vector3(0, 0.04, 0.15), new THREE.Vector3(0, -0.02, 0.34)]);
-    const neckG = profiledTube(neckCurve, 18, 18, (u) => 0.17 - 0.03 * u);
-    paint(neckG, (_q, n, c) => void c.setHex(0x64566a).lerp(new THREE.Color(0xa47a88), Math.max(0, -n.y) * 0.5));
-    this.neck.add(new THREE.Mesh(neckG, skin));
-    const mo = mouth(0.21, 0.27, skin, { teeth: 22 });
-    mo.group.position.set(0, -0.02, 0.43);
-    this.neck.add(mo.group);
-    this.jaw = mo.flare;
+    this.neck.add(new THREE.Mesh(houndNeck(), skin));
+    this.jaw = new THREE.Group();
+    this.jaw.position.set(0, -0.02, 0.45);
+    this.jaw.add(new THREE.Mesh(houndMaw(), skin));
+    this.neck.add(this.jaw);
     const leg = (x: number, z: number, front: boolean): void => {
-      const l = houndLeg(skin, front);
-      l.hip.position.set(x, -0.04, z);
-      this.body.add(l.hip);
-      this.legs.push({ ...l, front, side: Math.sign(x) });
+      const hip = new THREE.Group();
+      const knee = new THREE.Group();
+      const paw = new THREE.Group();
+      const L = front ? HOUND_LEG.front : HOUND_LEG.hind;
+      hip.position.set(x, -0.04, z);
+      knee.position.y = -L.thigh;
+      paw.position.y = -L.shin;
+      hip.add(new THREE.Mesh(houndThigh(front), skin), knee);
+      knee.add(new THREE.Mesh(houndShin(front), skin), paw);
+      paw.add(new THREE.Mesh(houndPaw(front), skin));
+      this.body.add(hip);
+      this.legs.push({ hip, knee, paw, front, side: Math.sign(x) });
     };
-    leg(-0.15, 0.38, true);
-    leg(0.15, 0.38, true);
-    leg(-0.14, -0.52, false);
-    leg(0.14, -0.52, false);
+    leg(-0.15, 0.4, true);
+    leg(0.15, 0.4, true);
+    leg(-0.13, -0.52, false);
+    leg(0.13, -0.52, false);
     let parent: THREE.Object3D = this.body;
-    let z = -0.66;
+    let z = -0.74;
     for (let k = 0; k < 7; k++) {
       const s = new THREE.Group();
-      s.position.set(0, k === 0 ? 0.06 : 0, z);
+      s.position.set(0, k === 0 ? 0.065 : 0, z);
       parent.add(s);
-      const r = 0.05 * (1 - k * 0.12);
-      const seg = new THREE.CapsuleGeometry(r, 0.1, 4, 10);
-      seg.rotateX(Math.PI / 2);
-      seg.translate(0, 0, -0.06);
-      paint(seg, solid(0x5a4c5e));
-      s.add(new THREE.Mesh(seg, skin));
+      s.add(new THREE.Mesh(houndTail(k, 7), skin));
       this.tail.push(s);
       parent = s;
-      z = -0.12;
+      z = -0.125;
     }
     const hm = new THREE.MeshBasicMaterial({ visible: false });
     const hb = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 1.3), hm);

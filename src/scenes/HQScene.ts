@@ -2917,7 +2917,6 @@ export class HQScene extends CombatScene<HQData> {
     if (this.breached) {
       if (Math.random() < dt * 1.6 && L.hole.spark.distanceTo(p) < 60) {
         this.particles.electricSparks(L.hole.spark, 4 + Math.floor(Math.random() * 6));
-        if (L.hole.spark.distanceTo(p) < 20) this.ctx.audio.electricCrackle(L.hole.spark.distanceTo(p));
       }
       const flick = Math.sin(this.t * 17) * Math.sin(this.t * 5.3);
       L.hole.light.intensity = flick < -0.8 ? 2 : 13 + 4 * flick;

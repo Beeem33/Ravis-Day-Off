@@ -66,8 +66,6 @@ export class HallRooms {
         tube.plan.shift();
         if (!tube.plan.length) this.replan(tube);
         const [secs, k] = tube.plan[0];
-        const d = Math.hypot(tube.room.window.x - eye.x, tube.room.window.z - eye.z);
-        if (k > 0.3 && d < 9) this.audio.fluorescentBuzz(Math.min(0.9, secs + 0.05), 0.2 * (1 - d / 9));
       }
       const k = tube.plan[0][1];
       // (a tube held on isn't steady: a hum in the light)

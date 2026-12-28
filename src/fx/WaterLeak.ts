@@ -221,7 +221,7 @@ export class WaterLeak {
         this.wait = this.every * (0.75 + Math.random() * 0.5);
         this.ring(1);
         this.kick(4, 1.2);
-        if (audio && dist < 11) audio.drip(dist);
+        if (audio && dist < 4) audio.drip(dist);
       }
     }
     const reach = Math.max(0.12, Math.min(0.42, this.radius * 0.55));

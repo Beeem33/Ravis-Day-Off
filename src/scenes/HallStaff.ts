@@ -38,7 +38,6 @@ export class HallStaff {
   readonly people: Enemy[] = [];
   private hiders: Hider[] = [];
   private t = 0;
-  private whisper = 3;
   private static lookAt = new THREE.Vector3();
   private rooms: HallRooms;
   /** The blinds: how far up the rail is, how fast it's coming down, how far up they go this time, how long since they were let go. */
@@ -109,12 +108,6 @@ export class HallStaff {
       if (spot.job === 'peek') this.workBlinds(h, dt);
       e.update(dt);
       void ph;
-    }
-    // Whispering behind the glass
-    this.whisper -= dt;
-    if (this.whisper <= 0) {
-      this.whisper = 2.2 + Math.random() * 3.5;
-      if (nearest < 8) this.audio.murmur(6 + nearest, Math.random() < 0.5);
     }
     this.rooms.update(dt, eye);
   }

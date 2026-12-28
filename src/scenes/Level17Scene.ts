@@ -1012,7 +1012,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
         this.ctx.audio.enemyGunshot(m.distanceTo(pp));
         if (Math.random() < 0.3) this.particles.concreteChips(end, V(0, r.role === 'overhead' ? -1 : 0, 1), 0x9aa2b0);
       }
-      if (Math.random() < dt * 0.7) this.ctx.audio.enemyShout(e.position.distanceTo(pp));
+      if (Math.random() < dt * 0.25) this.ctx.audio.enemyShout(e.position.distanceTo(pp));
       // Through the north stairs' door, and gone
       if (e.position.z < H.to) {
         r.gone = true;
@@ -4302,7 +4302,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.ambT -= dt;
     if (this.ambT <= 0 && this.stage !== 'arrive') {
       // (a burst of gunfire somewhere else in the building every so often, now and then a blast; nothing else)
-      this.ambT = 7 + Math.random() * 9;
+      this.ambT = 16 + Math.random() * 14;
       const far = 40 + Math.random() * 25;
       if (Math.random() < 0.85) {
         const n = 3 + Math.floor(Math.random() * 5);

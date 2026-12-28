@@ -133,6 +133,8 @@ const HELD_R = 0.45;
 /** How far out in front of him a hound's held (they're longer than a man), and how high its middle is off its feet. */
 const HOUND_OUT = 4.2;
 const HOUND_MID = 0.72;
+/** How fast what's out of the big one's sacs comes at him (m/s): slower than he walks (4.3), so he can always back away from it. */
+const SPIDERLING_SPEED = 3.5;
 /** What acid turns a body as it dies in it. */
 const ACID_GREEN = new THREE.Color(0x8cff2a);
 const ACID_GLOW = new THREE.Color(0x2f8a08);
@@ -1427,7 +1429,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.hounds.push(h);
       this.houndHits.push(...h.hitboxes);
     });
-    this.later(0.4, () => this.ctx.audio.houndScreech(this.player.position.distanceTo(V(pk.at[0].x, 0, pk.at[0].z)) * 0.6));
+    this.later(0.4, () => {
+      const far = this.player.position.distanceTo(V(pk.at[0].x, 0, pk.at[0].z)) * 0.6;
+      if (this.part === 2) this.ctx.audio.crawlerChitter(far);
+      else this.ctx.audio.houndScreech(far, 'bark');
+    });
   }
 
   /** Its feet coming down at a gallop: heard, and what they kick up. */
@@ -1803,7 +1809,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     h.growlT -= dt;
     if (h.growlT <= 0) {
       h.growlT = 3 + Math.random() * 5;
-      if (dist < 22) this.ctx.audio.crawlerChitter(dist);
+      if (dist < 16) this.ctx.audio.crawlerChitter(dist, true);
     }
     h.animate(dt, this.t);
   }
@@ -1818,7 +1824,6 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.tearPresses = 0;
     this.struggle.start(h);
     this.player.stunned = true;
-    this.ctx.audio.houndScreech(0);
     this.ctx.audio.crawlerChitter(0);
     this.shake = Math.max(this.shake, 0.6);
     if (!this.seizeHinted) {
@@ -1900,7 +1905,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     } else if (this.seizeT > 3.8) {
       // Too slow: it eats him
       this.ctx.audio.houndBite(0);
-      this.ctx.audio.houndScreech(0);
+      this.ctx.audio.crawlerChitter(0);
       this.drops.burst(p.camera.position.clone().addScaledVector(f, 0.25), f.clone().negate(), 40, 4, 0xa01010);
       p.kill('A CAVE CRAWLER', g.clone());
       this.endSeize(false);
@@ -2010,7 +2015,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
     } else Supplies.creatureDied(h.group.position);
     if (this.t - this.lastGrowl > 1) {
       this.lastGrowl = this.t;
-      this.ctx.audio.houndScreech(point.distanceTo(this.player.position));
+      const far = point.distanceTo(this.player.position);
+      if (h instanceof Crawler) this.ctx.audio.crawlerChitter(far);
+      else this.ctx.audio.houndYelp(far);
     }
   }
 
@@ -2120,7 +2127,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
         const want = Math.atan2(dx, dz) + Math.sin(this.t * 3.2 + s.weave * 5) * 0.65 * Math.min(1, dist / 7);
         const d = Math.atan2(Math.sin(want - s.yaw), Math.cos(want - s.yaw));
         s.yaw += THREE.MathUtils.clamp(d, -dt * 9, dt * 9);
-        const sp = p.alive ? 6.2 : 0;
+        const sp = p.alive ? SPIDERLING_SPEED : 0;
         const nx = g.x + Math.sin(s.yaw) * sp * dt;
         const nz = g.z + Math.cos(s.yaw) * sp * dt;
         if (!(this.part === 1 && inChasm(nx, nz))) {
@@ -2138,11 +2145,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
           }
         }
         g.y = W.groundY(g.x, g.z);
-        if (dist < 2.8 && s.stateT > 0.5 && p.alive) {
+        if (dist < 2.4 && s.stateT > 0.5 && p.alive) {
           s.state = 'leap';
           s.stateT = 0;
           s.bit = false;
-          s.vel.set((dx / dist) * 7.5, 4.4, (dz / dist) * 7.5);
+          s.vel.set((dx / dist) * 5, 4.4, (dz / dist) * 5);
           s.yaw = Math.atan2(dx, dz);
         }
         s.animate(dt, sp);
@@ -2689,7 +2696,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.hint('SWING IT INTO THE ROCK — HARD — TO KILL IT', 5);
     }
     this.ctx.audio.houndBite(0);
-    this.ctx.audio.houndScreech(T.len);
+    if (h instanceof Crawler) this.ctx.audio.crawlerChitter(T.len);
+    else this.ctx.audio.houndScreech(T.len, 'snarl');
     this.shake = Math.max(this.shake, 0.3);
   }
 
@@ -2749,7 +2757,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.hurtHound(hd, 99, at.clone().addScaledVector(n, 0.3), away.normalize(), false, { knock: 1.5 + c.speed * 0.12 });
     } else {
       this.shake = Math.max(this.shake, 0.15 + c.speed * 0.015);
-      this.ctx.audio.houndScreech(0);
+      if (hd instanceof Crawler) this.ctx.audio.crawlerChitter(0);
+      else this.ctx.audio.houndYelp(0);
       this.hurtHound(hd, 1, at.clone().addScaledVector(n, 0.3), c.dir);
     }
   }
@@ -3362,9 +3371,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
         if (Math.random() < dt * 8) this.shake = Math.max(this.shake, 0.1 * b.swell);
         if (this.moveShots === 0 && this.moveT > 1.6) {
           this.moveShots = 1;
-          for (const at of b.popSacs()) this.hatch(at, enraged ? 3 : 2);
+          // (one sac in three has one fewer in it: ten out of the six, fifteen or so once it's angry)
+          b.popSacs().forEach((at, i) => this.hatch(at, (enraged ? 3 : 2) - (i % 3 === 1 ? 1 : 0)));
           this.ctx.audio.gooSplat(this.player.position.distanceTo(b.at));
-          this.ctx.audio.houndScreech(this.player.position.distanceTo(b.at));
+          this.ctx.audio.beastCall(this.player.position.distanceTo(b.at));
           this.shake = Math.max(this.shake, 0.45);
           if (!this.broodHinted) {
             this.broodHinted = true;
@@ -3432,7 +3442,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       T.len = 0;
       this.tongueHp = 4.5;
       this.ctx.audio.kickWhoosh();
-      this.ctx.audio.houndScreech(d);
+      this.ctx.audio.beastCall(d);
       if (!this.grabHinted) {
         this.grabHinted = true;
         this.hint('ITS GRABBER — SHOOT THE TIP BEFORE IT GETS YOU', 5);
@@ -5073,7 +5083,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.later(fall, () => {
         this.drops.burst(V(d.top.x, d.floor + 0.05, d.top.z), V(0, 1, 0), 4, 0.9, 0x9ad8ff);
         const dist = Math.hypot(d.top.x - p.position.x, d.top.z - p.position.z);
-        if (dist < 14) this.ctx.audio.drip(dist);
+        if (dist < 5) this.ctx.audio.drip(dist);
       });
     }
   }

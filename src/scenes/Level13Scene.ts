@@ -947,7 +947,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
   private rats: { g: THREE.Group; tail: THREE.Object3D; run: number; u: number; dir: number; speed: number; pause: number; ph: number; alive: boolean; deadT: number; knock: THREE.Vector3 }[] = [];
   /** Invisible boxes a little bigger than each rat, for bullets to find. */
   private ratHits: THREE.Mesh[] = [];
-  private squeakT = 0;
 
   /** A rat: grey-brown body, pointed head, pink ears and a long tail. */
   private buildRats(): void {
@@ -994,7 +993,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
   private updateRats(dt: number): void {
     const runs = this.level.ratRuns;
     const p = this.player.position;
-    this.squeakT -= dt;
     for (const r of this.rats) {
       if (!r.alive) {
         // Knocked over by the round, sliding to a stop on its back
@@ -1011,10 +1009,6 @@ export class Level13Scene extends CombatScene<Level13Data> {
       const len = a.distanceTo(b);
       const at = Level13Scene.tmpA.lerpVectors(a, b, r.u);
       const near = Math.hypot(at.x - p.x, at.z - p.z) < 3 && Math.abs(at.y - p.y) < 1.5;
-      if (near && this.squeakT <= 0 && Math.random() < dt * 2) {
-        this.squeakT = 0.6;
-        this.ctx.audio.ratSqueak(false, Math.hypot(at.x - p.x, at.z - p.z));
-      }
       if (near) {
         // Away from him, fast
         const ahead = Level13Scene.tmpB.lerpVectors(a, b, THREE.MathUtils.clamp(r.u + 0.02 * r.dir, 0, 1));

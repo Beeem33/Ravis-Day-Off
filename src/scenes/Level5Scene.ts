@@ -552,7 +552,6 @@ export class Level5Scene extends CombatScene<Level5Data> {
     if (this.sparkTimer <= 0) {
       this.sparkTimer = 0.5 + Math.random() * 1.4;
       this.particles.electricSparks(L.sparkAt, 8);
-      this.ctx.audio.electricCrackle(this.player.position.distanceTo(L.sparkAt));
     }
 
     // Stepping off into it

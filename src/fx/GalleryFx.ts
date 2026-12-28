@@ -91,7 +91,6 @@ export class GalleryFx {
   private readonly ledDie: number[] = [];
   private readonly doorX: [number, number];
   private doorT = 0;
-  private doorHit = false;
 
   private panelV = 0;
   private panelA = 0;
@@ -161,9 +160,7 @@ export class GalleryFx {
     this.pages = new Scraps(pageGeo, page, 110, 0.75, floorAt);
     this.leaves = new Scraps(leafGeo, leaf, 90, 0.9, floorAt);
     this.fluff = new Scraps(new THREE.IcosahedronGeometry(0.035, 0), wool, 60, 1.1, floorAt, 0);
-    this.glass = new Scraps(tri, shard, 150, 0, floorAt, -Math.PI / 2, (p, v) => {
-      if (Math.random() < 0.25 && v > 3) this.h.audio.canClatter(p.distanceTo(this.h.player) + 6);
-    });
+    this.glass = new Scraps(tri, shard, 150, 0, floorAt, -Math.PI / 2);
     this.glass.mesh.renderOrder = 4;
     scene.add(this.pages.mesh, this.leaves.mesh, this.fluff.mesh, this.glass.mesh);
 
@@ -550,7 +547,6 @@ export class GalleryFx {
           this.ledDie[i] = -1;
           const x = -6 + i * 2 + rnd(-0.8, 0.8);
           this.h.particles.electricSparks(V(x, 1.06, RAIL_Z), 9);
-          this.h.audio.electricCrackle(V(x, 1, RAIL_Z).distanceTo(this.h.player));
           // It takes the next one with it, sometimes
           if (this.chaos >= 0 && i + 1 < this.led.length && Math.random() < 0.6) this.killLed(i + 1, rnd(0.4, 2.4));
         }
@@ -611,10 +607,6 @@ export class GalleryFx {
     else if (d < 3.1) open = wide - (wide - tight) * smooth((d - 1.9) / 1.2);
     else if (d < 3.7) open = tight + Math.abs(Math.sin((d - 3.1) * 26)) * 0.028 * (1 - (d - 3.1) / 0.6);
     else open = tight + (wide - tight) * smooth((d - 3.7) / 0.9);
-    if (d > 3.1 && d < 3.7 && !this.doorHit) {
-      this.doorHit = true;
-      if (live.liftAt.distanceTo(this.h.player) < 26) audio.canClatter(20);
-    } else if (d < 1) this.doorHit = false;
     live.liftDoors[0].position.x = this.doorX[0] - open;
     live.liftDoors[1].position.x = this.doorX[1] + open;
 
@@ -650,11 +642,6 @@ export class GalleryFx {
       for (const [x, y] of [[4.6, 0.4], [6.2, 0.3], [7.5, 0.5]]) if (Math.random() < 0.6) particles.fire(V(x + rnd(-0.3, 0.3), y, -19.2), 0.95 * k, 0.8);
       if (Math.random() < dt * 2.5) particles.smokeColumn(V(6, 2.3, -18.2), 0.75, 1);
       if (Math.random() < dt * 14) this.embers.spawn(6 + rnd(-2, 2), rnd(0.8, 2.4), -18.6, 1.4);
-    }
-    if (this.crackle > 0) this.crackle -= dt;
-    else if (this.officeT >= 0 || this.burnT >= 0) {
-      this.crackle = rnd(0.25, 0.7);
-      audio.fireCrackle(14);
     }
   }
 
@@ -823,13 +810,11 @@ export class GalleryFx {
       if (under && (this.lensIn -= real) <= 0) {
         this.lensIn = rnd(0.16, 0.5);
         this.lens.hit(Math.random(), Math.random() ** 1.3, rnd(0.3, 1.0));
-        if (Math.random() < 0.4) this.h.audio.drip(1);
       }
       // What's still live in the ceiling finds the water
       if (this.panelDead < 3 && this.rain.u.uWet.value > 0.35 && Math.random() < dt * 5) {
         const at = V(18.1 + rnd(-0.6, 0.6), 0.03, -0.35 + rnd(-0.3, 0.5));
         if (this.arcs.strike(at) && Math.random() < 0.5) {
-          this.h.audio.electricCrackle(at.distanceTo(p));
           this.h.particles.electricSparks(at, 6);
         }
       }

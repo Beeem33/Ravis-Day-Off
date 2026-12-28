@@ -682,14 +682,17 @@ function roundTheEdges(y: Yard, crown: (seed: number) => THREE.BufferGeometry, l
       g.font = 'bold 15px Arial, sans-serif';
       g.fillText('WE’LL CALL YOU', 64, 297, 116);
     });
-    const mat = new THREE.MeshLambertMaterial({ map: texture(flag), side: THREE.DoubleSide });
+    const mat = new THREE.MeshLambertMaterial({ map: texture(flag) });
     const k = new Kit();
     for (const x of y.lampsX) {
       for (const h of [5.02, 3.42]) k.cyl(0.014, 0.014, 0.74, m.galv, x, h, 7.7 + 0.42, Math.PI / 2, 0, 0, 6);
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.54), mat);
-      p.rotation.y = Math.PI / 2;
-      p.position.set(x, 4.22, 7.7 + 0.45);
-      y.group.add(p);
+      // One each side, so it's never read backwards
+      for (const s of [-1, 1]) {
+        const p = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.54), mat);
+        p.rotation.y = (s * Math.PI) / 2;
+        p.position.set(x + s * 0.004, 4.22, 7.7 + 0.45);
+        y.group.add(p);
+      }
     }
     y.put(k.build(), 0, 0);
   }

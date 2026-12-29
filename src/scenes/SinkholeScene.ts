@@ -102,12 +102,10 @@ export class SinkholeScene extends Level16Scene {
   private chase: GripFlesh | null = null;
   private aimed: GripFlesh | null = null;
   private hang: Hang | null = null;
-  private refusedAt = -9;
   /** Since he was last on the end of the tongue. */
   private loosed = 99;
   /** The one he's just let go of: out of the tongue's way for a moment, so it takes the next and not the same again. */
   private left: { f: GripFlesh; ball: THREE.Object3D | null } | null = null;
-  private hung = 0;
 
   private stock = { hound: [] as Hound[], crawler: [] as Crawler[], gulper: [] as Gulper[] };
   private brawls: Brawl[] = [];
@@ -299,7 +297,6 @@ export class SinkholeScene extends Level16Scene {
     if (cp >= 6) this.done.add('brawl2');
     this.ledge = cp;
     this.populate();
-    this.setObjective('CLIMB OUT');
     this.fadeEl.style.transition = 'none';
     this.fadeEl.style.background = '#000';
     this.fadeEl.style.opacity = '1';
@@ -307,8 +304,9 @@ export class SinkholeScene extends Level16Scene {
       this.fadeEl.style.transition = 'opacity 1.8s';
       this.fadeEl.style.opacity = '0';
     });
-    if (cp === 0) this.later(6, () => this.hint('RAW FLESH, GROWING ON THE ROCK — [5] ALIEN ARMS, HOLD [LMB] ON IT: IT HAULS YOU UP', 9));
-    else this.later(1.2, () => this.nextHint(cp));
+    // (nothing on the screen tells him what to do down here: not a word of it)
+    this.hud.setPrompt = () => undefined;
+    this.ctx.uiRoot.querySelector('.hud-bottom')?.remove();
   }
 
   private populate(): void {
@@ -383,7 +381,6 @@ export class SinkholeScene extends Level16Scene {
       // (the third's only counted once he's through what's on it)
       if (l !== 3 || this.done.has('latch')) {
         this.checkpoint = l;
-        this.nextHint(l);
       }
     }
     // Off the ledges: from the first it's only a walk back; higher, he's put back where he was
@@ -415,43 +412,15 @@ export class SinkholeScene extends Level16Scene {
     });
   }
 
-  /** How long he's been on this ledge with nothing at him, and when he's next told where to go. */
-  private idle = { ledge: -1, t: 0, next: 0 };
-  private updateIdle(dt: number): void {
-    const I = this.idle;
-    if (this.phase !== 'play' || this.busyWith || this.hang || !this.player.alive) return;
-    if (I.ledge !== this.ledge) {
-      I.ledge = this.ledge;
-      I.t = 0;
-      // (the fifth's way on isn't rock at all: he's told as soon as he's done there)
-      I.next = this.ledge === 5 ? 1.5 : 24;
-    }
-    const pp = this.player.position;
-    if (this.brawls.some((b) => !b.over && b.ledge === this.ledge) || this.hounds.some((h) => h.alive && h.group.position.distanceTo(pp) < 13)) return;
-    I.t += dt;
-    if (I.t < I.next) return;
-    I.next = I.t + 26;
-    const say = [
-      'LOOK UP — RED FLESH ON THE END OF A HORN OF ROCK. HOLD [LMB] ON IT WITH THE ALIEN ARMS [5]',
-      this.grips[1].sealed ? 'UP ACROSS THE DROP — BURN THE RESIN OFF IT [RMB], THEN HOLD [LMB] ON IT' : 'IT IS OPEN, UP ACROSS THE DROP — HOLD [LMB] ON IT',
-      'UP THE STEPS OF ROCK, AND ROUND BEHIND THE FALLS',
-      this.done.has('latch') ? 'UP PAST THE FALLS — HOLD [LMB] ON IT WHILE IT IS OPEN' : 'ON ROUND, BEHIND THE FALLS',
-      this.matFall < 0 ? 'SHOOT THE GLOWING KNOTS HANGING FROM THE ROOF' : 'IT HAS OPENED, ACROSS THE GAP — HOLD [LMB] ON IT',
-      'NOTHING TO HOLD UP HERE — BUT THE DRIFTER COMES ROUND, AND THERE IS FLESH UNDER ITS BELLY. HOLD [LMB]',
-      'TWO MORE, ONE ABOVE THE OTHER — AND OUT'
-    ][this.ledge];
-    if (say) this.hint(say, 8);
-  }
+  /** No hints, and no orders: he finds his own way out. */
+  protected hint(): void {}
+  protected setObjective(): void {}
 
-  private nextHint(l: number): void {
-    if (l === 1) this.hint('THIS ONE IS SEALED IN ITS OWN RESIN — BURN IT OFF WITH THE ACID ARM [RMB]', 8);
-    else if (l === 3) this.hint('THAT ONE OPENS AND SHUTS — GO WHEN IT OPENS', 6);
-    else if (l === 4) {
-      if (this.matFall < 0) {
-        this.setObjective('LET THE LIGHT IN');
-        this.hint('THE ONE ACROSS THE GAP STAYS SHUT IN THE DARK — SOMETHING THAT GLOWS IS STOPPING UP THE HOLE IN THE ROOF', 9);
-      }
-    } else if (l === 5) this.setObjective('CLIMB OUT');
+  /** With something on him, whatever he hits hits it. */
+  update(dt: number, time: number): void {
+    const held = this.seizedBy || this.hole?.stage === 'drag' || this.latch?.stage === 'stab';
+    if (held && this.ctx.input.anyPress()) this.ctx.input.press('KeyF');
+    super.update(dt, time);
   }
 
   // ============================================================ the grips
@@ -495,10 +464,6 @@ export class SinkholeScene extends Level16Scene {
       T.tip.copy(f.at);
       this.ctx.audio.squelchPop();
       this.drops.burst(f.at, V(0, -1, 0), 8, 1.6, f.sealed ? 0xd08a20 : 0x8a2a4a);
-      if (this.t - this.refusedAt > 3) {
-        this.refusedAt = this.t;
-        this.hint(f.sealed ? 'SEALED UNDER RESIN — BURN IT OFF WITH ACID [RMB]' : f.kind === 'shy' ? 'SHUT TIGHT — IT ONLY OPENS IN THE LIGHT' : 'SHUT — WAIT FOR IT TO OPEN', 4);
-      }
       return true;
     }
     T.state = 'hold';
@@ -511,9 +476,6 @@ export class SinkholeScene extends Level16Scene {
     this.ctx.audio.squelchPop();
     this.shake = Math.max(this.shake, 0.35);
     this.drops.burst(f.at, V(0, -1, 0), 14, 2.4, 0xc04a6a);
-    if (f === this.grips[4]) this.hint('THE LAST OF THEM IS RIGHT ABOVE — LOOK AT IT, LET GO, AND HOLD [LMB] AGAIN', 7);
-    else if (f === this.ride) this.hint('IT TAKES YOU ROUND — [SPACE] LEAP OFF WHEN THERE IS ROCK IN FRONT OF YOU', 7);
-    else if (this.hung++ < 2) this.hint('IT HAS HOLD — [SPACE] LEAP WHERE YOU LOOK · [W][A][S][D] SWING · LET GO OF [LMB] TO DROP', 6);
     return true;
   }
 
@@ -656,10 +618,6 @@ export class SinkholeScene extends Level16Scene {
       const f = this.gripHits.get(h.obj);
       if (f) {
         this.drops.burst(h.point, dir.clone().negate(), 8, 2.2, f.sealed ? 0xd08a20 : 0xc04a6a);
-        if (f.sealed && this.t - this.refusedAt > 3) {
-          this.refusedAt = this.t;
-          this.hint('BULLETS ONLY CHIP IT — IT WANTS ACID [RMB]', 3.5);
-        }
         return h.point;
       }
     }
@@ -749,8 +707,6 @@ export class SinkholeScene extends Level16Scene {
     this.later(1.5, () => {
       this.grips[3].lit = true;
       this.ctx.audio.revealSting();
-      this.setObjective('CLIMB OUT');
-      this.hint('SUNLIGHT — AND IT IS OPENING', 5);
     });
     // Everything that likes the dark comes to see
     // (down off the roof of it, at the far end of the ledge)
@@ -993,10 +949,6 @@ export class SinkholeScene extends Level16Scene {
     this.ctx.bus.emit(Events.HitMarker, { lethal: h.hp <= 0 });
     if (acid) this.acidFuse.delete(h);
     if (h.hp <= 0) this.burstGulper(h, dir);
-    else if (!this.done.has('heart') && !heart && !acid) {
-      this.done.add('heart');
-      this.hint('IT SOAKS UP BULLETS — AIM FOR THE HEART GLOWING INSIDE IT, OR USE ACID', 6);
-    }
   }
 
   private burstGulper(h: Gulper, dir: THREE.Vector3): void {
@@ -1055,10 +1007,6 @@ export class SinkholeScene extends Level16Scene {
     h.wobble = 1;
     h.roused = true;
     this.drops.burst(T.tip, T.dir.clone().negate(), 14, 2, h.tint.getHex());
-    if (this.t - this.refusedAt > 4) {
-      this.refusedAt = this.t;
-      this.hint('IT SLIDES OFF — GO IN WHEN ITS MOUTH IS OPEN, AND TAKE THE HEART', 5);
-    }
   }
 
   private updateBursts(dt: number): void {
@@ -1088,7 +1036,6 @@ export class SinkholeScene extends Level16Scene {
         this.heartOut = null;
         const p = this.player;
         p.health = Math.min(p.maxHealth, p.health + 2);
-        this.hint('ITS HEART — YOU FEEL BETTER FOR IT', 2.5);
       }
     }
   }
@@ -1609,7 +1556,6 @@ export class SinkholeScene extends Level16Scene {
       if (H.t >= 0.45 && H.t - dt < 0.45) audio.bodyThud(0);
       if (H.t > 0.75) {
         next('drag');
-        this.hint('IT HAS YOUR LEG — HAMMER [F] TO CUT IT', 4);
       }
     } else if (H.stage === 'drag') {
       // (past the last of them it's only waiting on the blade: hammering on mustn't hold it there)
@@ -1630,11 +1576,8 @@ export class SinkholeScene extends Level16Scene {
         this.coil.cut(H.cuts / CUTS);
         H.gone -= 0.06;
       }
-      this.hud.setPrompt(`[ F ] CUT IT  ${Math.max(0, CUTS - H.cuts)}`);
       if (H.cuts >= CUTS && this.t - H.cutAt > 0.16) {
         next('free');
-        this.hud.setPrompt(null);
-        this.hintTimer = Math.min(this.hintTimer, 0.01);
         audio.squelchPop();
         audio.slowRoar(0.8, 0.5);
         const w = H.ankle.clone().addScaledVector(H.dir, 0.15);
@@ -1644,7 +1587,6 @@ export class SinkholeScene extends Level16Scene {
         this.shake = 0.8;
       } else if (H.gone >= H.far) {
         // In with it
-        this.hud.setPrompt(null);
         audio.houndBite(0);
         audio.enemyScream(1);
         this.visor.bleed(24, 0.5, 0.5, 0.6);
@@ -1743,7 +1685,6 @@ export class SinkholeScene extends Level16Scene {
       if (S.t > 0.95) {
         S.stage = 'stab';
         S.t = 0;
-        this.hint('GET IT OFF — HAMMER [F]: STAB IT', 4);
       }
     } else if (S.stage === 'stab') {
       g.position.set(0.012 * Math.sin(S.all * 7.1), -0.01 + 0.012 * Math.sin(S.all * 5.7), -0.31 + 0.012 * Math.sin(S.all * 8.5) - knock * 0.035);
@@ -1773,17 +1714,13 @@ export class SinkholeScene extends Level16Scene {
           this.visor.bleed(2 + Math.floor(k * 0.7), 0.5 + (Math.random() - 0.5) * 0.3, 0.45 + (Math.random() - 0.5) * 0.3, 0.34);
         });
       }
-      this.hud.setPrompt(`[ F ] STAB IT  ${Math.max(0, STABS - S.n)}`);
       if (S.n >= STABS && this.t - S.stabAt > 0.24) {
         S.stage = 'off';
         S.t = 0;
-        this.hud.setPrompt(null);
-        this.hintTimer = Math.min(this.hintTimer, 0.01);
         audio.crawlerChitter(0);
         this.gush.spurt(V(0, 0, -0.22), V(0, 0.5, 0.9), 120, 1.3, 1.4);
         this.visor.bleed(9, 0.5, 0.45, 0.45);
       } else if (S.t > 10) {
-        this.hud.setPrompt(null);
         audio.houndBite(0);
         this.visor.bleed(24, 0.5, 0.5, 0.6);
         this.clearLatch();
@@ -1812,7 +1749,6 @@ export class SinkholeScene extends Level16Scene {
         this.lampSpill.intensity = 0;
         void l;
         this.checkpoint = Math.max(this.checkpoint, 3);
-        this.nextHint(3);
         return;
       }
     }
@@ -1906,7 +1842,6 @@ export class SinkholeScene extends Level16Scene {
     for (const f of this.grips) {
       if (f.update(dt, this.t) && f.kind === 'crust') {
         this.ctx.audio.squelchPop();
-        this.hint('IT IS OPEN', 2.5);
       }
     }
     // It comes round quicker when he's waiting on it, and takes its time with him under it
@@ -1934,7 +1869,6 @@ export class SinkholeScene extends Level16Scene {
       return sinkGround(x, z);
     });
     this.updateMat(dt);
-    this.updateIdle(dt);
     this.updateHole(dt);
     this.updateLatch(dt);
     this.updateLoose(dt);
@@ -2018,7 +1952,6 @@ export class SinkholeScene extends Level16Scene {
     this.endFrom.p.copy(p.camera.position);
     this.endFrom.q.copy(p.camera.quaternion);
     this.ctx.audio.revealSting();
-    this.setObjective('');
     this.fadeEl.style.background = '#fff4e2';
     this.later(4.6, () => {
       this.fadeEl.style.transition = 'opacity 1.6s';

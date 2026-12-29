@@ -150,6 +150,36 @@ function smear(blades: number, k: number): THREE.CanvasTexture {
   return tex(c);
 }
 
+/** The tips of them once they've been through a building: hot, and dragging it round behind them. */
+function tips(blades: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1024;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, 1024, 1024);
+  g.translate(512, 512);
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < blades; i++) for (let a = 0; a < 60; a++) {
+    const from = (i / blades) * Math.PI * 2 - a * 0.0165;
+    const k = (1 - a / 60) ** 1.7;
+    for (const [r, w, col] of [[486, 40, [255, 74, 14]], [492, 20, [255, 150, 50]], [496, 8, [255, 236, 190]]] as const) {
+      g.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${(k * 0.62).toFixed(3)})`;
+      g.lineWidth = w * (0.35 + 0.65 * k);
+      g.beginPath();
+      g.arc(0, 0, r - w * 0.3, from - 0.0175, from);
+      g.stroke();
+    }
+    // (the length of the blade, bright where the light's caught it)
+    g.strokeStyle = `rgba(196,176,150,${(k * k * 0.16).toFixed(3)})`;
+    g.lineWidth = 9;
+    g.beginPath();
+    g.moveTo(Math.cos(from) * 60, Math.sin(from) * 60);
+    g.lineTo(Math.cos(from) * 470, Math.sin(from) * 470);
+    g.stroke();
+  }
+  return tex(c);
+}
+
 function flame(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
@@ -190,6 +220,7 @@ interface Model {
   pods: THREE.Object3D[];
   beacon: THREE.Sprite[];
   smoke: THREE.Object3D;
+  biting: THREE.Mesh[];
 }
 
 function build(): Model {
@@ -354,6 +385,19 @@ function build(): Model {
   disc.position.y = 0.07;
   disc.renderOrder = 5;
   rotor.add(disc);
+  // What there is to see of them when it's a building they're going round in
+  const biting = [
+    new THREE.MeshBasicMaterial({ map: smear(5, 0.3), transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({ map: tips(5), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false, fog: false })
+  ].map((m, i) => {
+    const b = new THREE.Mesh(new THREE.CircleGeometry(i ? 6.55 : 6.4, 64), m);
+    b.rotation.x = -HP;
+    b.position.y = 0.075 + i * 0.01;
+    b.renderOrder = 6 + i;
+    b.visible = false;
+    rotor.add(b);
+    return b;
+  });
   group.add(rotor);
   // ---- Tail rotor
   const tail = new THREE.Group();
@@ -439,7 +483,7 @@ function build(): Model {
     const mm = m.material as THREE.Material;
     if (!mm.transparent && !(mm as THREE.MeshBasicMaterial).isMeshBasicMaterial) m.castShadow = m.receiveShadow = true;
   });
-  return { group, rotor, tail, turret, gun, barrels, muzzle, flash, pods, beacon, smoke };
+  return { group, rotor, tail, turret, gun, barrels, muzzle, flash, pods, beacon, smoke, biting };
 }
 
 const _a = V();
@@ -467,6 +511,8 @@ export class Gunship {
   /** Out of control: turning over and over, however hard. */
   wild = 0;
   private t = 0;
+  /** How fast its blades go round: slower, labouring, each of them can be seen (31 flat out). */
+  revs = 31;
   /** Not flying itself: put where the scene says (hold). */
   held = false;
   /** Its body, for bullets. */
@@ -509,6 +555,29 @@ export class Gunship {
     this.pose();
   }
 
+  /** Its blades in among something: how hot they've got (0..1). */
+  set bite(k: number) {
+    this.m.biting.forEach((b) => {
+      b.visible = k > 0.01;
+      (b.material as THREE.MeshBasicMaterial).opacity = k;
+    });
+  }
+
+  /** The middle of its blades, and the way they're facing. */
+  hub(at: THREE.Vector3, up: THREE.Vector3): void {
+    const r = this.m.rotor;
+    r.updateWorldMatrix(true, false);
+    at.setFromMatrixPosition(r.matrixWorld);
+    up.set(0, 1, 0).transformDirection(r.matrixWorld);
+  }
+
+  /** Its own pilot's again, going the way it was going. */
+  free(v: THREE.Vector3): void {
+    this.held = false;
+    this.vel.copy(v);
+    this.yawV = 0;
+  }
+
   /** Its blades gone: what they were, one by one, to be thrown. */
   shed(): THREE.Mesh[] {
     this.m.rotor.visible = false;
@@ -541,7 +610,7 @@ export class Gunship {
     this.t += dt;
     const m = this.m;
     if (!this.held) this.fly(dt);
-    m.rotor.rotation.y += dt * 31;
+    m.rotor.rotation.y += dt * this.revs;
     m.tail.rotation.x += dt * 47;
     this.lay(dt);
   }

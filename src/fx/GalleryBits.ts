@@ -457,6 +457,8 @@ export class Sprinklers {
   readonly pool: THREE.Mesh;
   readonly u = { uT: { value: 0 }, uOn: { value: 0 }, uWet: { value: 0 }, uN: { value: noiseTex() } };
   on = false;
+  /** How bright the water is, full on. */
+  most = 1;
 
   constructor(readonly heads: THREE.Vector3[], floor: number, area: { x0: number; x1: number; z0: number; z1: number }) {
     const N = 420;
@@ -572,7 +574,7 @@ export class Sprinklers {
 
   update(dt: number): void {
     this.u.uT.value += dt;
-    this.u.uOn.value += ((this.on ? 1 : 0) - this.u.uOn.value) * Math.min(1, dt * 3);
+    this.u.uOn.value += ((this.on ? this.most : 0) - this.u.uOn.value) * Math.min(1, dt * 3);
     if (this.on) this.u.uWet.value = Math.min(1, this.u.uWet.value + dt * 0.3);
     this.show();
   }

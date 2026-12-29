@@ -1763,7 +1763,7 @@ export class ParticleManager {
     this.tracers.length = 0;
   }
 
-  tracer(from: THREE.Vector3, to: THREE.Vector3, color = 0xffd9a0): void {
+  tracer(from: THREE.Vector3, to: THREE.Vector3, color = 0xffd9a0, thick = 1): void {
     const len = from.distanceTo(to);
     if (len < 0.4) return;
     let mesh = this.tracerPool.pop();
@@ -1784,7 +1784,7 @@ export class ParticleManager {
     const dir = ParticleManager.tmpV.copy(to).sub(from).normalize();
     mesh.quaternion.setFromUnitVectors(ParticleManager.UP, dir);
     mesh.position.copy(from).addScaledVector(dir, len / 2);
-    mesh.scale.set(1, len, 1);
+    mesh.scale.set(thick, len, thick);
     this.scene.add(mesh);
     this.tracers.push({ mesh, life: 0.07, maxLife: 0.07 });
   }

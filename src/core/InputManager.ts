@@ -311,6 +311,18 @@ export class InputManager {
     return had;
   }
 
+  /** Anything at all pressed this frame: a key, or either button of the mouse. */
+  anyPress(): boolean {
+    const hit = this.keysPressed.size > 0 || this.clickQueued || this.rightQueued;
+    this.clickQueued = this.rightQueued = false;
+    return hit;
+  }
+
+  /** As if `code` had been pressed this frame. */
+  press(code: string): void {
+    this.keysPressed.add(code);
+  }
+
   /** A click, whatever is holding the weapons off (and gone for anyone else). */
   takeClick(): boolean {
     const c = this.clickQueued;

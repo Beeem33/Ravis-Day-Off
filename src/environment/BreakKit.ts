@@ -27,8 +27,17 @@ export const kitLight = {
   uSky: { value: 1 },
   /** Seconds, for what flickers. */
   uTime: { value: 0 },
-  uFlash: { value: 0 }
+  uFlash: { value: 0 },
+  /** The alarm's red going round: how strong. */
+  uAlarm: { value: 0 },
+  /** Where something's gone off, and how far round it everything's black (w). */
+  uBurn: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -999, 0, 0)) }
 };
+let burnt = 0;
+/** Everything within `r` of there, scorched: walls, floor, ceiling, what's stood in it. */
+export function scorch(at: THREE.Vector3, r: number): void {
+  kitLight.uBurn.value[burnt++ % 12].set(at.x, at.y, at.z, r);
+}
 
 /** The sky's light falling off into the building, and the ceiling lights' over it while there's power. */
 export function insideLight<T extends THREE.Material>(m: T): T {
@@ -50,7 +59,7 @@ export function insideLight<T extends THREE.Material>(m: T): T {
   vUp = normalize(mat3(modelMatrix) * inN + vec3(0.0, 1e-5, 0.0)).y;`
       );
     s.fragmentShader =
-      'varying vec3 vIn;\nvarying float vUp;\nuniform float uPower;\nuniform float uSky;\nuniform float uFlash;\nuniform float uTime;\n' +
+      'varying vec3 vIn;\nvarying float vUp;\nuniform float uPower;\nuniform float uSky;\nuniform float uFlash;\nuniform float uTime;\nuniform float uAlarm;\nuniform vec4 uBurn[12];\n' +
       s.fragmentShader.replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
@@ -70,8 +79,19 @@ export function insideLight<T extends THREE.Material>(m: T): T {
     vec3 lamp = vec3(1.0, 0.83, 0.62) * uPower * (1.0 - open) * (0.34 + 0.24 * max(vUp, 0.0) + 0.1 * abs(vUp)) * smoothstep(-0.4, 0.3, vIn.y);
     reflectedLight.indirectDiffuse += lamp * diffuseColor.rgb;
     reflectedLight.indirectDiffuse += vec3(1.0, 0.72, 0.42) * uFlash * diffuseColor.rgb;
+    // The alarm: red, sweeping along it the way out, over and over
+    float swing = pow(0.5 + 0.5 * sin(uTime * 5.2 + vIn.z * 0.42), 3.0);
+    reflectedLight.indirectDiffuse += vec3(1.0, 0.07, 0.03) * uAlarm * swing * (1.0 - open) * (0.35 + 0.65 * smoothstep(0.0, 2.6, vIn.y)) * diffuseColor.rgb;
     float lick = 0.75 + 0.25 * sin(uTime * 7.0 + vIn.z * 0.7) * sin(uTime * 4.3 + vIn.z * 0.31 + vIn.x);
     reflectedLight.indirectDiffuse += vec3(1.0, 0.34, 0.08) * pit * smoothstep(-1.5, -20.0, vIn.y) * (0.75 - 0.5 * vUp) * lick * 1.9 * diffuseColor.rgb;
+    float soot = 0.0;
+    float ragged = 0.45 * sin(vIn.x * 5.1 + vIn.z * 3.3) * sin(vIn.z * 4.7 - vIn.y * 6.1) + 0.25 * sin(vIn.x * 13.0 - vIn.z * 9.0 + vIn.y * 11.0);
+    for (int i = 0; i < 12; i++) if (uBurn[i].w > 0.0) soot = max(soot, 1.0 - smoothstep(uBurn[i].w * 0.25, uBurn[i].w, distance(vIn, uBurn[i].xyz) + ragged));
+    soot = 1.0 - 0.84 * soot;
+    reflectedLight.directDiffuse *= soot;
+    reflectedLight.indirectDiffuse *= soot;
+    reflectedLight.directSpecular *= soot * soot;
+    reflectedLight.indirectSpecular *= soot * soot;
   }`
       );
   };
@@ -296,6 +316,9 @@ export class BreakKit {
   private shownAt = 1e9;
   /** What's under a thing at (x, z): the floor's height there, or −Infinity where there's none left. */
   floorAt: (x: number, z: number) => number = () => 0;
+  /** What's stood up near there that a thing thrown at it comes back off; and how high it can go before it's in the roof. */
+  solidAt: ((z: number) => readonly { box: THREE.Box3; disabled?: boolean }[]) | null = null;
+  roof = Infinity;
   /** Something heavy's come down (or hit something): where, how fast, what. */
   onLand: ((p: Part, speed: number) => void) | null = null;
   onGo: ((p: Part) => void) | null = null;
@@ -535,7 +558,15 @@ export class BreakKit {
         _q.setFromAxisAngle(_b.copy(p.w).divideScalar(w), w * dt);
         p.q.premultiply(_q);
       }
+      const x0 = c.x;
+      const y0 = c.y;
+      const z0 = c.z;
       c.addScaledVector(p.v, dt);
+      if (this.solidAt && c.y > -0.4 && p.kind.reach > 0.14) this.bounce(p, c, x0, y0, z0);
+      if (c.y > this.roof && y0 <= this.roof && p.v.y > 0 && c.x > -0.3) {
+        c.y = this.roof;
+        p.v.y *= -0.25;
+      }
       const f = this.floorAt(c.x, c.z);
       // Lying flat it's its thickness off the floor; still turning over, more
       const flat = p.kind.thin * p.s.y + p.kind.reach * 0.12 * Math.min(1, w * 0.3);
@@ -566,6 +597,35 @@ export class BreakKit {
       }
     }
     this.flush();
+  }
+
+  /** Into something solid: back off it, or down on top of it. (One that started inside it, a picture on its wall, comes out as it likes.) */
+  private bounce(p: Part, c: THREE.Vector3, x0: number, y0: number, z0: number): void {
+    const m = Math.min(0.24, 0.05 + p.kind.thin * p.s.x);
+    for (const b of this.solidAt!(c.z)) {
+      if (b.disabled) continue;
+      const lo = b.box.min;
+      const hi = b.box.max;
+      if (c.x <= lo.x - m || c.x >= hi.x + m || c.z <= lo.z - m || c.z >= hi.z + m || c.y <= lo.y - m || c.y >= hi.y + m) continue;
+      const inX = x0 > lo.x - m && x0 < hi.x + m;
+      const inY = y0 > lo.y - m && y0 < hi.y + m;
+      const inZ = z0 > lo.z - m && z0 < hi.z + m;
+      if (inX && inY && inZ) continue;
+      if (!inY && inX && inZ) {
+        c.y = y0;
+        p.v.y *= -0.24;
+        p.v.x *= 0.7;
+        p.v.z *= 0.7;
+      } else if (!inX) {
+        c.x = x0;
+        p.v.x *= -0.3;
+      } else {
+        c.z = z0;
+        p.v.z *= -0.3;
+      }
+      p.w.multiplyScalar(0.75);
+      return;
+    }
   }
 
   /** Its thinnest side to the floor, by the shortest turn. */

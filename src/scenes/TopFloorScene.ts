@@ -4,10 +4,10 @@ import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { CameraFX } from '../core/CameraFX';
 import type { Collider } from '../environment/OfficeLevelBuilder';
-import { FLY, GONE, REST, STILL, kitLight, type Part } from '../environment/BreakKit';
-import { BAY, BAYS, CEIL, DEEP, END_Z, SECTIONS, STAIR, SUN2, TOP_DOOR_Z, TopFloorBuilder, WALL_X, type HallDoor, type Lane, type Section, type TopFloorData } from '../environment/TopFloorBuilder';
+import { DUE, FLY, GONE, REST, STILL, kitLight, scorch, type Part } from '../environment/BreakKit';
+import { BAY, BAYS, CEIL, DEEP, END_Z, ROOF_UNDER, SECTIONS, STAIR, SUN2, TOP_DOOR_Z, TopFloorBuilder, WALL_X, type HallDoor, type Lane, type Section, type TopFloorData } from '../environment/TopFloorBuilder';
 import { DAWN_HAZE } from '../environment/Level18Roof';
-import { Beams, Embers, Motes, Scraps, pageMaterial } from '../fx/GalleryBits';
+import { Beams, Embers, Haze, Motes, Scraps, Sprinklers, pageMaterial } from '../fx/GalleryBits';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { Flames } from '../fx/Flames';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
@@ -36,6 +36,11 @@ import { CombatScene } from './CombatScene';
  * runs: whichever way is still there, over what's fallen, under what
  * hasn't yet, to the stairs at the far end.
  *
+ * Nothing's written up on the screen to tell him what to do. What happens
+ * does that: it happens well ahead of him, where he can see it and see what
+ * it's left him (a way that's shut, a hole, the one opening with light in
+ * it), with the time to do something about it.
+ *
  * Everything's measured along the corridor in metres from the lifts (`s`,
  * which is −z). `front` is how far the floor's gone.
  */
@@ -56,12 +61,13 @@ const LANE: Record<Lane, { x0: number; x1: number; mid: number }> = {
   glass: { x0: -0.2, x1: 4.05, mid: 2.05 },
   desks: { x0: 3.95, x1: 10.2, mid: 6.4 }
 };
-const other = (l: Lane): Lane => (l === 'glass' ? 'desks' : 'glass');
+const _v = new THREE.Vector3();
+const HEAVY = /^(stack|heap|slab|girder|plant)/;
 const sec = (i: number): number => SECTIONS[i].at * BAY;
 /** The sections, by what happens in them. */
 const S = { hallA: 1, rocket: 2, hallB: 3, fire: 4, openA: 5, plant: 6, hallC: 7, strafe: 8, openB: 9, beams: 10, hallD: 11, rotor: 12, end: 13 };
 /** Where he starts from, by checkpoint; and where the helicopter comes down across the end of it. */
-const FROM = [0, 47, sec(S.hallC) + 1, sec(S.hallD) + 1];
+const FROM = [0, 35, sec(S.hallC) + 1, sec(S.hallD) + 1];
 const CRASH = sec(S.end) + 18;
 
 type Mode = 'off' | 'stand' | 'walk' | 'run' | 'cower' | 'sit' | 'aim' | 'rocket' | 'drop' | 'dead';
@@ -79,17 +85,24 @@ interface Man {
   actor: BodyActor;
   seed: number;
   pooled: boolean;
+  /** How long he's been up against something. */
+  stuck: number;
+  /** Where his body last was with nothing solid through it. */
+  clear: THREE.Vector3;
 }
-/** Something on its way down on to the floor in front of him. */
+/** Something on its way down on to the floor in front of him: where it ends up, how it's lying there, and how far off to the side of that it starts. */
 interface Fall {
   p: Part;
   x: number;
   z: number;
   wait: number;
   vy: number;
+  from: number;
   to: number;
-  ry: number;
-  land: () => void;
+  r: THREE.Euler;
+  fx: number;
+  fz: number;
+  land: (() => void) | null;
   w: number;
 }
 interface Fire {
@@ -131,7 +144,12 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private queue: { p: Part; at: number }[] = [];
   private queued = 0;
   private bays: Part[][] = [];
-  private deck: (CANNON.Body | null)[][] = [];
+  /** The lumps of floor, the panes and the posts near him, as a thrown body finds them; and which bays that's been done for. */
+  private bits = new Map<Part, CANNON.Body>();
+  private bitBays = new Set<number>();
+  private decks = new Map<number, CANNON.Body>();
+  private bayOf = new Map<Part, number>();
+  private boxes: (Collider[] | undefined)[] = [];
   private bodyOf = new Map<Collider, CANNON.Body>();
   private loose: Collider[] = [];
   private near: Collider[] = [];
@@ -150,7 +168,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   // The helicopter
   private ship!: Gunship;
-  private shipMode: 'off' | 'rise' | 'pace' | 'station' | 'rotor' | 'dive' | 'wreck' = 'off';
+  private shipMode: 'off' | 'rise' | 'pace' | 'station' | 'rotor' | 'off2' | 'dive' | 'wreck' = 'off';
   private station = V();
   private run: Run | null = null;
   private roundAcc = 0;
@@ -163,6 +181,9 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private rocketAt: { to: THREE.Vector3; fn: (at: THREE.Vector3, dir: THREE.Vector3) => void }[] = [];
   private blades: { m: THREE.Mesh; v: THREE.Vector3; w: THREE.Vector3 }[] = [];
   private launcher: THREE.Group | null = null;
+  private readonly rotorFrom = V();
+  private rotorOn = false;
+  private shredT = 0;
 
   // Everybody
   private staff: Man[] = [];
@@ -191,6 +212,14 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private power = 1;
   private readonly wind = V();
   private camRoll = 0;
+  private haze!: Haze;
+  private wet: { s: Sprinklers; s0: number; s1: number }[] = [];
+  private leaks: { at: THREE.Vector3; dir: THREE.Vector3; t: number; steam: boolean }[] = [];
+  private holes = 0;
+  /** How far over the whole building's gone; and the lurch it's just given. */
+  private lean = 0;
+  private heave = 0;
+  private outsideT = 0;
 
   // Sound
   private heli: { setDistance(m: number): void; stop(): void } | null = null;
@@ -205,8 +234,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private edgeEl!: HTMLElement;
   private letterbox!: HTMLElement;
   private objectiveEl!: HTMLElement;
-  private cueEl!: HTMLElement;
-  private cueT = 0;
   private reticle!: HTMLElement;
   private ring!: HTMLElement;
   private endEl!: HTMLElement;
@@ -249,6 +276,10 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.world = this.createPhysicsWorld(L.colliders);
     (this.world.broadphase as CANNON.SAPBroadphase).axisIndex = 2;
     L.colliders.forEach((c, i) => this.bodyOf.set(c, this.world.bodies[i]));
+    // (the line of the glass stops him; what's thrown at it goes on out, wherever it's broken)
+    const line = this.bodyOf.get(L.front);
+    if (line) this.world.removeBody(line);
+    this.bodyOf.delete(L.front);
     const inBay = new Set(L.byBay.flat());
     this.loose = L.colliders.filter((c) => !inBay.has(c));
     const slab = (x0: number, x1: number, y: number, z0: number, z1: number): CANNON.Body => {
@@ -257,7 +288,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.world.addBody(b);
       return b;
     };
-    for (let b = 0; b < BAYS; b++) this.deck.push([slab(-0.1, WALL_X, 0, -b * BAY, -(b + 1) * BAY), slab(WALL_X, DEEP + 0.2, 0, -b * BAY, -(b + 1) * BAY)]);
+    slab(0, DEEP, 0, 0, 3);
     slab(STAIR.x0, STAIR.x1, 0, END_Z, STAIR.foot);
 
     // ---- Every loose part, in the order the end of the building gets to it
@@ -274,9 +305,21 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       }
     }
     this.queue.sort((a, b) => a.at - b.at);
+    L.floors.forEach((l, b) => l.forEach((p) => this.bayOf.set(p, b)));
+    L.kit.roof = ROOF_UNDER - 0.1;
+    L.kit.solidAt = (z) => this.boxesAt(-z);
     L.kit.onGo = (p) => {
       const c = L.walls.get(p);
-      if (c) this.unblock(c);
+      if (c) {
+        this.unblock(c);
+        this.stirNear(p.p.x, p.p.z, 1.8);
+      }
+      if (p.kind.o.fall === 'floor') {
+        const b = this.bayOf.get(p) ?? 0;
+        for (let i = b - 1; i <= b + 1; i++) this.split(i, p.kind.name.startsWith('floor0') ? 0 : 1);
+        this.unbit(p);
+        this.stirNear(p.p.x, p.p.z, 1.7);
+      } else this.unbit(p);
       // What was tucked up over it drops out of the hole
       if (p.kind.o.fall === 'ceiling' && p.kind.name !== 'duct') for (const w of L.wires) if (w.s.y < 0.2 && Math.abs(w.p.z - p.p.z) < 1 && Math.abs(w.p.x - p.p.x) < 1.1) {
         w.s.y = 0.6 + R() * 0.5;
@@ -317,10 +360,27 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.shards = new Scraps(tri, new THREE.MeshStandardMaterial({ color: 0xd4ecf4, roughness: 0.08, metalness: 0.35, transparent: true, opacity: 0.72, side: THREE.DoubleSide }), 520, 0, under);
     this.embers = new Embers(220);
     this.motes = new Motes(new THREE.Box3(V(-0.5, 0, -14), V(10, 3.1, 14)), 900);
-    this.flames = new Flames(170);
+    this.flames = new Flames(280);
     this.scene.add(this.flames.mesh);
-    this.beams = new Beams(BAYS * 2 + 2);
+    this.beams = new Beams(BAYS * 2 + 12);
     this.scene.add(this.paper.mesh, this.shards.mesh, this.embers.points, this.motes.points, this.beams.mesh);
+    // Smoke, along under the ceiling; and the sprinklers, where the pipes still have anything in them
+    this.haze = new Haze(-0.1, DEEP, END_Z, 0, [2.3, 2.62, 2.92]);
+    this.haze.u.uK.value = 0;
+    this.scene.add(this.haze.mesh);
+    const wet = (s0: number, s1: number, x0: number, x1: number, heads: [number, number][], pool: boolean): void => {
+      const q = new Sprinklers(heads.map(([x, s]) => V(x, 3.02, -s)), 0, { x0, x1, z0: -s1, z1: -s0 });
+      q.most = 0.36;
+      this.scene.add(q.rain, q.splash);
+      if (pool) this.scene.add(q.pool);
+      this.wet.push({ s: q, s0, s1 });
+    };
+    const f0 = sec(S.fire);
+    wet(f0 + 15.5, f0 + 23.5, 4.3, 9.8, [[5.4, f0 + 16.8], [8.2, f0 + 16.4], [6.4, f0 + 22.6], [8.8, f0 + 23]], false);
+    const c0 = sec(S.hallC);
+    wet(c0 + 1, c0 + 19, 0.3, 3.8, [[2, c0 + 2.5], [2, c0 + 6.5], [2, c0 + 10.5], [2, c0 + 14.5], [2, c0 + 18]], true);
+    const g0 = sec(S.strafe);
+    wet(g0 + 1, g0 + 12.5, 4.2, 9.8, [[6, g0 + 3], [8.4, g0 + 6], [6, g0 + 8.6], [8, g0 + 11.4]], true);
     for (let i = 0; i < 2; i++) {
       const l = new THREE.PointLight(0xff8a3a, 0, 13, 1.7);
       l.position.set(0, -60, 0);
@@ -341,7 +401,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     };
 
     // ---- Everybody who's up here: made now, put where they're wanted as he gets to them
-    for (let i = 0; i < 17; i++) this.staff.push(this.make(false, i));
+    for (let i = 0; i < 21; i++) this.staff.push(this.make(false, i));
     for (let i = 0; i < 9; i++) this.guards.push(this.make(true, i));
 
     this.enemyAim = 0.45;
@@ -361,7 +421,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       bus.on(Events.PlayerDied, () => {
         this.dead = true;
         this.uzis.shown = false;
-        this.cueEl.style.opacity = '0';
         this.caption.hush();
         this.setObjective('CLICK TO TRY AGAIN');
       }),
@@ -423,7 +482,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
     });
     this.scene.add(e.root);
-    const m: Man = { e, guard, mode: 'off', t: 0, path: [], speed: 1.2, then: 'stand', fireT: 1, hp: 2, yaw: 0, actor: new BodyActor(e), seed: i * 1.7, pooled: false };
+    const m: Man = { e, guard, mode: 'off', t: 0, path: [], speed: 1.2, then: 'stand', fireT: 1, hp: 2, yaw: 0, actor: new BodyActor(e), seed: i * 1.7, pooled: false, stuck: 0, clear: V() };
     this.manOf.set(e, m);
     return m;
   }
@@ -442,7 +501,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       <div class="tf-flash" style="position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 50%, rgba(255,232,196,0.95), rgba(255,176,96,0.4) 60%, rgba(255,140,60,0.12) 100%)"></div>
       <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
-      <div class="tf-cue" style="position:absolute;left:0;right:0;bottom:24%;text-align:center;font:800 30px/1.2 'Segoe UI',Arial,sans-serif;letter-spacing:.16em;color:#fff2d8;text-shadow:0 0 2px #000,0 3px 14px rgba(0,0,0,.85);opacity:0;pointer-events:none;transition:opacity .12s"></div>
       <div class="tf-end" style="position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:'Segoe UI',Arial,sans-serif;color:#2a1d12;text-align:center">
         <div style="font-size:52px;font-weight:800;letter-spacing:.14em">THE ROOF</div>
         <div style="font-size:16px;letter-spacing:.2em;opacity:.75">WHAT WAS THE TOP FLOOR IS NOW THE GROUND FLOOR</div>
@@ -454,7 +512,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.flashEl = el.querySelector('.tf-flash')!;
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.objectiveEl = el.querySelector('.intro-objective')!;
-    this.cueEl = el.querySelector('.tf-cue')!;
     this.endEl = el.querySelector('.tf-end')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
     if (!document.getElementById('tf-css')) {
@@ -467,8 +524,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         .tf-ret i.hot{border-color:#ffc878}
         .tf-ret i.hit{border-color:#ff3131;box-shadow:0 0 6px #ff3131,inset 0 0 3px rgba(255,49,49,.6)}
         body[data-gun="uzi"] .crosshair{display:none}
-        body[data-level="top"] .hitmarker{display:none!important}
-        @keyframes tfcue{0%{transform:scale(1.5)}100%{transform:scale(1)}}`;
+        body[data-level="top"] .hitmarker,body[data-level="top"] .hud-bottom{display:none!important}`;
       document.head.appendChild(s);
     }
     const r = document.createElement('div');
@@ -485,16 +541,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     if (!text) return;
     void this.objectiveEl.offsetWidth;
     this.objectiveEl.classList.add('show');
-  }
-
-  /** What to do about it, now: big, and gone again. */
-  private cue(text: string, sec = 1.4): void {
-    this.cueEl.textContent = text;
-    this.cueEl.style.opacity = '1';
-    this.cueEl.style.animation = 'none';
-    void this.cueEl.offsetWidth;
-    this.cueEl.style.animation = 'tfcue .16s ease-out';
-    this.cueT = sec;
   }
 
   private cinema(on: boolean): void {
@@ -552,7 +598,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         this.cinema(false);
         this.go('calm');
         this.uzis.shown = true;
-        this.setObjective('FIND THE STAIRS TO THE ROOF');
       });
       return;
     }
@@ -571,13 +616,12 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.takeAway(s - (cp === 1 ? 26 : 17));
     for (let i = 0; i < this.level.panes.length; i++) if ((i + 0.5) * 1.5 < s + (cp === 1 ? 14 : 4) && (i + 0.5) * 1.5 > s - 20 && R() < 0.85) this.breakPane(i, V(1, 0, 0), true);
     this.go('run');
-    if (cp === 1) this.later(0.9, () => this.theBlast());
+    this.alarm = 1;
+    if (cp === 1) this.later(0.35, () => this.theBlast());
     else {
       this.later(0.5, () => {
         this.boom(V(3, 1.2, -(this.ps - 9)), 4, V(0, 0, -1));
         this.running = true;
-        this.setObjective('RUN');
-        this.cue('RUN — [SHIFT]', 1.8);
       });
     }
   }
@@ -595,40 +639,61 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.dropBays();
   }
 
-  /** What happens as he gets to each place. */
+  /** What happens as he gets to each place: all of it a good way ahead of him. */
   private script(): void {
     const at = (s: number, fn: () => void): void => {
       // (nothing that's behind where he's starting)
-      if (s >= FROM[this.checkpoint] - 14 || this.checkpoint === 0) this.beats.push({ s, fn });
+      if (s >= FROM[this.checkpoint] - 18 || this.checkpoint === 0) this.beats.push({ s, fn });
     };
     if (this.checkpoint === 0) {
       at(7, () => this.say('STAFF', 'Morning! …Are those guns?', 1.3));
-      at(21.5, () => this.shipRises());
-      at(29, () => this.guardsOut());
+      at(12, () => this.shipRises());
+      at(19, () => this.guardsOut());
+      // (he hasn't stopped for any of it)
+      at(37, () => this.theBlast());
     }
-    if (this.checkpoint === 1) at(FROM[1] - 1, () => this.populate(1));
-    at(sec(S.rocket) - 14, () => this.forkRocket());
-    at(sec(S.rocket) - 26, () => this.populate(S.rocket));
-    at(sec(S.hallB) - 9, () => this.ambush());
-    at(sec(S.fire) - 24, () => this.populate(S.fire));
-    at(sec(S.fire) - 14, () => this.forkFire());
-    at(sec(S.openA) - 22, () => this.populate(S.openA));
-    at(sec(S.openA) - 9, () => this.openFloor(S.openA));
-    at(sec(S.plant) - 22, () => this.populate(S.plant));
-    at(sec(S.plant) - 14, () => this.forkPlant());
+    const rocket = sec(S.rocket);
+    at(rocket + 0.5, () => this.roomGoes(S.rocket));
+    at(rocket + 6.9, () => this.catchUp(11.5));
+    at(sec(S.hallB) - 12.5, () => this.ambush());
+    const fire = sec(S.fire);
+    at(fire - 30, () => this.populate(S.fire));
+    at(fire - 20, () => this.forkFire());
+    at(fire - 13, () => this.lurch());
+    at(fire + 18.5, () => this.catchUp(12));
+    const openA = sec(S.openA);
+    at(openA - 24, () => this.populate(S.openA));
+    at(openA - 5, () => this.openFloor(S.openA));
+    const plant = sec(S.plant);
+    at(plant - 26, () => this.populate(S.plant));
+    at(plant - 17, () => this.forkPlant());
+    at(plant + 0.5, () => {
+      this.roomGoes(S.plant);
+      this.later(0.55, () => this.jam(plant + 19.5));
+    });
+    at(sec(S.hallC) - 14, () => this.frontsBlow());
     at(sec(S.hallC) + 1, () => this.keep(2));
-    at(sec(S.hallC) - 4, () => this.frontsBlow());
-    at(sec(S.strafe) - 24, () => this.populate(S.strafe));
-    at(sec(S.strafe) - 15, () => this.forkStrafe());
-    at(sec(S.openB) - 22, () => this.populate(S.openB));
-    at(sec(S.openB) - 9, () => this.openFloor(S.openB));
-    at(sec(S.beams) - 22, () => this.populate(S.beams));
-    at(sec(S.beams) - 14, () => this.forkBeams());
-    at(sec(S.hallD) + 1, () => this.keep(3));
-    at(sec(S.hallD) - 5, () => this.launcherOut());
-    at(sec(S.rotor) - 24, () => this.populate(S.rotor));
-    at(sec(S.rotor) - 12, () => this.forkRotor());
-    at(CRASH - 15, () => this.comesDown());
+    const strafe = sec(S.strafe);
+    at(strafe - 32, () => this.populate(S.strafe));
+    at(strafe - 24, () => this.forkStrafe());
+    at(strafe - 8, () => this.lurch());
+    at(strafe + 1.5, () => this.roomGoes(S.strafe));
+    at(strafe + 7, () => this.catchUp(12.5));
+    const openB = sec(S.openB);
+    at(openB - 24, () => this.populate(S.openB));
+    at(openB - 5, () => this.openFloor(S.openB));
+    const beams = sec(S.beams);
+    at(beams - 26, () => this.populate(S.beams));
+    at(beams - 18, () => this.forkBeams());
+    at(beams + 0.5, () => this.roomGoes(S.beams));
+    const hallD = sec(S.hallD);
+    at(hallD - 13, () => this.launcherOut());
+    at(hallD + 1, () => this.keep(3));
+    at(hallD + 6, () => this.lurch());
+    at(sec(S.rotor) - 34, () => this.populate(S.rotor));
+    // (when that rocket's hit it, or now if it never did)
+    at(sec(S.rotor) - 13, () => this.forkRotor());
+    at(CRASH - 28, () => this.comesDown());
     at(END - 2.6, () => this.blownThrough());
     this.beats.sort((a, b) => a.s - b.s);
   }
@@ -650,26 +715,36 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   private guardsOut(): void {
     const door = this.doorsFrom(this.ps + 7);
-    // (slow to it, these: the helicopter gets there first, and nobody's shot for doing as he's told and getting down)
+    // (slow to it, these: the helicopter gets there first, and nobody's shot for doing as everybody else does and getting down)
     if (door[0]) this.burst(door[0], 2, 'aim', 2.9);
     if (door[1]) this.later(0.35, () => this.burst(door[1], 1, 'aim', 2.6));
     this.later(0.5, () => this.say('GUARD', 'There he is! He\'s got nowhere to—', 0.7));
-    this.later(1.7, () => {
+    this.later(1.5, () => {
+      if (this.begun) return;
       this.ship.firing = true;
-      this.ship.aim.set(2, 1.2, -(this.ps + 20));
-      this.say('PILOT', 'Got him. Lighting him up.', 0.9);
-      this.cue('GET DOWN — [C]', 1.9);
+      this.ship.aim.set(2, 1.2, -(this.ps + 26));
+      this.say('PILOT', 'Got him. Lighting him up.', 0.6);
+      // Everybody who can see it down on the floor
+      for (const m of this.staff) if ((m.mode === 'stand' || m.mode === 'walk') && m.e.alive) this.later(0.15 + R() * 0.7, () => {
+        if (!m.e.alive || m.mode === 'off') return;
+        m.e.setHeadLook(null);
+        m.e.setScared();
+        m.yaw = m.e.yaw;
+        m.path = [];
+        m.mode = 'cower';
+      });
     });
-    this.later(2.5, () => {
-      const from = Math.min(this.ps + 21, sec(S.rocket) - 3);
-      // (along the glass, back towards him, at the height of a man's chest)
+    this.later(2.15, () => {
+      if (this.begun) return;
+      const from = Math.min(this.ps + 30, sec(S.rocket) - 3);
+      // (along the glass, back towards him, at the height of a man's chest: he can see it the whole way)
       this.run = {
-        s: from, to: this.ps - 7, v: 12.5, x: 2.1, y: 1.32,
+        s: from, to: this.ps - 7, v: 11.5, x: 2.1, y: 1.32,
         done: () => {
           this.ship.firing = false;
-          for (const m of this.staff) if ((m.mode === 'stand' || m.mode === 'walk') && m.e.alive) this.flee(m);
-          this.later(0.7, () => this.say('PILOT', 'He ducked. Use the rockets.', 0.8));
-          this.later(1.5, () => this.theBlast());
+          for (const m of this.staff) if ((m.mode === 'stand' || m.mode === 'walk' || m.mode === 'cower') && m.e.alive) this.flee(m);
+          this.later(0.4, () => this.say('PILOT', 'He ducked. Use the rockets.', 0.6));
+          this.later(1.2, () => this.theBlast());
         }
       };
     });
@@ -677,46 +752,75 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   /** Two rockets, into the floor behind him; and it starts. */
   private theBlast(): void {
-    if (this.running || !this.player.alive) return;
+    if (this.begun || this.running || !this.player.alive) return;
+    this.begun = true;
+    this.run = null;
+    this.ship.firing = false;
     const { audio } = this.ctx;
     const s = Math.max(5, this.ps - 13);
     this.checkpoint = Math.max(this.checkpoint, 1);
     this.fireRocket(V(3.2, 0.2, -s), (at, dir) => {
-      this.boom(at, 5.2, dir.setY(0.2), { power: 12, floor: 3.4 });
+      this.boom(at, 5.6, dir.setY(0.2), { power: 12, floor: 3.4 });
       this.power = 0;
+      this.alarm = 1;
       audio.powerDown();
       this.room?.stop();
       this.room = null;
     }, 1);
     this.later(0.28, () => this.fireRocket(V(6.5, 0.4, -(s + 1.5)), (at, dir) => {
-      this.boom(at, 5.2, dir.setY(0.2), { power: 12, floor: 3.4 });
+      this.boom(at, 5.6, dir.setY(0.2), { power: 12, floor: 3.4 });
       this.player.boost.z -= 3.2;
     }, -1));
+    this.populate(S.rocket);
+    // Everybody else who can still run is running, and the same way
+    for (const m of this.staff) if ((m.mode === 'stand' || m.mode === 'walk' || m.mode === 'cower') && m.e.alive && -m.e.position.z < sec(S.rocket) - 4) this.flee(m);
+    this.forkRocket();
     this.later(1.15, () => {
       this.running = true;
       this.front = Math.max(this.front, this.ps - 19);
       this.go('run');
-      this.setObjective('RUN');
-      this.cue('RUN — HOLD [SHIFT]', 2.4);
       audio.towerCollapse(26);
       this.shipMode = 'pace';
+      this.heave = 1;
     });
-    this.later(2.4, () => this.say('RAVI', 'The floor! The FLOOR!', 0.9));
+    this.later(2.2, () => this.say('RAVI', 'The floor! The FLOOR!', 0.9));
   }
+  private begun = false;
+  private alarm = 0;
 
   // ---------------------------------------------------------------- 2. the ways on
 
   /** One way's shut: `lane` from s0 to s1, for good. */
   private shut(lane: Lane, s0: number, s1: number, high = CEIL): void {
     const L = LANE[lane];
-    const c: Collider = { box: new THREE.Box3(V(L.x0, 0, -s1), V(L.x1, high, -s0)) };
-    this.addBlock(c, (s0 + s1) / 2);
+    this.addBlock({ box: new THREE.Box3(V(L.x0, 0, -s1), V(L.x1, high, -s0)) }, (s0 + s1) / 2, true);
   }
 
-  private addBlock(c: Collider, s: number): Collider {
-    this.level.colliders.push(c);
-    this.level.byBay[clamp(Math.floor(s / BAY), 0, BAYS - 1)].push(c);
+  /** Something solid put down there: he walks into it, and so does anybody thrown at it. `bury`: whoever's under it is under it. */
+  private addBlock(c: Collider, s: number, bury = false): Collider {
+    const L = this.level;
+    L.colliders.push(c);
+    const b = clamp(Math.floor(s / BAY), 0, BAYS - 1);
+    L.byBay[b].push(c);
     this.near = [];
+    for (let i = b - 2; i <= b + 2; i++) this.boxes[i] = undefined;
+    const at = c.box.getCenter(V());
+    const h = c.box.getSize(V()).multiplyScalar(0.5);
+    // Whoever's there already
+    let under = false;
+    if (c.box.min.y < 0.8) for (const m of this.manOf.values()) {
+      if (m.mode === 'off' || m.mode === 'drop') continue;
+      const q = m.mode === 'dead' ? m.e.corpseBase() : m.e.position;
+      if (Math.abs(q.x - at.x) > h.x + 0.2 || Math.abs(q.z - at.z) > h.z + 0.2) continue;
+      if (bury) this.away(m);
+      else under = true;
+    }
+    if (!under) {
+      const body = new CANNON.Body({ type: CANNON.Body.STATIC, shape: new CANNON.Box(new CANNON.Vec3(h.x, h.y, h.z)) });
+      body.position.set(at.x, at.y, at.z);
+      this.world.addBody(body);
+      this.bodyOf.set(c, body);
+    }
     return c;
   }
 
@@ -724,54 +828,13 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private holeIn(lane: Lane, s0: number, s1: number, push = 0): void {
     const kit = this.level.kit;
     const kind = lane === 'glass' ? 'floor0' : 'floor1';
-    for (let b = Math.floor(s0 / BAY) - 1; b <= Math.floor(s1 / BAY) + 1; b++) {
-      for (const p of this.bays[b] ?? []) {
-        const s = -p.p.z;
-        if (p.kind.name.startsWith(kind) && s > s0 && s < s1) kit.due(p, R() * 0.16, V((R() - 0.5) * 3, push ? push * (0.5 + R()) : -2 - R() * 3, (R() - 0.5) * 3));
-      }
-      const mid = (b + 0.5) * BAY;
-      if (mid > s0 && mid < s1) this.noDeck(b, lane === 'glass' ? 0 : 1);
+    for (let b = Math.floor(s0 / BAY) - 1; b <= Math.floor(s1 / BAY) + 1; b++) for (const p of this.bays[b] ?? []) {
+      const s = -p.p.z;
+      if (s <= s0 || s >= s1) continue;
+      if (p.kind.name.startsWith(kind)) kit.due(p, R() * 0.16, V((R() - 0.5) * 3, push ? push * (0.5 + R()) : -2 - R() * 3, (R() - 0.5) * 3));
+      // (and what was stood on it goes after it)
+      else if (p.kind.o.fall === 'thing' && p.p.y < 0.5 && (lane === 'glass') === (p.p.x < WALL_X)) kit.due(p, 0.1 + R() * 0.25);
     }
-  }
-
-  private noDeck(b: number, side: number): void {
-    const d = this.deck[b];
-    if (!d?.[side]) return;
-    this.world.removeBody(d[side]!);
-    d[side] = null;
-    this.wake(b);
-  }
-
-  /** Whoever's lying about there comes down with it. */
-  private wake(b: number): void {
-    for (const m of this.manOf.values()) if (m.mode === 'dead' && Math.abs(-m.e.corpseBase().z - (b + 0.5) * BAY) < 4) m.e.wakeCorpse();
-  }
-
-  /** The other way's hit too, once he's committed to it: he has to be through the gap in the middle. */
-  private second(k: number, fn: (lane: Lane, s: number) => void): void {
-    const s0 = sec(k);
-    const wait = (): void => {
-      if (!this.player.alive || this.fallT >= 0 || this.ps > s0 + 16) return;
-      if (this.ps > s0 + 4.2) fn(this.lane, s0 + 18.9);
-      else this.later(0.05, wait);
-    };
-    wait();
-  }
-
-  private pick(): Lane {
-    return R() < 0.5 ? 'glass' : 'desks';
-  }
-
-  private forkRocket(): void {
-    const s0 = sec(S.rocket);
-    const lane = this.pick();
-    this.ship.hurry = 2;
-    this.fireRocket(V(LANE[lane].mid, 0.5, -(s0 + 6)), (at, dir) => {
-      this.boom(at, 4.4, dir, { power: 11 });
-      this.holeIn(lane, s0 + 3.4, s0 + 11);
-      this.shutFires(lane, s0 + 3, s0 + 11);
-    }, lane === 'glass' ? 1 : -1);
-    this.later(0.22, () => this.fireRocket(V(LANE[lane].mid + 0.8, 1.6, -(s0 + 8.6)), (at, dir) => this.boom(at, 3, dir), 1));
   }
 
   private shutFires(lane: Lane, s0: number, s1: number): void {
@@ -779,138 +842,238 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     for (let i = 0; i < 4; i++) this.burn(V(THREE.MathUtils.lerp(L.x0 + 0.5, L.x1 - 0.5, i / 3), 0.05, -(i % 2 ? s0 : s1)), 0.55 + R() * 0.4, 14);
   }
 
-  /** The gas main goes: one way's a wall of flame, end to end. */
-  private forkFire(): void {
-    const s0 = sec(S.fire);
-    const lane = this.pick();
-    const L = LANE[lane];
-    const { audio } = this.ctx;
-    this.sparksAt(V(WALL_X, 2.4, -(s0 + 3.5)), 14);
-    audio.electricCrackle(12);
-    this.later(0.45, () => {
-      this.boom(V(L.mid, 1.3, -(s0 + 5)), 4, V(lane === 'glass' ? -1 : 1, 0.2, 0.3), { power: 10 });
-      for (let i = 0; i < 10; i++) this.burn(V(L.x0 + 0.5 + R() * (L.x1 - L.x0 - 1), 0.05, -(s0 + 3.4 + (i / 9) * 7.4)), 1.05 + R() * 0.6, 16);
-      this.fireZones.push({ s0: s0 + 3, s1: s0 + 11, lane, t: 0 });
-      // Somebody who was in there comes out of it
-      const m = this.take(false);
-      if (m) {
-        this.put(m, L.mid, -(s0 + 3.4), 0, 'stand');
-        this.later(0.1, () => this.fling(m, V((R() - 0.5) * 3, 4.5, 8), 5));
+  /** Daylight, in through the roof there. */
+  private openSky(x: number, s: number): void {
+    const H = this.level.skyHoles[this.holes++ % this.level.skyHoles.length];
+    H.position.x = x;
+    H.position.z = -s;
+    H.rotation.y = R() * 6;
+    H.visible = true;
+  }
+
+  /** The far end of the room he's having to go through: hit, and its floor gone, before he's half way to it. Out by the gap in the wall, then, and quick. */
+  private roomGoes(k: number): void {
+    const s = sec(k) + 19.4;
+    for (const [i, x] of [5.4, 8.2].entries()) this.later(i * 0.16, () => this.fireRocket(V(x, 1.0, -(s - 1 + i * 2)), (at, dir) => {
+      this.boom(at, 4.6, dir, { power: 12 });
+      if (i) return;
+      this.holeIn('desks', s - 3.4, s + 3.6);
+      this.dropLane('desks', s - 5, s + 4, 0.8);
+      this.shutFires('desks', s - 3.5, s + 3.7);
+      this.burn(V(6.6, 0.05, -(s - 4.3)), 0.7, 16);
+      this.leak(V(7.2, 3.3, -(s - 4)), V(0.1, -1, 0.5), 9);
+    }, 1));
+  }
+
+  /** The roof over the corridor, down into it: a heap of it from wall to wall and up to the ceiling. */
+  private forkRocket(): void {
+    const s0 = sec(S.rocket);
+    if (this.ps > s0 - 5) return;
+    const x = LANE.glass.mid;
+    this.ship.hurry = 2;
+    // Into the ceiling, one after another, coming towards him
+    for (const [i, s] of [9.4, 7, 4.8].entries()) this.later(i * 0.17, () => this.fireRocket(V(1.2 + i * 0.7, 2.5, -(s0 + s)), (at, dir) => {
+      this.boom(at, 4.2, dir.setY(-0.3), { power: 11 });
+      if (!i) this.pileUp(x, s0);
+    }, i % 2 ? 1 : -1));
+    // Whoever was coming up it sees where they can go
+    this.later(0.35, () => {
+      for (const m of this.staff) {
+        const s = -m.e.position.z;
+        if (m.mode === 'off' || m.mode === 'dead' || !m.e.alive || m.e.position.x > 4 || s < s0 - 16 || s > s0 + 2.4) continue;
+        const i = m.seed % 2 < 1 ? 0 : 1;
+        m.e.setScared();
+        m.mode = 'run';
+        m.speed = 5.6;
+        m.then = 'cower';
+        m.path = [V(2.6 + i * 0.5, 0, -(s0 + 0.6 + i * 0.5)), V(4.9, 0, -(s0 + 1.4 + i * 0.5)), V(8.3 + i * 0.8, 0, -(s0 + 1.2 + i * 1.3))];
       }
-    });
-    this.second(S.fire, (at, s) => {
-      // What's over it comes down: tiles, a duct, half the ceiling
-      this.dropLane(at, s - 3, s + 3);
-      this.chunkRow(at, s - 0.5, 0.35);
-      this.later(0.6, () => this.shut(at, s - 1.4, s + 0.8));
     });
   }
 
-  /** The air plant comes through from the roof on to one of them. */
+  private pileUp(x: number, s0: number): void {
+    const P = this.level.spare;
+    const kit = this.level.kit;
+    this.dropLane('glass', s0 + 2, s0 + 12, 0.35);
+    for (const p of [...this.bays[Math.floor((s0 + 4) / BAY)], ...this.bays[Math.floor((s0 + 7) / BAY)], ...this.bays[Math.floor((s0 + 10) / BAY)]]) if (p.kind.name === 'strip' || p.kind.name === 'pipes' || (p.kind.name === 'duct' && p.p.x < 4)) kit.due(p, R() * 0.4);
+    this.openSky(x + 0.1, s0 + 6.4);
+    const D = (p: Part | undefined, dx: number, s: number, to: number, wait: number, rx: number, ry: number, rz: number): void => this.fall(p, x + dx, s0 + s, wait, 4.4, to, { rx, ry, rz, v: 6 });
+    const free = (l: Part[]): Part | undefined => l.find((p) => p.state === GONE && !this.falls.some((f) => f.p === p));
+    // The bulk of it, then what was still hanging, down on top of that
+    for (const [i, s] of [5.0, 7.5, 9.9].entries()) D(free(P.heap), 0, s, 0, 0.02 + i * 0.05, 0, i * Math.PI + 0.06, 0);
+    for (const [i, s] of [6.1, 8.8].entries()) D(free(P.heap), 0.1, s, 1.15, 0.3 + i * 0.08, 0.1, 1 + i * 2.6, 0.06);
+    D(free(P.slabA), -0.7, 4.3, 1.0, 0.12, 0.95, 0.35, 0.12);
+    D(free(P.slabA), 1.0, 4.9, 1.7, 0.34, 1.15, -0.5, -0.16);
+    D(free(P.slabA), -0.5, 6.6, 2.5, 0.46, 0.5, 0.9, 0.3);
+    D(free(P.slabA), 0.7, 9.2, 2.3, 0.4, -0.6, 0.2, 0.2);
+    for (const [i, [dx, s, y, rx, ry, rz]] of [[1.3, 3.5, 0.24, 0.12, 0.4, -0.1], [-1.2, 3.3, 0.3, 0.3, 1.4, 0.2], [0.2, 3.9, 0.75, 0.75, 2.2, 0.35], [-1.4, 5.4, 2.2, 0.7, 0.4, -0.5], [1.4, 6.6, 2.6, 0.9, 2.4, 0.4], [0, 11.2, 0.4, -0.5, 0.7, 0.2]].entries()) D(free(P.slabB), dx, s, y, 0.2 + i * 0.07, rx, ry, rz);
+    this.girder(x + 0.3, s0 + 4.0, 1.35, 0.35, 0.5, undefined, 0.5);
+    this.girder(x - 0.2, s0 + 5.6, 2.55, -0.5, 0.58, undefined, -0.24);
+    this.later(0.42, () => {
+      this.shut('glass', s0 + 3.6, s0 + 11.2);
+      this.ctx.audio.carCrash(Math.max(8, s0 + 4 - this.ps), true);
+      this.ctx.audio.wallCollapse();
+      this.shake = 1.3;
+      this.heave = 1;
+      for (let i = 0; i < 4; i++) this.particles.dust(V(0.8 + i, 0.1, -(s0 + 3.2)), 2.4, 1);
+    });
+    // (a hum of it still coming down; fire in it; the main that fed the sprinklers, let go)
+    for (let i = 0; i < 3; i++) this.stream(V(0.8 + i * 1.2, 3.3, -(s0 + 3.8 + i * 0.3)), 2.6);
+    this.later(0.7, () => {
+      this.burn(V(0.9, 0.7, -(s0 + 4.0)), 0.75, 30);
+      this.burn(V(2.9, 1.5, -(s0 + 4.9)), 0.6, 30);
+      this.leak(V(3.2, 3.2, -(s0 + 2.9)), V(-0.5, -0.7, 0.4), 12);
+    });
+  }
+
+  /** The gas main goes: the near end of the room's a furnace, and the far end of the corridor hasn't got a floor. */
+  private forkFire(): void {
+    const s0 = sec(S.fire);
+    const { audio } = this.ctx;
+    this.sparksAt(V(WALL_X, 2.4, -(s0 + 1.5)), 14);
+    audio.electricCrackle(12);
+    this.later(0.25, () => {
+      this.boom(V(6.4, 1.3, -(s0 + 2.5)), 5, V(-1, 0.2, 0.3), { power: 11 });
+      for (let i = 0; i < 9; i++) this.burn(V(4.9 + R() * 4.4, 0.05, -(s0 + 1.8 + (i / 8) * 9)), 1.1 + R() * 0.6, 16);
+      this.fireZones.push({ s0: s0 + 0.6, s1: s0 + 11.6, lane: 'desks', t: 0 });
+      this.leak(V(4.3, 2.6, -(s0 + 1.5)), V(-1, 0.05, 0.2), 9, true);
+      const m = this.take(false);
+      if (m) {
+        this.put(m, 6.2, -(s0 + 1.5), HP, 'stand');
+        this.later(0.05, () => this.fling(m, V(-9, 4, 2), 5));
+      }
+    });
+    // Further on: hit from underneath, and gone, with whoever's on it
+    const s = s0 + 19.8;
+    this.later(0.75, () => {
+      for (const [i, q] of [-2.2, 1.2].entries()) this.later(i * 0.2, () => this.fireRocket(V(2, 0.3, -(s + q)), (at, dir) => {
+        this.boom(at, 4.4, dir, { power: 12 });
+        if (i) return;
+        this.holeIn('glass', s0 + 16, s0 + 23.4);
+        this.dropLane('glass', s0 + 15, s0 + 24, 0.7);
+        this.shutFires('glass', s0 + 15.8, s0 + 23.6);
+        this.openSky(2, s + 1);
+      }, 1));
+    });
+  }
+
+  /** The air plant comes through from the roof on to the corridor; and on down through the floor. */
   private forkPlant(): void {
     const s0 = sec(S.plant);
-    const lane = this.pick();
-    const L = LANE[lane];
+    const L = LANE.glass;
     const s = s0 + 6;
     const { audio } = this.ctx;
     this.stream(V(L.mid - 0.8, 3, -s), 0.9);
     this.stream(V(L.mid + 0.8, 3, -(s + 1)), 0.9);
-    this.dropLane(lane, s - 2, s + 2, 0.3);
-    audio.carCrash(16);
-    this.later(0.62, () => {
-      const H = this.level.skyHole;
-      H.position.x = L.mid;
-      H.position.z = -s;
-      H.visible = true;
-      this.beams.add(V(L.mid - 0.5, 3.8, -s), V(L.mid + 1.1, 0.1, -s + 2.2), 1.0, 1.5, 0xffd2a0, 0.5);
+    this.dropLane('glass', s - 2.4, s + 2.4, 0.3);
+    audio.carCrash(20);
+    this.later(0.4, () => {
+      this.openSky(L.mid, s);
       const p = this.level.spare.plant[0];
-      this.fall(p, L.mid, s, 0, 5.2, 0.02, 0, () => {
-        this.boom(V(L.mid, 0.4, -s), 3.4, V(0, 0.4, 0), { power: 8, quiet: true });
-        audio.carCrash(this.ps < s ? s - this.ps : 6, true);
-        this.shake = 1;
-        this.shut(lane, s - 1.2, s + 1.2, 2.4);
+      this.fall(p, L.mid, s, 0, 5.2, 0.02, { v: 9, land: () => {
+        this.boom(V(L.mid, 0.4, -s), 4.4, V(0, 0.4, 0), { power: 10, quiet: true });
+        this.particles.sparks(V(L.mid, 0.6, -(s - 1.1)), V(0, 0.4, 1), 30);
+        audio.carCrash(Math.max(6, s - this.ps), true);
+        this.shake = 1.1;
+        this.heave = 1;
+        this.shut('glass', s - 1.3, s + 1.3);
+        this.leak(V(L.mid + 1, 1.2, -(s - 1.1)), V(0.2, 0.5, 1), 1.2, true);
+        for (let i = 0; i < 3; i++) this.chunk(0.8 + i * 1.3, s - 2 - R() * 0.8, 0.05 + i * 0.12);
         // Too much for the floor
-        this.later(1.7, () => {
-          this.holeIn(lane, s - 2.6, s + 2.6);
+        this.later(0.95, () => {
+          this.holeIn('glass', s - 2.8, s + 2.8);
           this.level.kit.due(p, 0.1, V(0, -3, 0));
+          this.shutFires('glass', s - 2.9, s + 3);
+          this.ctx.audio.towerCollapse(12);
+          this.particles.dust(V(L.mid, 0, -s), 3, 1);
         });
-      }, 9);
-      if (lane === 'desks') {
-        this.chunk(L.mid - 2.4, s - 0.4, 0.1);
-        this.chunk(L.mid + 2.5, s + 0.3, 0.16);
-      }
+      } });
     });
-    this.second(S.plant, (at, q) => this.fireRocket(V(LANE[at].mid, 0.5, -q), (w, dir) => {
-      this.boom(w, 4, dir, { power: 11 });
-      this.holeIn(at, q - 2.4, q + 3.2);
-      this.shutFires(at, q - 2.6, q + 3.2);
-    }, 1));
   }
 
-  /** The gun, laid along the glass and held there. */
+  /** The desks out of that room, blown through the wall and jammed across the corridor: only the way under them. */
+  private jam(s: number): void {
+    const P = this.level.spare;
+    const kit = this.level.kit;
+    if (this.ps > s - 4) return;
+    for (const p of [...this.bays[Math.floor(s / BAY)], ...this.bays[Math.floor(s / BAY) + 1], ...this.bays[Math.floor(s / BAY) - 1]]) if ((p.kind.name === 'walnut' || p.kind.name === 'slats' || p.kind.name.startsWith('art')) && p.state === STILL && Math.abs(-p.p.z - s) < 2.4) kit.throw(p, V(-5 - R() * 4, 2 + R() * 2, (R() - 0.5) * 3), 5);
+    // (what's by the wall there: out of its way)
+    for (const p of this.bays[Math.floor(s / BAY)]) if (p.kind.o.fall === 'thing' && p.state === STILL && p.p.y < 0.5) kit.throw(p, V(-3, 2, (R() - 0.5) * 5), 5);
+    const mid = 2.62;
+    this.fall(P.stackT[0], mid, s, 0, 0.7, 0, { v: 0, ry: 0.03, fx: 5, land: () => {
+      this.ctx.audio.carCrash(Math.max(5, s - this.ps), true);
+      this.shake = 1;
+      this.particles.dust(V(2, 0, -s), 2.4, 1);
+      this.papers(V(2, 1.4, -s), 30, V(-3, 2, 2));
+      this.addBlock({ box: new THREE.Box3(V(-0.2, 0, -(s + 0.95)), V(mid - 0.925, CEIL, -(s - 0.95))) }, s, true);
+      this.addBlock({ box: new THREE.Box3(V(mid + 0.925, 0, -(s + 0.95)), V(WALL_X + 0.1, CEIL, -(s - 0.95))) }, s, true);
+      this.addBlock({ box: new THREE.Box3(V(mid - 0.925, 1.13, -(s + 0.95)), V(mid + 0.925, CEIL, -(s - 0.95))) }, s);
+      this.burn(V(3.2, 0.05, -(s + 2.6)), 0.55, 14);
+    } });
+    this.fall(P.stackA[0], 0.68, s, 0, 0.9, 0, { v: 0, ry: -0.05, fx: 6.4 });
+  }
+
+  /** The gun, laid along the glass and held there: it's a wall. */
   private forkStrafe(): void {
     const s0 = sec(S.strafe);
     this.shipMode = 'station';
-    this.station.set(-12, 2.4, -(s0 + 8));
-    this.ship.hurry = 2.4;
+    this.station.set(-11, 2.4, -(s0 + 7));
+    this.ship.hurry = 2.6;
     this.ship.firing = true;
     this.say('PILOT', 'Hold still!', 0.8);
     const back = (): void => {
-      if (!this.player.alive || this.ps > s0 + 13.4 || !this.ship.firing) {
+      if (!this.player.alive || this.ps > s0 + 8.6 || !this.ship.firing) {
         this.ship.firing = false;
         this.run = null;
         this.shipMode = 'pace';
         return;
       }
       // Up and down it, for as long as he's this side of the gap
-      this.run = { s: s0 + 1.5, to: s0 + 12.5, v: 15, x: 2, y: 0.9, done: () => (this.run = { s: s0 + 12.5, to: s0 + 1.5, v: 15, x: 2, y: 1.1, done: back }) };
+      this.run = { s: s0 + 3.6, to: s0 + 11.6, v: 17, x: 2, y: 0.9, done: () => (this.run = { s: s0 + 11.6, to: s0 + 3.6, v: 17, x: 2, y: 1.1, done: back }) };
     };
-    this.later(0.62, back);
-    this.second(S.strafe, (at, s) => {
-      if (at !== 'desks') return;
-      this.later(0.12, () => {
-        this.boom(V(6.8, 1, -s), 3.6, V(0, 0.2, 1), { power: 10 });
-        this.holeIn('desks', s - 2.6, s + 3.2);
-        this.shutFires('desks', s - 2.8, s + 3.4);
-      });
-    });
+    this.later(0.45, back);
   }
 
-  /** The steel over it lets go: a stack of it across one, a single one to get over in the other. */
+  /** The steel over it lets go: a stack of it across the corridor, and one length of it to get over in the room. */
   private forkBeams(): void {
     const s0 = sec(S.beams);
-    const lane = this.pick();
-    const o = other(lane);
-    this.ctx.audio.wallCollapse();
-    for (const [i, ry] of [[0, 0.16], [1, -0.3], [2, 0.05]] as const) this.girder(LANE[lane].mid, s0 + 4.6 + i * 1.1, 0.22 + i * 0.32, ry, 0.35 + i * 0.16);
-    this.dropLane(lane, s0 + 3, s0 + 8, 0.2);
-    this.chunkRow(lane, s0 + 6, 0.7);
-    this.later(0.95, () => this.shut(lane, s0 + 4, s0 + 7.6));
-    this.later(0.5, () => {
-      this.dropLane(o, s0 + 6, s0 + 9, 0.2);
-      this.girder(LANE[o].mid, s0 + 8, 0.42, 0.08, 0.1, () => {
-        const L = LANE[o];
-        this.addBlock({ box: new THREE.Box3(V(L.x0, 0, -(s0 + 8.22)), V(L.x1, 0.56, -(s0 + 7.78))) }, s0 + 8);
-      });
-      this.cue('JUMP — [SPACE]', 1.2);
+    const { audio } = this.ctx;
+    audio.wallCollapse();
+    this.lurch();
+    const x = LANE.glass.mid;
+    for (const [i, ry, rz] of [[0, 0.16, 0], [1, -0.3, 0.06], [2, 0.05, -0.05], [3, -0.12, 0.1], [4, 0.3, 0.28]] as const) this.girder(x, s0 + 4.2 + (i % 3) * 1.1, 0.22 + i * 0.34, ry, 0.35 + i * 0.13, undefined, rz);
+    this.dropLane('glass', s0 + 2, s0 + 9, 0.3);
+    this.chunkRow('glass', s0 + 3.5, 0.6);
+    this.chunkRow('glass', s0 + 6.6, 0.75);
+    const P = this.level.spare;
+    const slab = (l: Part[]): Part | undefined => l.find((p) => p.state === GONE && !this.falls.some((f) => f.p === p));
+    this.fall(slab(P.heap), x, s0 + 5.4, 0.55, 4.4, 0.1, { v: 6, ry: 0.4 });
+    this.fall(slab(P.slabA), x - 0.6, s0 + 4.4, 0.8, 4.4, 2.0, { v: 5, rx: 0.8, ry: 0.4, rz: 0.2 });
+    this.fall(slab(P.slabA), x + 0.9, s0 + 5.6, 0.9, 4.4, 2.3, { v: 5, rx: 0.7, ry: -0.6, rz: -0.2 });
+    this.later(0.95, () => {
+      this.shut('glass', s0 + 3.4, s0 + 7.4);
+      this.burn(V(1.2, 0.4, -(s0 + 3.3)), 0.7, 20);
     });
-    this.second(S.beams, (at, s) => this.fireRocket(V(LANE[at].mid, 0.6, -s), (w, dir) => {
-      this.boom(w, 4, dir, { power: 11 });
-      this.holeIn(at, s - 2.4, s + 3.2);
-      this.shutFires(at, s - 2.6, s + 3.2);
-    }, -1));
+    // And one over there, down between the desks, red hot where it broke
+    this.later(0.5, () => {
+      this.dropLane('desks', s0 + 6, s0 + 9, 0.2);
+      for (const o of [-1.55, 1.7]) this.girder(LANE.desks.mid + 0.7 + o, s0 + 7.4, 0.42, 0.04 * Math.sign(o), 0.1, o > 0 ? undefined : () => {
+        this.addBlock({ box: new THREE.Box3(V(LANE.desks.x0, 0, -(s0 + 7.62)), V(DEEP, 0.56, -(s0 + 7.18))) }, s0 + 7.4);
+        for (const q of [4.8, 7, 9.2]) this.burn(V(q, 0.05, -(s0 + 7.9)), 0.3, 14);
+      });
+    });
   }
 
-  /** Hit, and not flying straight: its blades come in through the glass. */
+  /** Hit, and not flying straight: its blades come in through the glass, a good way in front of him, and right across. Not that way, then. */
   private forkRotor(): void {
-    const s0 = sec(S.rotor);
+    if (this.rotorOn || !this.player.alive) return;
+    this.rotorOn = true;
     this.shipMode = 'rotor';
     this.rotorT = 0;
-    this.ship.hurry = 3;
+    this.ship.hub(this.rotorFrom, V());
+    this.rotorYaw = this.ship.yaw;
     this.ship.wild = 0;
-    this.station.set(-3.4, -0.62, -(s0 + 3));
     this.say('PILOT', 'Pull up, pull UP—', 0.8);
-    this.cue(this.lane === 'glass' ? 'THE BLADES — KEEP RIGHT' : 'THE BLADES', 1.6);
   }
 
   // ---------------------------------------------------------------- 3. between them
@@ -919,70 +1082,94 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private ambush(): void {
     const s0 = sec(S.hallB);
     const d = this.doorsFrom(s0);
-    if (d[0]) this.burst(d[0], 2, 'aim');
-    if (d[1]) this.later(0.3, () => this.burst(d[1], 1, 'aim'));
-    this.later(0.35, () => this.say('GUARD', 'Shoot him! He\'s right—', 0.6));
-    this.later(1.45, () => {
-      const s = s0 + 7;
-      this.fireRocket(V(4, 1.2, -s), (at, dir) => {
-        this.boom(at, 4, dir, { power: 12 });
-        this.burn(V(4.4, 0.05, -(s + 1)), 0.7, 12);
-      }, 1);
+    if (d[0]) this.burst(d[0], 2, 'aim', 0.9);
+    if (d[1]) this.later(0.2, () => this.burst(d[1], 1, 'aim', 0.9));
+    this.later(0.2, () => this.say('GUARD', 'Shoot him! He\'s right—', 0.5));
+    this.later(0.85, () => {
+      for (const [i, x] of [3.4, 1.2].entries()) this.later(i * 0.24, () => this.fireRocket(V(x, 1.2, -(s0 + 5 + i * 7.5)), (at, dir) => {
+        this.boom(at, 4.6, dir, { power: 13 });
+        this.burn(V(i ? 0.8 : 3.4, 0.05, at.z - 0.6), 0.75, 12);
+        if (i) this.leak(V(3.5, 3.1, at.z), V(-0.6, -0.6, 0.2), 8);
+      }, i ? -1 : 1));
     });
   }
 
-  /** The offices' fronts blown out across the corridor, one after another, as he comes up on them. */
+  /** The offices' fronts blown out across the corridor, one after another, well ahead of him. */
   private frontsBlow(): void {
     const doors = this.doorsFrom(sec(S.hallC));
-    for (const d of doors.slice(0, 2)) {
+    for (const [i, d] of doors.slice(0, 2).entries()) {
       const s = -d.z;
       const m = this.take(false);
-      const n = this.take(false);
       if (m) this.put(m, 6.4, -s, HP, 'stand');
-      if (n) this.put(n, 6.9, -(s + 0.9), HP, 'cower');
-      this.when(s - 7.5, () => {
-        this.boom(V(5.4, 1.2, -s), 3.6, V(-1, 0.15, -0.1), { power: 13, bias: V(-9, 1.5, 0) });
+      const n = this.take(false);
+      if (n) this.put(n, 2.4 - i, -(s + 0.4), HP, 'cower');
+      this.when(s - 17, () => {
+        this.boom(V(5.2, 1.2, -s), 4.4, V(-1, 0.15, -0.1), { power: 14, bias: V(-9, 1.5, 0) });
         this.unblockDoor(d);
         for (const q of this.bays[Math.floor(s / BAY)]) if (q.kind.name === 'desk' || q.kind.name === 'chair' || q.kind.name === 'shelf') this.level.kit.throw(q, V(-9 - R() * 4, 3 + R() * 2, (R() - 0.5) * 3), 6);
-        for (const w of [m, n]) if (w) this.fling(w, V(-11 - R() * 3, 3.6 + R() * 1.6, (R() - 0.5) * 3), 5);
+        for (const w of [m, n]) if (w && w.e.alive) this.fling(w, V(-8.5 - R() * 2, 3.2 + R() * 1.2, (R() - 0.5) * 2), 4);
         this.papers(V(4.6, 1.5, -s), 46, V(-7, 2, 0));
-        this.burn(V(5, 0.05, -s), 1, 12);
-        for (let i = -2; i < 3; i++) this.breakPane(Math.floor(s / 1.5) + i, V(-1, 0, 0));
+        this.burn(V(4.7, 0.05, -s), 1.1, 12);
+        this.burn(V(0.8, 0.05, -(s + 1.4)), 0.5, 12);
+        for (let j = -3; j < 4; j++) this.breakPane(Math.floor(s / 1.5) + j, V(-1, 0, 0));
       });
     }
   }
 
-  /** Open floor: lumps of the roof coming down on it, and a crack right across. */
+  /** Open floor: lumps of the roof coming down on it, and a split right across, hit while he's still the far side of it. */
   private openFloor(k: number): void {
     const s0 = sec(k);
     const gap = s0 + 15.4;
-    // (one near wherever he is, each time; the others about him)
-    for (let i = 0; i < 6; i++) this.when(s0 - 8 + i * 3.6, () => {
-      const x = i % 2 ? clamp(this.player.position.x + (R() - 0.5) * 1.4, 1, 9) : 1.2 + R() * 8;
-      const s = this.ps + 7.2 + R() * 1.5;
-      if (s < gap - 6 || s > gap + 3) this.chunk(x, s, 0.55);
-      if (i === 2) this.fireRocket(V(8.2, 1, -(this.ps + 12)), (at, dir) => this.boom(at, 3.4, dir, { power: 11 }), 1);
+    // (one in front of wherever he is, each time, with time to go round it)
+    for (let i = 0; i < 5; i++) this.when(s0 - 3 + i * 3.1, () => {
+      const x = i % 2 ? clamp(this.player.position.x + (R() - 0.5) * 1.6, 1, 9) : 1.2 + R() * 8;
+      const s = this.ps + 14 + R() * 2;
+      if (s < gap - 6.5 || s > gap + 5.5) this.chunk(x, s, 0.2);
     });
-    this.when(gap - 10, () => {
+    // Three of them, along it, one after another
+    for (const [i, x] of [8, 5, 2].entries()) this.later(i * 0.13, () => this.fireRocket(V(x, 0.3, -gap), (at, dir) => {
+      this.boom(at, 3.6, dir.setY(0.5), { power: 11 });
+      if (i) return;
       this.ctx.audio.towerCollapse(14);
-      this.shake = Math.max(this.shake, 0.7);
-      this.stream(V(1, 0.1, -gap), 0.4);
-      this.stream(V(5, 0.1, -gap), 0.4);
-      this.stream(V(8, 0.1, -gap), 0.4);
-      this.later(0.25, () => {
-        for (const l of ['glass', 'desks'] as Lane[]) this.holeIn(l, gap - 0.95, gap + 0.95);
-        this.dropLane('desks', gap - 1.5, gap + 1.5);
-        this.dropLane('glass', gap - 1.5, gap + 1.5);
-        // Whatever's stood by it goes in: there's a clear run at it, and somewhere to land
-        for (let b = Math.floor((gap - 4.6) / BAY); b <= Math.floor((gap + 3) / BAY); b++) for (const p of this.bays[b] ?? []) {
-          const f = p.kind.o.fall;
-          const s = -p.p.z;
-          if ((f === 'thing' || p.kind.name === 'planter') && p.state === STILL && s > gap - 4.4 && s < gap + 2.8) this.level.kit.throw(p, V((R() - 0.5) * 1.5, 1.2 + R(), (s - gap) * 1.6), 2.5);
-        }
-        this.cue('JUMP — [SPACE]', 1.5);
-        for (let i = 0; i < 5; i++) this.particles.dust(V(1 + i * 2, 0, -gap), 1.4, 0.8);
+      this.heave = 1;
+      for (const l of ['glass', 'desks'] as Lane[]) {
+        this.holeIn(l, gap - 1.05, gap + 1.05, 5);
+        this.dropLane(l, gap - 3, gap + 3, 0.5);
+      }
+      this.openSky(5, gap);
+      // Whatever's stood by it goes in: there's a clear run at it, and somewhere to land
+      for (let b = Math.floor((gap - 5.6) / BAY); b <= Math.floor((gap + 4) / BAY); b++) for (const p of this.bays[b] ?? []) {
+        const f = p.kind.o.fall;
+        const s = -p.p.z;
+        if ((f === 'thing' || p.kind.name === 'planter') && p.state === STILL && p.p.y < 1.4 && s > gap - 5.4 && s < gap + 3.6) this.level.kit.throw(p, V((R() - 0.5) * 1.5, 1.2 + R(), (s - gap) * 1.6), 2.5);
+      }
+      // Lit from underneath, end to end of it, so there's no missing it
+      this.later(0.35, () => {
+        for (let q = 0; q < 9; q++) this.burn(V(0.7 + q * 1.1, -0.35, -(gap + (q % 2 ? 0.75 : -0.7))), 0.62 + R() * 0.25, 16);
+        this.glows.push({ s: gap, t: 9 });
       });
+    }, i % 2 ? 1 : -1));
+  }
+  /** Splits in the floor, with what's burning under them coming up through. */
+  private glows: { s: number; t: number }[] = [];
+
+  /** The whole building shifts under him: the glass goes along the length of it, the ceiling lets go of its dust, everything loose slides. */
+  private lurch(): void {
+    if (!this.running || !this.player.alive) return;
+    this.heave = 1.5;
+    this.shake = Math.max(this.shake, 1);
+    this.ctx.audio.towerCollapse(9);
+    const s0 = this.ps + 7;
+    for (let i = 0; i < 30; i++) if (R() < 0.7) this.later(i * 0.035, () => this.breakPane(Math.floor((s0 + i * 1.5) / 1.5), V(-1, 0, -0.4)));
+    for (let i = 0; i < 9; i++) this.later(i * 0.11, () => {
+      this.stream(V(0.6 + R() * 8, 3.2, -(s0 + 2 + i * 3.6 + R() * 2)), 0.7);
+      if (i % 3 === 1) this.sparksAt(V(1 + R() * 6, 3.0, -(s0 + i * 3.6)), 14);
     });
+    for (let b = Math.floor(s0 / BAY); b < Math.floor(s0 / BAY) + 11; b++) for (const p of this.bays[b] ?? []) {
+      if (p.state !== STILL) continue;
+      if (p.kind.o.fall === 'ceiling' && R() < 0.12) this.level.kit.due(p, 0.1 + R() * 1.4);
+      else if ((p.kind.name === 'chair' || p.kind.name.startsWith('art')) && R() < 0.6) this.level.kit.throw(p, V(-2.5 - R() * 2, 0.6 + R(), (R() - 0.5) * 1.5), 2);
+    }
   }
 
   /** The last of them, with a launcher; and where that goes. */
@@ -1039,8 +1226,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         this.shake = 1;
         this.hurt = 1;
         this.ship.vel.add(V(-3, 2.5, -2));
-        this.ship.wild = 0.12;
-        this.later(0.7, () => (this.ship.wild = 0));
+        this.ship.wild = 0.2;
+        this.later(0.4, () => this.forkRotor());
         for (let i = -3; i < 4; i++) this.breakPane(Math.floor(-at.z / 1.5) + i, V(1, 0, 0));
         this.papers(V(1, 1.6, at.z), 24, V(5, 1.5, 0));
         this.later(0.6, () => this.say('PILOT', 'WHO FIRED THAT?!', 0.8));
@@ -1054,10 +1241,16 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   /** Down across the corridor in front of him, nose first. */
   private comesDown(): void {
     this.shipMode = 'dive';
+    this.ship.revs = 26;
+    this.diveFrom.copy(this.ship.pos);
+    this.diveYaw = this.ship.yaw;
     this.diveT = 0;
-    this.hold = CRASH - 12;
+    this.hold = CRASH - 14;
     this.say('RAVI', 'No. No no no—', 0.9);
   }
+
+  private readonly diveFrom = V();
+  private diveYaw = 0;
 
   private stepDive(dt: number): void {
     const was = this.diveT;
@@ -1065,13 +1258,14 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const t = this.diveT;
     const { audio } = this.ctx;
     const sh = this.ship;
-    const IN = 0.95;
-    const OUT = 2.0;
+    const IN = 1.15;
+    const OUT = 2.2;
     if (t < IN) {
       const k = t / IN;
-      const from = V(-17, 6.5, -(CRASH - 7));
-      const at = from.lerp(V(-3.2, 1.5, -CRASH), k * k * 0.6 + k * 0.4);
-      sh.hold(at, THREE.MathUtils.lerp(-0.4, -HP, smooth(k)), -0.12 + 0.2 * k, Math.sin(t * 9) * 0.35 * (1 - k));
+      const at = this.diveFrom.clone().lerp(V(-3.2, 1.5, -CRASH), k * k * 0.6 + k * 0.4);
+      let turn = -HP - this.diveYaw;
+      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      sh.hold(at, this.diveYaw + turn * smooth(k), -0.12 + 0.2 * k, Math.sin(t * 9) * 0.35 * (1 - k));
     } else {
       const k = clamp((t - IN) / (OUT - IN), 0, 1);
       const e = 1 - (1 - k) ** 2;
@@ -1080,7 +1274,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     if (was < IN && t >= IN) {
       // Through the glass
       const at = V(0.6, 1.4, -CRASH);
-      this.boom(at, 4.2, V(1, 0.1, 0), { power: 12, frame: true, bias: V(8, 1, 0) });
+      this.boom(at, 5, V(1, 0.1, 0), { power: 14, frame: true, bias: V(8, 1, 0) });
+      this.heave = 1.5;
       audio.carCrash(9, true);
       audio.glassShatter(5);
       this.shake = 1.4;
@@ -1103,14 +1298,15 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.shipMode = 'wreck';
       audio.carCrash(8, true);
       // The body's too low to get by; the tail's just high enough, on your knees
-      this.addBlock({ box: new THREE.Box3(V(2.35, 0, -(CRASH + 1.2)), V(DEEP + 0.3, 3, -(CRASH - 1.2))) }, CRASH);
+      this.addBlock({ box: new THREE.Box3(V(2.35, 0, -(CRASH + 1.2)), V(DEEP + 0.3, 3, -(CRASH - 1.2))) }, CRASH, true);
       this.addBlock({ box: new THREE.Box3(V(-0.4, 1.12, -(CRASH + 0.42)), V(2.4, 3.2, -(CRASH - 0.42))) }, CRASH);
       this.burn(V(4.6, 0.6, -(CRASH - 1.3)), 0.9, 30);
       this.burn(V(7, 1.4, -(CRASH + 1.1)), 1.2, 30);
       this.burn(V(3.4, 0.05, -(CRASH + 1.7)), 0.5, 30);
+      // (what's burning beyond it shows how much room there is under it)
+      this.burn(V(1.1, 0.05, -(CRASH + 3.4)), 0.45, 30);
       this.later(2.5, () => (this.hold = 1e9));
     }
-    if (was < 0.9 && t >= 0.9) this.cue('UNDER THE TAIL — [C]', 3.2);
   }
 
   /** Nearly there; and it goes up behind him. The rest of the way he's not on his feet. */
@@ -1178,7 +1374,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       p.pitch = 0;
       this.cinema(false);
       this.uzis.shown = true;
-      this.setObjective('GET UP TO THE ROOF');
       this.later(0.4, () => this.say('RAVI', 'I am never… taking the lift… again.', 1.5));
     }
   }
@@ -1193,7 +1388,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     p.cinematic = true;
     this.cinema(true);
     this.uzis.shown = false;
-    this.setObjective('');
     this.ctx.audio.stairDoorBang();
     this.shake = 0.5;
     this.blownFrom.copy(p.position);
@@ -1243,16 +1437,27 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     }
     this.particles.dust(at.clone().setY(0.05), r * 0.7, 1);
     this.particles.sparks(at, V(0, 0.6, 0), 16);
+    // Black all round it, and what's over it down for a good way either side
+    scorch(at.clone().setY(clamp(at.y, 0.2, 2.8)), r * 0.8);
+    if (o.floor === undefined) for (let b = Math.floor((-at.z - r * 1.9) / BAY); b <= Math.floor((-at.z + r * 1.9) / BAY); b++) for (const q of this.bays[b] ?? []) {
+      if (q.state !== STILL || q.kind.o.fall !== 'ceiling') continue;
+      const far = Math.hypot(q.p.x - at.x, q.p.z - at.z);
+      if (far > r * 0.9 && far < r * 1.9 && R() < 0.75 - 0.35 * (far / r)) kit.due(q, 0.08 + R() * 0.9);
+    }
+    // The dust and the grit of it, off along the corridor both ways
+    if (d < 34) this.particles.dustPuff(at.clone().setY(0.7 + R() * 0.8), V(0, 0.02, -Math.sign(at.z - p.position.z) || 1), r * 0.34, 0);
     const keep = new Set(o.frame ? ['rails'] : ['fin', 'rails', 'strip']);
-    kit.blast(at, r, o.power ?? 9, (q) => {
+    kit.blast(at, r * 1.22, o.power ?? 9, (q) => {
       const f = q.kind.o.fall;
       if (f === 'glass' || keep.has(q.kind.name) || q.kind.name === 'jag') return false;
+      // (tonnes of it: that stays where it's come down)
+      if (HEAVY.test(q.kind.name)) return false;
       if (f === 'floor') return o.floor !== undefined && Math.hypot(q.p.x - at.x, q.p.z - at.z) < o.floor;
       return true;
     }, o.bias ?? dir.clone().multiplyScalar(2.5));
-    const i0 = Math.floor((-at.z - r - 1) / 1.5);
-    const i1 = Math.floor((-at.z + r + 1) / 1.5);
-    if (at.x < r + 2.5) for (let i = i0; i <= i1; i++) this.breakPane(i, V(-1, 0, 0));
+    const i0 = Math.floor((-at.z - r * 1.5 - 1) / 1.5);
+    const i1 = Math.floor((-at.z + r * 1.5 + 1) / 1.5);
+    if (at.x < r + 3.5) for (let i = i0; i <= i1; i++) this.breakPane(i, V(-1, 0, 0));
     this.papers(at.clone().setY(1), Math.round(8 + r * 5), dir.clone().multiplyScalar(3).setY(2.5));
     this.paper.gust(at.clone().setY(0), r * 1.6, 5);
     for (let i = 0; i < 16; i++) this.embers.spawn(at.x + (R() - 0.5) * r, 0.3 + R() * 1.8, at.z + (R() - 0.5) * r, 1.6, 5);
@@ -1260,29 +1465,41 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     CameraFX.jolt(clamp(1 - d / 24, 0, 0.9));
     // ---- Who's in it
     const torn: Enemy[] = [];
+    let thrown = 0;
     for (const m of this.manOf.values()) {
       if (m.mode === 'off' || !m.e.alive) continue;
       const away = m.e.position.clone().sub(at).setY(0);
       const far = away.length();
-      if (far > r * 1.45) continue;
+      if (far > r * 1.6) continue;
       if (far < 0.1) away.set(R() - 0.5, 0, R() - 0.5);
       away.normalize();
-      const f = 1 - far / (r * 1.45);
-      this.fling(m, away.multiplyScalar(3 + f * 8).add(dir.clone().multiplyScalar(2)).add(V(0, 3.2 + f * 3, 0)).add(o.bias ?? V()), 3 + R() * 3);
-      if (m.guard && far < r * 0.6) torn.push(m.e);
+      const f = 1 - far / (r * 1.6);
+      const v = away.multiplyScalar(3 + f * 8).add(dir.clone().multiplyScalar(2)).add(V(0, 3.2 + f * 3, 0)).add(o.bias ?? V());
+      // (one a frame: a whole squad of them at once is a frame you can feel)
+      const n = thrown++;
+      if (n) this.later(n * 0.018, () => this.fling(m, v, 3 + R() * 3));
+      else this.fling(m, v, 3 + R() * 3);
+      if (m.guard && far < r * 0.6 && !torn.length) torn.push(m.e);
     }
-    if (torn.length) this.blowApart(at, r * 0.8, torn);
+    if (torn.length) this.later(0.05 + thrown * 0.018, () => this.blowApart(at, r * 0.8, torn));
     if (!o.spare && p.alive && !p.cinematic && this.fallT < 0) {
       const pd = p.position.clone().add(V(0, 1, 0)).distanceTo(at);
-      if (pd < r * 0.55) p.hit('AN EXPLOSION', at, 2);
-      else if (pd < r * 0.9) p.hit('AN EXPLOSION', at);
-      if (pd < r * 1.6) {
-        const push = p.position.clone().sub(at).setY(0).normalize().multiplyScalar(3.4 * (1 - pd / (r * 1.7)));
+      // (too near one's most of him gone)
+      if (pd < r * 0.55) p.hit('AN EXPLOSION', at, 3);
+      else if (pd < r * 0.9) p.hit('AN EXPLOSION', at, 2);
+      else if (pd < r * 1.25) p.hit('AN EXPLOSION', at);
+      if (pd < r * 1.9) {
+        const push = p.position.clone().sub(at).setY(0).normalize().multiplyScalar(4.6 * (1 - pd / (r * 2)));
         // (never back the way it's all going)
         if (push.z > 0) push.z *= 0.15;
         p.boost.add(push);
       }
     }
+  }
+
+  /** A pipe let go: water, or steam, out of there for so long. */
+  private leak(at: THREE.Vector3, dir: THREE.Vector3, t: number, steam = false): void {
+    this.leaks.push({ at, dir: dir.clone().normalize(), t, steam });
   }
 
   private flash(at: THREE.Vector3, k: number): void {
@@ -1319,6 +1536,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const p = L.panes[i];
     if (!p || p.state !== STILL) return;
     L.kit.drop(p);
+    this.unbit(p);
     const j = L.jags[i];
     if (j.state === STILL) {
       j.s.setScalar(1);
@@ -1347,11 +1565,10 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.particles.dust(V(L.mid, 2.4, -(s0 + s1) / 2), 2, 0.9);
   }
 
-  /** One of the things kept for it, down on to (x, s) after `wait`. */
-  private fall(p: Part | undefined, x: number, s: number, wait: number, from: number, to: number, ry: number, land: () => void, v = 3): void {
+  /** One of the things kept for it, down on to (x, s) after `wait` (from `fx` to the side, if it's been thrown there). */
+  private fall(p: Part | undefined, x: number, s: number, wait: number, from: number, to: number, o: { rx?: number; ry?: number; rz?: number; v?: number; fx?: number; land?: () => void } = {}): void {
     if (!p) return;
-    this.falls.push({ p, x, z: -s, wait, vy: v, to, ry, land, w: (R() - 0.5) * 1.2 });
-    p.p.y = from;
+    this.falls.push({ p, x, z: -s, wait, vy: o.v ?? 3, from, to, r: new THREE.Euler(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0, 'YXZ'), fx: o.fx ?? 0, fz: 0, land: o.land ?? null, w: (R() - 0.5) * 1.2 });
   }
 
   private chunk(x: number, s: number, wait: number): void {
@@ -1359,7 +1576,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const p = list[this.chunks++ % list.length];
     if (p.state !== GONE) return;
     this.stream(V(x, 3.2, -s), wait + 0.2);
-    this.fall(p, x, s, wait, 3.9, 0, R() * 6, () => {
+    this.fall(p, x, s, wait, 3.9, 0, { ry: R() * 6, land: () => {
       const d = Math.hypot(this.player.position.x - x, this.ps - s);
       this.particles.dust(V(x, 0.05, -s), 1.6, 1);
       this.particles.concreteChips(V(x, 0.2, -s), V(0, 1, 0));
@@ -1368,7 +1585,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       if (d < 0.95 && this.player.alive && this.fallT < 0) this.player.hit('THE CEILING', V(x, 3, -s));
       for (const m of this.manOf.values()) if (m.e.alive && m.mode !== 'off' && Math.hypot(m.e.position.x - x, m.e.position.z + s) < 0.9) this.fling(m, V(0, -2, 0), 0);
       this.addBlock({ box: new THREE.Box3(V(x - 0.5, 0, -s - 0.5), V(x + 0.5, 0.62, -s + 0.5)) }, s);
-    });
+    } });
   }
 
   /** Lumps of it right across a lane. */
@@ -1378,10 +1595,10 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     for (let i = 0; i < n; i++) this.chunk(THREE.MathUtils.lerp(L.x0 + 0.6, L.x1 - 0.6, i / (n - 1)), s + (R() - 0.5) * 0.7, wait + R() * 0.2);
   }
 
-  private girder(x: number, s: number, to: number, ry: number, wait: number, land?: () => void): void {
+  private girder(x: number, s: number, to: number, ry: number, wait: number, land?: () => void, rz = 0): void {
     const list = this.level.spare.girder;
     const p = list[this.girders++ % list.length];
-    this.fall(p, x, s, wait, 4.0, to, ry, () => {
+    this.fall(p, x, s, wait, 4.0, to, { ry, rz, land: () => {
       const d = Math.hypot(this.player.position.x - x, this.ps - s);
       this.ctx.audio.carCrash(d + 2, true);
       for (let i = -2; i < 3; i++) this.particles.sparks(V(x + i * 0.9, 0.2, -s), V(0, 1, 0), 5);
@@ -1389,7 +1606,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.shake = Math.max(this.shake, 1 - d * 0.05);
       if (Math.abs(this.ps - s) < 0.5 && (x < WALL_X) === (this.player.position.x < WALL_X) && this.player.alive) this.player.hit('THE ROOF', V(x, 3, -s), 2);
       land?.();
-    });
+    } });
   }
 
   private stepFalls(dt: number): void {
@@ -1398,22 +1615,39 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     for (let i = this.falls.length - 1; i >= 0; i--) {
       const f = this.falls[i];
       if ((f.wait -= dt) > 0) continue;
-      const y = f.p.state === GONE ? f.p.p.y : f.p.p.y;
-      if (f.p.state === GONE) kit.place(f.p, f.x, y, f.z, f.ry);
-      f.vy += 22 * dt;
-      f.p.p.y -= f.vy * dt;
-      f.p.q.setFromAxisAngle(V(0, 1, 0), f.ry).multiply(q.setFromAxisAngle(V(0, 0, 1), f.w * clamp(f.p.p.y - f.to, 0, 1) * 0.5));
-      if (f.p.p.y <= f.to) {
-        f.p.p.y = f.to;
+      const p = f.p;
+      if (p.state === GONE) {
+        kit.place(p, f.x + f.fx, f.from, f.z);
+        f.fz = 0;
+      }
+      let over = 0;
+      if (f.fx) {
+        // Thrown across: up off the floor and over, and in against whatever stops it
+        f.fz = Math.min(1, f.fz + dt / 0.46);
+        const k = f.fz;
+        p.p.x = f.x + f.fx * (1 - k) ** 1.5;
+        p.p.y = f.to + Math.sin(k * Math.PI) * 0.3 + (f.from - f.to) * (1 - k);
+        over = Math.sin(k * Math.PI) * 0.4;
+        if (k >= 1) p.p.y = f.to - 1e-4;
+      } else {
+        f.vy += 22 * dt;
+        p.p.y -= f.vy * dt;
+        over = clamp(p.p.y - f.to, 0, 1.4) * 0.55;
+      }
+      p.q.setFromEuler(f.r).premultiply(q.setFromAxisAngle(_v.set(f.w > 0 ? 0.7 : -0.7, 0, 0.7), Math.abs(f.w) * over));
+      if (p.p.y <= f.to) {
+        p.p.y = f.to;
+        p.q.setFromEuler(f.r);
         this.falls.splice(i, 1);
-        f.land();
+        f.land?.();
         // (it goes when the floor under it does)
         const at = -f.z;
         let k = this.queued;
         while (k < this.queue.length && this.queue[k].at < at - 1.4) k++;
-        this.queue.splice(k, 0, { p: f.p, at: at - 1.4 });
+        this.queue.splice(k, 0, { p, at: at - 1.4 });
+        this.bays[clamp(Math.floor(at / BAY), 0, BAYS - 1)].push(p);
       }
-      kit.redraw(f.p);
+      kit.redraw(p);
     }
   }
 
@@ -1453,14 +1687,154 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     }
   }
 
+  private still(half: THREE.Vector3, at: THREE.Vector3): CANNON.Body {
+    const b = new CANNON.Body({ type: CANNON.Body.STATIC, shape: new CANNON.Box(new CANNON.Vec3(half.x, half.y, half.z)) });
+    b.position.set(at.x, at.y, at.z);
+    this.world.addBody(b);
+    return b;
+  }
+
+  /** The floor and the front of the building, for as far as anybody could be thrown from here: a slab to each side of a bay till some of it goes. */
+  private stepBits(): void {
+    const at = Math.floor(this.ps / BAY);
+    const b0 = Math.max(this.gone, at - 4);
+    const b1 = Math.min(BAYS - 1, at + 14);
+    for (const b of [...this.bitBays]) if (b < b0 || b > b1) this.clearBay(b);
+    for (let b = b0; b <= b1; b++) {
+      if (this.bitBays.has(b)) continue;
+      this.bitBays.add(b);
+      const zc = -(b + 0.5) * BAY;
+      this.decks.set(b * 2, this.still(V((WALL_X + 0.1) / 2, 0.15, BAY / 2), V((WALL_X - 0.1) / 2, -0.15, zc)));
+      this.decks.set(b * 2 + 1, this.still(V((DEEP + 0.1 - WALL_X) / 2, 0.15, BAY / 2), V((DEEP + 0.1 + WALL_X) / 2, -0.15, zc)));
+      for (let k = b - 1; k <= b + 1; k++) for (const [i, p] of (this.level.floors[k] ?? []).entries()) if (p.state !== STILL && p.state !== DUE) this.split(b, i < 6 ? 0 : 1);
+      // The panes, till they're broken; and the sill they stand on
+      for (const i of [b * 2, b * 2 + 1]) {
+        const p = this.level.panes[i];
+        if (p && p.state === STILL) this.bits.set(p, this.still(V(0.09, 1.4, 0.75), V(-0.08, 1.52, p.p.z)));
+      }
+      this.decks.set(-1 - b, this.still(V(0.08, 0.06, BAY / 2), V(-0.02, 0.06, zc)));
+    }
+  }
+
+  private clearBay(b: number): void {
+    if (!this.bitBays.delete(b)) return;
+    for (const k of [b * 2, b * 2 + 1, -1 - b]) {
+      const d = this.decks.get(k);
+      if (d) this.world.removeBody(d);
+      this.decks.delete(k);
+    }
+    for (const p of this.level.floors[b]) this.unbit(p);
+    for (const i of [b * 2, b * 2 + 1]) if (this.level.panes[i]) this.unbit(this.level.panes[i]);
+  }
+
+  private unbit(p: Part): void {
+    const b = this.bits.get(p);
+    if (!b) return;
+    this.world.removeBody(b);
+    this.bits.delete(p);
+  }
+
+  /** Some of a bay's floor's gone: the lumps that are left of it, each by itself. */
+  private split(b: number, lane: 0 | 1): void {
+    const d = this.decks.get(b * 2 + lane);
+    if (!d) return;
+    this.world.removeBody(d);
+    this.decks.delete(b * 2 + lane);
+    for (const p of this.level.floors[b]) {
+      if ((p.state !== STILL && p.state !== DUE) || p.kind.name.startsWith('floor0') !== (lane === 0)) continue;
+      const g = new THREE.Box3();
+      for (const s of p.kind.surfaces) g.union(s.geo.boundingBox!);
+      const c = g.getCenter(V());
+      const h = g.getSize(V()).multiplyScalar(0.46);
+      this.bits.set(p, this.still(V(h.x, 0.14, h.z), V(p.p.x + c.x, -0.14, p.p.z + c.z)));
+    }
+  }
+
+  /** What there is to walk into, or be thrown into, about there. */
+  private boxesAt(s: number): Collider[] {
+    const b = clamp(Math.floor(s / BAY), 0, BAYS - 1);
+    return (this.boxes[b] ??= [...(this.level.byBay[b - 1] ?? []), ...this.level.byBay[b], ...(this.level.byBay[b + 1] ?? [])]);
+  }
+
+  /** Whoever's lying round there: what they were on, or up against, has gone. */
+  private stirNear(x: number, z: number, r: number): void {
+    for (const m of this.manOf.values()) {
+      if (m.mode !== 'dead' || !m.e.settled) continue;
+      const c = m.e.corpseBase();
+      if (Math.abs(c.x - x) < r && Math.abs(c.z - z) < r) m.e.wakeCorpse();
+    }
+  }
+
+  /** Where the line from a to b goes into a box: how far along (nothing, if it doesn't). */
+  private into(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, q: THREE.Box3): number | null {
+    let t0 = 0;
+    let t1 = 1;
+    for (const k of ['x', 'y', 'z'] as const) {
+      const d = b[k] - a[k];
+      if (Math.abs(d) < 1e-6) {
+        if (a[k] <= q.min[k] || a[k] >= q.max[k]) return null;
+        continue;
+      }
+      const u = (q.min[k] - a[k]) / d;
+      const v = (q.max[k] - a[k]) / d;
+      t0 = Math.max(t0, Math.min(u, v));
+      t1 = Math.min(t1, Math.max(u, v));
+      if (t0 >= t1) return null;
+    }
+    return t0 > 0 ? t0 : null;
+  }
+
+  /** A body in the air: kept this side of whatever's solid, all of him, however hard he was thrown at it. */
+  private keepOut(m: Man): void {
+    const parts = m.e.ragdollParts();
+    const torso = parts.get('torso');
+    if (!torso) return;
+    const T = torso.position;
+    if (T.y < -0.5) return;
+    const boxes = this.boxesAt(-T.z).filter((c) => !c.disabled && this.bodyOf.has(c));
+    // His middle: from the last place it was clear
+    for (const c of boxes) {
+      const t = this.into(m.clear, T, c.box);
+      if (t === null) continue;
+      const L = Math.hypot(T.x - m.clear.x, T.y - m.clear.y, T.z - m.clear.z) || 1;
+      const k = Math.max(0, t - 0.09 / L);
+      const dx = (m.clear.x - T.x) * (1 - k);
+      const dy = (m.clear.y - T.y) * (1 - k);
+      const dz = (m.clear.z - T.z) * (1 - k);
+      for (const b of parts.values()) {
+        b.position.x += dx;
+        b.position.y += dy;
+        b.position.z += dz;
+        b.velocity.x *= -0.12;
+        b.velocity.z *= -0.12;
+      }
+    }
+    if (!boxes.some((c) => c.box.containsPoint(_v.set(T.x, T.y, T.z)))) m.clear.set(T.x, T.y, T.z);
+    // And the rest of him: the same side of it as his middle
+    for (const b of parts.values()) {
+      if (b === torso) continue;
+      const p = b.position;
+      for (const c of boxes) {
+        const inside = c.box.containsPoint(_v.set(p.x, p.y, p.z));
+        if (!inside && c.box.max.y - c.box.min.y < 2) continue;
+        const t = this.into(T, p, c.box);
+        if (t === null) continue;
+        const k = Math.max(0, t - 0.05);
+        p.x = T.x + (p.x - T.x) * k;
+        p.y = T.y + (p.y - T.y) * k;
+        p.z = T.z + (p.z - T.z) * k;
+        b.velocity.scale(0.2, b.velocity);
+      }
+    }
+  }
+
   /** Bays altogether gone: nothing solid left of them. */
   private dropBays(): void {
     const L = this.level;
     while (this.gone < BAYS && (this.gone + 1) * BAY + 0.8 < this.front) {
       const b = this.gone++;
       for (const c of L.byBay[b]) if (!c.disabled) this.unblock(c);
-      this.noDeck(b, 0);
-      this.noDeck(b, 1);
+      this.clearBay(b);
       for (let i = L.shootables.length - 1; i >= 0; i--) if (L.shootables[i].userData.bay === b) L.shootables.splice(i, 1);
     }
   }
@@ -1471,6 +1845,14 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       const gap = this.ps - this.front;
       // It's always coming; the further ahead he gets the faster, and it hangs back a little when it's on his heels
       let v = gap > 22 ? 9 : gap > 15 ? 6.6 : gap > 9 ? 5.4 : 4.6;
+      // (what's left of a room he's in, coming down on him: it's right behind him all of a sudden)
+      if (this.surge > 0) {
+        if (gap > this.surge) v = 17;
+        else {
+          this.surge = 0;
+          this.frontV = v = 4.6;
+        }
+      }
       if (this.phase === 'blown') v = 9;
       this.frontV += (v - this.frontV) * Math.min(1, dt * 2);
       if (this.front < Math.min(this.hold, END + 6)) this.front += this.frontV * dt;
@@ -1505,6 +1887,21 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     }
   }
   private dustAcc = 0;
+  private surge = 0;
+
+  /** The near end of the room he's in goes: down to so many metres behind him, and its ceiling after it. */
+  private catchUp(gap: number): void {
+    if (!this.running || !this.player.alive) return;
+    this.surge = gap;
+    this.frontV = 14;
+    this.heave = Math.max(this.heave, 1);
+    this.shake = Math.max(this.shake, 1);
+    this.ctx.audio.towerCollapse(10);
+    this.ctx.audio.wallCollapse();
+    this.dropLane(this.lane, this.ps - 9, this.ps - 1.5, 0.5);
+    for (let i = 0; i < 3; i++) this.stream(V(this.player.position.x - 1.5 + i * 1.5, 3.2, this.player.position.z - 1 - i), 0.9);
+    for (let i = 0; i < 4; i++) this.particles.dustPuff(V(5 + R() * 4, 0.6 + R(), this.player.position.z + 4), V(0, 0, -1), 1.2, 0);
+  }
 
   /** Nothing under him. */
   private goesDown(): void {
@@ -1514,7 +1911,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.cinema(true);
     this.uzis.shown = false;
     this.fallSpin.set((R() - 0.5) * 1.6, (R() - 0.5) * 2, (R() < 0.5 ? -1 : 1) * (0.8 + R()));
-    this.cueEl.style.opacity = '0';
     this.ctx.audio.fallScream().set(0);
     this.air?.set(1);
     this.air?.setRush(1);
@@ -1560,21 +1956,14 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       sh.want.copy(this.station);
       sh.face.set(3, 1, this.station.z + 2);
       if (!this.run) sh.aim.set(2, 1, this.station.z);
-    } else if (this.shipMode === 'rotor') {
-      this.rotorT += dt;
-      const t = this.rotorT;
-      // In to the glass, along it past the gap's near side, and off again
-      if (t < 2.6) {
-        sh.want.copy(this.station).add(V(0, 0, -clamp((t - 0.5) * 3.4, 0, 6)));
-        sh.face.set(sh.pos.x, 0, sh.pos.z - 10);
-        if (sh.pos.x > -7) this.blades_(dt);
-      } else {
-        sh.want.set(-20, 7, -(ps + 14));
-        sh.face.set(sh.pos.x + Math.sin(this.t * 3) * 6, 0, sh.pos.z - 6);
-        sh.hurry = 1.4;
-        sh.wild = t > 3.2 ? 0.45 : 0;
-      }
-    } else if (this.shipMode === 'dive') this.stepDive(dt);
+    } else if (this.shipMode === 'rotor') this.stepRotor(dt);
+    else if (this.shipMode === 'off2') {
+      sh.want.set(-19, 6.5, -(ps + 15));
+      sh.face.set(sh.pos.x + Math.sin(this.t * 3) * 6, 0, sh.pos.z - 6);
+      sh.hurry = 1.4;
+      sh.wild = 0.4;
+      sh.revs = Math.min(31, sh.revs + dt * 14);
+        } else if (this.shipMode === 'dive') this.stepDive(dt);
     // ---- The gun
     const g = this.run;
     if (g) {
@@ -1604,65 +1993,131 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   }
   private wash = 0;
 
-  /** Its blades, through the front of the building. */
-  private blades_(dt: number): void {
+  /**
+   * In over the edge of the building, nose to him and nose down, so the
+   * blades are a wall of themselves from the floor to the ceiling right
+   * across the corridor: and holding there, grinding back along it towards
+   * him, till he's gone round by the desks.
+   */
+  private stepRotor(dt: number): void {
     const sh = this.ship;
+    const s0 = sec(S.rotor);
+    this.rotorT += dt;
+    const t = this.rotorT;
+    const IN = 1.2;
+    const k = smooth(t / IN);
+    const c = Math.max(0, t - IN);
+    const hub = V(
+      THREE.MathUtils.lerp(this.rotorFrom.x, -2.35, k) + Math.sin(t * 6.1) * 0.16 * k,
+      THREE.MathUtils.lerp(this.rotorFrom.y, 1.5, k) + Math.sin(t * 9.3) * 0.07 * k,
+      THREE.MathUtils.lerp(this.rotorFrom.z, -(s0 + 10 - Math.min(1.6, c * 0.7)), k) + Math.sin(t * 4.7) * 0.2 * k
+    );
+    let turn = Math.PI - this.rotorYaw;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    const yaw = this.rotorYaw + turn * k + Math.sin(t * 3.7) * 0.07 * k;
+    const pitch = -0.37 * k + Math.sin(t * 7.7) * 0.03 * k;
+    const roll = Math.sin(t * 5.1) * 0.06 * k;
+    // (put by its hub: that's what has to be in the right place)
+    sh.hold(hub, yaw, pitch, roll);
+    const at = V();
+    const up = V();
+    sh.hub(at, up);
+    sh.hold(hub.clone().multiplyScalar(2).sub(at), yaw, pitch, roll);
+    sh.hub(at, up);
+    sh.revs = THREE.MathUtils.lerp(31, 10.5, k);
+    sh.bite = clamp((at.x + 7.5) / 3.5, 0, 1);
+    this.blades_(dt, at, up);
+    if (this.ps > s0 + 9.2 || t > 9 || !this.player.alive) {
+      // Something gives: off it, and away round
+      this.shipMode = 'off2';
+      sh.free(V(-10, 3.5, -3));
+      sh.bite = 0;
+      this.particles.blast(sh.hurt(), V(-0.4, 0.5, 0), 2.6, -40, 40);
+      this.ctx.audio.carCrash(9, true);
+      this.shake = 1.1;
+    }
+  }
+
+  /** Its blades, through whatever they're in: turning about `mast`, `up` the way they face. */
+  private blades_(dt: number, mast: THREE.Vector3, up: THREE.Vector3): void {
     const kit = this.level.kit;
-    const mast = V(sh.pos.x, sh.pos.y + 2.1, sh.pos.z + 0.25);
     const r = 6.35;
     const s = -mast.z;
-    let bit = false;
+    // How high they are over (x, z); and whether they get that far
+    const high = (x: number, z: number): number => mast.y - ((x - mast.x) * up.x + (z - mast.z) * up.z) / up.y;
+    const cut = (x: number, z: number, lo: number, hi: number, less = 0): boolean => {
+      const y = high(x, z);
+      return y > lo && y < hi && (x - mast.x) ** 2 + (z - mast.z) ** 2 + (y - mast.y) ** 2 < (r - less) ** 2;
+    };
+    let bit = 0;
     for (let b = Math.floor((s - r) / BAY); b <= Math.floor((s + r) / BAY); b++) for (const p of this.bays[b] ?? []) {
-      if (p.state !== STILL || p.kind.o.fall === 'floor' || p.kind.o.fall === 'ceiling' || p.kind.name === 'rails') continue;
+      if (p.state !== STILL || p.kind.o.fall === 'floor' || p.kind.name === 'rails') continue;
       const c = kit.middle(p);
-      const dx = c.x - mast.x;
-      const dz = c.z - mast.z;
-      const d = Math.hypot(dx, dz);
-      if (d > r) continue;
-      bit = true;
-      if (p.kind.o.fall === 'glass') {
+      const f = p.kind.o.fall;
+      const h = f === 'wall' ? 1.45 : f === 'glass' ? 1.3 : 0.4;
+      if (!cut(c.x, c.z, c.y - h, c.y + h)) continue;
+      bit++;
+      if (f === 'glass' && this.level.panes.includes(p)) {
         this.breakPane(this.level.panes.indexOf(p), V(1, 0, 0));
         continue;
       }
       // Off the way they're going round
-      kit.throw(p, V((dz / d) * 13 + 3, 2 + R() * 4, (-dx / d) * 13), 9);
-      this.particles.sparks(c, V(dz / d, 0.3, -dx / d), 8);
+      const dx = c.x - mast.x;
+      const dz = c.z - mast.z;
+      const d = Math.hypot(dx, dz) || 1;
+      kit.throw(p, V((dz / d) * 13 + 2, 2 + R() * 4, (-dx / d) * 13 + (R() - 0.3) * 8), 9);
+      if (bit < 8) this.particles.sparks(c, V(dz / d, 0.3, -dx / d), 6);
     }
-    // Where the tips are biting
-    const reach = Math.sqrt(Math.max(0, r * r - mast.x * mast.x));
-    if (mast.x + r > 0) {
-      for (const e of [-1, 1]) {
-        const at = V(0.05, mast.y, mast.z + reach * e);
-        this.particles.sparks(at, V(0.7, 0.2, e), 6);
-        if (R() < dt * 14) this.particles.concreteChips(at, V(1, 0.2, 0));
-      }
-      this.papers(V(1.2, 1, mast.z), R() < dt * 20 ? 3 : 0, V(2, 2, 3));
-      this.shake = Math.max(this.shake, 0.55);
-      if (bit && this.t - this.biteAt > 0.16) {
-        this.biteAt = this.t;
-        this.ctx.audio.carCrash(9, false);
-      }
-      const cut = (x: number, z: number): boolean => Math.hypot(x - mast.x, z - mast.z) < r - 0.15;
-      const p = this.player;
-      if (p.alive && this.fallT < 0 && cut(p.position.x, p.position.z) && p.position.y + p.eyeHeight + 0.1 > mast.y) {
-        // The tip of one: off his feet and away from it, if that's all he had coming
-        this.cutT -= dt;
-        if (this.cutT <= 0) {
-          this.cutT = 0.45;
-          this.spatter(p.eyePosition(), V(1, 0.3, 0), true);
-          p.hit('THE ROTOR', mast, 2);
-          p.boost.x += 7;
-          CameraFX.jolt(1);
-        }
-      }
-      for (const m of this.manOf.values()) if (m.e.alive && m.mode !== 'off' && m.mode !== 'cower' && cut(m.e.position.x, m.e.position.z)) {
-        const at = m.e.position.clone().setY(1.5);
-        this.particles.bloodMist(at, V(0.7, 0.2, 0.7), true, 0);
-        this.fling(m, V(6, 3, 5), 7);
-        this.blowApart(at, 1.2, [m.e]);
-      }
+    if (mast.x + r < 0.2) return;
+    // Where they're biting: along the floor at the near side of it, into the ceiling at the far, and through the frame
+    const along = (y: number, x: number): number => mast.z + ((mast.y - y) * up.y - (x - mast.x) * up.x) / (up.z || 1e-3);
+    for (const y of [0.03, 3.05]) for (let i = 0; i < 4; i++) {
+      const x = 0.1 + R() * 3.8;
+      const z = along(y, x);
+      if ((x - mast.x) ** 2 + (z - mast.z) ** 2 > r * r || R() > dt * 34) continue;
+      this.particles.sparks(V(x, y, z), V(0.8, y < 1 ? 0.55 : -0.3, 0.7), 7);
+      if (y < 1 && R() < 0.25) this.particles.dustPuff(V(x, 0.1, z), V(0.4, 0.15, 1), 0.9, 0);
+      if (y > 1 && R() < 0.3) this.particles.dustPuff(V(x, 2.9, z), V(0.3, -0.5, 0.8), 0.8, 0);
+      if (R() < 0.12) this.particles.concreteChips(V(x, y + (y < 1 ? 0.1 : -0.1), z), V(0.5, y < 1 ? 1 : -1, 0.8));
+    }
+    // The light off it, all over the walls, on and off with every blade
+    this.flickT -= dt;
+    if (this.flickT <= 0) {
+      this.flickT = 0.06;
+      const y = R() < 0.6 ? 0.5 : 2.4;
+      this.flashPool.flash(V(0.8 + R() * 2.6, y, along(y, 2) + 0.5), 16 + R() * 22);
+    }
+    // And the end wall of it, where it's gone in through the front of the offices
+    if (R() < dt * 14) this.particles.sparks(V(3.95, 0.8 + R() * 1.4, mast.z + (R() - 0.3) * 2.4), V(-0.5, 0.4, 0.8), 9);
+    if (R() < dt * 16) this.papers(V(2, 1.2, mast.z + 3), 3, V(2, 2, 7));
+    this.paper.gust(V(2, 0, mast.z + 3), 6, dt * 60);
+    if (R() < dt * 5) this.sparksAt(V(R() * 4, 2.8, mast.z + 2 - R() * 5), 10);
+    this.shake = Math.max(this.shake, clamp(1 - Math.abs(this.ps - s) / 26, 0.3, 0.9));
+    if (bit && this.t - this.biteAt > 0.2) {
+      this.biteAt = this.t;
+      this.ctx.audio.carCrash(Math.max(5, s - this.ps), false);
+      this.flashPool.flash(V(1, 1.6, mast.z + 2), 18);
+    }
+    const p = this.player;
+    this.cutT -= dt;
+    if (p.alive && this.fallT < 0 && !p.cinematic && this.cutT <= 0 && cut(p.position.x, p.position.z, p.position.y - 0.05, p.position.y + p.eyeHeight + 0.12, 0.2)) {
+      // The tip of one: off his feet and back the way he came, if that's all he had coming
+      this.cutT = 0.5;
+      this.spatter(p.eyePosition(), V(1, 0.3, 0), true);
+      p.hit('THE ROTOR', mast, 3);
+      p.boost.x += 3;
+      p.boost.z += p.position.z > mast.z ? 8 : -8;
+      CameraFX.jolt(1);
+    }
+    for (const m of this.manOf.values()) if (m.e.alive && m.mode !== 'off' && m.mode !== 'drop' && cut(m.e.position.x, m.e.position.z, 0, m.mode === 'cower' ? 0.8 : 1.7)) {
+      const at = m.e.position.clone().setY(1.2);
+      this.particles.bloodMist(at, V(0.7, 0.2, 0.7), true, 0);
+      this.fling(m, V(6, 3, 5), 7);
+      this.blowApart(at, 1.2, [m.e]);
     }
   }
+  private rotorYaw = 0;
+  private flickT = 0;
   private biteAt = 0;
   private cutT = 0;
 
@@ -1688,11 +2143,13 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       const k = (far - from.x) / Math.max(0.05, dir.x);
       const end = from.clone().addScaledVector(dir, k);
       if (end.y < 0.02) end.copy(from).addScaledVector(dir, -from.y / Math.min(-0.01, dir.y));
-      if (R() < 0.6) this.particles.tracer(from, end, 0xffc070);
+      this.particles.tracer(from, end, 0xffb050, 3.4);
       const up = end.y < 0.1;
       this.particles.bulletDust(end, up ? V(0, 1, 0) : V(-1, 0, 0), up ? 0x9a9284 : 0xc8b498);
-      if (R() < 0.45) this.particles.sparks(end, up ? V(0, 1, 0.3) : V(-1, 0.2, 0.2), 4);
-      if (R() < 0.22) this.level.kit.blast(end, 0.95, 5.5, (q) => q.kind.o.fall === 'thing' || (q.kind.o.fall === 'wall' && !['fin', 'rails', 'jag'].includes(q.kind.name) && R() < 0.4), V(3, 1, 0));
+      if (R() < 0.5) this.particles.sparks(end, up ? V(0, 1, 0.3) : V(-1, 0.2, 0.2), 6);
+      if (R() < 0.35) this.particles.dustPuff(end.clone().add(V(up ? 0 : -0.2, up ? 0.1 : 0, 0)), up ? V(0, 1, 0.3) : V(-1, 0.1, 0.4), 0.8, 0);
+      if (R() < 0.12) this.particles.concreteChips(end, up ? V(0, 1, 0) : V(-1, 0.3, 0));
+      if (R() < 0.3) this.level.kit.blast(end, 0.95, 5.5, (q) => q.kind.o.fall === 'thing' || (q.kind.o.fall === 'wall' && !['fin', 'rails', 'jag'].includes(q.kind.name) && R() < 0.4), V(3, 1, 0));
       last = end;
       for (const m of this.manOf.values()) {
         if (!m.e.alive || m.mode === 'off' || m.mode === 'cower') continue;
@@ -1709,12 +2166,14 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         audio.turretShot(from.distanceTo(p.position) * 0.6);
       }
       this.flashPool.flash(from.clone().add(V(1, 0, 0)), 14);
+      // (and where it's landing, lit up by it)
+      this.flashPool.flash(last.clone().add(V(-0.7, 0.4, 0)), 15);
       this.shake = Math.max(this.shake, clamp(0.5 - Math.abs(this.ps - g.s) * 0.03, 0, 0.5));
     }
     // Him: in the way of it, and not down
     this.hitT -= dt;
-    if (p.alive && !p.cinematic && this.hitT <= 0 && Math.abs(this.ps - g.s) < 0.95 && Math.abs(p.position.x - g.x) < 2.2 && !(p.crouching && g.y > 1.2)) {
-      this.hitT = 0.2;
+    if (p.alive && !p.cinematic && this.fallT < 0 && this.hitT <= 0 && Math.abs(this.ps - g.s) < 0.95 && Math.abs(p.position.x - g.x) < 2.2 && !(p.crouching && g.y > 1.2)) {
+      this.hitT = 0.9;
       p.hit('THE GUNSHIP', from, 1.5);
       CameraFX.jolt(0.8);
     }
@@ -1788,6 +2247,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   private away(m: Man): void {
     m.mode = 'off';
+    m.stuck = 0;
     m.e.root.visible = false;
     m.e.position.set(0, -80, 0);
     if (!m.e.alive) m.e.removeCorpse();
@@ -1799,6 +2259,11 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       const m = this.take(false);
       if (!m) return;
       this.put(m, x, -s, yaw, mode);
+      // (beside the furniture, not in it)
+      if (mode === 'cower' || mode === 'run') for (let i = 0; i < 3; i++) {
+        this.clearOf(m.e.position, mode === 'cower' ? 0.42 : 0.28);
+        m.e.position.x = clamp(m.e.position.x, 0.6, DEEP - 0.5);
+      }
       m.path = path;
       m.speed = speed;
       m.then = mode === 'run' ? 'cower' : 'stand';
@@ -1818,8 +2283,14 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     }
     if (k === 1) return;
     const kind = SECTIONS[k].type;
-    if (kind === 'fork') {
-      add(5.0, s + 7.4, HP * (R() < 0.5 ? 1 : -1), 'cower');
+    if (k === S.rocket || k === S.fire) {
+      // (nobody through the wall of desks: they're either side of it)
+      const far = k === S.rocket;
+      add(5.0, s + (far ? 10.6 : 13.6), HP * (R() < 0.5 ? 1 : -1), 'cower');
+      add(8.8, s + (far ? 11.8 : 22.4), R() * 6, 'cower');
+      add(2.4, s + (far ? 1.5 : 13), 0, 'run', far ? [V(4.8, 0, -(s + 1.6)), V(8.8, 0, -(s + 3.4))] : [V(4.9, 0, -(s + 13.6)), V(8.6, 0, -(s + 16.4))], 5.2);
+    } else if (kind === 'fork') {
+      add(5.0, s + (k === S.beams ? 10 : 7.4), HP * (R() < 0.5 ? 1 : -1), 'cower');
       add(8.0, s + 18.6, R() * 6, 'cower');
       add(6.2, s + 3, 0, 'run', [V(6.0, 0, -(s + 12)), V(3, 0, -(s + 15)), V(2.4, 0, -(s + 40))], 5.4);
     } else if (kind === 'open') {
@@ -1835,7 +2306,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     m.e.setScared();
     m.e.setCoveringEars(R() < 0.5);
     m.mode = 'run';
-    m.speed = 5 + R() * 0.9;
+    m.speed = 6.2 + R() * 0.9;
     m.then = 'cower';
     m.path = [V(1.6 + R() * 1.8, 0, -(this.ps + 30)), V(2, 0, -(this.ps + 60))];
   }
@@ -1854,8 +2325,16 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   protected killEnemy(enemy: Enemy, point: THREE.Vector3, dir: THREE.Vector3, byPlayer: boolean, headshot: boolean, hitPart?: string, impulseScale = 1, opts: { wound?: boolean; keepWeapon?: boolean } = {}): void {
     if (!enemy.alive) return;
-    enemy.pose = null;
-    enemy.setSitting(false, true);
+    const was = this.manOf.get(enemy);
+    if (was) was.clear.copy(enemy.position).setY(enemy.position.y + (was.mode === 'cower' ? 0.55 : 1.1));
+    if (was?.mode === 'cower') {
+      // (from down there, the way he was: not stood up first)
+      enemy.ragdollFromPose = enemy.ragdollKeepBends = true;
+      enemy.root.updateMatrixWorld(true);
+    } else {
+      enemy.pose = null;
+      enemy.setSitting(false, true);
+    }
     enemy.die(point, dir, this.world, hitPart === 'head' ? 'head' : 'torso', byPlayer ? impulseScale * 1.4 : impulseScale, opts);
     const m = this.manOf.get(enemy);
     if (m) m.mode = 'dead';
@@ -1921,7 +2400,13 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
           this.away(m);
           continue;
         }
-        if (!e.settled || c.y < -0.4) e.update(dt);
+        if (!e.settled || c.y < -0.4) {
+          this.keepOut(m);
+          e.update(dt);
+        } else if ((m.stuck -= dt) < 0 && c.x > -0.1 && this.level.ground(c.x, c.z) < -50) {
+          m.stuck = 2.5;
+          e.wakeCorpse();
+        }
         if (e.settled && !m.pooled && c.y > -0.4) {
           m.pooled = true;
           this.poolUnder(e);
@@ -1991,8 +2476,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
           e.setWalk(1);
           e.setRun(m.mode === 'run');
           e.faceToward(to, dt, 9);
-          if (L < 0.15) m.path.shift();
-          else e.position.addScaledVector(d.divideScalar(L), Math.min(L, m.speed * dt));
+          if (L < 0.2) m.path.shift();
+          else this.walkOn(m, d.divideScalar(L), Math.min(L, m.speed * dt), dt);
           break;
         }
         case 'aim':
@@ -2013,6 +2498,53 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
           break;
       }
       e.update(dt);
+    }
+  }
+
+  /** One step for somebody on their feet: round what's in the way of it, not through; and not off the edge of anything. */
+  private walkOn(m: Man, dir: THREE.Vector3, step: number, dt: number): void {
+    const p = m.e.position;
+    const x0 = p.x;
+    const z0 = p.z;
+    p.addScaledVector(dir, step);
+    this.clearOf(p, 0.27);
+    const got = Math.hypot(p.x - x0, p.z - z0);
+    m.stuck = got < step * 0.4 ? m.stuck + dt : Math.max(0, m.stuck - dt * 2);
+    const edge = this.running && this.level.ground(p.x + dir.x * 0.9, p.z + dir.z * 0.9) < -50 && this.level.ground(p.x, p.z) > -1;
+    if (m.stuck < 0.4 && !edge) return;
+    m.stuck = 0;
+    m.path = [];
+    m.yaw = m.e.yaw;
+    if (edge) {
+      p.x = x0;
+      p.z = z0;
+    }
+  }
+
+  /** Whatever's solid there, he's beside it: `r` from the nearest face. */
+  private clearOf(p: THREE.Vector3, r: number): void {
+    for (const c of this.boxesAt(-p.z)) {
+      const b = c.box;
+      if (c.disabled || b.min.y > 1.5 || b.max.y < 0.35) continue;
+      const nx = clamp(p.x, b.min.x, b.max.x);
+      const nz = clamp(p.z, b.min.z, b.max.z);
+      const dx = p.x - nx;
+      const dz = p.z - nz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= r * r) continue;
+      if (d2 > 1e-8) {
+        const d = Math.sqrt(d2);
+        p.x = nx + (dx / d) * r;
+        p.z = nz + (dz / d) * r;
+      } else {
+        // (right in it: out by the nearest side)
+        const out = [p.x - b.min.x, b.max.x - p.x, p.z - b.min.z, b.max.z - p.z];
+        const k = out.indexOf(Math.min(...out));
+        if (k === 0) p.x = b.min.x - r;
+        else if (k === 1) p.x = b.max.x + r;
+        else if (k === 2) p.z = b.min.z - r;
+        else p.z = b.max.z + r;
+      }
     }
   }
 
@@ -2061,6 +2593,72 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     }
   }
 
+  /** Everything it's doing that isn't aimed at him: the smoke, the water, the alarm, what's coming down past the windows. */
+  private stepPlace(dt: number): void {
+    const ps = this.ps;
+    const on = this.running && this.phase === 'run';
+    const { u } = this.haze;
+    u.uT.value += dt;
+    u.uK.value += ((on ? 0.5 : 0) - u.uK.value) * Math.min(1, dt * 0.8);
+    this.haze.mesh.visible = u.uK.value > 0.01 && (this.phase === 'run' || this.phase === 'calm');
+    const hot = this.fires.filter((f) => -f.at.z > ps - 4 && -f.at.z < ps + 30).sort((a, b) => b.size - a.size);
+    u.uHot.value.forEach((v: THREE.Vector3, i: number) => {
+      const f = hot[i];
+      if (f) v.set(f.at.x, f.at.z, clamp(f.size, 0, 1));
+      else v.z *= Math.exp(-dt * 3);
+    });
+    for (const w of this.wet) {
+      w.s.on = on && ps > w.s0 - 42 && ps < w.s1 + 8;
+      const near = ps > w.s0 - 45 && ps < w.s1 + 14;
+      w.s.rain.visible = w.s.splash.visible = near && w.s.on;
+      if (near) w.s.update(dt);
+    }
+    // Red, round and round, once there's something to be alarmed about
+    this.alarm += ((on || this.alarm > 0.5 ? (this.phase === 'run' || this.phase === 'calm' ? 1 : 0) : 0) - this.alarm) * Math.min(1, dt * 2);
+    kitLight.uAlarm.value = this.alarm * 0.3;
+    const beat = Math.pow(0.5 + 0.5 * Math.sin(this.t * 5.2), 3) * this.alarm;
+    this.level.beacon.color.setRGB(0.12 + beat * 3.4, 0.01 + beat * 0.12, 0.01 + beat * 0.05);
+    for (let i = this.leaks.length - 1; i >= 0; i--) {
+      const l = this.leaks[i];
+      l.t -= dt;
+      if (l.t <= 0 || -l.at.z < this.front) {
+        this.leaks.splice(i, 1);
+        continue;
+      }
+      if (Math.abs(-l.at.z - ps) > 30) continue;
+      if (l.steam) {
+        if (R() < dt * 26) this.particles.vapour(l.at.clone(), l.dir.clone().add(V((R() - 0.5) * 0.3, (R() - 0.5) * 0.3, (R() - 0.5) * 0.3)), 0.6, 0.86, 0.34, 5, 0.6);
+      } else if (R() < dt * 34) this.particles.squirt(l.at, l.dir.clone().add(V((R() - 0.5) * 0.25, 0, (R() - 0.5) * 0.25)), 5, 5.5, 0);
+    }
+    // Splits in the floor with a fire under them: up through them, all along
+    for (let i = this.glows.length - 1; i >= 0; i--) {
+      const g = this.glows[i];
+      if ((g.t -= dt) <= 0 || g.s < this.front) {
+        this.glows.splice(i, 1);
+        continue;
+      }
+      if (R() < dt * 30) this.embers.spawn(0.4 + R() * 9, -0.6, -g.s + (R() - 0.5) * 1.6, 1.4, 2.4);
+      if (R() < dt * 5) this.particles.smokeColumn(V(0.6 + R() * 9, 0.2, -g.s), 0.7, 1);
+    }
+    // The front of the building, and what was on the roof, going down past the glass
+    this.outsideT -= dt;
+    if (on && this.outsideT <= 0) {
+      this.outsideT = 0.3 + R() * 0.7;
+      const p = this.level.spare.rain.find((q) => q.state === GONE);
+      const s = ps + 5 + R() * 26;
+      if (p) {
+        this.level.kit.place(p, -1.7 - R() * 3.2, 7.5, -s, R() * 6);
+        this.level.kit.throw(p, V(-R() * 1.2, -6 - R() * 5, (R() - 0.5) * 2), 5);
+        for (let i = 0; i < 5; i++) this.shards.spawn(-0.7 - R() * 2, 4.4 + R() * 2, -s + (R() - 0.5) * 2, -R(), -3 - R() * 4, (R() - 0.5) * 2, 0.7 + R() * 1.4);
+        if (R() < 0.6) this.particles.dustPuff(V(-1.4, 4, -s), V(0, -1, 0), 1.1, -60);
+      }
+    }
+    // It's not upright any more; and every so often it's a bit less so
+    this.heave = Math.max(0, this.heave - dt * 0.75);
+    const over = on ? 0.012 + 0.02 * clamp((ps - 50) / 300, 0, 1) : 0;
+    this.lean += (over - this.lean) * Math.min(1, dt * 0.7);
+  }
+
   private stepFires(dt: number): void {
     const p = this.player;
     const ps = this.ps;
@@ -2094,7 +2692,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const near = this.fires.filter((f) => -f.at.z > ps - 6).sort((a, b) => a.at.distanceToSquared(p.position) - b.at.distanceToSquared(p.position));
     this.fireLights.forEach((l, i) => {
       const f = near[i * 3] ?? near[i];
-      const k = f ? 12 * (0.6 + f.size * 0.6) * (0.75 + 0.25 * Math.sin(this.t * 17 + i * 2) * Math.sin(this.t * 11.3 + i)) : 0;
+      const k = f ? 9 * (0.6 + f.size * 0.6) * (0.75 + 0.25 * Math.sin(this.t * 17 + i * 2) * Math.sin(this.t * 11.3 + i)) : 0;
       if (f) l.position.lerp(f.at.clone().add(V(0, 1.1, 0)), l.intensity < 0.5 ? 1 : Math.min(1, dt * 6));
       l.intensity += (k - l.intensity) * Math.min(1, dt * 8);
     });
@@ -2164,10 +2762,12 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
             this.beams.add(a, e, 0.5, 0.62, 0xffb070, this.running ? 0.5 : 0.36);
           }
         }
-        if (this.level.skyHole.visible) {
-          const H = this.level.skyHole.position;
-          this.beams.add(V(H.x, 3.8, H.z), V(H.x + 1.6, 0.05, H.z + 2.6), 1.1, 1.5, 0xffdcb4, 0.7);
+        for (const h of this.level.skyHoles) {
+          const H = h.position;
+          if (!h.visible || Math.abs(-H.z - this.ps) > 60) continue;
+          this.beams.add(V(H.x, 3.8, H.z), V(H.x + 1.0, 0.05, H.z + 1.9), 1.2, 1.7, 0xffdcb4, 0.85);
         }
+        for (const g of this.glows) for (const x of [1.4, 3.8, 6.2, 8.6]) this.beams.add(V(x, -0.7, -g.s), V(x + 0.1, 2.1, -g.s), 1.3, 1.6, 0xff7a2a, 0.5 * clamp(g.t, 0, 1));
       }
     }
     this.beams.update(dt);
@@ -2178,7 +2778,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   // ================================================================ his guns
 
   private updateAmmoHud(): void {
-    this.hud.setAmmoPair(this.ammo.l, this.ammo.r, UZI_MAG, this.uzis.reloadT >= 0, 'R RELOADS BOTH');
+    this.hud.setAmmoPair(this.ammo.l, this.ammo.r, UZI_MAG, this.uzis.reloadT >= 0, 'UZIS');
   }
 
   private dryClick(s: UziSide): void {
@@ -2366,8 +2966,10 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.stepShip(dt);
     this.rockets.update(dt);
     this.stepFalls(dt);
+    this.stepBits();
     this.stepMen(dt);
     this.stepFires(dt);
+    this.stepPlace(dt);
     for (const b of this.blades) {
       b.v.y -= 12 * dt;
       b.m.position.addScaledVector(b.v, dt);
@@ -2389,7 +2991,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.ring.classList.toggle('hit', this.hitFlash > 0);
 
     // ---- What it's like to be in it
-    this.wind.set(this.running ? 1.2 : this.wash * 0.6, 0, this.running ? -0.8 : 0);
+    // (in at the broken glass, and out again, with everything light)
+    this.wind.set(this.running ? 0.4 + Math.sin(this.t * 0.9) * 2.4 : this.wash * 0.6, 0, this.running ? -0.8 : 0);
     this.paper.update(dt, this.wind);
     this.shards.update(dt, this.wind);
     this.embers.update(dt, this.wind);
@@ -2404,12 +3007,12 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.flashK = Math.max(0, this.flashK - dt * 3.4);
     this.flashEl.style.opacity = this.flashK.toFixed(3);
     this.caption.update(dt);
-    if (this.cueT > 0 && (this.cueT -= dt) <= 0) this.cueEl.style.opacity = '0';
     const cam = p.camera;
     if (Math.abs(cam.fov - 74) > 0.01) {
       cam.fov = 74;
       cam.updateProjectionMatrix();
     }
+    if (p.alive && !p.cinematic && this.phase === 'run') cam.rotation.z += this.lean + Math.sin(this.t * 6.5) * this.heave * this.heave * 0.018;
     if (this.shake > 0.01 && p.alive) {
       const k = this.shake * 0.045;
       cam.position.x += (R() - 0.5) * k;

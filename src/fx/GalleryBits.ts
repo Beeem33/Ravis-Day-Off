@@ -275,6 +275,7 @@ export class Scraps {
   readonly all: Scrap[];
   private next = 0;
   private t = 0;
+  private look = 0;
   private static readonly m = new THREE.Matrix4();
   private static readonly q = new THREE.Quaternion();
   private static readonly s = V(1, 1, 1);
@@ -338,15 +339,37 @@ export class Scraps {
 
   update(dt: number, wind: THREE.Vector3): void {
     this.t += dt;
+    this.look = (this.look + 1) % 6;
     let top = 0;
     let moved = false;
     for (let i = 0; i < this.all.length; i++) {
       const s = this.all[i];
       if (!s.on) continue;
       top = i + 1;
-      if (s.rest) continue;
+      if (s.rest) {
+        // (a few of them each frame: what it's lying on may have sunk, or gone)
+        if (i % 6 !== this.look) continue;
+        const f = this.floorAt(s.p) + 0.006 + (i % 16) * 0.0005;
+        if (f > s.p.y - 0.004) continue;
+        moved = true;
+        if (f > s.p.y - 1.2) {
+          s.p.y = f;
+          this.mesh.setMatrixAt(i, Scraps.m.compose(s.p, Scraps.q.setFromEuler(s.r), Scraps.s.setScalar(s.size)));
+          continue;
+        }
+        s.rest = false;
+        s.t = 0;
+        s.v.set((Math.random() - 0.5) * 0.8, 0, (Math.random() - 0.5) * 0.8);
+        s.w.set((Math.random() - 0.5) * 5, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 5);
+      }
       moved = true;
       s.t += dt;
+      // (a long way down: that's the last of it)
+      if (s.p.y < -45) {
+        s.on = false;
+        this.mesh.setMatrixAt(i, Scraps.m.makeScale(0, 0, 0));
+        continue;
+      }
       if (this.fall > 0) {
         // The air has it: down slowly, sliding one way and the other
         const a = this.t * 2.6 + s.seed;
@@ -455,12 +478,23 @@ export class Sprinklers {
   readonly rain: THREE.LineSegments;
   readonly splash: THREE.Points;
   readonly pool: THREE.Mesh;
-  readonly u = { uT: { value: 0 }, uOn: { value: 0 }, uWet: { value: 0 }, uN: { value: noiseTex() } };
+  readonly u = { uT: { value: 0 }, uOn: { value: 0 }, uWet: { value: 0 }, uN: { value: noiseTex() }, uM: { value: null as THREE.DataTexture | null }, uSink: { value: new THREE.Vector3(-1e4, 1, 0) } };
+  /** What floor there is under it, a cell to the half metre. */
+  private readonly cells: { w: number; d: number; a: Uint8Array<ArrayBuffer> };
+  private cell = 0;
   on = false;
   /** How bright the water is, full on. */
   most = 1;
 
-  constructor(readonly heads: THREE.Vector3[], floor: number, area: { x0: number; x1: number; z0: number; z1: number }) {
+  constructor(readonly heads: THREE.Vector3[], floor: number, private readonly area: { x0: number; x1: number; z0: number; z1: number }) {
+    const cw = Math.max(2, Math.ceil((area.x1 - area.x0) * 2));
+    const cd = Math.max(2, Math.ceil((area.z1 - area.z0) * 2));
+    this.cells = { w: cw, d: cd, a: new Uint8Array(cw * cd).fill(255) };
+    const mask = new THREE.DataTexture(this.cells.a, cw, cd, THREE.RedFormat, THREE.UnsignedByteType);
+    mask.unpackAlignment = 1;
+    mask.magFilter = mask.minFilter = THREE.LinearFilter;
+    mask.needsUpdate = true;
+    this.u.uM.value = mask;
     const N = 420;
     const p: number[] = [];
     const q: number[] = [];
@@ -475,12 +509,15 @@ export class Sprinklers {
     g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     g.setAttribute('aS', new THREE.Float32BufferAttribute(q, 4));
     const box = `const float FLOOR = ${floor.toFixed(3)}; const float ZLO = ${area.z0.toFixed(2)}; const float ZHI = ${area.z1.toFixed(2)};`;
+    const floored = `uniform sampler2D uM; uniform vec3 uSink; float floored(vec2 q) { return smoothstep(0.45, 0.55, texture2D(uM, (q - vec2(${area.x0.toFixed(2)}, ${area.z0.toFixed(2)})) / vec2(${(area.x1 - area.x0).toFixed(2)}, ${(area.z1 - area.z0).toFixed(2)})).r); }
+      float sunk(float z) { float k = 1.0 - clamp((-z - uSink.x) / uSink.y, 0.0, 1.0); return uSink.z * k * k; }`;
     this.rain = new THREE.LineSegments(
       g,
       glow(
         this.u,
         /* glsl */ `
         ${box}
+        ${floored}
         uniform float uT; attribute vec4 aS; varying float vA;
         void main() {
           const float T = 0.68;
@@ -491,7 +528,8 @@ export class Sprinklers {
           vec3 p = vec3(h.x + cos(aS.x) * aS.y * k, h.y - 0.5 * t - 0.5 * 11.6 * t * t, h.z + sin(aS.x) * aS.y * k);
           vA = (p.y < FLOOR || p.z > ZHI) ? 0.0 : 1.0;
           vec4 mv = viewMatrix * vec4(p, 1.0);
-          vA *= smoothstep(0.25, 1.1, -mv.z);
+          // (nothing out of a pipe that's gone down with the floor under it)
+          vA *= smoothstep(0.25, 1.1, -mv.z) * floored(h.xz);
           gl_Position = projectionMatrix * mv;
         }`,
         'uniform float uOn; varying float vA; void main() { gl_FragColor = vec4(vec3(0.62, 0.74, 0.8) * 0.42 * vA * uOn, 1.0); }'
@@ -512,14 +550,17 @@ export class Sprinklers {
       glow(
         this.u,
         /* glsl */ `
+        ${floored}
         uniform float uT; attribute float aS; varying float vK;
         void main() {
           float c = uT * 3.4 + aS * 9.0;
           float i = floor(c); vK = fract(c);
           vec2 r = fract(sin(vec2(dot(vec2(position.x, i), vec2(12.99, 78.23)), dot(vec2(position.z, i), vec2(39.35, 11.13)))) * 43758.55);
           vec3 p = vec3(mix(${area.x0.toFixed(2)}, ${area.x1.toFixed(2)}, r.x), ${(floor + 0.03).toFixed(3)}, mix(${area.z0.toFixed(2)}, ${area.z1.toFixed(2)}, r.y));
+          float here = floored(p.xz); p.y -= sunk(p.z);
           vec4 mv = viewMatrix * vec4(p, 1.0);
-          gl_PointSize = clamp((14.0 + 60.0 * vK) / -mv.z, 1.0, 40.0);
+          gl_PointSize = here < 0.5 ? 0.0 : clamp((14.0 + 60.0 * vK) / -mv.z, 1.0, 40.0);
+          if (here < 0.5) mv.z = 10.0;
           gl_Position = projectionMatrix * mv;
         }`,
         /* glsl */ `
@@ -530,11 +571,12 @@ export class Sprinklers {
     const w = area.x1 - area.x0;
     const d = area.z1 - area.z0;
     this.pool = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate((area.x0 + area.x1) / 2, floor + 0.0055, (area.z0 + area.z1) / 2),
+      new THREE.PlaneGeometry(w, d, 1, Math.ceil(d * 1.5)).rotateX(-Math.PI / 2).translate((area.x0 + area.x1) / 2, floor + 0.0055, (area.z0 + area.z1) / 2),
       glow(
         this.u,
-        'varying vec3 vP; varying vec2 vU; void main() { vP = position; vU = uv; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
+        `${floored} varying vec3 vP; varying vec2 vU; void main() { vP = position; vP.y -= sunk(position.z); vU = uv; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
         /* glsl */ `
+        ${floored}
         uniform float uT; uniform float uOn; uniform float uWet; uniform sampler2D uN; varying vec3 vP; varying vec2 vU;
         float ring(vec2 p, float k) {
           vec2 c = floor(p); float i = floor(uT * k + fract(sin(dot(c, vec2(12.9, 78.2))) * 437.5)); float f = fract(uT * k + fract(sin(dot(c, vec2(12.9, 78.2))) * 437.5));
@@ -545,7 +587,7 @@ export class Sprinklers {
         void main() {
           float n = texture2D(uN, vP.xz * 0.16).r * 0.7 + texture2D(uN, vP.xz * 0.47 + 0.3).r * 0.3;
           float e = smoothstep(0.0, 0.1, vU.x) * smoothstep(1.0, 0.9, vU.x) * smoothstep(0.0, 0.12, vU.y) * smoothstep(1.0, 0.92, vU.y);
-          float wet = smoothstep(0.0, 0.05, n * e - (1.0 - uWet) * 0.75 - 0.05);
+          float wet = smoothstep(0.0, 0.05, n * e - (1.0 - uWet) * 0.75 - 0.05) * floored(vP.xz);
           if (wet < 0.01) discard;
           vec2 q = vP.xz;
           float rip = (ring(q * 2.3, 1.7) + ring(q * 3.1 + 4.0, 2.1) + ring(q * 1.7 + 9.0, 1.4)) * uOn;
@@ -577,5 +619,20 @@ export class Sprinklers {
     this.u.uOn.value += ((this.on ? this.most : 0) - this.u.uOn.value) * Math.min(1, dt * 3);
     if (this.on) this.u.uWet.value = Math.min(1, this.u.uWet.value + dt * 0.3);
     this.show();
+  }
+
+  /** What's left to be wet: `ground` well under it where there isn't any. A few cells of it each time. */
+  over(ground: (x: number, z: number) => number, n = 60): void {
+    const { w, d, a } = this.cells;
+    const { x0, x1, z0, z1 } = this.area;
+    let changed = false;
+    for (let k = 0; k < Math.min(n, a.length); k++) {
+      const c = (this.cell = (this.cell + 1) % a.length);
+      if (!a[c]) continue;
+      if (ground(x0 + (((c % w) + 0.5) / w) * (x1 - x0), z0 + ((Math.floor(c / w) + 0.5) / d) * (z1 - z0)) > -1.5) continue;
+      a[c] = 0;
+      changed = true;
+    }
+    if (changed) this.u.uM.value!.needsUpdate = true;
   }
 }

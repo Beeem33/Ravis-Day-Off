@@ -157,6 +157,8 @@ interface Man {
   readonly at: THREE.Vector3;
   /** Who he's got hold of; who's got hold of him. */
   hauls: Man | null;
+  /** Who he's seeing to. */
+  tends: Man | null;
   by: Man | null;
   /** Where he's still getting to as he gets up (or down). */
   slide: THREE.Vector3;
@@ -618,7 +620,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.scene.add(e.root);
     const m: Man = {
       e, guard, name: guard ? 'GUARD' : who.name, mode: 'off', t: 0, path: [], speed: 1.2, fireT: 1, hp: 2, yaw: 0, actor: new BodyActor(e), seed: i * 1.7, pooled: false, stuck: 0, clear: V(),
-      act: 'stand', next: 'duck', o: {}, last: null, from: null, now: { L: null, R: null, gun: null }, k: 1, len: 0.4, gun, armed: !guard, prop: {}, tube: null, pace: 0, v: 0, trip: 0, talk: false, eyes: null, eyesK: 0, at: V(), hauls: null, by: null, slide: V(), then: null, near: null, hurt: false, shots: 0
+      act: 'stand', next: 'duck', o: {}, last: null, from: null, now: { L: null, R: null, gun: null }, k: 1, len: 0.4, gun, armed: !guard, prop: {}, tube: null, pace: 0, v: 0, trip: 0, talk: false, eyes: null, eyesK: 0, at: V(), hauls: null, by: null, tends: null, slide: V(), then: null, near: null, hurt: false, shots: 0
     };
     this.manOf.set(e, m);
     return m;
@@ -2841,7 +2843,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       m.k = 1;
       m.eyes = null;
       m.eyesK = 0;
-      m.hauls = m.by = null;
+      m.hauls = m.by = m.tends = null;
       m.near = m.then = null;
       m.hurt = false;
       m.slide.set(0, 0, 0);
@@ -3100,16 +3102,21 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         if (R() < dt * 5) this.smear(e.position);
         return;
       }
-      m.by = null;
-      m.act = 'clutch';
-      m.mode = 'act';
-      m.len = 0.4;
-      m.actor.ease(0.4);
+      // (unless he's only just got to him: his hands aren't on him yet)
+      if (h.mode !== 'run' || h.hauls !== m) {
+        m.by = null;
+        m.act = 'clutch';
+        m.mode = 'act';
+        m.len = 0.4;
+        m.actor.ease(0.4);
+      }
     }
+    if (m.mode === 'act' && m.act === 'patch') this.sees(m, dt);
     if (m.mode === 'run' && this.travel(m, dt)) {
       if (m.hauls) {
         const w = m.hauls;
         m.hauls = null;
+        m.tends = w;
         if (w.e.alive) this.does(m, 'patch', {}, 0.4);
         else this.does(m, m.next, {}, 0.4);
       } else if (m.then) {
@@ -3214,9 +3221,52 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     }
   }
 
+  /** Knelt by somebody who's hurt, his hands on him; and if there's nobody there to see to any more, he's off. */
+  private sees(m: Man, dt: number): void {
+    const p = m.e.position;
+    const ok = (w: Man | null): w is Man => !!w && w !== m && w.e.alive && w.mode === 'act' && w.act !== 'patch' && (w.hurt || w.act === 'clutch') && w.e.position.distanceTo(p) < 1.7;
+    if (!ok(m.tends)) {
+      m.tends = null;
+      let best = 1.7;
+      for (const w of this.staff) {
+        if (!ok(w)) continue;
+        const d = w.e.position.distanceTo(p);
+        if (d < best) {
+          best = d;
+          m.tends = w;
+        }
+      }
+    }
+    const w = m.tends;
+    if (!w) {
+      if (p.x < WALL_X && this.chase === null) this.flee(m);
+      else this.does(m, 'duck', {}, 0.35);
+      return;
+    }
+    const d = _v.copy(p).sub(w.e.position).setY(0);
+    const far = d.length();
+    if (far < 0.05) d.set(1, 0, 0);
+    else d.divideScalar(far);
+    const k = Math.min(1, dt * 5);
+    p.addScaledVector(d, (0.64 - far) * k);
+    const a = Math.atan2(d.x, d.z) - m.yaw;
+    m.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * k;
+  }
+
   /** `h` gets hold of `w` and pulls him out of there. */
   private drags(h: Man, w: Man, path: [number, number][], speed = 1.05): void {
     if (h.mode === 'off' || !h.e.alive || h.hurt || !w.e.alive || w.mode !== 'act') return;
+    // (to him first, if he's not beside him)
+    const gap = h.e.position.distanceTo(w.e.position);
+    if (gap > 1.15) {
+      const k = 0.6 / gap;
+      this.sends(h, [[w.e.position.x + (h.e.position.x - w.e.position.x) * k, -(w.e.position.z + (h.e.position.z - w.e.position.z) * k)]], 4.6, 'patch');
+      h.then = () => {
+        if (h.e.position.distanceTo(w.e.position) < 1.15) this.drags(h, w, path, speed);
+        else this.does(h, 'duck');
+      };
+      return;
+    }
     this.sends(h, path, speed, 'patch', 0.4);
     h.act = 'stride';
     h.hauls = w;
@@ -3657,6 +3707,15 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       const near = ps > w.s0 - 45 && ps < w.s1 + 14;
       w.s.rain.visible = w.s.splash.visible = near && w.s.on;
       if (near) w.s.update(dt);
+      if (near && this.running) {
+        w.s.u.uSink.value.copy(kitLight.uSag.value);
+        w.s.over(this.level.ground);
+      }
+    }
+    if (this.running) {
+      const { ground } = this.level;
+      this.decals.sweep((q) => (q.y < 0.4 ? ground(q.x, q.z) < -1.5 : -q.z < this.front - 1.5));
+      if (this.front > sec(S.guns) - 3 && this.front < sec(S.hallC) + 6) this.bullets.behind(this.front - 0.5);
     }
     // Red, round and round, once there's something to be alarmed about
     this.alarm += ((on || this.alarm > 0.5 ? (this.phase === 'run' || this.phase === 'calm' ? 1 : 0) : 0) - this.alarm) * Math.min(1, dt * 2);

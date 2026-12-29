@@ -393,6 +393,32 @@ export class BloodDecalSystem {
     return idx;
   }
 
+  private swept = 0;
+  /** Whatever's on something that isn't there any more goes too: `gone` asked of a few of them each time. */
+  sweep(gone: (p: THREE.Vector3) => boolean, n = 40): void {
+    let left = n;
+    let skip = this.swept;
+    let all = 0;
+    for (const p of this.pools.values()) {
+      all += p.used;
+      if (skip >= p.used) {
+        skip -= p.used;
+        continue;
+      }
+      for (let i = skip; i < p.used && left > 0; i++, left--) {
+        p.im.getMatrixAt(i, BloodDecalSystem.tmpM);
+        const at = BloodDecalSystem.tmpP.setFromMatrixPosition(BloodDecalSystem.tmpM);
+        if (at.y < -100 || !gone(at)) continue;
+        p.im.setMatrixAt(i, BloodDecalSystem.tmpM.makeScale(0, 0, 0).setPosition(0, -300, 0));
+        p.im.instanceMatrix.needsUpdate = true;
+        const k = this.growing.findIndex((g) => g.pool === p.im.material && g.idx === i);
+        if (k >= 0) this.growing.splice(k, 1);
+      }
+      skip = 0;
+    }
+    this.swept = this.swept + n >= all ? 0 : this.swept + n;
+  }
+
   /** Out of the scene (a projected one's own geometry freed). */
   private drop(m: THREE.Mesh): void {
     m.removeFromParent();

@@ -255,6 +255,23 @@ export class WallHoles {
   into(at: THREE.Vector3): void {
     this.set(this.pock, this.k++ % this.max, at, -Math.PI / 2, 0.14 + Math.random() * 0.16);
   }
+  /** Everything this side of there's gone: `s` along the building. */
+  behind(s: number): void {
+    const m = this.m.makeScale(0, 0, 0).setPosition(0, -300, 0);
+    for (let i = 0; i < this.max; i++) {
+      const h = this.list[i];
+      if (h && -h.at.z < s) {
+        this.list[i] = null;
+        this.thru.setMatrixAt(i, m);
+        this.thru.instanceMatrix.needsUpdate = true;
+      }
+      const e = this.pock.instanceMatrix.array;
+      if (e[i * 16 + 13] > -100 && -e[i * 16 + 14] < s) {
+        this.pock.setMatrixAt(i, m);
+        this.pock.instanceMatrix.needsUpdate = true;
+      }
+    }
+  }
   /** That bit of the wall's gone, and the holes in it. */
   gone(p: Part): void {
     this.list.forEach((h, i) => {

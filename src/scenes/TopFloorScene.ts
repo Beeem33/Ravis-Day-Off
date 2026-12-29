@@ -1484,7 +1484,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     if (this.chase !== null && p.alive && !p.cinematic) {
       // As if something were running after him, as fast as he can go and not quite: wherever that's got to, there's no floor
       const d = at - this.chase;
-      this.chase += dt * (d > 16 ? 9 : d > 11 ? 6.4 : d > 7.5 ? 5.6 : 4.7);
+      this.chase += dt * (d > 16 ? 9 : d > 11 ? 6.6 : d > 7.5 ? 5.9 : 5.1);
     }
   }
 

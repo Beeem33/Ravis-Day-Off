@@ -465,9 +465,12 @@ export function crewVan(): VanRig {
     // Reflectors in the bumper's corners
     box(0.12, 0.05, 0.02, brakelights, sx * 0.95, 0.5, BAY1 + 0.29);
   }
-  box(0.014, H - BOT - 0.24, 0.012, seam, 0, (H + BOT) / 2, BAY1 + 0.06);
+  // The frame over them, up under the roof's edge (without it there's daylight between the two)
+  box(W - 0.04, 0.2, WALL + 0.02, paint, 0, H - 0.1, BAY1 + 0.02);
+  box(W - 0.12, 0.014, 0.012, seam, 0, H - 0.165, BAY1 + 0.062);
+  box(0.014, H - BOT - 0.24, 0.012, seam, 0, (H + BOT) / 2 - 0.05, BAY1 + 0.06);
   box(0.06, 0.16, 0.05, plastic, 0.07, 1.5, BAY1 + 0.075);
-  box(0.36, 0.05, 0.04, brakelights, 0, H - 0.12, BAY1 + 0.07);
+  box(0.36, 0.05, 0.04, brakelights, 0, H - 0.11, BAY1 + 0.07);
   round(W + 0.06, 0.24, 0.42, 0.06, plastic, 0, 0.52, L / 2 + 0.1);
   box(0.9, 0.025, 0.3, metal, 0, 0.645, L / 2 + 0.16);
   box(0.52, 0.115, 0.012, plate, 0, 0.98, BAY1 + 0.062);

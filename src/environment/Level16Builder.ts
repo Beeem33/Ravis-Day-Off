@@ -123,7 +123,7 @@ export const MEADOW = new THREE.Vector3(valleyX(92) + 6, 0, 92);
  */
 export const CHASM = { z0: -191.5, z1: -147, floor: -30 };
 export const PILLARS = [
-  [-158.5, 0, 6.0, 2.5],
+  [-161, 0, 6.0, 3.4],
   [-168, -15, 7.2, 2.6],
   [-177, 8, 8.0, 2.7]
 ].map(([z, dx, y, r]) => ({ x: valleyX(z) + dx, z, y, r }));

@@ -242,6 +242,11 @@ const STAFF_STYLES: (string | null)[] = ['Crew', 'Buzz', 'SidePart', null, 'Slic
 /** Fair to deep. */
 export const SKIN_TONES = [0xe6bf9f, 0xd4a27c, 0xbf8a62, 0xa8744e, 0x8a5a3b, 0x6c4229, 0x52301d, 0x3a2114];
 
+/** The boss's tie, as GLSL: broad gold and red stripes on the diagonal, fine dark rules between. Leaves its colour in `tie`. */
+const TIE_STRIPES = `
+  float tieS = fract((vBind.y - vBind.x) * 38.0);
+  vec3 tie = tieS < 0.36 ? vec3(0.68, 0.40, 0.03) : (tieS < 0.42 || tieS > 0.96) ? vec3(0.045, 0.004, 0.006) : vec3(0.36, 0.012, 0.018);`;
+
 const HAIR = {
   black: 0x121010,
   darkBrown: 0x2a1c14,
@@ -1486,11 +1491,8 @@ export class HitmanVisual {
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
-            float s = fract((vBind.y - vBind.x) * 38.0);
-            vec3 red = vec3(0.36, 0.012, 0.018);
-            vec3 gold = vec3(0.68, 0.40, 0.03);
-            vec3 rule = vec3(0.045, 0.004, 0.006);
-            diffuseColor.rgb = s < 0.36 ? gold : (s < 0.42 || s > 0.96) ? rule : red;`
+            ${TIE_STRIPES}
+            diffuseColor.rgb = tie;`
           );
       };
       m.customProgramCacheKey = () => 'hitman-tie-stripes';
@@ -4236,6 +4238,8 @@ export class HitmanVisual {
     };
     const stained = (src: THREE.Material): THREE.Material => {
       const m = (src as THREE.MeshStandardMaterial).clone();
+      // (the boss's tie is painted in its own shader, which a copy leaves behind: his stripes go in under the stains)
+      const striped = src.customProgramCacheKey() === 'hitman-tie-stripes';
       m.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, uniforms);
         sh.vertexShader = sh.vertexShader
@@ -4249,6 +4253,7 @@ export class HitmanVisual {
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
+            ${striped ? `{ ${TIE_STRIPES} diffuseColor.rgb *= tie; }` : ''}
             float soak = 0.0;
             for (int i = 0; i < 4; i++) {
               vec4 r = uStains[i];
@@ -4288,7 +4293,7 @@ export class HitmanVisual {
             roughnessFactor = mix(roughnessFactor, 0.32, wet * 0.85);`
           );
       };
-      m.customProgramCacheKey = () => 'hitman-soak';
+      m.customProgramCacheKey = () => (striped ? 'hitman-soak-stripes' : 'hitman-soak');
       return m;
     };
     const cloth = new Set(['HitmanBody_1', 'HitmanBody_2', 'HitmanBody_3', 'HitmanBody_4']);

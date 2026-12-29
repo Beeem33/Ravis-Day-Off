@@ -2913,6 +2913,73 @@ export class Enemy {
    * by the ragdoll on the frame he died.
    */
   ragdollFromPose = false;
+
+  /**
+   * Flat on his face under something, hips at `hips`, along `dir`, both arms
+   * thrown out past his head; and left there (whatever's on him isn't letting
+   * him up). Every limb put where it goes, whatever shape he was in.
+   */
+  layUnder(hips: THREE.Vector3, dir: THREE.Vector3): void {
+    const up = dir.clone().setY(0).normalize();
+    // His front (−Z) to the floor
+    const back = new THREE.Vector3(0, 1, 0);
+    const lie = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, back), up, back));
+    const Z = new THREE.Vector3(0, 0, 1);
+    const p = new THREE.Vector3();
+    const r = new THREE.Quaternion();
+    for (const [name, body] of this.ragdollByName) {
+      const side = name.endsWith('L') ? -1 : 1;
+      r.identity();
+      if (name === 'torso') p.set(0, 1.27, 0);
+      else if (name === 'pelvis') p.set(0, 0.96, 0);
+      else if (name === 'head') {
+        p.set(0.02, 1.59, 0.02);
+        r.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.9);
+      } else if (name.startsWith('leg') || name.startsWith('shin')) {
+        r.setFromAxisAngle(Z, side * 0.14);
+        const l = name.startsWith('leg') ? 0.205 : 0.615;
+        p.set(side * (0.115 + l * 0.14), 0.82 - l, 0);
+      } else {
+        // An arm hangs down its −Y: turned right over from the shoulder, one straighter than the other
+        const out = side < 0 ? 0.28 : 0.55;
+        r.setFromAxisAngle(Z, side * (Math.PI - out));
+        const d = new THREE.Vector3(0, -1, 0).applyQuaternion(r);
+        const e = new THREE.Vector3(side * 0.27, 1.4, -0.03).addScaledVector(d, 0.29);
+        if (name.startsWith('arm')) p.copy(e).addScaledVector(d, -0.145);
+        else {
+          r.premultiply(new THREE.Quaternion().setFromAxisAngle(Z, side * (side < 0 ? 0.2 : 0.75)));
+          p.copy(e).addScaledVector(d.set(0, -1, 0).applyQuaternion(r), 0.145);
+        }
+      }
+      p.y -= 0.96;
+      p.applyQuaternion(lie).add(hips);
+      r.premultiply(lie);
+      body.position.set(p.x, Math.max(0.065, p.y), p.z);
+      body.quaternion.set(r.x, r.y, r.z, r.w);
+      body.previousPosition.copy(body.position);
+      body.interpolatedPosition.copy(body.position);
+      body.previousQuaternion.copy(body.quaternion);
+      body.interpolatedQuaternion.copy(body.quaternion);
+      body.aabbNeedsUpdate = true;
+      body.velocity.setZero();
+      body.angularVelocity.setZero();
+      body.sleep();
+    }
+    // (and nothing landing on him stirs him)
+    this.jolts = 99;
+  }
+
+  /** Something big coming down on him, dead: no part of him any higher than `y`, going down at `speed` if it was. */
+  pressUnder(y: number, speed: number): void {
+    for (const { body } of this.ragdoll) {
+      const top = Math.max(0.09, y);
+      if (body.position.y <= top) continue;
+      body.position.y = body.previousPosition.y = body.interpolatedPosition.y = top;
+      body.velocity.y = Math.min(body.velocity.y, -speed);
+      body.velocity.x *= 0.8;
+      body.velocity.z *= 0.8;
+    }
+  }
   /** With ragdollFromPose: elbows and knees bent further than the joints allow keep their bend as he goes down. */
   ragdollKeepBends = false;
 

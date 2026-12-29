@@ -700,6 +700,12 @@ export class Level14Builder {
     this.props.add(floor);
     this.shootables.push(floor);
     this.collide(x0 - 1, -1, z0 - 1, x1 + 1, 0, z1 + 1);
+    // The ceiling, and over the doors and the hole: a pressure shot would have him out through the lot
+    this.collide(x0 - 1, h, z0 - 1, x1 + 1, h + 1, z1 + 1);
+    this.collide(-4.65, 2.3, z0 - 0.5, -3.35, h, z0 + 0.15);
+    this.collide(-5.3, 2.6, z1 - 0.15, -2.7, h, z1 + 0.5);
+    this.collide(x0 - 0.5, 3.1, -1.3, x0 + 0.15, h, 1.3);
+    this.collide(4, HALL.h, z1 - 0.15, 8, h, z1 + 0.5);
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0, 30, 22), M.ceil);
     ceil.rotation.x = Math.PI / 2;
     ceil.position.set(0, h, 0);
@@ -1364,6 +1370,7 @@ export class Level14Builder {
     hall.add(floor);
     this.shootables.push(floor);
     this.collide(x0, -1, z0 - 0.5, x1, 0, pit);
+    this.collide(x0, h, z0, x1, h + 1, z1);
     // The hall's sides (solid colliders behind the pieces that cave in)
     this.collide(x0 - 0.5, -10, z0, x0 + 0.1, h + 2, z1);
     this.collide(x1 - 0.1, -10, z0, x1 + 0.5, h + 2, z1);

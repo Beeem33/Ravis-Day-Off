@@ -345,10 +345,9 @@ export class Level21Scene implements GameScene {
     add('OWEN', 7, { cap: false }, V(-0.42, F, d.z + 2.1), 0, false, () => ({ handR: V(0.25, 1.1, -0.28), handL: V(-0.3, 1.75 + 0.08 * this.pulse(0.5), -0.15), curl: 0.8 }));
   }
 
-  /** 1 on the beat, falling away after it; `off` beats late. */
+  /** 0..1..0 over every two beats, eased all the way round; `off` beats late. */
   private pulse(off: number): number {
-    const u = (((this.t / BEAT - off) % 1) + 1) % 1;
-    return Math.pow(1 - u, 2);
+    return 0.5 + 0.5 * Math.cos((this.t / BEAT - off) * Math.PI);
   }
 
   private buildUI(): void {
@@ -548,8 +547,10 @@ export class Level21Scene implements GameScene {
     for (const c of this.crew) {
       c.e.root.visible = !!shot.crew;
       if (!shot.crew) continue;
-      const p = this.pulse(0);
-      c.e.pose = { ...c.pose(), head: new THREE.Euler(-0.05 - 0.2 * p, 0.12 * Math.sin((t * Math.PI) / 2 + c.ph), 0.07 * Math.sin(t * Math.PI + c.ph)) };
+      // Heads nodding along at half time: down on one beat and up on the next, eased both ways (on every
+      // beat, with a snap to it, they looked like they'd break their necks), each a shade behind the last
+      const nod = 0.5 - 0.5 * Math.cos((t / BEAT) * Math.PI - c.ph * 0.35);
+      c.e.pose = { ...c.pose(), head: new THREE.Euler(-0.02 - 0.085 * nod, 0.1 * Math.sin(t * 0.55 + c.ph), 0.045 * Math.sin((t / BEAT) * Math.PI * 0.5 + c.ph)) };
       c.e.update(dt);
     }
 

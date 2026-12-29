@@ -5,7 +5,7 @@ import { Events } from '../core/EventBus';
 import { Level14Builder, type Level14Data, ROOM, HALL, STAND } from '../environment/Level14Builder';
 import { LabTanks } from '../environment/LabTanks';
 import { LabKit, labTime } from '../environment/LabKit';
-import { ceilingBay, lump } from '../environment/LabProps';
+import { lump } from '../environment/LabProps';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
@@ -16,18 +16,12 @@ import { Arsenal, loadoutFor } from '../entities/Arsenal';
 import { Enemy } from '../entities/Enemy';
 import { GRIP_L, GRIP_R } from '../entities/ShotgunViewmodel';
 import { launcherModel } from '../entities/LauncherViewmodel';
+import { GUNNER_AT, LAB_DIVE, LabRocket, type LabRocketHooks } from './LabRocket';
 import { FirstPersonArms, RaviVisual, HAND, type HandShape, type RaviRig, type Grip, type Side } from '../entities/RaviVisual';
 import { FPSHUD } from '../ui/FPSHUD';
 import { RobotArm } from '../entities/RobotArm';
 import { LabBrawl } from './LabBrawl';
 import { smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
-
-/** What comes down on the man with the launcher. */
-function fallenBay(): THREE.Group {
-  const k = new LabKit();
-  ceilingBay(k, 2.6, 2.2);
-  return k.build();
-}
 
 /**
  * Level14Scene — the laboratory.
@@ -50,10 +44,6 @@ type Phase = 'enter' | 'play' | 'read' | 'pickup' | 'brawl' | 'fight' | 'dying' 
 type FailKind = 'neck' | 'chest' | 'belly';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
-/** The beats of the fight, in order. */
-const BEATS = ['rocket'] as const;
-/** Where his dive takes him: off the rocket's line, away from the crate. */
-const DIVE_TO = V(-2.0, 0, -1.25);
 
 // ================================================================ hands
 
@@ -152,31 +142,6 @@ interface Sci {
   mark: THREE.Vector3;
 }
 
-/** What the current beat of the fight is keeping track of. */
-interface BeatState {
-  tq?: number;
-  result?: boolean;
-  tr?: number;
-  at?: THREE.Vector3;
-  from?: THREE.Vector3;
-  vel?: THREE.Vector3;
-  tRel?: number;
-  tc?: number;
-  hit?: boolean;
-  dead?: boolean;
-  failed?: boolean;
-  thrown?: boolean;
-  fired?: boolean;
-  blown?: boolean;
-  kicked?: boolean;
-  syrStart?: THREE.Vector3;
-  arrived?: boolean;
-  /** A second key in the same beat. */
-  tq2?: number;
-  result2?: boolean;
-  tr2?: number;
-}
-
 export class Level14Scene extends CombatScene<Level14Data> {
   private arsenal!: Arsenal;
   private hud!: FPSHUD;
@@ -210,18 +175,14 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private melee!: MeleeArms;
   private scis: Sci[] = [];
   private enemies: Enemy[] = [];
-  private beatI = 0;
-  private bt = 0;
-  private bs: BeatState = {};
   private look = new THREE.Vector3();
   private lookRate = 6;
   /** The four scientists: everything from their door to him getting his gun back. */
   private brawl!: LabBrawl;
   private gunner: Enemy | null = null;
   private launcher: ReturnType<typeof launcherModel> | null = null;
-  private rocket: THREE.Group | null = null;
-  private dive = 0;
-  private diveRoll = 0;
+  /** The man with the launcher: his whole scene. */
+  private rocketMan: LabRocket | null = null;
   // ---- Dying
   private body: RaviRig | null = null;
   private bodyMats: THREE.MeshStandardMaterial[] = [];
@@ -238,9 +199,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private crumbleT = 0;
   private rumble: { set(k: number): void; stop(): void } | null = null;
   private klaxon: { set(k: number): void; stop(): void } | null = null;
-
-  private slab: THREE.Object3D | null = null;
-  private slabV = 0;
 
   private ui!: HTMLElement;
   private banner!: HTMLElement;
@@ -298,6 +256,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
       loadoutFor('level14'),
       'rifle'
     );
+    this.arsenal.onPressureShot = () => (this.shake = Math.max(this.shake, 0.55));
     const cam = this.player.camera;
     this.melee = new MeleeArms(cam);
     this.paperArms = new FirstPersonArms(this.melee.root, cam);
@@ -701,6 +660,9 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.arsenal.give('quad');
     this.arsenal.equip('quad', 0);
     this.arsenal.quadShells = 6;
+    // (and its canister full: the pressure shot's his in here as well)
+    this.arsenal.pressureOn = true;
+    this.arsenal.pressure = 1;
     this.hud.setAmmo(...this.arsenal.ammoReadout());
   }
 
@@ -777,13 +739,11 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.phase = 'fight';
     this.phaseT = 0;
     this.slow = this.slowWant = 1;
-    this.beatI = 0;
-    this.bt = 0;
-    this.bs = {};
     // Eyes where they were (the door's kicked in behind him a beat later)
     p.camera.updateMatrixWorld(true);
-    this.look.copy(p.camera.position).addScaledVector(p.forwardDir(new THREE.Vector3()), 4).setY(1.5);
-    this.lookRate = 4;
+    this.rocketMan!.look.copy(p.camera.position).addScaledVector(p.forwardDir(new THREE.Vector3()), 4).setY(1.5);
+    this.klaxon ??= this.ctx.audio.klaxonLoop();
+    this.klaxon.set(0.35);
   }
 
   /** The last of them, with the launcher on his shoulder, out of sight behind the south door. */
@@ -799,199 +759,56 @@ export class Level14Scene extends CombatScene<Level14Data> {
     const lm = launcherModel();
     e.root.add(lm.group);
     lm.group.position.set(0.17, 1.52, -0.12);
-    this.launcher = lm;
-    this.gunner = e;
+    e.naturalArms = true;
     this.enemies.push(e);
-    e.pose = { handR: this.bodyHand(e, V(-0.05, -0.18, -0.32)), handL: this.bodyHand(e, V(-0.3, -0.1, -0.6)), curl: 1 };
+    this.rocketMan = new LabRocket(this.rocketHooks(e, lm));
   }
 
-  /** A point given relative to his right shoulder, in his body's frame. */
-  private bodyHand(e: Enemy, rel: THREE.Vector3): THREE.Vector3 {
-    return e.shoulderR(new THREE.Vector3()).add(rel);
-  }
-
-  /** A world point in his body's frame. */
-  private toBody(e: Enemy, w: THREE.Vector3): THREE.Vector3 {
-    e.root.updateMatrixWorld(true);
-    return e.root.worldToLocal(w.clone());
-  }
-
-  /** In his reach: a body-frame target pulled back to what his arm can get to. */
-  private reachable(e: Enemy, target: THREE.Vector3, max = 0.58): THREE.Vector3 {
-    const s = e.shoulderR(new THREE.Vector3());
-    const d = target.clone().sub(s);
-    if (d.length() > max) d.setLength(max);
-    return s.add(d);
-  }
-
-  private faceTo(e: Enemy, w: THREE.Vector3, dt: number, rate = 10): void {
-    const want = Math.atan2(-(w.x - e.position.x), -(w.z - e.position.z));
-    e.yaw += wrapAngle(want - e.yaw) * Math.min(1, dt * rate);
-    e.root.rotation.y = e.yaw;
+  private rocketHooks(man: Enemy, launcher: ReturnType<typeof launcherModel>): LabRocketHooks {
+    return {
+      scene: this.scene,
+      player: this.player,
+      level: this.level,
+      audio: this.ctx.audio,
+      particles: this.particles,
+      flash: this.flashPool,
+      bits: this.bits,
+      world: this.world,
+      man,
+      launcher,
+      rocket: () => this.makeRocket(),
+      blowWall: () => this.blowWall(),
+      chunk: (at, size) => this.dropChunk(at, size),
+      shake: (k) => (this.shake = Math.max(this.shake, k)),
+      slow: (k) => (this.slowWant = k)
+    };
   }
 
   private get eye(): THREE.Vector3 {
     return this.player.camera.position;
   }
 
-  /** What the beat does to his head this frame: forward, down, pitched, rolled. Zeroed before every beat. */
-  private camFx = { fwd: 0, down: 0, pitch: 0, roll: 0 };
-
-  // ---- the beats
-
+  /** The man with the launcher (see LabRocket): his eyes, or the camera somewhere else altogether. */
   private updateFight(dt: number, sdt: number): void {
     const p = this.player;
     const L = this.level;
-    // The beat's clock: slowed with the world
-    this.bt += sdt;
-    const name = BEATS[this.beatI];
-    this.camFx.fwd = this.camFx.down = this.camFx.pitch = this.camFx.roll = 0;
-    let done = false;
-    if (name === 'rocket') done = this.beatRocket(sdt);
-    if (this.phase !== 'fight') return;
-    if (done) this.nextBeat();
-    if (this.phase !== 'fight') return;
-    // His eyes on whoever's coming
+    const R = this.rocketMan!;
+    // (the alarm going round: a slow swell of red, not a strobe)
+    for (const r of L.lights.red) r.intensity = 1.5 + 1.1 * Math.sin(this.t * 3.4);
+    const done = R.update(sdt);
     p.position.set(STAND.x, 0, STAND.z);
-    const want = yawPitchTo(V(STAND.x, 1.62, STAND.z), this.look);
-    p.yaw += wrapAngle(want.yaw - p.yaw) * Math.min(1, dt * this.lookRate);
-    p.pitch += (want.pitch - p.pitch) * Math.min(1, dt * this.lookRate);
+    const want = yawPitchTo(V(STAND.x, 1.62, STAND.z), R.look);
+    p.yaw += wrapAngle(want.yaw - p.yaw) * Math.min(1, dt * R.rate);
+    p.pitch += (want.pitch - p.pitch) * Math.min(1, dt * R.rate);
     p.update(dt, L.colliders);
-    {
-      const fx = this.camFx;
-      const cam = p.camera;
-      if (fx.fwd) cam.position.addScaledVector(cam.getWorldDirection(Level14Scene.tmpA), fx.fwd);
-      cam.position.y -= fx.down;
-      if (fx.pitch) cam.rotateX(fx.pitch);
-      if (fx.roll) cam.rotateZ(fx.roll);
+    // His gun out of the picture while it's not through his eyes
+    const held = this.arsenal.held;
+    held.stow += ((R.shot ? 0.99 : R.dive > 0 ? 0.35 : 0) - held.stow) * (R.shot ? 1 : Math.min(1, dt * 6));
+    R.aim(p.camera);
+    if (done) {
+      p.position.set(LAB_DIVE.x, 0, LAB_DIVE.z);
+      this.startRun();
     }
-    // The dive: off to the side and down on the floor, rolled over
-    if (this.dive > 0) {
-      const cam = p.camera;
-      const side = DIVE_TO.clone().sub(STAND);
-      cam.position.addScaledVector(side, this.dive);
-      cam.position.y -= 1.15 * this.diveDrop;
-      cam.rotateZ(this.diveRoll);
-    }
-  }
-
-  private diveDrop = 0;
-  /** The last frame's slowed step, for "did it just pass this moment". */
-  private lastSdt = 0;
-
-  private nextBeat(): void {
-    this.beatI++;
-    this.bt = 0;
-    this.bs = {};
-    if (this.beatI >= BEATS.length) this.startRun();
-  }
-
-  /**
-   * The door behind him kicked in: a scientist, a launcher on his shoulder. He sees it coming and
-   * dives, and it goes past him. A moment first, the gun just racked, before the door goes.
-   */
-  private beatRocket(dt: number): boolean {
-    const t = this.bt - 0.6;
-    const bs = this.bs;
-    const L = this.level;
-    if (t < 0) return false;
-    if (!bs.kicked) {
-      bs.kicked = true;
-      this.ctx.audio.doorBreach();
-      this.ctx.audio.kickImpact();
-      this.shake = 0.6;
-      const e = this.gunner!;
-      e.root.visible = true;
-      e.position.set(-4, 0, ROOM.z0 + 0.6);
-      e.setFurious();
-      this.faceTo(e, V(STAND.x, 0, STAND.z), 1, 1);
-      this.klaxon ??= this.ctx.audio.klaxonLoop();
-      this.klaxon.set(0.35);
-    }
-    const e = this.gunner!;
-    const lm = this.launcher!;
-    // Leaf banged open
-    L.rocketDoor.leaf.rotation.y = 1.95 * smooth(t / 0.12);
-    if (t > 0.1) L.rocketDoor.collider.disabled = true;
-    for (const r of L.lights.red) r.intensity = 1.6 + 1.2 * Math.sin(this.t * 8);
-    // He whips round to it
-    const head = e.headWorld(new THREE.Vector3());
-    if (!bs.fired) {
-      this.look.copy(head).add(V(0, -0.1, 0));
-      this.lookRate = t < 0.15 ? 2 : 9;
-    }
-    // The launcher onto the line to his head
-    const aimAt = V(STAND.x, 1.55, STAND.z);
-    lm.group.updateWorldMatrix(true, false);
-    const shoulder = lm.group.getWorldPosition(new THREE.Vector3());
-    const muzzleLocalZ = lm.muzzle.position.z;
-    lm.group.lookAt(muzzleLocalZ < 0 ? shoulder.clone().multiplyScalar(2).sub(aimAt) : aimAt);
-    if (!bs.fired && t >= 1.05) {
-      bs.fired = true;
-      bs.tRel = t;
-      bs.from = lm.muzzle.getWorldPosition(new THREE.Vector3());
-      // On the line through where his head is to the wall behind him
-      bs.vel = aimAt.clone().sub(bs.from).normalize().multiplyScalar(16);
-      this.rocket = this.makeRocket();
-      this.scene.add(this.rocket);
-      this.ctx.audio.rocketLaunch(9);
-      this.particles.smokeColumn(bs.from.clone(), 0.6, 1);
-      this.flashPool.flash(bs.from, 12);
-    }
-    if (!bs.fired) return false;
-    // Slowed to a crawl while it's in the air
-    if (!bs.blown) this.slowWant = t - bs.tRel! < 0.4 ? 0.4 : 1;
-    if (bs.result === undefined) {
-      bs.result = true;
-      bs.tr = t + 0.06;
-    }
-    const fl = t - bs.tRel!;
-    if (!bs.blown && this.rocket) {
-      const pos = bs.from!.clone().addScaledVector(bs.vel!, fl);
-      this.rocket.position.copy(pos);
-      this.rocket.quaternion.setFromUnitVectors(V(0, 0, -1), bs.vel!.clone().normalize());
-      this.particles.rocketTrail(pos, bs.vel!.clone().normalize().negate(), 0.5);
-      this.look.lerp(pos, 0.03);
-      // Past him, into the wall behind
-      if (pos.z >= ROOM.z1 - 0.3) {
-        bs.blown = true;
-        bs.tc = t;
-        this.slowWant = 1;
-        this.blowWall();
-      }
-    }
-    if (bs.result !== true) return false;
-    // The dive: away to his left, hit the floor, roll
-    const k = t - bs.tr!;
-    this.dive = smooth(k / 0.32);
-    this.diveDrop = smooth(k / 0.38);
-    this.diveRoll = 0.55 * Math.sin(Math.PI * clamp01(k / 0.7));
-    this.melee.set('r', null);
-    this.melee.set('l', null);
-    if (k > 0.3 && k - this.lastSdt <= 0.3) {
-      this.ctx.audio.bodyThud(1);
-      this.shake = Math.max(this.shake, 0.4);
-    }
-    // On the floor, he looks back at the man with the launcher: reloading, then looking up as the ceiling over him goes
-    if (bs.blown) {
-      const kb = t - bs.tc!;
-      this.look.copy(e.alive ? e.headWorld(Level14Scene.tmpB) : e.position.clone().setY(0.6));
-      this.lookRate = kb < 0.3 ? 2 : 4;
-      if (e.alive) {
-        // Fumbling another round in, then his head going up to the noise over him
-        const up = smooth((kb - 0.7) / 0.3);
-        e.pose = { handR: this.bodyHand(e, V(-0.05, -0.18, -0.32)), handL: this.bodyHand(e, V(-0.25 + 0.1 * Math.sin(kb * 12), -0.35, -0.1)), curl: 1, lean: -0.25 * up };
-        if (kb > 0.3 && kb - this.lastSdt <= 0.3) this.ctx.audio.launcherReload();
-      }
-      // Up again once it's all come down
-      if (kb > 2.4) {
-        const upK = smooth((kb - 2.4) / 0.6);
-        this.diveDrop = 1 - upK;
-        this.dive = 1;
-        if (upK >= 1) return true;
-      }
-    }
-    return false;
   }
 
   private makeRocket(): THREE.Group {
@@ -1019,10 +836,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
   private blowWall(): void {
     const L = this.level;
     const at = L.plug.at.clone();
-    if (this.rocket) {
-      this.rocket.removeFromParent();
-      this.rocket = null;
-    }
     L.plug.obj.visible = false;
     L.plug.collider.disabled = true;
     L.plug.edges.visible = true;
@@ -1049,55 +862,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.rumble.set(0.8);
     this.klaxon?.set(0.5);
     this.crumbleT = 0.3;
-    // Over the man with the launcher the ceiling cracks, spits dust and sparks, and comes down on him
-    this.later(0.45, () => this.crackOverGunner());
-    this.later(1.1, () => this.dropSlabOnGunner());
-  }
-
-  private crackOverGunner(): void {
-    const g = this.gunner;
-    if (!g) return;
-    const at = V(g.position.x, ROOM.h - 0.1, g.position.z + 0.3);
-    this.ctx.audio.wallCollapse();
-    this.particles.dust(at, 1.6, 1.2);
-    this.particles.electricSparks(at.clone().add(V(0.6, -0.1, 0)), 22);
-    this.ctx.audio.electricCrackle(this.eye.distanceTo(at));
-    for (let i = 0; i < 6; i++) this.dropChunk(at.clone().add(V((Math.random() - 0.5) * 1.8, -0.1, (Math.random() - 0.5) * 1.4)), 0.06 + Math.random() * 0.12);
-    this.shake = Math.max(this.shake, 0.5);
-  }
-
-  private dropSlabOnGunner(): void {
-    const g = this.gunner;
-    if (!g) return;
-    // A whole bay of ceiling: the slab, its beam, a light fitting still hanging off it
-    const slab = fallenBay();
-    slab.position.set(g.position.x, ROOM.h - 0.2, g.position.z + 0.3);
-    slab.rotation.set(0.15, 0.3, -0.1);
-    this.scene.add(slab);
-    this.slab = slab;
-    this.slabV = 3;
-    this.ctx.audio.wallCollapse();
-  }
-
-  private updateSlab(dt: number): void {
-    const s = this.slab;
-    if (!s) return;
-    this.slabV += 16 * dt;
-    s.position.y -= this.slabV * dt;
-    const g = this.gunner;
-    if (g && g.alive && s.position.y < 2.0) {
-      g.pose = null;
-      g.die(g.headWorld(new THREE.Vector3()), V(0, -1, 0.2), this.world, 'head', 1.2, { wound: false });
-      this.ctx.audio.enemyScream(0.6);
-    }
-    if (s.position.y <= 0.45) {
-      s.position.y = 0.45;
-      this.slab = null;
-      this.particles.dust(s.position.clone().setY(0.1), 2.4, 1.6);
-      this.ctx.audio.stomp(this.eye.distanceTo(s.position));
-      this.shake = Math.max(this.shake, 0.6);
-      this.launcher?.group.removeFromParent();
-    }
+    this.jolt = 1;
   }
 
   // ============================================================ the deaths
@@ -1170,7 +935,9 @@ export class Level14Scene extends CombatScene<Level14Data> {
     bone.attach(syr);
     this.bodySyr = syr;
     // The man who did it, stood there, his hand still out
-    by.pose = { handR: this.reachable(by, this.toBody(by, at), 0.6), curl: 0.6 };
+    by.root.updateMatrixWorld(true);
+    const s = by.shoulderR(new THREE.Vector3());
+    by.pose = { handR: s.clone().add(by.root.worldToLocal(at.clone()).sub(s).clampLength(0, 0.6)), curl: 0.6 };
   }
 
   private bodySyr: THREE.Group | null = null;
@@ -1308,13 +1075,10 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.collapsing = false;
     this.front = -100;
     this.checkpoint = 2;
-    this.dive = 0;
-    this.diveDrop = 0;
-    this.diveRoll = 0;
     this.melee.set('l', null);
     this.melee.set('r', null);
-    p.position.copy(DIVE_TO);
-    const toward = yawPitchTo(V(DIVE_TO.x, 1.6, DIVE_TO.z), V(6, 1.4, ROOM.z1));
+    p.position.copy(LAB_DIVE);
+    const toward = yawPitchTo(V(LAB_DIVE.x, 1.6, LAB_DIVE.z), V(6, 1.4, ROOM.z1));
     p.yaw = toward.yaw;
     p.pitch = 0;
     p.cinematic = false;
@@ -1340,7 +1104,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     L.plug.edges.visible = true;
     // Him, where the ceiling came down on him
     {
-      const e = new Enemy(V(-4, 0, ROOM.z0 + 0.8), Math.random() * 6, 540, { name: 'SCIENTIST', civilian: true });
+      const e = new Enemy(GUNNER_AT.clone().add(V(0, 0, 0.5)), Math.random() * 6, 540, { name: 'SCIENTIST', civilian: true });
       e.restyleCrew({ cap: false, shirt: 0xf1f1ec, glasses: true });
       e.hideWeapon();
       this.scene.add(e.root);
@@ -1349,10 +1113,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
       this.enemies.push(e);
       e.die(e.headWorld(new THREE.Vector3()), V(Math.random() - 0.5, 0.2, Math.random() - 0.5).normalize(), this.world, 'head', 0.6, { wound: false });
     }
-    const slab = fallenBay();
-    slab.position.set(-4, 0.45, ROOM.z0 + 1.0);
-    slab.rotation.set(0.15, 0.3, -0.1);
-    this.scene.add(slab);
+    new LabRocket(this.rocketHooks(this.enemies[this.enemies.length - 1], launcherModel())).aftermath();
     for (const r of L.lights.red) r.intensity = 2;
     this.rumble = this.ctx.audio.rumbleLoop();
     this.rumble.set(0.8);
@@ -1465,7 +1226,10 @@ export class Level14Scene extends CombatScene<Level14Data> {
     if (this.crumbleT > 0) return;
     this.crumbleT = 0.18 + Math.random() * 0.35;
     const big = Math.random() < 0.3;
-    this.dropChunk(V(ROOM.x0 + 1 + Math.random() * 22, ROOM.h - 0.2, ROOM.z0 + 1 + Math.random() * 16), big ? 0.3 + Math.random() * 0.25 : 0.08 + Math.random() * 0.15);
+    const from = V(ROOM.x0 + 1 + Math.random() * 22, ROOM.h - 0.2, ROOM.z0 + 1 + Math.random() * 16);
+    // (not down the lens of a cutscene)
+    const eye = this.rocketMan?.shot?.eye;
+    if (!eye || Math.hypot(from.x - eye.x, from.z - eye.z) > 3.4) this.dropChunk(from, big ? 0.3 + Math.random() * 0.25 : 0.08 + Math.random() * 0.15);
     if (Math.random() < 0.25) this.particles.dust(V(ROOM.x0 + 1 + Math.random() * 22, ROOM.h - 0.3, ROOM.z0 + 1 + Math.random() * 16), 1.5, 0.5);
     // Now and then a light fitting tears out of the ceiling, sparking
     const L = this.level;
@@ -1578,7 +1342,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
     if (this.phase === 'brawl') this.slow = this.brawl.step(dt);
     else this.slow += (this.slowWant - this.slow) * Math.min(1, dt * 12);
     const sdt = dt * this.slow;
-    this.lastSdt = sdt;
     this.t += dt;
     this.phaseT += dt;
     for (let i = this.timers.length - 1; i >= 0; i--) {
@@ -1593,7 +1356,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
 
     const busy = this.phase !== 'play' && this.phase !== 'run';
     this.arsenal.preUpdate(dt, input, { canSwitch: this.playable && input.pointerLocked, busy, hold: this.phase === 'brawl' || this.phase === 'fight' || this.phase === 'pickup' });
-    const aiming = !busy && input.rightHeld && input.pointerLocked && this.playable && !this.arsenal.reloading && !this.arsenal.switching;
+    const aiming = !busy && input.rightHeld && input.pointerLocked && this.playable && !this.arsenal.reloading && !this.arsenal.switching && !this.arsenal.pressureArmed;
     p.aiming = aiming;
 
     if (this.phase === 'play' || this.phase === 'run' || this.phase === 'dead') p.update(dt, L.colliders);
@@ -1615,6 +1378,7 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.arsenal.updateViewmodels(dt, aiming);
     const canFire = this.playable && input.pointerLocked && !busy;
     this.arsenal.updateFire(dt, input, canFire, (r, m, re) => this.hud.setAmmo(r, m, re));
+    this.hud.setPressure(this.arsenal.pressureArmed && !busy ? this.arsenal.pressure : null);
     if (this.phase === 'play' || this.phase === 'run') {
       const targetFov = 74 - this.arsenal.zoomFov;
       if (Math.abs(p.camera.fov - targetFov) > 0.01) {
@@ -1626,7 +1390,6 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.hud.setAiming(this.arsenal.aimBlend > 0.5 || this.phase === 'read' || this.paperOut);
 
     // ---- The world
-    this.updateSlab(sdt);
     this.updateCrumble(dt);
     // The arm keeps working through the fight; once the place starts coming down it jerks about
     this.labArm.agitation = this.crumbleT > 0 || this.phase === 'run' ? 0.6 : 0;
@@ -1665,22 +1428,18 @@ export class Level14Scene extends CombatScene<Level14Data> {
     this.tanks.update(sdt, this.player.camera.position);
     // The screens: one redrawn at a time, round and round (all of them at once was a texture upload storm)
     if (Math.floor(this.t * 30) !== Math.floor((this.t - dt) * 30) && L.screens.length) L.screens[this.screenI++ % L.screens.length].draw(this.t);
-    // The fittings buzz and flicker; worse once the place is coming down
-    const bad = this.crumbleT > 0 || this.phase === 'run' ? 1 : 0;
-    L.lights.lamps.forEach((l, i) => {
-      if (l.userData.dead) {
-        l.intensity = 0;
-        return;
-      }
+    // The fittings burn steady. Only something hitting the building knocks them: a dip as it does, and back
+    this.jolt = Math.max(0, this.jolt - dt * 2.2);
+    for (const l of L.lights.lamps) {
       if (l.userData.k === undefined) l.userData.k = l.intensity;
-      const f = Math.sin(this.t * (11 + i) + i * 3) * Math.sin(this.t * (3.3 + i * 0.4));
-      const out = f < (bad ? -0.6 : -0.93);
-      l.intensity = out ? 0.2 : (l.userData.k as number) * (0.9 + 0.1 * f);
-    });
-    if (this.phase === 'run' || this.crumbleT > 0 || (this.phase === 'brawl' && this.alarmed)) for (const r of L.lights.red) r.intensity = 1.2 + 1.6 * Math.max(0, Math.sin(this.t * 6));
+      l.intensity = l.userData.dead ? 0 : (l.userData.k as number) * (1 - 0.75 * this.jolt * this.jolt);
+    }
+    if (this.phase === 'run' || this.crumbleT > 0 || (this.phase === 'brawl' && this.alarmed)) for (const r of L.lights.red) r.intensity = 1.7 + 1.1 * Math.sin(this.t * 3.4);
   }
 
   private screenI = 0;
+  /** The power taking a knock, 1 the moment it does. */
+  private jolt = 0;
   private labArm!: RobotArm;
 
   private applyShake(dt: number): void {

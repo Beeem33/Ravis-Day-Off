@@ -1722,7 +1722,7 @@ export class Level13Scene extends CombatScene<Level13Data> {
     a.equip('quad', 0);
     a.quadShells = 6;
     a.pressureOn = true;
-    a.pressure = a.pressureMax;
+    a.pressure = 1;
     Level13Scene.quadTaken = true;
   }
 
@@ -1861,7 +1861,7 @@ export class Level13Scene extends CombatScene<Level13Data> {
       const [bp, bq] = pose(V(0.2, -0.24, -0.46), new THREE.Euler(0, 0, 0));
       gc.gun.position.lerpVectors(this.gunHome.p, ap, lift).lerp(bp, settle);
       gc.gun.quaternion.slerpQuaternions(this.gunHome.q, aq, lift).slerp(bq, settle);
-      // The canister wakes up in his hands: one cell, two, three
+      // The canister wakes up in his hands: the bar filling along its side
       const charge = Math.min(3, Math.max(0, (t - 1.45) / 0.27));
       gc.setPressure(charge);
       for (const k of [1, 2, 3]) {

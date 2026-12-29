@@ -78,7 +78,7 @@ export interface QuadShotgun {
   pump: THREE.Group;
   /** The middle of the four muzzles. */
   muzzle: THREE.Object3D;
-  /** The pressure gauge on its left side: 0..3 cells (the one charge, in thirds), the one filling shown part full. */
+  /** The pressure gauge on its left side: the one charge, 0 (spent) .. 3 (full). */
   setPressure(p: number, flash?: number): void;
   /** Its moving parts: the pump 0..1 of the way back (the charging stub goes with it), the loading gate 0..1 pushed in. */
   works(slide: number, gate: number): void;
@@ -288,8 +288,8 @@ export function quadShotgunModel(): QuadShotgun {
   add(pump, P.glow, M.glow);
 
   // ---- The pressure gauge, on the left of the receiver, canted up to face him:
-  // a canister under the barrels feeding a manifold, and a housing with three
-  // sight glasses that fill, one for each charge
+  // a canister under the barrels feeding a manifold, and a housing with one
+  // long sight glass lying along it that fills from end to end: it holds the one charge
   const gauge = new THREE.Group();
   gauge.position.set(-0.062, 0.052, -0.055);
   // Turned back and up toward his eye, so the glasses read from where he holds it
@@ -319,20 +319,22 @@ export function quadShotgunModel(): QuadShotgun {
     gm(b, M.steel, -0.0112, y, z);
   }
   const glassBack = new THREE.MeshBasicMaterial({ color: 0x050607 });
-  const fills: THREE.Mesh[] = [];
-  const fillMats: THREE.MeshStandardMaterial[] = [];
-  const CELL_H = 0.034;
-  for (let i = 0; i < 3; i++) {
-    // Front (muzzle end) cell is the first charge
-    const z = -0.04 + i * 0.04;
-    gm(new THREE.BoxGeometry(0.002, CELL_H + 0.004, 0.03), glassBack, -0.0105, 0, z);
-    const fm = new THREE.MeshStandardMaterial({ color: 0x06222a, emissive: 0x35e0ff, emissiveIntensity: 0.95, roughness: 0.4 });
-    const fill = gm(new THREE.BoxGeometry(0.0024, CELL_H, 0.026), fm, -0.0112, 0, z);
-    fills.push(fill);
-    fillMats.push(fm);
-    // Tick marks beside each glass
-    for (let k = 0; k < 3; k++) gm(new THREE.BoxGeometry(0.001, 0.0012, 0.005), M.steel, -0.0106, -0.012 + k * 0.012, z + 0.0175);
+  /** The glass: how long it lies along the housing, how tall it stands. */
+  const BAR_L = 0.108;
+  const BAR_H = 0.02;
+  gm(new THREE.BoxGeometry(0.002, BAR_H + 0.005, BAR_L + 0.005), glassBack, -0.0105, 0, 0);
+  // A steel lip round it, top and bottom, and the ends capped
+  for (const s of [-1, 1]) {
+    gm(new THREE.BoxGeometry(0.004, 0.0024, BAR_L + 0.01), M.steel, -0.0115, s * (BAR_H / 2 + 0.0034), 0);
+    gm(new THREE.BoxGeometry(0.004, BAR_H + 0.009, 0.0028), M.steel, -0.0115, 0, s * (BAR_L / 2 + 0.0036));
   }
+  const fillMat = new THREE.MeshStandardMaterial({ color: 0x06222a, emissive: 0x35e0ff, emissiveIntensity: 0.95, roughness: 0.4 });
+  const fillGeo = new THREE.BoxGeometry(0.0024, BAR_H, BAR_L);
+  // (filled from the end nearest him, away toward the muzzle)
+  fillGeo.translate(0, 0, -BAR_L / 2);
+  const fill = gm(fillGeo, fillMat, -0.0112, 0, BAR_L / 2);
+  // Quarter marks along the bottom of it
+  for (let k = 1; k < 4; k++) gm(new THREE.BoxGeometry(0.001, 0.005, 0.0012), M.steel, -0.0128, -BAR_H / 2 + 0.0015, BAR_L / 2 - (k / 4) * BAR_L);
   // The canister slung under the left barrels, its valve, and the line up to the housing
   const tank = new THREE.CylinderGeometry(0.013, 0.013, 0.12, 12);
   tank.rotateX(Math.PI / 2);
@@ -476,21 +478,15 @@ export function quadShotgunModel(): QuadShotgun {
       b.visible = filling || i === 0;
       b.position.y = -JAR_H / 2 + 0.006 + u * LIQ_H * lvl;
     });
-    for (let i = 0; i < 3; i++) {
-      const k = Math.min(1, Math.max(0, p - i));
-      const f = fills[i];
-      f.visible = k > 0.02 || flash > 0;
-      const s = Math.max(k, flash > 0 ? 1 : 0.02);
-      f.scale.y = s;
-      f.position.y = -CELL_H * (1 - s) * 0.5;
-      const m = fillMats[i];
-      if (flash > 0 && k < 1) {
-        m.emissive.copy(COL_OUT);
-        m.emissiveIntensity = 3 * flash;
-      } else {
-        m.emissive.copy(k >= 1 ? COL_FULL : COL_FILL);
-        m.emissiveIntensity = k >= 1 ? 0.95 : 0.85;
-      }
+    const k = Math.min(1, Math.max(0, p / 3));
+    fill.visible = k > 0.02 || flash > 0;
+    fill.scale.z = Math.max(k, flash > 0 ? 1 : 0.02);
+    if (flash > 0 && k < 0.999) {
+      fillMat.emissive.copy(COL_OUT);
+      fillMat.emissiveIntensity = 3 * flash;
+    } else {
+      fillMat.emissive.copy(k >= 0.999 ? COL_FULL : COL_FILL);
+      fillMat.emissiveIntensity = k >= 0.999 ? 0.95 : 0.85;
     }
   };
   setPressure(3);

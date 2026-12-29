@@ -1,0 +1,217 @@
+import * as THREE from 'three';
+import { profiledTube } from './AlienCreatures';
+
+/**
+ * Drifter — bigger than a bus, and lighter than it looks: a great slow
+ * thing between a ray and a jellyfish, going round and round the shaft on
+ * its wings. The light comes through them; under it hang its feelers, and in
+ * the middle of its belly a knot of the same flesh as grows on the rock.
+ *
+ * It takes no notice of anything. He can hang from it.
+ */
+const SPAN = 6.4;
+const WAVE = `
+  uniform float uT;
+  // Out along the wing it lags: the beat runs from its back to its tips, and from its nose to its tail
+  float beat(vec3 p) { float s = abs(p.x) / ${SPAN.toFixed(1)}; return sin(uT * 1.25 - s * 2.1 - p.z * 0.16) * s * s * 2.3 + sin(uT * 1.25 - 0.4) * 0.16 * (1.0 - s); }
+  float ripple(vec3 p) { float s = abs(p.x) / ${SPAN.toFixed(1)}; return sin(p.z * 2.1 - uT * 3.2 + s * 3.0) * 0.12 * smoothstep(0.35, 1.0, s); }`;
+
+export class Drifter {
+  readonly group = new THREE.Group();
+  private u = { uT: { value: 0 } };
+  private feelers: THREE.InstancedMesh;
+  private path: THREE.CatmullRomCurve3;
+  /** Round its path, 0..1. */
+  k = 0;
+  /** The seconds it takes to go round. */
+  static readonly ROUND = 34;
+  /** Where its belly is (its own space): the grip hangs there. */
+  static readonly BELLY = new THREE.Vector3(0, -0.72, 0.3);
+  readonly vel = new THREE.Vector3();
+  private was = new THREE.Vector3();
+  /** Sunk a little with him hanging on it. */
+  load = 0;
+  private dip = 0;
+
+  constructor(path: THREE.Vector3[]) {
+    this.path = new THREE.CatmullRomCurve3(path, true, 'centripetal');
+    // ---- Its body: a wide thin wing thickest down the middle, a notch at the nose, a tail
+    const N = 88;
+    const M = 40;
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    const lead = (s: number): number => 2.5 * Math.pow(Math.max(0, 1 - Math.pow(s, 1.7)), 0.62) - 0.32 * Math.exp(-s * s * 60) + s * s * 0.35;
+    const trail = (s: number): number => -2.1 * Math.pow(Math.max(0, 1 - Math.pow(s, 1.25)), 0.8) + s * s * 0.35 - 0.16 * Math.abs(Math.sin(s * 22)) * (1 - s);
+    for (const side of [1, -1])
+      for (let i = 0; i <= N; i++) {
+        const x = (i / N) * 2 - 1;
+        const s = Math.abs(x);
+        const a = lead(s);
+        const b = trail(s);
+        for (let j = 0; j <= M; j++) {
+          const v = j / M;
+          const z = a + (b - a) * v;
+          const thick = (0.62 * Math.exp(-s * s * 9) + 0.12 * (1 - s)) * Math.pow(Math.sin(Math.PI * Math.min(1, v * 0.96 + 0.02)), 0.7);
+          pos.push(x * SPAN, side * thick * (side > 0 ? 0.75 : 1), z);
+          uv.push(x, v);
+        }
+      }
+    const row = M + 1;
+    const sheet = (N + 1) * row;
+    for (const [o, flip] of [[0, false], [sheet, true]] as const)
+      for (let i = 0; i < N; i++)
+        for (let j = 0; j < M; j++) {
+          const q = o + i * row + j;
+          if (flip) idx.push(q, q + row, q + 1, q + row, q + row + 1, q + 1);
+          else idx.push(q, q + 1, q + row, q + row, q + 1, q + row + 1);
+        }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const skin = new THREE.MeshPhysicalMaterial({ color: 0x9fb8d8, roughness: 0.32, clearcoat: 0.6, transparent: true, side: THREE.DoubleSide });
+    skin.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, this.u);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', `#include <common>\n${WAVE}\nvarying vec2 vQ;`)
+        .replace(
+          '#include <beginnormal_vertex>',
+          `float bx = (beat(position + vec3(0.1, 0.0, 0.0)) - beat(position - vec3(0.1, 0.0, 0.0))) / 0.2; float bz = (ripple(position + vec3(0.0, 0.0, 0.05)) - ripple(position - vec3(0.0, 0.0, 0.05))) / 0.1;
+           vec3 objectNormal = normalize(normal + vec3(-bx, 0.0, -bz) * normal.y);`
+        )
+        .replace('#include <begin_vertex>', 'vec3 transformed = position; transformed.y += beat(position) + ripple(position); transformed.x *= 1.0 - 0.05 * abs(beat(position)); vQ = uv;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>\nuniform float uT; varying vec2 vQ;
+          float dh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+          float dn(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(dh(i), dh(i+vec2(1,0)), f.x), mix(dh(i+vec2(0,1)), dh(i+vec2(1,1)), f.x), f.y); }`)
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          float ds = abs(vQ.x);
+          float up = gl_FrontFacing ? 1.0 : 0.0;
+          float spots = smoothstep(0.62, 0.7, dn(vec2(vQ.x * 26.0, vQ.y * 13.0))) * smoothstep(0.9, 0.3, ds);
+          vec3 dc = mix(vec3(0.16, 0.2, 0.36), vec3(0.46, 0.34, 0.5), dn(vec2(vQ.x * 7.0, vQ.y * 5.0 + 3.0)));
+          dc = mix(dc, vec3(0.86, 0.66, 0.7), smoothstep(0.55, 1.0, ds) * 0.6);
+          dc = mix(dc, vec3(0.62, 0.86, 0.9), spots * 0.8);
+          // Its bones: rays running out to the edge, light going along them
+          float ray = abs(fract(ds * 9.0 + vQ.y * 1.2) - 0.5) * 2.0; float rib = smoothstep(0.86, 0.98, ray) * smoothstep(0.06, 0.2, ds);
+          diffuseColor.rgb = mix(dc, vec3(0.1, 0.12, 0.2), rib * 0.6);
+          diffuseColor.a = mix(0.97, 0.62, smoothstep(0.25, 0.95, ds)) + rib * 0.2;`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          float run = pow(0.5 + 0.5 * sin(ds * 11.0 - uT * 2.2 + vQ.y * 3.0), 5.0);
+          totalEmissiveRadiance += vec3(0.18, 0.75, 0.9) * (rib * (0.25 + 1.5 * run) + spots * 0.7) + dc * vec3(0.5, 0.42, 0.4) * smoothstep(0.3, 1.0, ds) * 0.35;`
+        );
+    };
+    skin.customProgramCacheKey = () => 'drifter';
+    const m = new THREE.Mesh(g, skin);
+    m.frustumCulled = false;
+    this.group.add(m);
+    // ---- Two horns either side of its mouth, a tail behind, eyes at the roots of the horns
+    const dark = new THREE.MeshPhysicalMaterial({ color: 0x4a4a6a, roughness: 0.4, clearcoat: 0.5 });
+    for (const s of [-1, 1]) {
+      const c = new THREE.CatmullRomCurve3([new THREE.Vector3(s * 0.55, 0, 2.0), new THREE.Vector3(s * 0.75, -0.1, 2.75), new THREE.Vector3(s * 0.45, -0.3, 3.3)]);
+      this.group.add(new THREE.Mesh(profiledTube(c, 16, 10, (u, a) => (0.2 - 0.14 * u) * (1 + 0.4 * Math.abs(Math.cos(a)))), dark));
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), new THREE.MeshPhysicalMaterial({ color: 0x0a0806, roughness: 0.05, clearcoat: 1, emissive: 0x2a5a70, emissiveIntensity: 0.4 }));
+      e.position.set(s * 0.95, 0.12, 1.75);
+      this.group.add(e);
+    }
+    const tc = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, -1.6), new THREE.Vector3(0, 0.1, -3.4), new THREE.Vector3(0, -0.25, -5.4), new THREE.Vector3(0, -0.1, -7.2)]);
+    this.group.add(new THREE.Mesh(profiledTube(tc, 34, 8, (u) => 0.16 * (1 - u * 0.93)), dark));
+    // ---- Feelers off its belly, trailing
+    const F = 34;
+    const fc = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.33, 0), new THREE.Vector3(0, -0.66, 0), new THREE.Vector3(0, -1, 0)]);
+    const fg = profiledTube(fc, 20, 5, (u) => 0.02 * (1 - u * 0.7) * (1 + 0.5 * Math.max(0, Math.sin(u * 40))));
+    const fm = new THREE.MeshStandardMaterial({ color: 0x9ad8e8, emissive: 0x3a9ab8, emissiveIntensity: 0.8, roughness: 0.4, transparent: true, opacity: 0.8 });
+    fm.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, this.u);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT;').replace(
+        '#include <begin_vertex>',
+        `vec3 transformed = position; { float d = -position.y; float s = instanceMatrix[3].x * 2.0 + instanceMatrix[3].z;
+          transformed.xz += vec2(sin(uT * 1.5 - d * 4.0 + s), cos(uT * 1.2 - d * 3.4 + s)) * d * d * 0.16; transformed.z -= d * d * 0.3; }`
+      );
+    };
+    fm.customProgramCacheKey = () => 'drifter-feeler';
+    this.feelers = new THREE.InstancedMesh(fg, fm, F);
+    const mt = new THREE.Matrix4();
+    for (let i = 0; i < F; i++) {
+      const a = i * 2.4;
+      const r = 0.55 + (i % 5) * 0.2;
+      const l = 1.6 + (i % 7) * 0.5;
+      mt.compose(new THREE.Vector3(Math.cos(a) * r * 1.3, -0.42, 0.2 + Math.sin(a) * r), new THREE.Quaternion(), new THREE.Vector3(1.4, l, 1.4));
+      this.feelers.setMatrixAt(i, mt);
+    }
+    this.feelers.frustumCulled = false;
+    this.group.add(this.feelers);
+    this.path.getPointAt(0, this.was);
+    this.group.position.copy(this.was);
+  }
+
+  /** Its belly's grip (world). */
+  belly(out: THREE.Vector3): THREE.Vector3 {
+    return this.group.localToWorld(out.copy(Drifter.BELLY));
+  }
+  /** Where it'll be `s` seconds on. */
+  ahead(s: number, out: THREE.Vector3): THREE.Vector3 {
+    return this.path.getPointAt((this.k + s / Drifter.ROUND) % 1, out);
+  }
+
+  update(dt: number): void {
+    this.u.uT.value += dt;
+    this.k = (this.k + dt / Drifter.ROUND) % 1;
+    const p = this.path.getPointAt(this.k, new THREE.Vector3());
+    this.dip += (this.load - this.dip) * Math.min(1, dt * 1.6);
+    p.y += Math.sin(this.u.uT.value * 1.25 - 1.6) * 0.18 - this.dip * 0.7;
+    const f = this.path.getTangentAt(this.k, new THREE.Vector3());
+    const f2 = this.path.getTangentAt((this.k + 0.02) % 1, new THREE.Vector3());
+    const yaw = Math.atan2(f.x, f.z);
+    let turn = Math.atan2(f2.x, f2.z) - yaw;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    this.group.position.copy(p);
+    this.group.rotation.set(-Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)) * 0.7, yaw, -THREE.MathUtils.clamp(turn * 1.7, -0.5, 0.5), 'YXZ');
+    this.vel.subVectors(p, this.was).divideScalar(Math.max(dt, 1e-4));
+    this.was.copy(p);
+    this.group.updateMatrixWorld(true);
+  }
+}
+
+/** A flock of small things turning together in the light: a shape and two wings each, all of it on the card. */
+export class Flock {
+  readonly mesh: THREE.Mesh;
+  private u = { uT: { value: 0 }, uAt: { value: new THREE.Vector3() }, uR: { value: 12 }, uFog: { value: new THREE.Vector3(0.3, 0.36, 0.46) } };
+
+  constructor(n: number, at: THREE.Vector3, r: number, color = 0x2a2036) {
+    this.u.uAt.value.copy(at);
+    this.u.uR.value = r;
+    // Two wings and a body, drawn out to points
+    const v = [0, 0, 0.16, 0, 0, -0.18, 0.34, 0, -0.06, 0, 0, 0.16, -0.34, 0, -0.06, 0, 0, -0.18, 0.02, 0.01, 0.1, -0.02, 0.01, 0.1, 0, 0.01, -0.34];
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    const sd = new Float32Array(n * 3);
+    for (let i = 0; i < n * 3; i++) sd[i] = Math.random();
+    g.setAttribute('sd', new THREE.InstancedBufferAttribute(sd, 3));
+    g.instanceCount = n;
+    const c = new THREE.Color(color);
+    const m = new THREE.ShaderMaterial({
+      uniforms: this.u,
+      vertexShader: `attribute vec3 sd; uniform float uT; uniform vec3 uAt; uniform float uR; varying float vD; varying float vL;
+        vec3 way(float t) { float a = t * (0.42 + sd.x * 0.1) + sd.y * 1.7; float r = uR * (0.6 + 0.4 * sin(t * 0.23 + sd.z * 1.3)) + (sd.x - 0.5) * uR * 0.4;
+          return uAt + vec3(cos(a) * r, sin(t * 0.31 + sd.y * 0.9) * uR * 0.36 + (sd.z - 0.5) * uR * 0.4 + sin(t * 1.3 + sd.x * 6.0) * 0.5, sin(a) * r * 0.85); }
+        void main(){ float t = uT + sd.z * 2.4; vec3 p = way(t); vec3 f = normalize(way(t + 0.12) - p); vec3 s = normalize(cross(vec3(0.0, 1.0, 0.0), f)); vec3 u = cross(f, s);
+          float flap = sin(uT * (9.0 + sd.x * 4.0) + sd.y * 20.0) * (0.55 + 0.45 * sin(uT * 0.9 + sd.z * 9.0));
+          float w = abs(position.x) / 0.34; vec3 q = p + (s * position.x * (1.0 - abs(flap) * 0.2) + u * (position.y + w * flap * 0.3) + f * position.z) * (0.8 + sd.x * 0.6);
+          vL = 0.5 + 0.5 * flap * sign(position.x + 0.001); vec4 mv = viewMatrix * vec4(q, 1.0); vD = -mv.z; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `uniform vec3 uFog; varying float vD; varying float vL; void main(){ vec3 c = vec3(${c.r.toFixed(3)}, ${c.g.toFixed(3)}, ${c.b.toFixed(3)}) + vec3(0.42, 0.34, 0.3) * vL * 0.45; gl_FragColor = vec4(mix(c, uFog, 1.0 - exp(-vD * vD * 0.00016)), 1.0); }`,
+      side: THREE.DoubleSide
+    });
+    this.mesh = new THREE.Mesh(g, m);
+    this.mesh.frustumCulled = false;
+  }
+  update(dt: number): void {
+    this.u.uT.value += dt;
+  }
+}

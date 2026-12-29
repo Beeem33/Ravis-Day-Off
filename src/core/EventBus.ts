@@ -121,6 +121,8 @@ export const Events = {
   Level16Cave: 'level16-cave',
   /** {checkpoint: number} — Level 16 part two again: 0 the cave's mouth, 1 past the first chamber. */
   RestartLevel16b: 'restart-level16b',
+  /** {checkpoint: number} — the sinkhole (the test level) again: 0 the way in, then ledge by ledge. */
+  RestartSinkhole: 'restart-sinkhole',
   /** Through the receiver at the end of the cave: Level 17. */
   Level16Complete: 'level16-complete',
   /** {checkpoint: number} — Level 17 again: 0 the arrival, 1 the hallway, 2 the offices, 3 the boiler room, 4 the records. */
@@ -189,7 +191,9 @@ export const LEVELS = [
   { id: 'level19', n: '19', name: 'THE FLYING LOUNGE', blurb: 'Stowed away on the boss\'s plane: the security, the cockpit, the back door' },
   { id: 'level19b', n: '19 PT 2', name: 'FREEFALL', blurb: 'After him, down through the birds, the planes and the FBI' },
   { id: 'level20', n: '20', name: 'THE BOSS', blurb: 'On the beach, in the ring, with his bare hands' },
-  { id: 'level21', n: '21', name: 'THE RIDE HOME', blurb: 'The van floats, the sun goes down, and nobody has to do anything' }
+  { id: 'level21', n: '21', name: 'THE RIDE HOME', blurb: 'The van floats, the sun goes down, and nobody has to do anything' },
+  // (not part of the running order: only ever started from here)
+  { id: 'sinkhole', n: 'TEST', name: 'THE SINKHOLE', blurb: 'Out of the cave and up the great hole by the grabber: grips, gulpers, and what lives behind the falls' }
 ] as const;
 
 export type LevelId = (typeof LEVELS)[number]['id'];

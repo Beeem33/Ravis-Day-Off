@@ -90,7 +90,7 @@ type Phase = 'play' | 'intro' | 'harvest' | 'end';
  * The world the scene plays in, asked through here so the one scene can play
  * both parts of the level: the canyon (part one) and the cave (part two).
  */
-interface World16 {
+export interface World16 {
   groundY(x: number, z: number): number;
   inLake(x: number, z: number): boolean;
   inCave(x: number, z: number): boolean;
@@ -149,7 +149,7 @@ const BREAK_FREE = 10;
 /** A hound on the tongue hangs by its front end. */
 const NOSE_UP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.42);
 
-interface Hit {
+export interface Hit {
   dist: number;
   point: THREE.Vector3;
   normal: THREE.Vector3;
@@ -162,7 +162,7 @@ interface Hit {
   obj?: THREE.Object3D;
 }
 
-interface Pack {
+export interface Pack {
   trigger: number;
   at: { x: number; z: number }[];
   spawned: boolean;
@@ -175,6 +175,7 @@ interface Puddle {
   mat: THREE.ShaderMaterial;
   x: number;
   z: number;
+  y: number;
   r: number;
   life: number;
   max: number;
@@ -206,7 +207,7 @@ const L_OPEN = grip([-0.03, -0.004, 0.075], [-0.06, 0.12, -1], [0.9, 0.42, -0.1]
 });
 
 /** His hands for the cutting: the karambit in his right, his left holding the thing still. */
-class HarvestHands {
+export class HarvestHands {
   readonly knifeRoot = new THREE.Group();
   readonly knifeHand = new THREE.Group();
   readonly leftRoot = new THREE.Group();
@@ -252,99 +253,99 @@ class HarvestHands {
 // ================================================================ scene
 
 export class Level16Scene extends CombatScene<Level16Data> {
-  private arsenal!: Arsenal;
-  private knife!: KnifeTwirlViewmodel;
-  private drink!: DrinkViewmodel;
+  protected arsenal!: Arsenal;
+  protected knife!: KnifeTwirlViewmodel;
+  protected drink!: DrinkViewmodel;
   /** The two cannons on his arms: the acid on the right, the grabber on the left. */
-  private acidArm!: AlienBlaster;
-  private grabArm!: AlienBlaster;
-  private tablet!: TrackerTablet;
+  protected acidArm!: AlienBlaster;
+  protected grabArm!: AlienBlaster;
+  protected tablet!: TrackerTablet;
   /** Looking out through his helmet's visor. */
-  private visor!: HelmetVisor;
-  private breath!: HelmetBreath;
-  private lens = new FisheyeLens();
+  protected visor!: HelmetVisor;
+  protected breath!: HelmetBreath;
+  protected lens = new FisheyeLens();
   /** His arms doing the breaststroke in the lake. */
-  private swimArms!: SwimArms;
-  private bubbles!: AcidBubbles;
+  protected swimArms!: SwimArms;
+  protected bubbles!: AcidBubbles;
   /** A floating key over the door button and over the tracker, until each is used. */
-  private keyMarks: { door: THREE.Sprite; tablet: THREE.Sprite; card: THREE.Sprite } | null = null;
-  private hands!: HarvestHands;
-  private hud!: FPSHUD;
-  private phase: Phase = 'play';
-  private phaseT = 0;
-  private t = 0;
-  private dead = false;
-  private checkpoint = 0;
-  private hounds: Hound[] = [];
-  private houndHits: THREE.Mesh[] = [];
-  private flung = new Map<Hound, THREE.Vector3>();
+  protected keyMarks: { door: THREE.Sprite; tablet: THREE.Sprite; card: THREE.Sprite } | null = null;
+  protected hands!: HarvestHands;
+  protected hud!: FPSHUD;
+  protected phase: Phase = 'play';
+  protected phaseT = 0;
+  protected t = 0;
+  protected dead = false;
+  protected checkpoint = 0;
+  protected hounds: Hound[] = [];
+  protected houndHits: THREE.Mesh[] = [];
+  protected flung = new Map<Hound, THREE.Vector3>();
   /** Thrown off the grabber and not landed yet: it can't die of it. */
-  private thrown = new Set<Hound>();
+  protected thrown = new Set<Hound>();
   /** When the last slam into the rock was (one per contact, not one a frame). */
-  private slamAt = -9;
-  private slamHinted = false;
+  protected slamAt = -9;
+  protected slamHinted = false;
   /** Bodies dying in acid: going green, smoking. */
-  private greening: { root: THREE.Object3D; t: number; mats: { m: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial; c0: THREE.Color; e0: THREE.Color | null }[] | null }[] = [];
-  private ragdolls: HoundRagdoll[] = [];
+  protected greening: { root: THREE.Object3D; t: number; mats: { m: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial; c0: THREE.Color; e0: THREE.Color | null }[] | null }[] = [];
+  protected ragdolls: HoundRagdoll[] = [];
   /** Each hound's ragdoll (thrown and still alive, or dead), to hit again or stand it up. */
-  private houndRag = new Map<Hound, HoundRagdoll>();
+  protected houndRag = new Map<Hound, HoundRagdoll>();
   /** A thrown one's body's speed last frame: a sudden stop is it hitting something. */
-  private ragPrev = new Map<Hound, THREE.Vector3>();
+  protected ragPrev = new Map<Hound, THREE.Vector3>();
   /** Getting back up off its side, from how it lay. */
-  private gettingUp = new Map<Hound, { q0: THREE.Quaternion; y0: number; t: number }>();
+  protected gettingUp = new Map<Hound, { q0: THREE.Quaternion; y0: number; t: number }>();
   /** The blood's colour in the spray: theirs is yellow-green. */
   protected bloodHue = 0.2;
   // ---- The spiderlings out of its sacs
-  private spiders: Spiderling[] = [];
-  private spiderHits: THREE.Mesh[] = [];
-  private spiderRags: SpiderlingRagdoll[] = [];
-  private broodHinted = false;
+  protected spiders: Spiderling[] = [];
+  protected spiderHits: THREE.Mesh[] = [];
+  protected spiderRags: SpiderlingRagdoll[] = [];
+  protected broodHinted = false;
   // ---- An egg on the end of the grabber, coming in to be eaten
-  private eggGrab: { egg: { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean }; stage: 'reel' | 'eat'; t: number; bites: number } | null = null;
-  private reticle: AlienReticle | null = null;
-  private reticleT = 0;
-  private reticleOn = false;
+  protected eggGrab: { egg: { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean }; stage: 'reel' | 'eat'; t: number; bites: number } | null = null;
+  protected reticle: AlienReticle | null = null;
+  protected reticleT = 0;
+  protected reticleOn = false;
   /** One light for the chasm's pillars, moved to the one nearest him (a light per pillar is a light on every surface). */
-  private pillarLight: THREE.PointLight | null = null;
+  protected pillarLight: THREE.PointLight | null = null;
   /** The cave's eggs' glow: a few lights kept on the eggs nearest him. */
-  private eggLights: THREE.PointLight[] = [];
-  private eggLightT = 0;
+  protected eggLights: THREE.PointLight[] = [];
+  protected eggLightT = 0;
   /** Walking in at the cave's mouth: seconds in (−1 not yet). */
-  private caveWalk = -1;
+  protected caveWalk = -1;
   /** Hounds that have been in acid: when they first touched it. Three seconds and they're gone. */
-  private acidFuse = new Map<Hound, number>();
-  private bloodPools: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; r: number; t: number }[] = [];
-  private packs: Pack[] = [];
-  private traps: MawTrap[] = [];
-  private trapHits: THREE.Mesh[] = [];
-  private heldBy: MawTrap | null = null;
-  private heldBite = 0;
+  protected acidFuse = new Map<Hound, number>();
+  protected bloodPools: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; r: number; t: number }[] = [];
+  protected packs: Pack[] = [];
+  protected traps: MawTrap[] = [];
+  protected trapHits: THREE.Mesh[] = [];
+  protected heldBy: MawTrap | null = null;
+  protected heldBite = 0;
   // ---- the big one
-  private boss!: SpiderBoss;
-  private bossAwake = false;
-  private bossVel = new THREE.Vector3();
-  private bossSide = 1;
-  private bossSideT = 0;
-  private move: BossMove = 'idle';
-  private moveT = 0;
-  private moveI = 0;
-  private moveShots = 0;
-  private lastStomp = 0;
-  private bossTongue!: GrabTongue;
-  private tongueHit!: THREE.Mesh;
-  private tongueHp = 0;
+  protected boss!: SpiderBoss;
+  protected bossAwake = false;
+  protected bossVel = new THREE.Vector3();
+  protected bossSide = 1;
+  protected bossSideT = 0;
+  protected move: BossMove = 'idle';
+  protected moveT = 0;
+  protected moveI = 0;
+  protected moveShots = 0;
+  protected lastStomp = 0;
+  protected bossTongue!: GrabTongue;
+  protected tongueHit!: THREE.Mesh;
+  protected tongueHp = 0;
   /** Its grabber has him: presses of F so far. */
-  private grabbed = false;
-  private presses = 0;
+  protected grabbed = false;
+  protected presses = 0;
   /** A cave crawler has hold of him: how long, the next bite, his tries to tear free. */
-  private seizedBy: Crawler | null = null;
-  private seizeT = 0;
-  private seizeBite = 0;
-  private tearPresses = 0;
-  private seizeHinted = false;
-  private crawlerHinted = false;
+  protected seizedBy: Crawler | null = null;
+  protected seizeT = 0;
+  protected seizeBite = 0;
+  protected tearPresses = 0;
+  protected seizeHinted = false;
+  protected crawlerHinted = false;
   /** Didn't break free: up to its mouth, in, and eaten. */
-  private eating: {
+  protected eating: {
     t: number;
     from: THREE.Vector3;
     /** He's dead (the very end). */
@@ -362,14 +363,14 @@ export class Level16Scene extends CombatScene<Level16Data> {
     swallowed: boolean;
   } | null = null;
   /** His hands up in front of him, shoving at it and shaking. */
-  private panic!: PanicArms;
+  protected panic!: PanicArms;
   /** His hands on a crawler that's on him. */
-  private struggle!: StruggleArms;
+  protected struggle!: StruggleArms;
   /** The tracker's up (M toggles it). */
-  private tabletOn = false;
-  private eatFade: HTMLElement | null = null;
-  private wasSwimming = false;
-  private tree: {
+  protected tabletOn = false;
+  protected eatFade: HTMLElement | null = null;
+  protected wasSwimming = false;
+  protected tree: {
     i: number;
     stage: 'reach' | 'wrap' | 'lift' | 'carry' | 'drag';
     t: number;
@@ -380,101 +381,101 @@ export class Level16Scene extends CombatScene<Level16Data> {
     p0: THREE.Vector3;
     q0: THREE.Quaternion;
   } | null = null;
-  private treeCols: Collider[] = [];
-  private treeUsed: boolean[] = [];
+  protected treeCols: Collider[] = [];
+  protected treeUsed: boolean[] = [];
   // ---- his arms
-  private tongue!: GrabTongue;
-  private holding: Hound | null = null;
+  protected tongue!: GrabTongue;
+  protected holding: Hound | null = null;
   /** What the tongue's got hold of has weight: see GrabRig. */
-  private rig: GrabRig | null = null;
-  private rigWorld: GrabWorld | null = null;
-  private barrel = new THREE.Vector3(0, 0, -1);
-  private prey: Hound | null = null;
-  private whooshAt = -9;
-  private lmbWas = false;
-  private acidShots!: GlowShots;
-  private bossAcid!: GlowShots;
-  private puddles: Puddle[] = [];
-  private markers: Marker[] = [];
-  private drops!: Droplets;
-  private acidLight!: THREE.PointLight;
+  protected rig: GrabRig | null = null;
+  protected rigWorld: GrabWorld | null = null;
+  protected barrel = new THREE.Vector3(0, 0, -1);
+  protected prey: Hound | null = null;
+  protected whooshAt = -9;
+  protected lmbWas = false;
+  protected acidShots!: GlowShots;
+  protected bossAcid!: GlowShots;
+  protected puddles: Puddle[] = [];
+  protected markers: Marker[] = [];
+  protected drops!: Droplets;
+  protected acidLight!: THREE.PointLight;
   /** The acid arm's heat: each glob adds to it, it cools when he lets it be; full, and it's spent a while. */
-  private acidHeat = 0;
+  protected acidHeat = 0;
   /** The cave lamp's next stutter (s); below 0 it's stuttering. */
-  private lampFlicker = 8;
+  protected lampFlicker = 8;
   /** The return station: how many of its three buttons he's pressed, how far up the receiver is, its prompt. */
-  private buttonsDone = 0;
-  private portalPower = 0;
-  private retPrompt = false;
-  private retHinted = false;
-  private acidSpent = 0;
-  private acidIdle = 0;
-  private spentHinted = false;
-  private portalLight!: THREE.PointLight;
-  private lamp!: THREE.SpotLight;
-  private lampSpill!: THREE.PointLight;
-  private lampOn = 0;
-  private hasTablet = false;
-  private harvested = false;
-  private doorT = -1;
-  private underwater = false;
-  private swimHinted = false;
-  private cliffHinted = false;
-  private trapHinted = false;
-  private tabletHinted = 0;
-  private smokeT = 0;
-  private bubbleT = 0;
-  private hissT = 0;
-  private burnT = 0.5;
-  private shake = 0;
-  private flashT = 9;
-  private flash = 0;
-  private lastGrowl = -10;
+  protected buttonsDone = 0;
+  protected portalPower = 0;
+  protected retPrompt = false;
+  protected retHinted = false;
+  protected acidSpent = 0;
+  protected acidIdle = 0;
+  protected spentHinted = false;
+  protected portalLight!: THREE.PointLight;
+  protected lamp!: THREE.SpotLight;
+  protected lampSpill!: THREE.PointLight;
+  protected lampOn = 0;
+  protected hasTablet = false;
+  protected harvested = false;
+  protected doorT = -1;
+  protected underwater = false;
+  protected swimHinted = false;
+  protected cliffHinted = false;
+  protected trapHinted = false;
+  protected tabletHinted = 0;
+  protected smokeT = 0;
+  protected bubbleT = 0;
+  protected hissT = 0;
+  protected burnT = 0.5;
+  protected shake = 0;
+  protected flashT = 9;
+  protected flash = 0;
+  protected lastGrowl = -10;
   // ---- the harvest
-  private harvestOrder = [0, 1];
-  private harvestFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
-  private fallen: (THREE.Group | null)[] = [null, null];
-  private fallV: (THREE.Vector3 | null)[] = [null, null];
+  protected harvestOrder = [0, 1];
+  protected harvestFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  protected fallen: (THREE.Group | null)[] = [null, null];
+  protected fallV: (THREE.Vector3 | null)[] = [null, null];
   /** Where he stands for the graft, which way the big one's lying (out of its mouth), where the cut-off heads land. */
-  private harvestSet: { out: THREE.Vector3; stand: THREE.Vector3; nest: THREE.Vector3[] } | null = null;
-  private gashes: THREE.Mesh[] = [];
-  private strands: THREE.Mesh[] = [];
-  private heldAt = new THREE.Vector3(-0.3, -0.6, -0.25);
-  private leapFrom: { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[] = [];
-  private lastInside = new THREE.Vector3();
-  private nearCols: Collider[] = [];
-  private nearPool: Collider[] = [];
-  private nearAt = new THREE.Vector3(1e9, 0, 0);
-  private trunkGrid = new Map<string, TreeTrunk[]>();
-  private allCols: Collider[] = [];
-  private floorBody!: CANNON.Body;
-  private hemi!: THREE.HemisphereLight;
-  private moon!: THREE.DirectionalLight;
-  private ui!: HTMLElement;
-  private banner!: HTMLElement;
-  private fadeEl!: HTMLElement;
-  private letterbox!: HTMLElement;
-  private murk!: HTMLElement;
-  private vignette!: HTMLElement;
-  private hintEl!: HTMLElement;
-  private unsubs: (() => void)[] = [];
-  private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
-  private clickHandler = (): void => this.onClick();
-  private underLoop: { set(k: number): void; stop(): void } | null = null;
-  private static readonly FOG_AIR = new THREE.Color(0x1b1836);
-  private static readonly shown = new THREE.Color();
-  private static readonly FOG_CAVE = new THREE.Color(0x020204);
+  protected harvestSet: { out: THREE.Vector3; stand: THREE.Vector3; nest: THREE.Vector3[] } | null = null;
+  protected gashes: THREE.Mesh[] = [];
+  protected strands: THREE.Mesh[] = [];
+  protected heldAt = new THREE.Vector3(-0.3, -0.6, -0.25);
+  protected leapFrom: { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[] = [];
+  protected lastInside = new THREE.Vector3();
+  protected nearCols: Collider[] = [];
+  protected nearPool: Collider[] = [];
+  protected nearAt = new THREE.Vector3(1e9, 0, 0);
+  protected trunkGrid = new Map<string, TreeTrunk[]>();
+  protected allCols: Collider[] = [];
+  protected floorBody!: CANNON.Body;
+  protected hemi!: THREE.HemisphereLight;
+  protected moon!: THREE.DirectionalLight;
+  protected ui!: HTMLElement;
+  protected banner!: HTMLElement;
+  protected fadeEl!: HTMLElement;
+  protected letterbox!: HTMLElement;
+  protected murk!: HTMLElement;
+  protected vignette!: HTMLElement;
+  protected hintEl!: HTMLElement;
+  protected unsubs: (() => void)[] = [];
+  protected keyHandler = (e: KeyboardEvent): void => this.onKey(e);
+  protected clickHandler = (): void => this.onClick();
+  protected underLoop: { set(k: number): void; stop(): void } | null = null;
+  protected static readonly FOG_AIR = new THREE.Color(0x1b1836);
+  protected static readonly shown = new THREE.Color();
+  protected static readonly FOG_CAVE = new THREE.Color(0x020204);
   /** Down in the long cave: not black, but near it, and blue. */
-  private static readonly FOG_DEEP = new THREE.Color(0x070a14);
-  private static readonly FOG_WATER = new THREE.Color(0x082a0e);
-  private static readonly HEMI = 1.6;
-  private static readonly MOON = 3.2;
+  protected static readonly FOG_DEEP = new THREE.Color(0x070a14);
+  protected static readonly FOG_WATER = new THREE.Color(0x082a0e);
+  protected static readonly HEMI = 1.6;
+  protected static readonly MOON = 3.2;
 
   constructor(
     ctx: GameContext,
-    private from = 0,
-    /** 1 the canyon; 2 the cave. */
-    private part: 1 | 2 = 1
+    protected from = 0,
+    /** 1 the canyon; 2 the cave; 3 the sinkhole (its own scene, on this one). */
+    protected part: 1 | 2 | 3 = 1
   ) {
     super(ctx);
   }
@@ -488,8 +489,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     RaviVisual.dressBody = dressSuitBody;
     this.scene.background = new THREE.Color(0x000000);
     this.scene.fog = new THREE.FogExp2(Level16Scene.FOG_AIR.getHex(), 0.022);
-    Object.assign(W, this.part === 2 ? CAVE : CANYON);
-    this.level = this.part === 2 ? new Level16CaveBuilder().build() : new Level16Builder().build();
+    Object.assign(W, this.lie());
+    this.level = this.makeLevel();
     const L = this.level;
     this.scene.add(L.group);
     // The trees round the clearing stand in the way until they're torn up
@@ -500,21 +501,18 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.treeUsed.push(false);
     }
     // (in the cave, nothing but the rock itself: its walls as drawn, and its floor)
-    this.world = this.createPhysicsWorld(this.part === 2 ? [] : L.colliders);
-    HoundRagdoll.round = this.part === 2;
+    this.world = this.createPhysicsWorld(this.inRock ? [] : L.colliders);
+    HoundRagdoll.round = this.inRock;
     // (the rock wet and smooth: what lands on a wall slides off it, it doesn't stick)
     if (this.part === 2) this.world.defaultContactMaterial.friction = 0.12;
-    if (this.part === 2) {
+    if (this.inRock) {
       const C = L as Level16Data & Partial<CaveExtras>;
       if (C.caveTri) {
         const rock = new CANNON.Body({ mass: 0, shape: new CANNON.Trimesh(Array.from(C.caveTri.pos), Array.from(C.caveTri.idx)) });
         rock.collisionFilterGroup = HoundRagdoll.ROCK;
         this.world.addBody(rock);
         // A limb starting clear of the rock may touch it; one that starts in it (a leg into a fold) mustn't
-        HoundRagdoll.clear = (p) => {
-          const a = caveOffAxis(p.x, p.z);
-          return a.d < a.w * 0.9 && p.y > caveFloor(p.x, p.z) - 0.05 && p.y < caveRoof(p.x, p.z) - 0.5;
-        };
+        HoundRagdoll.clear = (p) => this.clearOfRock(p);
       }
     }
     // Lighter gravity out here for everything that falls, as for him
@@ -544,7 +542,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
     for (let i = 0; i < 64; i++) this.nearPool.push({ box: new THREE.Box3() });
 
-    this.checkpoint = Math.min(this.from, this.part === 2 ? 1 : 7);
+    this.checkpoint = Math.min(this.from, this.part === 2 ? 1 : this.part === 3 ? 6 : 7);
+
     const start = this.checkpointPose(this.checkpoint);
     this.player = new FPSPlayer(start.pos.clone(), start.yaw, input, audio, bus);
     // Lighter gravity out here: higher, floatier jumps
@@ -556,7 +555,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.player.steepSlides = true;
       // (bar the cliff across the canyon floor: that one he's meant to get up, the pressure gun throwing him at it)
       this.player.climbable = (x, z) => Math.abs(z - CLIFF_Z) < 2.5 && W.outside(x, z) < -0.5;
-    } else {
+    } else if (this.part === 2) {
       // The cave's roof is rock: a jump, or the pressure gun's kick, stops with his head against it
       const C = this.level as Level16Data & Partial<CaveExtras>;
       if (C.caveTri) {
@@ -724,11 +723,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.keyMarks = { door: Level16Scene.keyMarker(), tablet: Level16Scene.keyMarker(), card: Level16Scene.keyMarker() };
     this.scene.add(this.keyMarks.door, this.keyMarks.tablet, this.keyMarks.card);
     this.buildScout();
-    if (this.checkpoint >= 1 || this.part === 2) {
+    if (this.checkpoint >= 1 || this.inRock) {
       this.openDoor(true);
       this.takeTablet(true);
     }
     if (this.part === 2) this.setupCave();
+    else if (this.part === 3) this.setupWorld();
     else if (this.checkpoint >= 7) this.pastTheBoss();
     else if (this.checkpoint >= 5) this.besideTheBoss();
     // Every creature the packs still to come will bring, built now under the loading card
@@ -737,7 +737,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const toCome = this.packs.reduce((n, pk) => n + (pk.spawned ? 0 : pk.at.length), 0) + (this.part === 1 && !this.introDone ? 5 : 0); // (+ the hill's five)
     {
       for (let i = 0; i < toCome; i++) {
-        const h = this.part === 2 ? new Crawler() : new Hound();
+        const h = this.inRock ? new Crawler() : new Hound();
         h.group.position.set(0, -200, 0);
         h.group.visible = false;
         this.scene.add(h.group);
@@ -824,7 +824,48 @@ export class Level16Scene extends CombatScene<Level16Data> {
     clearAir();
   }
 
-  private checkpointPose(c: number): { pos: THREE.Vector3; yaw: number } {
+  // ---- What another place under the same sky changes (SinkholeScene)
+
+  /** Walled and roofed in rock (the cave; the sinkhole). */
+  protected get inRock(): boolean {
+    return this.part !== 1;
+  }
+  protected lie(): World16 {
+    return this.part === 2 ? CAVE : CANYON;
+  }
+  protected makeLevel(): Level16Data {
+    return this.part === 2 ? new Level16CaveBuilder().build() : new Level16Builder().build();
+  }
+  /** Is this point well inside the open, off the rock (for a loose limb to start touching it)? */
+  protected clearOfRock(p: THREE.Vector3): boolean {
+    const a = caveOffAxis(p.x, p.z);
+    return a.d < a.w * 0.9 && p.y > caveFloor(p.x, p.z) - 0.05 && p.y < caveRoof(p.x, p.z) - 0.5;
+  }
+  protected setupWorld(): void {}
+  /** Just before he's moved. */
+  protected beforeMove(_dt: number): void {}
+  /** After everything else each frame. */
+  protected updateWorld(_dt: number): void {}
+  /** One of the creatures that's about its own business this frame, not his: true if it's been seen to. */
+  protected ownBusiness(_h: Hound, _dt: number): boolean {
+    return false;
+  }
+  /** One of them going from `g` to (x, z): would that be over an edge? */
+  protected overEdge(x: number, z: number, g: THREE.Vector3): boolean {
+    return this.part === 1 && inChasm(x, z) && !inChasm(g.x, g.z);
+  }
+  /** Something the tongue can take hold of and haul on, there under his aim (within `clear`). */
+  protected gripAimed(_o: THREE.Vector3, _dir: THREE.Vector3, _clear: number): THREE.Vector3 | null {
+    return null;
+  }
+  /** ...or there on the stretch it's just covered: taken hold of, if so. */
+  protected gripTaken(_a: THREE.Vector3, _b: THREE.Vector3): boolean {
+    return false;
+  }
+  /** How far the tongue goes. */
+  protected reach = 26;
+
+  protected checkpointPose(c: number): { pos: THREE.Vector3; yaw: number } {
     const at = (x: number, z: number, yaw: number): { pos: THREE.Vector3; yaw: number } => ({ pos: V(x, W.groundY(x, z), z), yaw });
     if (this.part === 2) return c >= 1 ? at(6, -54, 0) : this.level.start;
     switch (c) {
@@ -845,7 +886,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private buildUI(): void {
+  protected buildUI(): void {
     const el = document.createElement('div');
     el.id = 'intro-ui';
     el.innerHTML = `
@@ -871,7 +912,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.fadeEl = el.querySelector('.intro-fade')!;
   }
 
-  private setObjective(text: string): void {
+  protected setObjective(text: string): void {
     if (this.banner.textContent === text) return;
     this.banner.textContent = text;
     this.banner.classList.remove('show');
@@ -879,20 +920,20 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (text) this.banner.classList.add('show');
   }
 
-  private hintTimer = 0;
-  private hint(text: string, sec = 5): void {
+  protected hintTimer = 0;
+  protected hint(text: string, sec = 5): void {
     this.hintEl.textContent = text;
     this.hintEl.style.opacity = '1';
     this.hintTimer = sec;
   }
 
-  private cinema(on: boolean): void {
+  protected cinema(on: boolean): void {
     this.letterbox.classList.toggle('open', !on);
     if (on) this.hud.hide();
     else this.hud.show();
   }
 
-  private get playable(): boolean {
+  protected get playable(): boolean {
     return this.phase === 'play' && this.player.alive;
   }
 
@@ -901,7 +942,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Something else has the prompt (a maw, its grabber): leave it be. */
-  private get promptBusy(): boolean {
+  protected get promptBusy(): boolean {
     return !!this.heldBy || this.grabbed;
   }
 
@@ -953,6 +994,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
     if (this.phase === 'play' || this.dead) {
       this.refreshNear();
+      this.beforeMove(dt);
       p.update(dt, this.allCols);
       this.keepInside();
     }
@@ -1025,7 +1067,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.updateGreening(dt);
     this.updateHarvestPrompt();
     this.updateNote();
-    if (this.part === 2) this.updateCave(dt);
+    if (this.inRock) this.updateCave(dt);
     if (this.phase === 'play') this.maybeIntro();
     if (this.phase === 'intro') this.updateIntro(dt);
     if (this.phase === 'harvest') this.updateHarvest(dt);
@@ -1053,6 +1095,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       rd.update(dt);
       if (rd.done) this.ragdolls.splice(i, 1);
     }
+    this.updateWorld(dt);
     this.updateBloodPools(dt);
     this.decals.update(dt);
     this.particles.update(dt);
@@ -1063,7 +1106,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     input.endFrame();
   }
 
-  private refreshNear(): void {
+  protected refreshNear(): void {
     const p = this.player.position;
     if (this.nearAt.distanceToSquared(p) > 1 || this.allCols.length === 0) {
       this.nearAt.copy(p);
@@ -1089,7 +1132,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** How hard he's breathing: fighting for his life, running or swimming, or just walking about. */
-  private effort(): number {
+  protected effort(): number {
     const p = this.player;
     const by = (g: THREE.Object3D, r: number): boolean => g.position.distanceToSquared(p.position) < r * r;
     const fight =
@@ -1102,11 +1145,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
     return fight ? 1 : p.sprinting || p.swimming ? 0.45 : 0;
   }
 
-  private keepInside(): void {
+  protected keepInside(): void {
     const p = this.player;
     if (!p.alive) return;
     const pos = p.position;
-    if (this.part === 2) {
+    if (this.inRock) {
       W.confine(pos, 0.38);
       return;
     }
@@ -1140,7 +1183,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   // ============================================================ the markers
 
   /** A key, floating: "E" in a rounded box with a little arrow under it, always drawn on top. */
-  private static keyMarker(): THREE.Sprite {
+  protected static keyMarker(): THREE.Sprite {
     const c = document.createElement('canvas');
     c.width = 128;
     c.height = 160;
@@ -1175,7 +1218,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Over the door button until it's pressed, over the tracker until it's picked up, when he's near enough to see them. */
-  private updateMarkers(): void {
+  protected updateMarkers(): void {
     const m = this.keyMarks;
     if (!m) return;
     const L = this.level;
@@ -1190,7 +1233,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ the station
 
-  private updateDoor(dt: number): void {
+  protected updateDoor(dt: number): void {
     const L = this.level;
     const p = this.player;
     const d = L.door;
@@ -1223,7 +1266,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * starts to move. Nothing with a light in it is touched (that would change
    * every shader), and anything hidden here is put back exactly as it was.
    */
-  private sealStation(): void {
+  protected sealStation(): void {
     const L = this.level;
     if (L.roomFar) L.roomFar.obj.visible = this.player.camera.position.distanceTo(L.roomFar.at) < L.roomFar.r;
     const room = L.stationRoom;
@@ -1254,10 +1297,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
       this.sealedOff.add(c);
     }
   }
-  private sealable: THREE.Object3D[] | null = null;
-  private sealedOff = new Set<THREE.Object3D>();
+  protected sealable: THREE.Object3D[] | null = null;
+  protected sealedOff = new Set<THREE.Object3D>();
 
-  private openDoor(instant: boolean): void {
+  protected openDoor(instant: boolean): void {
     const d = this.level.door;
     d.buttonMat.emissive.setHex(0x20ff40);
     d.buttonMat.emissiveIntensity = 1.2;
@@ -1280,7 +1323,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ the tracker
 
-  private updateTabletPickup(dt: number): void {
+  protected updateTabletPickup(dt: number): void {
     const L = this.level;
     L.tablet.beacon.emissiveIntensity = Math.sin(this.t * 6) > 0.3 ? 3 : 0.2;
     this.smokeT -= dt;
@@ -1296,7 +1339,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     } else if (this.doorT >= 0 && !this.promptBusy) this.hud.setPrompt(null);
   }
 
-  private takeTablet(silent: boolean): void {
+  protected takeTablet(silent: boolean): void {
     this.hasTablet = true;
     this.level.tablet.obj.visible = false;
     this.hud.setPrompt(null);
@@ -1310,7 +1353,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ maws
 
-  private updateTraps(dt: number): void {
+  protected updateTraps(dt: number): void {
     const p = this.player;
     const pos = p.position;
     for (const m of this.traps) {
@@ -1364,12 +1407,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private release(): void {
+  protected release(): void {
     this.heldBy = null;
     this.player.stunned = this.grabbed;
   }
 
-  private hurtTrap(m: MawTrap, dmg: number, point: THREE.Vector3, dir: THREE.Vector3): void {
+  protected hurtTrap(m: MawTrap, dmg: number, point: THREE.Vector3, dir: THREE.Vector3): void {
     this.drops.burst(point, dir.clone().negate().setY(0.5), 10, 2.5, 0xa01828);
     if (m.state === 'dead') return;
     m.hp -= dmg;
@@ -1385,7 +1428,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ hounds
 
-  private updatePacks(): void {
+  protected updatePacks(): void {
     const z = this.player.position.z;
     for (const pk of this.packs) {
       if (pk.spawned) continue;
@@ -1395,16 +1438,16 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The packs' creatures, built at load (see enter). */
-  private packPool: Hound[] = [];
+  protected packPool: Hound[] = [];
 
   /** One of the creatures built at load, or a new one if they've run out. */
-  private takeHound(): Hound {
-    const h = this.packPool.pop() ?? (this.part === 2 ? new Crawler() : new Hound());
+  protected takeHound(): Hound {
+    const h = this.packPool.pop() ?? (this.inRock ? new Crawler() : new Hound());
     h.group.visible = true;
     return h;
   }
 
-  private spawnPack(pk: Pack): void {
+  protected spawnPack(pk: Pack): void {
     pk.spawned = true;
     if (!pk.at.length) return; // nothing to bring (and nothing to screech from)
     pk.at.forEach((s, i) => {
@@ -1433,7 +1476,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Its feet coming down at a gallop: heard, and what they kick up. */
-  private houndStep(h: Hound): void {
+  protected houndStep(h: Hound): void {
     if (!h.strode) return;
     const g = h.group.position;
     const big = h.group.scale.x;
@@ -1443,7 +1486,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.drops.burst(g.clone().add(V(0, 0.08, 0)), V(-Math.sin(h.yaw) * 0.8, 0.9, -Math.cos(h.yaw) * 0.8), big > 1.3 ? 9 : 5, 2.2 * big, 0x4a4660);
   }
 
-  private updateHounds(dt: number): void {
+  protected updateHounds(dt: number): void {
     const p = this.player;
     const pp = p.position;
     const tmp = new THREE.Vector3();
@@ -1476,6 +1519,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
         h.animate(dt, this.t);
         continue;
       }
+      if (!h.ragdoll && this.ownBusiness(h, dt)) continue;
       if (h.ragdoll) {
         this.updateThrown(h);
         continue;
@@ -1617,7 +1661,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       }
       const nx = g.x + h.vel.x * dt;
       const nz = g.z + h.vel.z * dt;
-      if (this.part === 1 && inChasm(nx, nz) && !inChasm(g.x, g.z)) {
+      if (this.overEdge(nx, nz, g)) {
         // At the edge: no further (they can't see, but they know where the ground stops)
         h.vel.set(0, 0, 0);
         if (h.state === 'lunge') h.state = 'recover';
@@ -1662,7 +1706,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * never killed by this: only a slam into the rock kills one he's got hold of.
    */
   /** The rock over (x, z): the cave's roof as drawn, found looking straight up from just over the floor. */
-  private roofOver(x: number, z: number, floor: number): number {
+  protected roofOver(x: number, z: number, floor: number): number {
     this.raycaster.set(V(x, floor + 1.2, z), V(0, 1, 0));
     this.raycaster.far = 14;
     const hit = this.raycaster.intersectObjects(this.level.shootables, false)[0];
@@ -1676,7 +1720,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * at him low and fast, weaving; close, it stops and puts its arms out, and if
    * he's still there when they've reached him it has him.
    */
-  private updateCrawler(h: Crawler, dt: number): void {
+  protected updateCrawler(h: Crawler, dt: number): void {
     const p = this.player;
     const pp = p.position;
     const g = h.group.position;
@@ -1789,8 +1833,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
       g.x -= (dx / dist) * (0.95 - dist);
       g.z -= (dz / dist) * (0.95 - dist);
     }
-    g.x += h.vel.x * dt;
-    g.z += h.vel.z * dt;
+    if (h.mode === 'ceiling' || !this.overEdge(g.x + h.vel.x * dt, g.z + h.vel.z * dt, g)) {
+      g.x += h.vel.x * dt;
+      g.z += h.vel.z * dt;
+    }
     W.confine(g, h.mode === 'ceiling' ? 0.9 : 0.6);
     if (h.mode !== 'ceiling' && h.mode !== 'drop') g.y = W.groundY(g.x, g.z);
     h.group.rotation.set(0, h.yaw, h.roll);
@@ -1811,7 +1857,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** It has him: its arms round him, its jaws at his face. */
-  private crawlerSeize(h: Crawler): void {
+  protected crawlerSeize(h: Crawler): void {
     this.seizedBy = h;
     h.mode = 'grab';
     h.modeT = 0;
@@ -1833,7 +1879,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * him; his view dragged round onto its jaws. It bites; he hammers F to tear
    * free (or shoots it, or burns it); too slow and it eats him.
    */
-  private updateSeize(dt: number): void {
+  protected updateSeize(dt: number): void {
     const h = this.seizedBy;
     if (!h) return;
     const p = this.player;
@@ -1908,7 +1954,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private endSeize(freed: boolean): void {
+  protected endSeize(freed: boolean): void {
     const h = this.seizedBy;
     this.seizedBy = null;
     this.struggle.release(freed);
@@ -1922,12 +1968,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Back inside the passage (out of the rock) before it goes limp: a body started in the rock sticks there. */
-  private intoCave(h: Hound): void {
+  protected intoCave(h: Hound): void {
     W.confine(h.group.position, 0.7);
     h.group.updateMatrixWorld(true);
   }
 
-  private hurtHound(h: Hound, dmg: number, point: THREE.Vector3, dir: THREE.Vector3, acid = false, o: { knock?: number; mercy?: boolean } = {}): void {
+  protected hurtHound(h: Hound, dmg: number, point: THREE.Vector3, dir: THREE.Vector3, acid = false, o: { knock?: number; mercy?: boolean } = {}): void {
     if (!acid) {
       this.drops.burst(point, dir.clone().negate().setY(0.3), 12, 3, ALIEN_BLOOD);
       this.alienSpatter(point, dir, h.alive ? dmg >= 2 || h.hp - dmg <= 0 : dmg >= 1.5);
@@ -1981,7 +2027,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       const v = fv ? fv.clone() : h.knock.clone().add(V(0, o.knock !== undefined ? 1.5 + o.knock * 0.3 : 3.2 + Math.min(dmg, 6) * 0.5, 0)).add(h.vel.clone().multiplyScalar(0.5));
       h.group.rotation.x = 0;
       h.group.rotation.z = 0;
-      if (this.part === 2) this.intoCave(h);
+      if (this.inRock) this.intoCave(h);
       const rd = new HoundRagdoll(this.world, h, v);
       this.houndRag.set(h, rd);
       rd.onRest = (at) => {
@@ -1992,7 +2038,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     } else {
       // Its legs go and it falls over into it, limp, and goes green through as the acid takes it
       this.bloodPool(h.group.position.x, h.group.position.z, 1.3, 0x7ab01a);
-      if (this.part === 2) this.intoCave(h);
+      if (this.inRock) this.intoCave(h);
       const rd = new HoundRagdoll(this.world, h, V(0, 0.3, 0).add(h.vel.clone().multiplyScalar(0.3)), 1);
       this.houndRag.set(h, rd);
       rd.topple();
@@ -2019,7 +2065,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   // ============================================================ blood, the way a man's goes
 
   /** Their blood thrown from a hit: on whatever's behind (rocks, trees, the station) and splashed over the ground past it. */
-  private alienSpatter(point: THREE.Vector3, dir: THREE.Vector3, big: boolean): void {
+  protected alienSpatter(point: THREE.Vector3, dir: THREE.Vector3, big: boolean): void {
     this.spatter(point, dir, big);
     const d = V(dir.x, 0, dir.z);
     if (d.lengthSq() < 1e-4) d.set(0, 0, 1);
@@ -2033,7 +2079,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** A splat of it on the ground at (x, z), lying on the slope there. */
-  private groundSplat(at: THREE.Vector3, size: number, kind: 'blood' | 'pool', stretch?: THREE.Vector3): void {
+  protected groundSplat(at: THREE.Vector3, size: number, kind: 'blood' | 'pool', stretch?: THREE.Vector3): void {
     if (W.inLake(at.x, at.z) || (this.part === 1 && inChasm(at.x, at.z))) return;
     const y = W.groundY(at.x, at.z);
     if (y > at.y + 1) return;
@@ -2046,7 +2092,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   // ============================================================ the spiderlings
 
   /** Out of a burst sac at `at`: `n` of them, flung out and down. */
-  private hatch(at: THREE.Vector3, n: number): void {
+  protected hatch(at: THREE.Vector3, n: number): void {
     const b = this.boss;
     this.drops.burst(at, V(0, 0.5, 0), 26, 3.5, 0xffa060);
     for (let k = 0; k < n; k++) {
@@ -2063,7 +2109,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private hurtSpider(s: Spiderling, point: THREE.Vector3, dir: THREE.Vector3, k: number, acid = false): void {
+  protected hurtSpider(s: Spiderling, point: THREE.Vector3, dir: THREE.Vector3, k: number, acid = false): void {
     if (!s.alive) return;
     s.alive = false;
     s.state = 'dead';
@@ -2084,7 +2130,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** At him, weaving, low and fast; a leap and a bite at the end. Acid on the ground melts them. */
-  private updateSpiders(dt: number): void {
+  protected updateSpiders(dt: number): void {
     for (let i = this.spiderRags.length - 1; i >= 0; i--) {
       this.spiderRags[i].update(dt);
       if (this.spiderRags[i].done) this.spiderRags.splice(i, 1);
@@ -2163,7 +2209,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   // ============================================================ an egg on the grabber
 
   /** An uneaten egg the tongue passes through between a and b, or null. */
-  private eggOnSegment(a: THREE.Vector3, b: THREE.Vector3, r = 0.6): { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean } | null {
+  protected eggOnSegment(a: THREE.Vector3, b: THREE.Vector3, r = 0.6): { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean } | null {
     const C = this.level as Level16Data & Partial<CaveExtras>;
     const ab = b.clone().sub(a);
     const l2 = Math.max(1e-6, ab.lengthSq());
@@ -2180,7 +2226,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * its shell, give or take a hand's width), nearest first; none past
    * `clear` (the first rock or body along the ray), so none behind a wall.
    */
-  private eggUnderAim(o: THREE.Vector3, dir: THREE.Vector3, clear: number): { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean } | null {
+  protected eggUnderAim(o: THREE.Vector3, dir: THREE.Vector3, clear: number): { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean } | null {
     const C = this.level as Level16Data & Partial<CaveExtras>;
     let best: { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean } | null = null;
     let bd = Infinity;
@@ -2200,7 +2246,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The tongue's got an egg: off the wall, on its way in. */
-  private grabEgg(egg: { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean }): void {
+  protected grabEgg(egg: { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean }): void {
     egg.eaten = true;
     egg.mesh.userData.grabbed = true;
     this.scene.attach(egg.mesh);
@@ -2216,7 +2262,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Reeled in to the grabber's mouth; then the mouth eats it, bite by bite, and he heals. */
-  private updateEggGrab(dt: number): void {
+  protected updateEggGrab(dt: number): void {
     const E = this.eggGrab!;
     const T = this.tongue;
     const arm = this.grabArm;
@@ -2289,12 +2335,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ the reticle
 
-  private reticleTarget = false;
+  protected reticleTarget = false;
   /** The egg the grabber's tongue was aimed at, if any. */
-  private tongueEgg: { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean } | null = null;
+  protected tongueEgg: { mesh: THREE.Object3D; at: THREE.Vector3; eaten: boolean } | null = null;
 
   /** The alien arms' crosshair: up while they're out, the guns' put away; it looks for something alive under it. */
-  private updateReticle(dt: number, on: boolean): void {
+  protected updateReticle(dt: number, on: boolean): void {
     if (!this.reticle) this.reticle = new AlienReticle(this.ctx.uiRoot);
     this.reticleOn = on;
     this.reticle.visible = on;
@@ -2305,7 +2351,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       const cam = this.player.camera;
       const dir = cam.getWorldDirection(new THREE.Vector3());
       const h = this.trace(cam.position, dir, 35, true);
-      this.reticleTarget = (!!h && ['hound', 'spider', 'boss', 'trap', 'tongue'].includes(h.kind) && !(h.kind === 'hound' && !h.hound?.alive)) || (this.part === 2 && !!this.eggUnderAim(cam.position, dir, h ? h.dist : 35));
+      this.reticleTarget = (!!h && ['hound', 'spider', 'boss', 'trap', 'tongue'].includes(h.kind) && !(h.kind === 'hound' && !h.hound?.alive)) || (this.inRock && !!this.eggUnderAim(cam.position, dir, h ? h.dist : 35)) || !!this.gripAimed(cam.position, dir, h ? h.dist : 38);
     }
     this.reticle.update(dt, {
       acid: this.acidArm.recoil,
@@ -2316,9 +2362,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
     });
   }
 
-  private lent: { c: number; i: number; d: number } | null = null;
+  protected lent: { c: number; i: number; d: number } | null = null;
   /** The chasm's light over the pillar nearest him; the cave's over its nearest eggs. */
-  private updateLocalLights(dt: number): void {
+  protected updateLocalLights(dt: number): void {
     const pp = this.player.position;
     if (this.pillarLight) {
       let best = PILLARS[0];
@@ -2365,7 +2411,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private knifeSlash(): void {
+  protected knifeSlash(): void {
     const p = this.player.position;
     const f = this.player.forwardDir();
     for (const h of this.hounds) {
@@ -2394,7 +2440,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * on the end while he holds the button — swing it about with the mouse,
    * let go and it's thrown.
    */
-  private updateArms(dt: number, canFire: boolean): void {
+  protected updateArms(dt: number, canFire: boolean): void {
     const { input } = this.ctx;
     const p = this.player;
     // ---- Acid
@@ -2436,13 +2482,15 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (lmb && !this.lmbWas && T.state === 'idle' && this.grabArm.stow < 0.1) {
       // Out along where he's aiming
       const dir = p.camera.getWorldDirection(new THREE.Vector3());
-      const aim = this.trace(p.camera.position, dir, 30, true);
-      let at = aim ? aim.point : p.camera.position.clone().addScaledVector(dir, 30);
+      const aim = this.trace(p.camera.position, dir, this.reach + 4, true);
+      let at = aim ? aim.point : p.camera.position.clone().addScaledVector(dir, this.reach + 4);
+      const grip = this.gripAimed(p.camera.position, dir, aim ? aim.dist : this.reach + 4);
       // In the cave: an egg he's got the crosshair right on, in plain sight (not behind rock), the tongue goes for it
-      this.tongueEgg = this.part === 2 ? this.eggUnderAim(p.camera.position, dir, aim ? aim.dist : 30) : null;
+      this.tongueEgg = this.inRock && !grip ? this.eggUnderAim(p.camera.position, dir, aim ? aim.dist : 30) : null;
       // A hound he's on, or as good as: it goes after that one
-      this.prey = this.tongueEgg ? null : (aim?.hound ?? this.houndUnderAim(p.camera.position, dir, aim ? aim.dist : 30));
-      if (this.tongueEgg) at = this.tongueEgg.at.clone();
+      this.prey = this.tongueEgg || grip ? null : (aim?.hound ?? this.houndUnderAim(p.camera.position, dir, aim ? aim.dist : 30));
+      if (grip) at = grip.clone();
+      else if (this.tongueEgg) at = this.tongueEgg.at.clone();
       else if (this.prey) at = this.midOf(this.prey, new THREE.Vector3());
       T.shoot(at);
       this.grabArm.recoil = 1;
@@ -2459,13 +2507,14 @@ export class Level16Scene extends CombatScene<Level16Data> {
       const a = new THREE.Vector3();
       const step = T.advance(dt, a);
       this.grabArm.recoil = Math.max(this.grabArm.recoil, 0.6);
+      if (this.gripTaken(a, T.tip)) return;
       const h = this.trace(a, T.dir, step, true);
       // An egg it gets to before anything else in the way: the one he aimed at, or one square on its line.
       // (Eggs sit on the rock, so the rock just behind the one he aimed at doesn't count as in the way.)
       const reach = h ? before + h.dist : T.len;
       const aimed = this.tongueEgg;
       let egg = aimed && !aimed.eaten && aimed.at.distanceTo(T.from) <= reach + 0.45 ? aimed : null;
-      if (!egg && this.part === 2) egg = this.eggOnSegment(a, h ? h.point : T.tip, 0.38);
+      if (!egg && this.inRock) egg = this.eggOnSegment(a, h ? h.point : T.tip, 0.38);
       // ...or a hound it brushes past before it gets there
       const near = egg || (h?.kind === 'hound' && h.hound?.alive) ? null : this.houndBrushed(a, h ? h.point : T.tip);
       if (egg) this.grabEgg(egg);
@@ -2488,7 +2537,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
         T.state = 'back';
         this.ctx.audio.squelchPop();
         this.drops.burst(h.point, h.normal, 6, 1.5, 0xc04a8a);
-      } else if (T.len > 26 || !lmb) T.state = 'back';
+      } else if (T.len > this.reach || !lmb) T.state = 'back';
       if (T.state !== 'out') {
         this.tongueEgg = null;
         this.prey = null;
@@ -2500,12 +2549,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The middle of a hound, as it stands. */
-  private midOf(h: Hound, out: THREE.Vector3): THREE.Vector3 {
+  protected midOf(h: Hound, out: THREE.Vector3): THREE.Vector3 {
     return h.ragdoll ? (this.houndRag.get(h)?.torsoAt(out) ?? out.copy(h.group.position)) : out.set(0, HOUND_MID, 0).applyQuaternion(h.group.quaternion).add(h.group.position);
   }
 
   /** The hound a shot at the crosshair's meant for: the one it only just misses, in plain sight. */
-  private houndUnderAim(o: THREE.Vector3, dir: THREE.Vector3, clear: number): Hound | null {
+  protected houndUnderAim(o: THREE.Vector3, dir: THREE.Vector3, clear: number): Hound | null {
     let best: Hound | null = null;
     let score = 1;
     const c = new THREE.Vector3();
@@ -2526,7 +2575,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** A hound the tongue goes by near enough to catch, on its way from `a` to `b`. */
-  private houndBrushed(a: THREE.Vector3, b: THREE.Vector3): Hound | null {
+  protected houndBrushed(a: THREE.Vector3, b: THREE.Vector3): Hound | null {
     const ab = b.clone().sub(a);
     const l2 = Math.max(1e-6, ab.lengthSq());
     const c = new THREE.Vector3();
@@ -2540,7 +2589,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** What a held hound comes up against: the lie of the land, the trees and rocks, the cave round it. */
-  private grabWorld(): GrabWorld {
+  protected grabWorld(): GrabWorld {
     if (this.rigWorld) return this.rigWorld;
     const up = V(0, 1, 0);
     const was = new THREE.Vector3();
@@ -2556,7 +2605,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
         const hd = this.holding;
         const crawls = hd instanceof Crawler;
         let out: THREE.Vector3 | null = null;
-        if (this.part === 2) {
+        if (this.inRock) {
           was.copy(q);
           W.confine(q, crawls ? 0.95 : 0.6);
           if (was.distanceToSquared(q) > 1e-6) out = q.clone().sub(was).setY(0).normalize();
@@ -2565,9 +2614,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
         const low = crawls ? HOUND_MID + 0.25 : 0.4;
         if (q.y < fl + low) {
           const n = W.normal(q.x, fl, q.z);
-          if (this.part === 2 || n.y > 0.5) {
+          if (this.inRock || n.y > 0.5) {
             q.y = fl + low;
-            out ??= this.part === 2 ? up : n;
+            out ??= this.inRock ? up : n;
           } else {
             // (up against the foot of a wall: out from it, not up it)
             q.addScaledVector(n, Math.min(0.5, (fl + low - q.y) * n.y + 0.05));
@@ -2592,7 +2641,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** On the end of the tongue: hauled about after where he looks, hung by the scruff, kicking. */
-  private swingHeld(dt: number, hd: Hound, rig: GrabRig, lmb: boolean): void {
+  protected swingHeld(dt: number, hd: Hound, rig: GrabRig, lmb: boolean): void {
     const p = this.player;
     const T = this.tongue;
     if (!hd.alive || !lmb || rig.slipped) {
@@ -2637,14 +2686,14 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The hound where the rig has it, its nose up (hung by its front end). */
-  private seatHound(hd: Hound, rig: GrabRig): void {
+  protected seatHound(hd: Hound, rig: GrabRig): void {
     const g = hd.group;
     g.quaternion.copy(rig.q);
     if (!(hd instanceof Crawler)) g.quaternion.multiply(NOSE_UP);
     g.position.set(0, -HOUND_MID, 0).applyQuaternion(g.quaternion).add(rig.at);
   }
 
-  private takeHold(h: Hound): void {
+  protected takeHold(h: Hound): void {
     const T = this.tongue;
     const at = this.midOf(h, new THREE.Vector3());
     // (caught on its way through the air, or lying where it was thrown: it's the tongue's now, not the fall's)
@@ -2696,7 +2745,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Let go of what's on the end: thrown (`throwIt`) or just dropped as the tongue comes back. */
-  private dropHeld(stillHeld: boolean): void {
+  protected dropHeld(stillHeld: boolean): void {
     const h = this.holding;
     const rig = this.rig;
     this.holding = null;
@@ -2707,7 +2756,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       if (p.alive) rig.launch(p.camera.getWorldDirection(new THREE.Vector3()), V(p.velocity.x, 0, p.velocity.z), 24);
       const v = rig.v.clone();
       if (h.alive) {
-        if (this.part === 2) this.intoCave(h);
+        if (this.inRock) this.intoCave(h);
         // (tumbling as hard as it's thrown)
         const rd = new HoundRagdoll(this.world, h, v, 5 + v.length() * 0.45);
         this.ragdolls.push(rd);
@@ -2728,7 +2777,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * enough and it bursts against it, dead, blood across the rock; less hard
    * and it's hurt, a smear where it hit; gently, nothing.
    */
-  private slamHeld(hd: Hound, c: GrabContact): void {
+  protected slamHeld(hd: Hound, c: GrabContact): void {
     if (c.speed < SLAM_HURT || this.t - this.slamAt < 0.25) return;
     this.slamAt = this.t;
     const n = c.normal;
@@ -2763,7 +2812,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * outline; its real wall bulges in front of that or folds back behind):
    * found looking back at it along `n` from in front. Null if there's no mesh there.
    */
-  private onRock(at: THREE.Vector3, n: THREE.Vector3): { point: THREE.Vector3; normal: THREE.Vector3; obj: THREE.Object3D } | null {
+  protected onRock(at: THREE.Vector3, n: THREE.Vector3): { point: THREE.Vector3; normal: THREE.Vector3; obj: THREE.Object3D } | null {
     this.raycaster.set(at.clone().addScaledVector(n, 1.4), n.clone().negate());
     this.raycaster.far = 3.4;
     const w = this.raycaster.intersectObjects(this.level.shootables, false)[0];
@@ -2773,7 +2822,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     return { point: w.point.clone(), normal: nn, obj: w.object };
   }
 
-  private wallSplat(at: THREE.Vector3, n: THREE.Vector3, d: THREE.Vector3, big: boolean, obj?: THREE.Object3D): void {
+  protected wallSplat(at: THREE.Vector3, n: THREE.Vector3, d: THREE.Vector3, big: boolean, obj?: THREE.Object3D): void {
     if (!obj) {
       const r = this.onRock(at, n);
       if (r) {
@@ -2808,7 +2857,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * it); it bowls over any it flies into; once it's lain still a moment it
    * gets back up.
    */
-  private updateThrown(h: Hound): void {
+  protected updateThrown(h: Hound): void {
     const rd = this.houndRag.get(h);
     if (!rd) {
       h.ragdoll = false;
@@ -2866,7 +2915,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Bodies dying in acid: through green, glowing faintly, smoking. */
-  private updateGreening(dt: number): void {
+  protected updateGreening(dt: number): void {
     for (let i = this.greening.length - 1; i >= 0; i--) {
       const b = this.greening[i];
       b.t += dt;
@@ -2901,13 +2950,13 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private retract(T: GrabTongue): void {
+  protected retract(T: GrabTongue): void {
     if (T === this.tongue && this.holding) this.dropHeld(false);
     if (T.state !== 'idle') T.state = 'back';
   }
 
   /** Both tongues: his from where his cannon's mouth is now, the arm having moved. */
-  private updateTongues(dt: number): void {
+  protected updateTongues(dt: number): void {
     if (this.tongue.state !== 'idle') {
       this.grabArm.muzzleWorld(this.tongue.from);
       this.grabArm.barrelWorld(this.barrel);
@@ -2922,7 +2971,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ acid
 
-  private buildPools(): void {
+  protected buildPools(): void {
     for (let i = 0; i < 280; i++) {
       const mat = puddleMaterial(Math.random() * 40);
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2, 10, 10), mat);
@@ -2930,7 +2979,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       mesh.visible = false;
       mesh.renderOrder = 3;
       this.scene.add(mesh);
-      this.puddles.push({ mesh, mat, x: 0, z: 0, r: 1, life: 0, max: 1, enemy: false, burn: 0 });
+      this.puddles.push({ mesh, mat, x: 0, z: 0, y: 0, r: 1, life: 0, max: 1, enemy: false, burn: 0 });
     }
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xff5a20, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
     for (let i = 0; i < 48; i++) {
@@ -2949,7 +2998,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * wall (the ground there far above the splash), out from the wall to the
    * floor at its foot. Its height there.
    */
-  private floorAt(x: number, y: number, z: number): { x: number; z: number; y: number } {
+  protected floorAt(x: number, y: number, z: number): { x: number; z: number; y: number } {
     let gy = W.groundY(x, z);
     if (gy <= y + 0.6) return { x, z, y: gy };
     const n = W.normal(x, y, z).setY(0);
@@ -2968,7 +3017,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * ground round its middle at height `y0`: where the ground steps up a wall
    * or drops away, the outline's pulled in short of it rather than climbing it.
    */
-  private drape(cx: number, cz: number, r: number, u: number, v: number, y0: number, out: THREE.Vector3): THREE.Vector3 {
+  protected drape(cx: number, cz: number, r: number, u: number, v: number, y0: number, out: THREE.Vector3): THREE.Vector3 {
     let s = 1;
     let x = cx + u * r;
     let z = cz + v * r;
@@ -2982,7 +3031,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     return out.set(x, THREE.MathUtils.clamp(gy, y0 - 0.45, y0 + 0.45), z);
   }
 
-  private spawnPuddle(x0: number, z0: number, r: number, enemy: boolean, life = 6, fromY = Infinity): void {
+  protected spawnPuddle(x0: number, z0: number, r: number, enemy: boolean, life = 6, fromY = Infinity): void {
     const f = this.floorAt(x0, fromY, z0);
     const x = f.x;
     const z = f.z;
@@ -2991,6 +3040,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     const pd = this.puddles.reduce((a, b) => (b.life < a.life ? b : a));
     pd.x = x;
     pd.z = z;
+    pd.y = y0;
     pd.r = r;
     pd.life = life;
     pd.max = life;
@@ -3010,8 +3060,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.ctx.audio.gooSplat(Math.hypot(x - this.player.position.x, z - this.player.position.z));
   }
 
-  private static poolTex: THREE.CanvasTexture | null = null;
-  private bloodPool(x: number, z: number, r: number, color: number): void {
+  protected static poolTex: THREE.CanvasTexture | null = null;
+  protected bloodPool(x: number, z: number, r: number, color: number): void {
     if (!Level16Scene.poolTex) {
       const c = document.createElement('canvas');
       c.width = c.height = 128;
@@ -3057,7 +3107,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Spreading out from the middle (the geometry's in world space, so it grows about its own centre). */
-  private updateBloodPools(dt: number): void {
+  protected updateBloodPools(dt: number): void {
     for (const b of this.bloodPools) {
       if (b.t >= 3) continue;
       b.t += dt;
@@ -3072,7 +3122,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private mark(x: number, z: number, r: number, land: number): void {
+  protected mark(x: number, z: number, r: number, land: number): void {
     const m = this.markers.find((k) => k.land < 0);
     if (!m) return;
     m.t = 0;
@@ -3082,7 +3132,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     m.mesh.visible = true;
   }
 
-  private updateAcid(dt: number): void {
+  protected updateAcid(dt: number): void {
     const p = this.player;
     const pp = p.position;
     const seg = new THREE.Vector3();
@@ -3171,7 +3221,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
         if (!h.alive || h.held || this.flung.has(h)) continue;
         if (h instanceof Crawler && (h.mode === 'ceiling' || h.mode === 'drop')) continue;
         const g = h.group.position;
-        if (Math.hypot(g.x - pd.x, g.z - pd.z) > r + 0.3) continue;
+        if (Math.hypot(g.x - pd.x, g.z - pd.z) > r + 0.3 || Math.abs(g.y - pd.y) > 2.5) continue;
         if (!this.acidFuse.has(h)) this.acidFuse.set(h, this.t);
       }
       // Maws in it die
@@ -3198,7 +3248,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     } else this.burnT = Math.min(this.burnT, 0.5);
   }
 
-  private acidHit(s: GlowShot, h: Hit, dir: THREE.Vector3): void {
+  protected acidHit(s: GlowShot, h: Hit, dir: THREE.Vector3): void {
     this.drops.burst(h.point, h.normal, 14, 2.6, ACID);
     if (h.kind === 'hound' && h.hound) {
       if (!this.acidFuse.has(h.hound)) this.acidFuse.set(h.hound, this.t - 0.5);
@@ -3222,7 +3272,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * drags it along the ground through where he's standing (jump it, or get
    * out of the way).
    */
-  private updateBoss(dt: number): void {
+  protected updateBoss(dt: number): void {
     const b = this.boss;
     const p = this.player;
     if (!b.alive) {
@@ -3383,19 +3433,19 @@ export class Level16Scene extends CombatScene<Level16Data> {
         break;
     }
   }
-  private sprayHinted = false;
-  private mortarPts: { x: number; z: number }[] = [];
+  protected sprayHinted = false;
+  protected mortarPts: { x: number; z: number }[] = [];
   /** Under half its health: angrier. */
-  private bossHalf(): boolean {
+  protected bossHalf(): boolean {
     return this.boss.hp < this.boss.maxHp * 0.5;
   }
-  private treeHitT = -10;
-  private treeR = 12;
+  protected treeHitT = -10;
+  protected treeR = 12;
   /** The spray: where it comes from, which way, how many arcs. */
-  private spray = { o: new THREE.Vector3(), base: 0, arcs: 6, step: 2.4 };
-  private grabHinted = false;
+  protected spray = { o: new THREE.Vector3(), base: 0, arcs: 6, step: 2.4 };
+  protected grabHinted = false;
 
-  private startMove(m: BossMove): void {
+  protected startMove(m: BossMove): void {
     this.move = m;
     this.moveT = 0;
     this.moveShots = 0;
@@ -3481,7 +3531,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** One glob of acid on a high arc from the acid arm to (x, z), landing in `tf` seconds; a ring there till it does. */
-  private lob(x: number, z: number, r: number, tf: number, life = 6, ring = true): void {
+  protected lob(x: number, z: number, r: number, tf: number, life = 6, ring = true): void {
     const from = this.boss.muzzle(0);
     const y = W.groundY(x, z);
     const v = V((x - from.x) / tf, (y - from.y) / tf + 0.5 * ACID_G * tf, (z - from.z) / tf);
@@ -3493,7 +3543,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The tree: the tongue to it, round it, it comes down across the way, and it's dragged at him. */
-  private updateTreeDrag(dt: number): void {
+  protected updateTreeDrag(dt: number): void {
     const tr = this.tree;
     const b = this.boss;
     const T = this.bossTongue;
@@ -3624,7 +3674,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Its grabber has him: pulled in toward its mouth; F, again and again, to tear free. */
-  private seize(): void {
+  protected seize(): void {
     this.grabbed = true;
     this.presses = 0;
     this.gripT = 0;
@@ -3639,10 +3689,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.hud.setPrompt(`[ F ] BREAK FREE  ${BREAK_FREE}`);
   }
 
-  private gripT = 0;
+  protected gripT = 0;
   /** How fast it's dragging him in, m/s. */
-  private gripPull = 4;
-  private updateBossGrip(dt: number): void {
+  protected gripPull = 4;
+  protected updateBossGrip(dt: number): void {
     if (!this.grabbed) return;
     const p = this.player;
     const b = this.boss;
@@ -3701,7 +3751,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * his legs hanging out of its mouth, kicking, as it chews him down — mouth
    * open, jaws shut, again and again — and swallows.
    */
-  private startEat(): void {
+  protected startEat(): void {
     const p = this.player;
     this.grabbed = false;
     this.hud.setPrompt(null);
@@ -3735,7 +3785,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private updateEat(dt: number): void {
+  protected updateEat(dt: number): void {
     const e = this.eating;
     if (!e) return;
     const p = this.player;
@@ -3836,7 +3886,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The gun out of his hand: tumbling down past his feet to the ground. */
-  private dropGun(): void {
+  protected dropGun(): void {
     const e = this.eating!;
     const p = this.player;
     const kind = this.arsenal.kind;
@@ -3854,7 +3904,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.arsenal.held.stow = 1;
   }
 
-  private updateDroppedGun(dt: number): void {
+  protected updateDroppedGun(dt: number): void {
     const e = this.eating;
     if (!e?.gun || e.gunDown) return;
     const g = e.gun;
@@ -3875,7 +3925,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Cut to outside: his body, head first in its mouth, legs out; the camera off to one side of it. */
-  private cutToChewing(M: THREE.Vector3, F: THREE.Vector3): void {
+  protected cutToChewing(M: THREE.Vector3, F: THREE.Vector3): void {
     const e = this.eating!;
     const p = this.player;
     e.cut = true;
@@ -3906,7 +3956,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * His body, head first `ins` metres into its mouth, legs drooping out of
    * it; `kick` 0..1 how hard his legs are going.
    */
-  private poseEaten(rig: RaviRig, lips: THREE.Vector3, F: THREE.Vector3, ins: number, kick: number, t: number): void {
+  protected poseEaten(rig: RaviRig, lips: THREE.Vector3, F: THREE.Vector3, ins: number, kick: number, t: number): void {
     // Out of its mouth and sagging down under his own weight
     const out = F.clone().add(V(0, -0.35, 0)).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), out.clone().negate());
@@ -3927,7 +3977,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     rig.apply();
   }
 
-  private hurtTongue(dmg: number): void {
+  protected hurtTongue(dmg: number): void {
     if (this.move !== 'grab' || this.bossTongue.state !== 'out') return;
     this.tongueHp -= dmg;
     this.drops.burst(this.bossTongue.tip.clone(), V(0, 0.5, 0), 6, 2, BOSS_BLOOD);
@@ -3941,14 +3991,14 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.stagger();
   }
 
-  private stagger(): void {
+  protected stagger(): void {
     this.move = 'stagger';
     this.moveT = 0;
     this.ctx.audio.giantRoar(0.9, this.player.position.distanceTo(this.boss.at));
     this.shake = Math.max(this.shake, 0.4);
   }
 
-  private wakeBoss(): void {
+  protected wakeBoss(): void {
     this.bossAwake = true;
     this.checkpoint = Math.max(this.checkpoint, 4);
     this.ctx.audio.giantRoar(1, this.player.position.distanceTo(this.boss.at));
@@ -3960,7 +4010,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.lightning(1);
   }
 
-  private hurtBoss(dmg: number, point: THREE.Vector3, dir: THREE.Vector3, head: boolean): void {
+  protected hurtBoss(dmg: number, point: THREE.Vector3, dir: THREE.Vector3, head: boolean): void {
     const b = this.boss;
     this.drops.burst(point, dir.clone().negate().setY(0.2), head ? 14 : 8, 3, BOSS_BLOOD);
     if (!b.alive) return;
@@ -3997,7 +4047,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ ballistics
 
-  private trace(o: THREE.Vector3, dir: THREE.Vector3, far: number, creatures: boolean): Hit | null {
+  protected trace(o: THREE.Vector3, dir: THREE.Vector3, far: number, creatures: boolean): Hit | null {
     let best: Hit | null = null;
     {
       const step = 0.6;
@@ -4110,7 +4160,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ the harvest
 
-  private updateHarvestPrompt(): void {
+  protected updateHarvestPrompt(): void {
     if (this.boss.alive || this.harvested || this.phase !== 'play' || !this.player.alive) return;
     if (this.boss.deadT < 2) return;
     const pp = this.player.position;
@@ -4132,7 +4182,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (this.ctx.input.wasPressed('KeyE')) this.startHarvest(best);
   }
 
-  private startHarvest(i: number): void {
+  protected startHarvest(i: number): void {
     this.phase = 'harvest';
     this.phaseT = 0;
     this.harvestOrder = [i, 1 - i];
@@ -4193,12 +4243,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The blaster that the cannon off boss arm i goes on: its right arm's (the acid) on his right. */
-  private armFor(i: number): AlienBlaster {
+  protected armFor(i: number): AlienBlaster {
     return i === 0 ? this.acidArm : this.grabArm;
   }
 
   /** Off: the cannon comes away in the world, raw at both ends. */
-  private severCannon(i: number): THREE.Group {
+  protected severCannon(i: number): THREE.Group {
     const b = this.boss;
     const f = b.sever(i, this.scene);
     const back = rawStump(0.088);
@@ -4221,7 +4271,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * themselves at him on their feelers, and leap: one arm knocked back, then
    * the other; they wind on, light up, and he turns them over and makes fists.
    */
-  private updateHarvest(dt: number): void {
+  protected updateHarvest(dt: number): void {
     const t = this.phaseT;
     const b = this.boss;
     const cam = this.player.camera;
@@ -4539,7 +4589,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Cannon i let go of: through the air to where it'll lie, in `T` seconds. */
-  private toss(i: number, T: number): void {
+  protected toss(i: number, T: number): void {
     const f = this.fallen[i]!;
     if (f.parent !== this.scene) this.scene.attach(f);
     const to = this.harvestSet!.nest[i];
@@ -4547,7 +4597,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.fallV[i] = V(d.x / T, (d.y + 7 * T * T) / T, d.z / T);
   }
 
-  private endHarvest(): void {
+  protected endHarvest(): void {
     this.harvested = true;
     this.phase = 'play';
     this.phaseT = 0;
@@ -4591,7 +4641,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ the portal
 
-  private updatePortal(dt: number): void {
+  protected updatePortal(dt: number): void {
     const P = this.level.portal;
     if (this.part === 2) {
       this.updateReturn(dt);
@@ -4616,7 +4666,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * bring the receiver up, a column of light in its hoop; once it's up, onto
    * the pad and he's gone.
    */
-  private updateReturn(dt: number): void {
+  protected updateReturn(dt: number): void {
     const C = this.level as Level16Data & Partial<CaveExtras>;
     const R = C.ret;
     const P = this.level.portal;
@@ -4673,7 +4723,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * in the reader, the button goes green; press it, and the gate opens. Then
    * in he goes, it shuts behind him, and the rest of the level loads (part two).
    */
-  private updateGate(dt: number): void {
+  protected updateGate(dt: number): void {
     const L = this.level;
     const G = L.gate;
     const S = L.scout;
@@ -4795,21 +4845,21 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if ((g.state === 'open' || g.state === 'opening') && L.caveGate.disabled && this.phase === 'play' && p.alive && p.position.z < O - 1.1 && Math.abs(p.position.x - gp.x) < 3) this.enterCave();
   }
 
-  private gateState: { state: 'locked' | 'ready' | 'opening' | 'open'; t: number; dust: number; pressing: boolean; klaxon: { stop(): void } | null } = { state: 'locked', t: 0, dust: 0, pressing: false, klaxon: null };
-  private gateHand: GateHand | null = null;
-  private hasCard = false;
-  private gatePrompt = false;
+  protected gateState: { state: 'locked' | 'ready' | 'opening' | 'open'; t: number; dust: number; pressing: boolean; klaxon: { stop(): void } | null } = { state: 'locked', t: 0, dust: 0, pressing: false, klaxon: null };
+  protected gateHand: GateHand | null = null;
+  protected hasCard = false;
+  protected gatePrompt = false;
   /** Where the card's hanging (world), till he takes it. */
-  private cardAt = new THREE.Vector3(0, -999, 0);
+  protected cardAt = new THREE.Vector3(0, -999, 0);
   /** His own hands are at something: whatever's on his arms or in them is down out of the way (0..1). */
-  private handsFull = 0;
+  protected handsFull = 0;
 
   /**
    * The one with the card: sat against their crate in an orange suit, legs
    * out, head fallen forward, one hand in their lap; the card on a cord round
    * their neck, its light still going.
    */
-  private buildScout(): void {
+  protected buildScout(): void {
     const S = this.level.scout;
     if (!S) return;
     this.gateHand = new GateHand(this.player.camera, keycard().obj);
@@ -4867,14 +4917,14 @@ export class Level16Scene extends CombatScene<Level16Data> {
       if (this.hasCard) this.stripCard();
     });
   }
-  private scoutCord: THREE.Object3D | null = null;
+  protected scoutCord: THREE.Object3D | null = null;
 
-  private stripCard(): void {
+  protected stripCard(): void {
     if (this.level.scout) this.level.scout.card.obj.visible = false;
     if (this.scoutCord) this.scoutCord.visible = false;
   }
 
-  private takeCard(): void {
+  protected takeCard(): void {
     this.hasCard = true;
     this.stripCard();
     this.ctx.audio.pocket();
@@ -4884,7 +4934,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.hint('KEYCARD — "SURVEY 2, CAVE ACCESS". THE READER IS ON THE GATE', 6);
   }
 
-  private useGate(what: 'card' | 'press', at: THREE.Vector3): void {
+  protected useGate(what: 'card' | 'press', at: THREE.Vector3): void {
     this.hud.setPrompt(null);
     this.gateState.pressing = what === 'press';
     this.player.cinematic = true;
@@ -4892,7 +4942,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.gateHand!.start(what, at);
   }
 
-  private gateEvent(e: 'in' | 'read' | 'press' | 'done'): void {
+  protected gateEvent(e: 'in' | 'read' | 'press' | 'done'): void {
     const G = this.level.gate!;
     const g = this.gateState;
     const audio = this.ctx.audio;
@@ -4924,7 +4974,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
   }
 
-  private enterCave(): void {
+  protected enterCave(): void {
     this.phase = 'end';
     this.caveWalk = 0;
     this.player.cinematic = true;
@@ -4941,7 +4991,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The big one's arms on his: both cannons, out. */
-  private giveArms(): void {
+  protected giveArms(): void {
     for (const arm of [this.acidArm, this.grabArm]) {
       arm.grip = 1;
       arm.open = 0;
@@ -4959,7 +5009,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Its body in the way, where it fell. */
-  private layCorpse(): void {
+  protected layCorpse(): void {
     const b = this.boss;
     const c = Math.abs(Math.cos(b.yaw));
     const s = Math.abs(Math.sin(b.yaw));
@@ -4974,7 +5024,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * Starting in the clearing with the big one already dead: it's lying there.
    * Not cut up yet (5): he does that. Or it is (6): its cannons are his.
    */
-  private besideTheBoss(): void {
+  protected besideTheBoss(): void {
     const b = this.boss;
     b.alive = false;
     b.hp = 0;
@@ -4992,7 +5042,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Starting past the clearing (the chasm's checkpoint): the big one's dead and its cannons are his. */
-  private pastTheBoss(): void {
+  protected pastTheBoss(): void {
     this.scene.remove(this.boss.group);
     this.boss.alive = false;
     this.boss.deadT = 99;
@@ -5002,7 +5052,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** Part two: in the cave, already armed, the big one long behind him; its packs, its eggs, its drips. */
-  private setupCave(): void {
+  protected setupCave(): void {
     const C = this.level as Level16Data & Partial<CaveExtras>;
     this.introDone = true;
     this.scene.remove(this.boss.group);
@@ -5032,7 +5082,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /** The cave's eggs (E: eaten, he heals) and its drips. */
-  private updateCave(dt: number): void {
+  protected updateCave(dt: number): void {
     const C = this.level as Level16Data & Partial<CaveExtras>;
     const p = this.player;
     const eye = p.camera.position;
@@ -5081,9 +5131,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
       });
     }
   }
-  private cavePrompt = false;
+  protected cavePrompt = false;
 
-  private finish(): void {
+  protected finish(): void {
     this.phase = 'end';
     this.phaseT = 0;
     this.player.cinematic = true;
@@ -5103,7 +5153,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ progress
 
-  private updateCheckpoints(): void {
+  protected updateCheckpoints(): void {
     const p = this.player.position;
     if (!this.player.alive || this.phase !== 'play') return;
     let c = this.checkpoint;
@@ -5121,13 +5171,13 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (c !== this.checkpoint) this.checkpoint = c;
   }
 
-  private updateHints(dt: number): void {
+  protected updateHints(dt: number): void {
     const p = this.player.position;
     if (this.hintTimer > 0) {
       this.hintTimer -= dt;
       if (this.hintTimer <= 0) this.hintEl.style.opacity = '0';
     }
-    if (this.phase !== 'play' || this.part === 2) return;
+    if (this.phase !== 'play' || this.part !== 1) return;
     if (!this.chasmHinted && this.harvested && p.z < -141) {
       this.chasmHinted = true;
       this.hint('TOO FAR TO JUMP — SHOTGUN [2], JUMP, THEN A PRESSURE SHOT [RMB] LOOKING DOWN AND BACK', 9);
@@ -5144,10 +5194,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ the atmosphere
 
-  private static readonly look = new THREE.Vector3();
-  private near = new THREE.Color();
-  private fill: THREE.DirectionalLight | null = null;
-  private lightning(strength = 0.7): void {
+  protected static readonly look = new THREE.Vector3();
+  protected near = new THREE.Color();
+  protected fill: THREE.DirectionalLight | null = null;
+  protected lightning(strength = 0.7): void {
     this.flash = strength;
     const a = Math.random() * Math.PI * 2;
     this.level.sky.uniforms.uFlashDir.value.set(Math.cos(a), Math.sin(a));
@@ -5156,7 +5206,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.later(1.2 + Math.random() * 1.8, () => this.ctx.audio.thunder(400 + Math.random() * 600));
   }
 
-  private updateAtmosphere(dt: number): void {
+  protected updateAtmosphere(dt: number): void {
     const L = this.level;
     const p = this.player;
     const fog = this.scene.fog as THREE.FogExp2;
@@ -5268,11 +5318,11 @@ export class Level16Scene extends CombatScene<Level16Data> {
     L.planets.forEach((pl, i) => (pl.rotation.y = this.t * 0.004 * (i + 1)));
   }
 
-  private splash(at: THREE.Vector3, n: number): void {
+  protected splash(at: THREE.Vector3, n: number): void {
     this.drops.burst(at, V(0, 1, 0), n, 3, 0x7aff5a);
   }
 
-  private applyShake(dt: number): void {
+  protected applyShake(dt: number): void {
     this.shake = Math.max(0, this.shake - dt * 1.6);
     if (this.shake <= 0) return;
     const s = this.shake * this.shake * 0.025;
@@ -5281,22 +5331,22 @@ export class Level16Scene extends CombatScene<Level16Data> {
     cam.rotation.y += (Math.random() - 0.5) * s;
   }
 
-  private timers: { at: number; fn: () => void }[] = [];
-  private later(sec: number, fn: () => void): void {
+  protected timers: { at: number; fn: () => void }[] = [];
+  protected later(sec: number, fn: () => void): void {
     this.timers.push({ at: this.t + sec, fn });
   }
 
-  private onClick(): void {
+  protected onClick(): void {
     if (this.dead) this.restart();
   }
 
   // ============================================================ the pack on the hill
 
-  private intro: { t: number; alpha: Hound; pack: { h: Hound; from: THREE.Vector3; to: THREE.Vector3; at: number }[]; q0: THREE.Quaternion } | null = null;
-  private introDone = false;
+  protected intro: { t: number; alpha: Hound; pack: { h: Hound; from: THREE.Vector3; to: THREE.Vector3; at: number }[]; q0: THREE.Quaternion } | null = null;
+  protected introDone = false;
 
   /** Out of the station, a few steps: up on the hill ahead, one of them. */
-  private maybeIntro(): void {
+  protected maybeIntro(): void {
     if (this.introDone || this.doorT < 3 || !this.player.alive || this.player.position.z > 128.5) return;
     this.introDone = true;
     const p = this.player;
@@ -5357,7 +5407,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * there, its mouth working; thunder; then heads come up over the hill
    * behind it, five of them. It screams, and they all come down at him.
    */
-  private updateIntro(dt: number): void {
+  protected updateIntro(dt: number): void {
     const I = this.intro;
     if (!I) return;
     I.t += dt;
@@ -5492,7 +5542,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (t > 9.0) this.endIntro();
   }
 
-  private endIntro(): void {
+  protected endIntro(): void {
     const I = this.intro;
     if (!I) return;
     this.intro = null;
@@ -5526,10 +5576,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   // ============================================================ the explorer's note
 
-  private noteEl: HTMLElement | null = null;
+  protected noteEl: HTMLElement | null = null;
 
   /** By the body: E to read what he wrote; E again (or walking off) to put it down. */
-  private updateNote(): void {
+  protected updateNote(): void {
     const N = this.level.note;
     const p = this.player;
     const near = this.playable && p.position.distanceTo(N.at) < 2.2;
@@ -5542,7 +5592,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (this.ctx.input.wasPressed('KeyE')) this.openNote();
   }
 
-  private openNote(): void {
+  protected openNote(): void {
     this.ctx.audio.pocket();
     const el = document.createElement('div');
     el.style.cssText =
@@ -5561,12 +5611,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.hud.setPrompt(null);
   }
 
-  private closeNote(): void {
+  protected closeNote(): void {
     this.noteEl?.remove();
     this.noteEl = null;
   }
 
-  private onKey(e: KeyboardEvent): void {
+  protected onKey(e: KeyboardEvent): void {
     if (this.dead) {
       if (e.code === 'Escape') this.ctx.bus.emit(Events.ReturnToMenu);
       else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.restart();
@@ -5575,10 +5625,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (e.code === 'Escape' && this.phase === 'end') this.ctx.bus.emit(Events.ReturnToMenu);
   }
 
-  private chasmHinted = false;
+  protected chasmHinted = false;
 
-  private restart(): void {
-    this.ctx.bus.emit(this.part === 2 ? Events.RestartLevel16b : Events.RestartLevel16, { checkpoint: this.checkpoint });
+  protected restart(): void {
+    this.ctx.bus.emit(this.part === 3 ? Events.RestartSinkhole : this.part === 2 ? Events.RestartLevel16b : Events.RestartLevel16, { checkpoint: this.checkpoint });
   }
 
   /** The creatures that only turn up mid-level: their shaders paid for under the loading card. */

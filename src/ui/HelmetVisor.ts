@@ -64,6 +64,11 @@ export class HelmetVisor {
   private swayY = 0;
   private drops: Drop[] = [];
   private wetT = 0;
+  /** Blood on the outside of the glass: the canvas it's on, what's running down it, and how long till it's worn off. */
+  private gore: HTMLCanvasElement | null = null;
+  private runs: { x: number; y: number; r: number; v: number; left: number }[] = [];
+  private goreT = 0;
+  private goreStep = 0;
   private redraw = 0;
   private onResize = (): void => {
     // (once it's stopped changing size: a window dragged bigger fires this all the way)
@@ -107,6 +112,7 @@ export class HelmetVisor {
     this.frame.style.transform = `translate(${this.swayX.toFixed(1)}px, ${this.swayY.toFixed(1)}px)`;
     this.glass.style.transform = `translate(${(-this.swayX * 0.55).toFixed(1)}px, ${(-this.swayY * 0.55).toFixed(1)}px)`;
     this.stepDrops(dt);
+    this.stepGore(dt);
   }
 
   /** Just out of the water: drops on the glass for a few seconds. */
@@ -115,6 +121,108 @@ export class HelmetVisor {
     const W = window.innerWidth;
     const H = window.innerHeight;
     for (let i = 0; i < 70; i++) this.drops.push({ x: Math.random() * W, y: Math.random() * H * 0.9, r: 2 + Math.random() * 7, v: 0, trail: 0 });
+  }
+
+  /**
+   * Blood thrown over the glass: `n` splats of it round (x, y) (0..1 across and down it), and what runs off
+   * them. It stays a good while; the last of it goes slowly.
+   */
+  bleed(n: number, x = 0.5, y = 0.5, spread = 0.35): void {
+    if (!this.gore) {
+      this.gore = document.createElement('canvas');
+      this.gore.width = 960;
+      this.gore.height = 540;
+      this.gore.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';
+      this.el.insertBefore(this.gore, this.fog);
+    }
+    this.goreT = 16;
+    this.gore.style.opacity = '1';
+    const g = this.gore.getContext('2d')!;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = Math.pow(Math.random(), 0.7) * spread;
+      const cx = (x + Math.cos(a) * d) * 960;
+      const cy = (y + Math.sin(a) * d * 0.9) * 540;
+      const r = 6 + Math.pow(Math.random(), 2.2) * 46;
+      this.splat(g, cx, cy, r, a);
+      if (r > 14 && Math.random() < 0.7) this.runs.push({ x: cx + (Math.random() - 0.5) * r, y: cy + r * 0.4, r: 2 + Math.random() * r * 0.13, v: 20 + Math.random() * 60, left: 60 + Math.random() * 300 });
+    }
+  }
+  /** One of them: a blot with a ragged edge thrown out one way, thick (dark) in the middle and at its rim. */
+  private splat(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, way: number): void {
+    const N = 64;
+    const fingers = Array.from({ length: 6 }, (_, i) => ({ a: i < 2 ? way + (Math.random() - 0.5) * 0.7 : Math.random() * 6.28, k: (i < 2 ? 0.5 : 0.15) + Math.random() * 0.45, n: 24 + Math.random() * 60 }));
+    const path = (k: number): void => {
+      g.beginPath();
+      for (let i = 0; i <= N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        let q = 0.74 + 0.08 * Math.sin(a * 2 + cx) + 0.05 * Math.sin(a * 5 + cy) + 0.025 * Math.sin(a * 13 + cx);
+        for (const f of fingers) q += Math.pow(Math.max(0, Math.cos(a - f.a)), f.n) * f.k;
+        q *= r * k;
+        const px = cx + Math.cos(a) * q;
+        const py = cy + Math.sin(a) * q;
+        if (i) g.lineTo(px, py);
+        else g.moveTo(px, py);
+      }
+      g.closePath();
+    };
+    g.fillStyle = 'rgba(58, 0, 6, 0.86)';
+    path(1);
+    g.fill();
+    const gr = g.createRadialGradient(cx - r * 0.2, cy - r * 0.25, 0, cx, cy, r);
+    gr.addColorStop(0, 'rgba(168, 10, 18, 0.75)');
+    gr.addColorStop(0.7, 'rgba(120, 4, 12, 0.7)');
+    gr.addColorStop(1, 'rgba(70, 0, 8, 0)');
+    g.fillStyle = gr;
+    path(0.86);
+    g.fill();
+    // Wet: a light on it
+    g.fillStyle = 'rgba(255, 190, 180, 0.35)';
+    g.beginPath();
+    g.ellipse(cx - r * 0.3, cy - r * 0.36, r * 0.16, r * 0.07, -0.6, 0, Math.PI * 2);
+    g.fill();
+    // Flecks thrown off it
+    g.fillStyle = 'rgba(96, 2, 10, 0.9)';
+    for (let i = 0; i < 9; i++) {
+      const a = way + (Math.random() - 0.5) * 1.5;
+      const d = r * (1.1 + Math.random() * 2.1);
+      g.beginPath();
+      g.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 0.8 + Math.random() * r * 0.08, 0.7 + Math.random() * r * 0.05, a, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  private stepGore(dt: number): void {
+    if (!this.gore || this.goreT <= 0) return;
+    this.goreT -= dt;
+    this.goreStep += dt;
+    if (this.goreT <= 0) {
+      this.gore.getContext('2d')!.clearRect(0, 0, 960, 540);
+      this.gore.style.opacity = '0';
+      this.runs.length = 0;
+      return;
+    }
+    if (this.goreT < 9) this.gore.style.opacity = (this.goreT / 9).toFixed(2);
+    if (this.goreStep < 1 / 30) return;
+    const s = Math.min(0.1, this.goreStep);
+    this.goreStep = 0;
+    const g = this.gore.getContext('2d')!;
+    for (let i = this.runs.length - 1; i >= 0; i--) {
+      const d = this.runs[i];
+      // (it goes in fits: held up, then away)
+      const go = d.v * s * (0.25 + 1.1 * Math.max(0, Math.sin(d.y * 0.05 + d.x)));
+      g.strokeStyle = 'rgba(104, 3, 12, 0.8)';
+      g.lineWidth = d.r;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(d.x, d.y);
+      d.x += Math.sin(d.y * 0.03 + d.r * 9) * 0.5;
+      d.y += go;
+      g.lineTo(d.x, d.y);
+      g.stroke();
+      d.left -= go;
+      d.r *= 1 - s * 0.12;
+      if (d.left <= 0 || d.y > 545) this.runs.splice(i, 1);
+    }
   }
 
   /** Faded in as it's put on, out as it's taken off (seconds). */

@@ -3034,7 +3034,7 @@ export class Level16Builder {
 // ================================================================ more textures
 
 /** Foliage: a mass of small overlapping leaves, each lit along its middle. Grey: the instances tint it. */
-function leafTexture(): THREE.CanvasTexture {
+export function leafTexture(): THREE.CanvasTexture {
   const S = 256;
   const c = makeCanvas(S, S);
   const g = c.getContext('2d')!;
@@ -3108,7 +3108,7 @@ function barkTexture(): THREE.CanvasTexture {
 }
 
 /** A fern frond on transparent: a central rib, paired leaflets curving out along it. */
-function frondTexture(): THREE.CanvasTexture {
+export function frondTexture(): THREE.CanvasTexture {
   const W = 128;
   const H = 512;
   const c = makeCanvas(W, H);

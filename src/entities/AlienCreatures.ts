@@ -179,7 +179,7 @@ export function profiledTube(curve: THREE.Curve<THREE.Vector3>, segs: number, ra
 }
 
 /** A ring of teeth round a rim, pointing in (and a little out of the mouth). */
-function teethRing(n: number, rim: number, len: number, thick: number, lean: number, z = 0): THREE.BufferGeometry {
+export function teethRing(n: number, rim: number, len: number, thick: number, lean: number, z = 0): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2 + hash(i, n) * 0.2;
@@ -207,7 +207,7 @@ function teethRing(n: number, rim: number, len: number, thick: number, lean: num
  * rings of hooked teeth inside it, a throat going back into the dark.
  * `glow` lights the throat in that colour.
  */
-function mouth(radius: number, depth: number, skin: THREE.Material, opts: { teeth?: number; glow?: number; lip?: number; inner?: number } = {}): { group: THREE.Group; core: THREE.Mesh | null; flare: THREE.Group } {
+export function mouth(radius: number, depth: number, skin: THREE.Material, opts: { teeth?: number; glow?: number; lip?: number; inner?: number } = {}): { group: THREE.Group; core: THREE.Mesh | null; flare: THREE.Group } {
   const group = new THREE.Group();
   const flare = new THREE.Group();
   group.add(flare);

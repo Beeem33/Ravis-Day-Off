@@ -115,6 +115,8 @@ export class FPSPlayer {
   steepSlides = false;
   /** Where a face can still be scrambled up as before (a cliff a level means him to get up with a blast). */
   climbable: ((x: number, z: number) => boolean) | null = null;
+  /** Open ground further over his feet than this is rock beside him (a ledge's face), not a floor he's sunk into: he isn't lifted on to it. */
+  noLift = Infinity;
   /** Rock over him at (x, z) (a cave's roof): the top of his head stops under it, however he's going up. */
   ceiling: ((x: number, z: number) => number) | null = null;
   /** Sliding down a face this frame: downhill, flat (set by moveVertical, acted on in update). */
@@ -661,7 +663,7 @@ export class FPSPlayer {
     }
     if (this.ground) {
       const g = this.ground(pos.x, pos.z);
-      if (pos.y < g) {
+      if (pos.y < g && g - feetWere < this.noLift) {
         pos.y = g;
         if (this.velocity.y <= 0) {
           if (this.faceAt(pos.x, pos.z)) {

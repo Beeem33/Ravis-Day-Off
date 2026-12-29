@@ -218,7 +218,7 @@ export function hard(g: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 /** A sheet of rock: `rows` of points for each of `cols` along it, cut into lengths. */
-function sheet(cols: number, rows: number, at: (i: number, j: number, p: THREE.Vector3) => number, flip: boolean, per: number, skip?: (p: THREE.Vector3) => boolean): THREE.BufferGeometry[] {
+export function sheet(cols: number, rows: number, at: (i: number, j: number, p: THREE.Vector3) => number, flip: boolean, per: number, skip?: (p: THREE.Vector3) => boolean): THREE.BufferGeometry[] {
   const n = rows + 1;
   const pos = new Float32Array((cols + 1) * n * 3);
   const col = new Float32Array((cols + 1) * n * 3);

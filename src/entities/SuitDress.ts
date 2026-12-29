@@ -102,6 +102,35 @@ function wearOn(rig: RaviRig, bone: string, o: THREE.Object3D): void {
 
 let bootMat: THREE.MeshStandardMaterial | null = null;
 
+/** Just his legs in the suit ('legs' copies), as he sees them himself: the shell, the boots, plates on his shins and knees. */
+export function dressSuitLegs(rig: RaviRig): void {
+  const { skin, shell } = materials();
+  bootMat ??= new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.7, metalness: 0.2 });
+  for (const m of rig.meshes) m.material = /shoe|sole|boot|sock/i.test((m.material as THREE.Material).name) ? bootMat : shell;
+  for (const s of ['l', 'r'] as Side[]) {
+    const knee = RaviVisual.restBone(`calf_${s}`).modelP;
+    const foot = RaviVisual.restBone(`foot_${s}`).modelP;
+    // (he faces +Z: the plates are on the front of them)
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.075, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.42), shell);
+    cap.rotation.x = Math.PI / 2;
+    cap.position.copy(knee).add(new THREE.Vector3(0, 0, 0.018));
+    wearOn(rig, `calf_${s}`, cap);
+    const len = knee.y - foot.y;
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.056, len * 0.56, 18, 1, true, -1.05, 2.1), shell);
+    shin.position.copy(knee).lerp(foot, 0.5).add(new THREE.Vector3(0, 0, 0.016));
+    wearOn(rig, `calf_${s}`, shin);
+    for (const k of [0.24, 0.8]) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(k < 0.5 ? 0.069 : 0.058, 0.009, 8, 26), skin);
+      band.rotation.x = Math.PI / 2;
+      band.position.copy(knee).lerp(foot, k);
+      wearOn(rig, `calf_${s}`, band);
+    }
+  }
+  rig.root.traverse((o) => {
+    o.frustumCulled = false;
+  });
+}
+
 /**
  * His whole body in the suit (the ragdoll, when he dies out there): the
  * clothes become the white shell, his skin the black undersuit, boots on his

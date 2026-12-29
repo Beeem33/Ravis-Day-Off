@@ -1667,7 +1667,7 @@ export class Level16CaveBuilder {
  * (lumps, cracks, grain), green where the wet's got to, blue the threads
  * that grow through it (where it crosses the middle). Seamless.
  */
-function caveRock(): THREE.CanvasTexture {
+export function caveRock(): THREE.CanvasTexture {
   const S = 512;
   const c = makeCanvas(S, S);
   const g = c.getContext('2d')!;

@@ -4,6 +4,8 @@ import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { Level5Builder, Level5Data, ElevatorCar, LIFT_FLOORS } from '../environment/Level5Builder';
 import { CombatScene } from './CombatScene';
+import { Level5Life } from './Level5Life';
+import { Caption } from '../ui/Caption';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { ParticleManager } from '../fx/ParticleManager';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
@@ -163,6 +165,12 @@ export class Level5Scene extends CombatScene<Level5Data> {
     this.torch.intensity = 0;
     this.ui?.querySelector('.torch-hint')?.classList.remove('on');
   }
+
+  /** The corridors' people, and their ceiling. */
+  private life!: Level5Life;
+  private caption!: Caption;
+  /** Something heavy landing near him, felt. */
+  private jolt = 0;
 
   private stage: Stage = 'hall';
   private stageT = 0;
@@ -394,6 +402,14 @@ export class Level5Scene extends CombatScene<Level5Data> {
     this.hud.show();
     this.buildUI();
     this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
+    this.caption = new Caption(this.ctx.uiRoot);
+    this.life = new Level5Life({
+      scene: this.scene, halls: this.level.halls, shootables: this.level.shootables, particles: this.particles, audio,
+      say: (who, text, secs) => this.caption.say(who, text, secs),
+      shake: (k) => {
+        this.jolt = Math.max(this.jolt, k);
+      }
+    });
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -417,6 +433,7 @@ export class Level5Scene extends CombatScene<Level5Data> {
     document.removeEventListener('click', this.clickHandler);
     this.hud.destroy();
     this.dialogue.destroy();
+    this.caption.destroy();
     this.flashPool.dispose();
     this.arcs.dispose();
     this.hand.dispose();
@@ -1350,6 +1367,14 @@ export class Level5Scene extends CombatScene<Level5Data> {
       this.player.camera.position.y += (Math.random() - 0.5) * 0.008;
     }
 
+    if (this.jolt > 0.01) {
+      this.player.camera.position.y += (Math.random() - 0.5) * 0.05 * this.jolt;
+      this.player.camera.rotation.z += (Math.random() - 0.5) * 0.02 * this.jolt;
+      this.jolt *= Math.exp(-dt * 6);
+    }
+    this.life.update(dt, this.player.position, this.player.camera.getWorldPosition(this.eye), this.torchOn);
+    this.caption.update(dt);
+
     this.updateLift(dt);
     this.updateHazard(dt);
     this.updateBreaker(dt);
@@ -1400,8 +1425,11 @@ export class Level5Scene extends CombatScene<Level5Data> {
     input.endFrame();
   }
 
-  /** Nobody down here to kill yet. */
-  protected killEnemy(): void {}
+  /** Only the staff in the corridors: nobody else down here is anybody a round can find. */
+  protected killEnemy(enemy: Enemy, point: THREE.Vector3, dir: THREE.Vector3, byPlayer: boolean, headshot: boolean, hitPart = 'torso', impulseScale = 1, opts: { wound?: boolean; keepWeapon?: boolean } = {}): void {
+    enemy.die(point, dir, this.world, hitPart, impulseScale, opts);
+    this.ctx.bus.emit(Events.EnemyKilled, { name: enemy.name, remaining: 0, headshot, by: byPlayer ? 'RAVI ✖' : '' });
+  }
 
   render(renderer: THREE.WebGLRenderer): void {
     this.warmUp(renderer, this.player.camera);

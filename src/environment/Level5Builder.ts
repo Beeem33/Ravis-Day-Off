@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { BreakableGlass } from './BreakableGlass';
-import { Collider, noiseCanvas, ceilingTileCanvas, makeTex } from './OfficeLevelBuilder';
+import { Collider, noiseCanvas, makeTex } from './OfficeLevelBuilder';
 import { vent } from './OfficeProps';
 import {
   duct, cable, routedCable, barrel, controlConsole, CONSOLE_H, electricalBox, generator, cageLamp, ceilingFixture,
@@ -9,8 +9,7 @@ import {
 } from './MechanicalProps';
 import { mergeStatic } from './mergeStatic';
 import { floorDrain, foldedLadder, gasBottles, hoseReel, mopBucket, sackPallet, staffLockers, toolTrolley } from './BasementClutter';
-import { doorLeaf } from './WorkstationProps';
-import { airDiffuser, lightTray, smokeDetector, sprinklerHead, trimWalls } from './Trim';
+import { buildHalls, HALL_END, PLAN, type HallsData } from './Level5Halls';
 
 /** Everything the scene needs to drive one lift car. */
 export interface ElevatorCar {
@@ -44,6 +43,8 @@ export interface Level5Data {
   glassPanes: BreakableGlass[];
   playerSpawn: THREE.Vector3;
   playerSpawnYaw: number;
+  /** What moves in the corridors before the lift (Level5Life runs it). */
+  halls: HallsData;
   /** Car A is at the end of the hallway; car B, the same car, in the basement. */
   carA: ElevatorCar;
   carB: ElevatorCar;
@@ -282,10 +283,7 @@ function glintCanvas(size = 128): HTMLCanvasElement {
 }
 
 // ---- The hallway down to the lift. Deliberately plain and deliberately dark.
-const HALL_X0 = 0;
-const HALL_X1 = 18;
-const HALL_HW = 1.7; // half width
-const HALL_H = 3.0;
+const HALL_X1 = HALL_END;
 
 // ---- The car. Inside dimensions.
 const CAR_D = 2.1; // back to front, along x
@@ -334,9 +332,6 @@ export class Level5Builder {
   private tubeMat = new THREE.MeshStandardMaterial({ color: 0xdfe4ea, emissive: 0xf4f8ff, emissiveIntensity: 0 });
   private basementFloorMat!: THREE.MeshLambertMaterial;
 
-  private wallMat!: THREE.MeshLambertMaterial;
-  private floorMat!: THREE.MeshLambertMaterial;
-  private ceilMat!: THREE.MeshLambertMaterial;
   private concreteMat!: THREE.MeshLambertMaterial;
   private steelMat!: THREE.MeshStandardMaterial;
   private carFloorMat!: THREE.MeshLambertMaterial;
@@ -345,20 +340,22 @@ export class Level5Builder {
 
   build(): Level5Data {
     this.makeMaterials();
-    this.buildHallway();
+    const halls = buildHalls({ group: this.group, colliders: this.colliders, shootables: this.shootables, put: (o, x, z, yaw = 0, y = 0) => this.put(o, x, z, yaw, y) });
     const carA = this.buildCar(HALL_X1, '5', '5');
     this.buildBasement();
     const carB = this.buildCar(HALL_X1 + OFFSET.x, 'MR', '-1');
     this.buildLighting();
-    this.shootables = mergeStatic(this.group, this.dressing, this.shootables);
+    this.shootables = mergeStatic(this.group, this.dressing, this.shootables, { cell: 34 });
+    this.group.add(halls.live);
 
     return {
       group: this.group,
       colliders: this.colliders,
       shootables: this.shootables,
       glassPanes: [],
-      playerSpawn: new THREE.Vector3(HALL_X0 + 1.4, 0, 0),
-      playerSpawnYaw: -Math.PI / 2, // facing east, down the hallway at the lift
+      playerSpawn: PLAN.spawn.clone(),
+      playerSpawnYaw: -Math.PI / 2, // facing east, down the first of the corridors
+      halls,
       carA,
       carB,
       carOffset: OFFSET.clone(),
@@ -399,9 +396,6 @@ export class Level5Builder {
   // ------------------------------------------------------------- materials
 
   private makeMaterials(): void {
-    this.wallMat = new THREE.MeshLambertMaterial({ map: makeTex(noiseCanvas([150, 146, 138], 7), 4, 2) });
-    this.floorMat = new THREE.MeshLambertMaterial({ map: makeTex(noiseCanvas([44, 46, 52], 12), 10, 2) });
-    this.ceilMat = new THREE.MeshLambertMaterial({ map: makeTex(ceilingTileCanvas(), 10, 2) });
     this.concreteMat = new THREE.MeshLambertMaterial({ map: makeTex(noiseCanvas([96, 98, 100], 16), 12, 10) });
     this.steelMat = new THREE.MeshStandardMaterial({ color: 0x8d949b, metalness: 0.55, roughness: 0.42 });
     this.carFloorMat = new THREE.MeshLambertMaterial({ map: makeTex(noiseCanvas([34, 35, 38], 10), 2, 2) });
@@ -452,48 +446,6 @@ export class Level5Builder {
     this.solid(T, h, -DOOR_HW - z0, x, 0, (z0 - DOOR_HW) / 2, mat);
     this.solid(T, h, z1 - DOOR_HW, x, 0, (z1 + DOOR_HW) / 2, mat);
     this.solid(T, h - DOOR_H, DOOR_HW * 2, x, DOOR_H, 0, mat);
-  }
-
-  // -------------------------------------------------------------- hallway
-
-  /** The corridor down to the lift. Nothing in it: the point is the dark. */
-  private buildHallway(): void {
-    this.slab(HALL_X0, HALL_X1, -HALL_HW, HALL_HW, -0.3, this.floorMat);
-    this.slab(HALL_X0, HALL_X1, -HALL_HW, HALL_HW, HALL_H, this.ceilMat);
-    this.solid(HALL_X1 - HALL_X0, HALL_H, T, (HALL_X0 + HALL_X1) / 2, 0, -HALL_HW, this.wallMat);
-    this.solid(HALL_X1 - HALL_X0, HALL_H, T, (HALL_X0 + HALL_X1) / 2, 0, HALL_HW, this.wallMat);
-    this.solid(T, HALL_H, HALL_HW * 2, HALL_X0, 0, 0, this.wallMat);
-    // The door he came through, shut behind him
-    this.solid(0.08, 2.2, 1.5, HALL_X0 + 0.16, 0, 0, this.doorMat, { surface: 'metal', collide: false });
-    this.solid(0.05, 0.05, 1.05, HALL_X0 + 0.22, 1.02, 0, this.darkMetalMat, { surface: 'metal', collide: false });
-    this.endWall(HALL_X1, -HALL_HW, HALL_HW, HALL_H, this.wallMat);
-    // What the torch finds along it: skirting, the shut doors of other
-    // people's offices, and the ceiling's lights, all of them dead
-    const box = (x0: number, x1: number, z0: number, z1: number): THREE.Box3 => new THREE.Box3(new THREE.Vector3(x0, 0, z0), new THREE.Vector3(x1, HALL_H, z1));
-    const t = T / 2;
-    this.put(trimWalls([box(HALL_X0, HALL_X1, -HALL_HW - t, -HALL_HW + t), box(HALL_X0, HALL_X1, HALL_HW - t, HALL_HW + t)], { h: HALL_H }), 0, 0);
-    const face = HALL_HW - T / 2;
-    for (const [x, s] of [[3.6, 1], [8.2, -1], [12.4, 1]] as const) {
-      const shut = new THREE.Group();
-      const leaf = doorLeaf(0.94, 2.08, 0x6e5a42);
-      leaf.position.z = 0.012;
-      shut.add(leaf);
-      const frame = (w: number, h: number, px: number, y: number): void => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), this.doorMat);
-        m.position.set(px, y, 0.02);
-        shut.add(m);
-      };
-      frame(0.07, 2.16, -0.51, 1.08);
-      frame(0.07, 2.16, 0.51, 1.08);
-      frame(1.09, 0.07, 0, 2.125);
-      this.put(shut, x, s * face, s > 0 ? Math.PI : 0);
-    }
-    for (let x = 2.6; x < HALL_X1 - 1; x += 4.2) {
-      this.put(lightTray(1.2, 0.28, 0), x, 0, 0, HALL_H - 0.03);
-      this.put(sprinklerHead(), x + 1.7, -0.5, 0, HALL_H);
-    }
-    this.put(airDiffuser(), 6.9, 0.7, 0, HALL_H);
-    this.put(smokeDetector(), 11.0, 0.2, 0, HALL_H);
   }
 
   // ------------------------------------------------------------- basement

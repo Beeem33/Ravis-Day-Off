@@ -82,7 +82,8 @@ const death = new DeathFx(engine, audio, uiRoot);
 const ctx: GameContext = { engine, bus, input, audio, uiRoot, death };
 
 // Ravi down, on foot, in any level: the death (the HUD's YOU DIED panel is the prompt it keeps)
-bus.on(Events.PlayerDied, () => death.start(document.getElementById('death-overlay')));
+// (a level can have it otherwise: `deathStyle`)
+bus.on(Events.PlayerDied, () => death.start(document.getElementById('death-overlay'), (engine.currentScene as unknown as { deathStyle?: () => Parameters<DeathFx['start']>[1] } | null)?.deathStyle?.()));
 
 // Any first gesture unlocks the audio context (browser autoplay policy)
 const unlockOnce = (): void => {

@@ -46,7 +46,7 @@ export function noiseTex(): THREE.CanvasTexture {
   return noise;
 }
 
-const glow = (uniforms: Record<string, THREE.IUniform>, vertexShader: string, fragmentShader: string, add = true): THREE.ShaderMaterial =>
+export const glow = (uniforms: Record<string, THREE.IUniform>, vertexShader: string, fragmentShader: string, add = true): THREE.ShaderMaterial =>
   new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, toneMapped: false });
 
 // -------------------------------------------------------------------- beams

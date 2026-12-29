@@ -31,8 +31,26 @@ export const kitLight = {
   /** The alarm's red going round: how strong. */
   uAlarm: { value: 0 },
   /** Where something's gone off, and how far round it everything's black (w). */
-  uBurn: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -999, 0, 0)) }
+  uBurn: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -999, 0, 0)) },
+  /** What a set of blades has been through: about where they turn, and how far out they reach (w: 0, nothing); the way they face; between how far down their mast and how far up it, and how hot the edges of it are. */
+  uCut: { value: new THREE.Vector4(0, -999, 0, 0) },
+  uCutUp: { value: new THREE.Vector3(0, 1, 0) },
+  uCutIn: { value: new THREE.Vector3(0, 0, 0) },
+  /** The end of the building, sinking before it goes: how far along the edge of it is, how far ahead of that it starts, and how far down it's got by the time it's there. */
+  uSag: { value: new THREE.Vector3(-1e4, 1, 0) }
 };
+/** How far down that is, there. */
+export function sagAt(z: number): number {
+  const s = kitLight.uSag.value;
+  return s.z * (1 - Math.min(1, Math.max(0, (-z - s.x) / s.y))) ** 2;
+}
+/** (and the same, for the graphics card: after it's worked out where a corner is, `at` in the world) */
+const sinks = (at: string): string => `
+  if (uSag.z > 0.0) {
+    float sk = 1.0 - clamp((-${at}.z - uSag.x) / uSag.y, 0.0, 1.0);
+    mvPosition += viewMatrix * vec4(0.0, -uSag.z * sk * sk, 0.0, 0.0);
+    gl_Position = projectionMatrix * mvPosition;
+  }`;
 let burnt = 0;
 /** Everything within `r` of there, scorched: walls, floor, ceiling, what's stood in it. */
 export function scorch(at: THREE.Vector3, r: number): void {
@@ -45,7 +63,7 @@ export function insideLight<T extends THREE.Material>(m: T): T {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, kitLight);
     s.vertexShader =
-      'varying vec3 vIn;\nvarying float vUp;\n' +
+      'varying vec3 vIn;\nvarying float vUp;\nuniform vec3 uSag;\n' +
       s.vertexShader.replace(
         '#include <project_vertex>',
         `#include <project_vertex>
@@ -56,11 +74,26 @@ export function insideLight<T extends THREE.Material>(m: T): T {
     inN = mat3(instanceMatrix) * inN;
   #endif
   vIn = (modelMatrix * inW).xyz;
-  vUp = normalize(mat3(modelMatrix) * inN + vec3(0.0, 1e-5, 0.0)).y;`
+  vUp = normalize(mat3(modelMatrix) * inN + vec3(0.0, 1e-5, 0.0)).y;${sinks('vIn')}`
       );
     s.fragmentShader =
-      'varying vec3 vIn;\nvarying float vUp;\nuniform float uPower;\nuniform float uSky;\nuniform float uFlash;\nuniform float uTime;\nuniform float uAlarm;\nuniform vec4 uBurn[12];\n' +
+      'varying vec3 vIn;\nvarying float vUp;\nuniform float uPower;\nuniform float uSky;\nuniform float uFlash;\nuniform float uTime;\nuniform float uAlarm;\nuniform vec4 uBurn[12];\nuniform vec4 uCut;\nuniform vec3 uCutUp;\nuniform vec3 uCutIn;\nfloat cutN(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = p - i;\n  f = f * f * (3.0 - 2.0 * f);\n  vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7)), dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7)), dot(i + 1.0, vec2(127.1, 311.7)))) * 43758.5453);\n  return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5;\n}\n' +
       s.fragmentShader.replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+  // Cut clean through, along the way the blades went; ragged, and glowing, at the edges of it
+  float hotCut = 0.0;
+  if (uCut.w > 0.0) {
+    vec3 cd = vIn - uCut.xyz;
+    float ch = dot(cd, uCutUp);
+    float cr = length(cd - uCutUp * ch);
+    vec2 cp = vec2(vIn.x + vIn.y * 0.8, vIn.z - vIn.y * 0.55);
+    float rag = 0.17 * cutN(cp * 2.3) + 0.1 * cutN(cp * 7.0) + 0.05 * cutN(cp * 19.0);
+    float ins = min(min(ch - uCutIn.x, uCutIn.y - ch), uCut.w - cr) + rag;
+    if (ins > 0.0) discard;
+    hotCut = smoothstep(-0.17, 0.0, ins) * uCutIn.z;
+  }`
+      ).replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
   {
@@ -69,7 +102,7 @@ export function insideLight<T extends THREE.Material>(m: T): T {
     float open = max(smoothstep(0.1, -0.6, vIn.x), smoothstep(-0.6, -2.5, vIn.y) * 0.75);
     float sky = mix(mix(1.0, mix(0.4, 0.2, uPower), pow(deep, 0.62)), 1.15, open) * uSky * 0.62;
     // Down between the storeys: no sun, less and less sky, and what's burning at the bottom
-    float pit = step(0.03, vIn.x) * step(vIn.x, 10.2) * smoothstep(-0.6, -3.2, vIn.y);
+    float pit = step(0.03, vIn.x) * step(vIn.x, 28.0) * smoothstep(-0.6, -3.2, vIn.y);
     reflectedLight.directDiffuse *= 1.0 - 0.9 * pit;
     reflectedLight.directSpecular *= 1.0 - 0.9 * pit;
     sky *= mix(1.0, 0.75 * exp(vIn.y * 0.055), pit);
@@ -87,11 +120,18 @@ export function insideLight<T extends THREE.Material>(m: T): T {
     float soot = 0.0;
     float ragged = 0.45 * sin(vIn.x * 5.1 + vIn.z * 3.3) * sin(vIn.z * 4.7 - vIn.y * 6.1) + 0.25 * sin(vIn.x * 13.0 - vIn.z * 9.0 + vIn.y * 11.0);
     for (int i = 0; i < 12; i++) if (uBurn[i].w > 0.0) soot = max(soot, 1.0 - smoothstep(uBurn[i].w * 0.25, uBurn[i].w, distance(vIn, uBurn[i].xyz) + ragged));
+    if (uCut.w > 0.0) {
+      vec3 cq = vIn - uCut.xyz;
+      float cl = dot(cq, uCutUp);
+      float co = max(max(uCutIn.x - cl, cl - uCutIn.y), length(cq - uCutUp * cl) - uCut.w);
+      soot = max(soot, 0.8 * (1.0 - smoothstep(0.0, 0.6, co + ragged * 0.3)));
+    }
     soot = 1.0 - 0.84 * soot;
     reflectedLight.directDiffuse *= soot;
     reflectedLight.indirectDiffuse *= soot;
     reflectedLight.directSpecular *= soot * soot;
     reflectedLight.indirectSpecular *= soot * soot;
+    totalEmissiveRadiance += vec3(3.0, 0.62, 0.07) * hotCut * hotCut * (0.8 + 0.2 * sin(uTime * 31.0 + vIn.x * 7.0));
   }`
       );
   };
@@ -108,6 +148,18 @@ export function kitMats(): Record<Fin, THREE.Material> {
   // (what's lit is lit off the mains)
   glow.onBeforeCompile = (s) => {
     s.uniforms.uPower = kitLight.uPower;
+    s.uniforms.uSag = kitLight.uSag;
+    s.vertexShader =
+      'uniform vec3 uSag;\n' +
+      s.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+  vec4 inW = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    inW = instanceMatrix * inW;
+  #endif
+  inW = modelMatrix * inW;${sinks('inW')}`
+      );
     s.fragmentShader = 'uniform float uPower;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= 0.045 + 0.955 * uPower;');
   };
   return (fins = {
@@ -319,6 +371,8 @@ export class BreakKit {
   /** What's stood up near there that a thing thrown at it comes back off; and how high it can go before it's in the roof. */
   solidAt: ((z: number) => readonly { box: THREE.Box3; disabled?: boolean }[]) | null = null;
   roof = Infinity;
+  /** The far wall, there: as far across as anything thrown gets. */
+  backAt: (z: number) => number = () => 9.8;
   /** Something heavy's come down (or hit something): where, how fast, what. */
   onLand: ((p: Part, speed: number) => void) | null = null;
   onGo: ((p: Part) => void) | null = null;
@@ -587,7 +641,7 @@ export class BreakKit {
         }
       }
       // (the far wall and the end of the building stop it; the glass doesn't)
-      if (c.x > 9.8 && c.y > -1 && p.v.x > 0) p.v.x *= -0.35;
+      if (c.x > this.backAt(c.z) && c.y > -1 && p.v.x > 0) p.v.x *= -0.35;
       p.p.copy(c).sub(_b.copy(p.kind.mid).multiply(p.s).applyQuaternion(p.q));
       if (c.y < -95) p.state = GONE;
       this.draw(p);

@@ -18,6 +18,8 @@ export class PanicArms {
   private on = false;
   push = 0.5;
   fear = 1;
+  /** Thrown about after something to get hold of (0..1): falling. */
+  wave = 0;
 
   constructor(camera: THREE.Camera) {
     camera.add(this.root);
@@ -55,9 +57,10 @@ export class PanicArms {
       const jy = (Math.sin(t * 27 + ph * 2) * 0.012 + Math.sin(t * 5.1 + ph) * 0.03) * this.fear;
       const z = -0.26 - this.push * 0.2 + Math.sin(t * 9 + ph) * 0.03 * this.fear;
       const h = this.hands[sd];
-      h.position.set(s * (0.17 + jx), -0.42 + up * 0.36 + jy, z);
+      const c = t * 12.5 + (s > 0 ? 0 : 2.6);
+      h.position.set(s * (0.17 + jx + this.wave * (0.1 + 0.13 * Math.sin(c))), -0.42 + up * 0.36 + jy + this.wave * (0.03 + 0.17 * Math.cos(c)), z - this.wave * (0.06 + 0.1 * Math.sin(c + 1)));
       // Palm out, fingers up, splayed a little outward, wrists twisting as they shove
-      h.rotation.set(Math.PI / 2 - 0.15, -s * 0.25 + Math.sin(t * 11 + ph) * 0.15 * this.fear, -s * 0.2, 'YXZ');
+      h.rotation.set(Math.PI / 2 - 0.15, -s * 0.25 + Math.sin(t * 11 + ph) * 0.15 * this.fear, -s * (0.2 + this.wave * 0.5 * Math.sin(c + 0.6)), 'YXZ');
     }
     this.root.updateMatrixWorld(true);
     this.arms.update();

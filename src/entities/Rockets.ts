@@ -35,6 +35,9 @@ export class Rockets {
   /** A rocket has gone off at `pos`, flying along `dir`; `direct` if it hit Ravi himself. */
   onBurst: ((pos: THREE.Vector3, dir: THREE.Vector3, direct: boolean) => void) | null = null;
 
+  /** What draws the smoke behind each, if it's more than the usual. */
+  trails: { start(i: number, at: THREE.Vector3): void; move(i: number, at: THREE.Vector3): void; stop(i: number, at: THREE.Vector3): void } | null = null;
+
   private readonly list: Rocket[] = [];
   private readonly bodies: THREE.InstancedMesh;
   private readonly flames: THREE.InstancedMesh;
@@ -48,8 +51,11 @@ export class Rockets {
   constructor(
     private scene: THREE.Scene,
     private particles: ParticleManager,
-    private hit: RocketHitTest
+    private hit: RocketHitTest,
+    /** How big (1: the General's). */
+    private readonly size = 1
   ) {
+    this.one.setScalar(size);
     // The rocket, nose toward +Z: a body, a nose cone, four fins at the tail
     const body = new THREE.CylinderGeometry(0.065, 0.065, 0.6, 10);
     body.rotateX(Math.PI / 2);
@@ -112,6 +118,7 @@ export class Rockets {
     r.age = 0;
     r.life = upAndAway || LIFE;
     r.quiet = upAndAway > 0;
+    this.trails?.start(i, r.pos);
     this.place(i);
   }
 
@@ -140,8 +147,10 @@ export class Rockets {
         continue;
       }
       r.pos.copy(b);
+      this.trails?.move(i, r.pos);
       if (r.age > r.life && r.quiet) {
         r.alive = false;
+        this.trails?.stop(i, r.pos);
         this.bodies.setMatrixAt(i, PARK);
         this.flames.setMatrixAt(i, PARK);
         continue;
@@ -187,8 +196,8 @@ export class Rockets {
     this.bodies.setMatrixAt(i, this.m);
     // The flame, from the tail, flickering in length
     const f = 0.8 + 0.35 * Math.abs(Math.sin(this.flicker * 47 + i * 1.7));
-    this.b.copy(r.pos).addScaledVector(r.dir, -0.3);
-    this.m.compose(this.b, this.q, this.a.set(1, 1, f));
+    this.b.copy(r.pos).addScaledVector(r.dir, -0.3 * this.size);
+    this.m.compose(this.b, this.q, this.a.set(this.size, this.size, f * this.size));
     this.flames.setMatrixAt(i, this.m);
   }
 
@@ -199,6 +208,7 @@ export class Rockets {
     this.flames.setMatrixAt(i, PARK);
     this.bodies.instanceMatrix.needsUpdate = true;
     this.flames.instanceMatrix.needsUpdate = true;
+    this.trails?.stop(i, at);
     this.onBurst?.(at.clone(), r.dir.clone(), direct);
   }
 }

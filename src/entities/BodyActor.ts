@@ -175,6 +175,9 @@ export interface Work {
   /** Where the elbows and knees go (defaults: out and back; ahead). */
   elbow?: number;
   knee?: THREE.Vector3;
+  /** The same for one knee, over `knee`. */
+  kneeL?: THREE.Vector3;
+  kneeR?: THREE.Vector3;
 }
 
 /** A body doing something with its hands and feet: solved to a pose. */
@@ -208,7 +211,7 @@ export function working(w: Work): LimbPose {
     const foot = w[`foot${s}`] ?? hip.clone().setY(0.03);
     const th = new THREE.Vector3();
     const shin = new THREE.Vector3();
-    twoBone(hip, foot, LEG, w.knee ?? f.clone().addScaledVector(right, k * 0.18), th, shin);
+    twoBone(hip, foot, LEG, w[`knee${s}`] ?? w.knee ?? f.clone().addScaledVector(right, k * 0.18), th, shin);
     const front = (d: THREE.Vector3): THREE.Vector3 => f.clone().addScaledVector(d, -f.dot(d)).normalize();
     L[`leg${s}`] = { along: th, front: Math.abs(th.dot(f)) > 0.95 ? UP.clone() : front(th) };
     L[`shin${s}`] = { along: shin, front: Math.abs(shin.dot(f)) > 0.95 ? UP.clone() : front(shin) };
@@ -279,8 +282,8 @@ export class BodyActor {
     this.len = Math.max(0.01, seconds);
   }
 
-  /** This frame's pose (the figure's own update has to run every frame it's shown). */
-  set(pose: LimbPose, dt: number, hands = 0): void {
+  /** This frame's pose (the figure's own update has to run every frame it's shown). `flat`: each foot flat on the floor, however its shin's leaning (0..1). */
+  set(pose: LimbPose, dt: number, hands = 0, flat?: [number, number]): void {
     this.e.update(dt);
     let p = pose;
     if (this.from && this.k < 1) {
@@ -289,6 +292,6 @@ export class BodyActor {
       if (this.k >= 1) this.from = null;
     }
     this.last = p;
-    applyLimbs(this.e, p, hands);
+    applyLimbs(this.e, p, hands, flat);
   }
 }

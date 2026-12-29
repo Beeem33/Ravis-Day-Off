@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Collider } from './OfficeLevelBuilder';
 import type { BreakableGlass } from './BreakableGlass';
-import { BreakKit, DUE, GONE, STILL, insideLight, kitLight, type Part } from './BreakKit';
+import { BreakKit, DUE, GONE, STILL, insideLight, kitLight, sagAt, type Part } from './BreakKit';
 import { gkit, carpetCanvas, stoneCanvas, tex, type GK, type GPrint } from './GalleryKit';
 import {
   G, bench, board, cooler, dice, exitBlade, extinguisher, floorLamp, liftLeaf, lowTable, noticeBoard, officeLeaf, pictureLight, sofa, speaker, sprinkler, troffer, wallClock
@@ -10,7 +10,7 @@ import { flatMonitor, mfp, sideboard, taskChair, workDesk } from './WorkstationP
 import { atriumReflection } from './GalleryKit';
 import { drawPicture, type PictureName } from '../core/Pictures';
 import { DawnClouds, SUN, city, glowTexture, skyDome } from './Level18Roof';
-import { flowerPot } from './OfficeProps';
+import { rackAK } from '../entities/AkModel';
 
 /**
  * The top floor of Camo Company's tower: the one under the roof. A corridor
@@ -39,9 +39,9 @@ export const ROOF_TOP = 4.5;
 export const SUN2 = V(-0.5, 0.155, -0.86).normalize();
 
 export type Lane = 'glass' | 'desks';
-export type ForkKind = 'rocket' | 'fire' | 'plant' | 'strafe' | 'beams' | 'rotor';
+export type ForkKind = 'rocket' | 'fire' | 'plant' | 'beams' | 'rotor';
 export interface Section {
-  type: 'lobby' | 'hall' | 'fork' | 'open' | 'end';
+  type: 'lobby' | 'hall' | 'fork' | 'open' | 'guns' | 'inner' | 'end';
   /** Its first bay, and how many. */
   at: number;
   n: number;
@@ -55,9 +55,13 @@ const LAYOUT: [Section['type'], number, ForkKind?][] = [
   ['hall', 7],
   ['fork', 9, 'fire'],
   ['open', 8],
+  // (the corridor under the gun, and the room beside it)
+  ['guns', 10],
+  ['hall', 4],
   ['fork', 9, 'plant'],
-  ['hall', 7],
-  ['fork', 9, 'strafe'],
+  // (into the middle of the building: rooms, and passages that run across it)
+  ['inner', 10],
+  ['hall', 4],
   ['open', 8],
   ['fork', 9, 'beams'],
   ['hall', 7],
@@ -65,7 +69,7 @@ const LAYOUT: [Section['type'], number, ForkKind?][] = [
   ['end', 11]
 ];
 /** Where the desks are stacked right across the way through them: in which of the forks, which bay of it. */
-export const STACKS: { ev: ForkKind; bay: number }[] = [{ ev: 'rocket', bay: 2 }, { ev: 'fire', bay: 6 }];
+export const STACKS: { ev: ForkKind; bay: number }[] = [{ ev: 'rocket', bay: 2 }];
 export const SECTIONS: Section[] = [];
 {
   let at = 0;
@@ -75,6 +79,12 @@ export const SECTIONS: Section[] = [];
   }
 }
 export const BAYS = SECTIONS[SECTIONS.length - 1].at + SECTIONS[SECTIONS.length - 1].n;
+/** The one stretch of it that goes on past the back wall of the offices: where, and how far across. */
+export const INNER = SECTIONS.find((s) => s.type === 'inner')!;
+export const WIDE = 22;
+export const innerAt = (b: number): boolean => b >= INNER.at && b < INNER.at + INNER.n;
+/** The back wall, that far along. */
+export const backAt = (z: number): number => (innerAt(Math.floor(-z / BAY)) ? WIDE : DEEP);
 /** Where the floor ends and the stairs' wall is. */
 export const END_Z = -BAYS * BAY;
 /** The stairs up: from the door in that wall, between these; how far to their foot, how long they are, how high. */
@@ -95,6 +105,18 @@ export interface HallDoor {
   want: number;
 }
 
+/** A pair of doors, and the frame they're in: which way they open (1 away from its face, −1 toward it). */
+export interface Gate {
+  x: number;
+  z: number;
+  ry: number;
+  leaves: [Part, Part];
+  open: number;
+  want: number;
+  way: number;
+  shut: Collider;
+}
+
 export interface TopFloorData {
   group: THREE.Group;
   kit: BreakKit;
@@ -102,6 +124,12 @@ export interface TopFloorData {
   shootables: THREE.Object3D[];
   glassPanes: BreakableGlass[];
   doors: HallDoor[];
+  /** The double doors: into the room by the gun and out of it, then the five there are to find through the middle of the building. */
+  gates: Gate[];
+  /** What else each part's in the way of, besides its own box. */
+  more: Map<Part, Collider[]>;
+  /** The shelves that go over, one into the next. */
+  shelves: Part[];
   /** The panes along the front, by which half-bay; and what's left in the frame of each once it's gone. */
   panes: Part[];
   jags: Part[];
@@ -112,7 +140,7 @@ export interface TopFloorData {
   wires: Part[];
   /** Things that come down in his way, kept till they're wanted. */
   spare: { girder: Part[]; chunk: Part[]; plant: Part[]; heap: Part[]; slabA: Part[]; slabB: Part[]; stackA: Part[]; stackT: Part[]; rain: Part[] };
-  /** Where the sky's come in through the roof: put where they're wanted. */
+  /** Holes through into the floor above: put where they're wanted. */
   skyHoles: THREE.Group[];
   /** The line of the glass: he can't walk out through it (whatever's thrown at it can go, once it's broken). */
   front: Collider;
@@ -451,6 +479,9 @@ export class TopFloorBuilder {
   private readonly shootables: THREE.Object3D[] = [];
   private readonly walls = new Map<Part, Collider>();
   private readonly doors: HallDoor[] = [];
+  private readonly gates: Gate[] = [];
+  private readonly more = new Map<Part, Collider[]>();
+  private readonly shelves: Part[] = [];
   private readonly panes: Part[] = [];
   private readonly jags: Part[] = [];
   private readonly wires: Part[] = [];
@@ -467,22 +498,28 @@ export class TopFloorBuilder {
     this.frame();
     const lift = this.liftLobby();
     const spare = { girder: this.spare('girder', 10), chunk: this.spare('chunk', 46), plant: this.spare('plant', 1), heap: this.spare('heap', 7), slabA: this.spare('slabA', 9), slabB: this.spare('slabB', 12), stackA: this.spare('stackA', 1), stackT: this.spare('stackT', 1), rain: this.spare('slabB', 9) };
-    const skyHoles = [83, 41, 19].map((n) => this.skyHole(n));
+    const skyHoles = [83, 41, 19].map((n) => this.holeAbove(n));
     this.group.add(this.kit.finish());
     const end = this.stairs();
     const sky = this.outside();
     const { sun, hemi } = this.light();
     // The ends of it, and the glass line's rail: nobody walks out of the front of the building
     const front = this.wall(-0.6, 0.16, 0, 3.9, END_Z - 0.2, 0.4, false);
-    this.wall(DEEP, DEEP + 0.4, 0, 3.9, END_Z - 0.2, 0.4, false);
+    const in0 = -INNER.at * BAY;
+    const in1 = -(INNER.at + INNER.n) * BAY;
+    this.wall(DEEP, DEEP + 0.4, 0, 3.9, in0, 0.4, false);
+    this.wall(DEEP, DEEP + 0.4, 0, 3.9, END_Z - 0.2, in1, false);
+    this.wall(WIDE, WIDE + 0.4, 0, 3.9, in1, in0, false);
+    for (const z of [in0, in1]) this.wall(DEEP, WIDE + 0.4, 0, 3.9, z - 0.1, z + 0.1, false);
     this.depths();
+    this.tower();
     const ground = (x: number, z: number): number => {
       if (z > 0.05) return x > 0.4 && x < 9 && z < 2.6 ? 0 : -1000;
       if (z >= END_Z) {
         const p = floor(x, z);
-        if (!p) return x > -0.2 && x < DEEP + 0.2 ? -1000 : -1000;
-        if (p.state === STILL) return 0;
-        if (p.state === DUE) return p.t < 0.5 ? -p.sag * (1 - p.t / 0.5) ** 2 : 0;
+        if (!p) return -1000;
+        if (p.state === STILL) return -sagAt(z);
+        if (p.state === DUE) return -sagAt(z) - (p.t < 0.5 ? p.sag * (1 - p.t / 0.5) ** 2 : 0);
         return -1000;
       }
       // The stairs, and the roof at the top of them
@@ -493,7 +530,8 @@ export class TopFloorBuilder {
       if (up >= STAIR.run) return STAIR.rise;
       return Math.min(STAIR.rise, (up / STAIR.run) * STAIR.rise + 0.09);
     };
-    this.kit.floorAt = (x, z) => (x < -0.1 || x > DEEP + 0.4 ? -1000 : ground(x, z));
+    this.kit.floorAt = (x, z) => (x < -0.1 ? -1000 : ground(x, z));
+    this.kit.backAt = (z) => backAt(z) - 0.2;
     return {
       group: this.group,
       kit: this.kit,
@@ -501,6 +539,9 @@ export class TopFloorBuilder {
       shootables: this.shootables,
       glassPanes: [],
       doors: this.doors,
+      gates: this.gates,
+      more: this.more,
+      shelves: this.shelves,
       panes: this.panes,
       jags: this.jags,
       floorPart: floor,
@@ -529,8 +570,8 @@ export class TopFloorBuilder {
     });
   }
 
-  /** A hole through the roof's slab, seen from under it: the sky, the broken edge round it, its bars bent down. */
-  private skyHole(seed: number): THREE.Group {
+  /** A hole through the slab, seen from under it: the dark of the floor over this one, what's stood by the edge of it, the broken edge round it, its bars bent down. */
+  private holeAbove(seed: number): THREE.Group {
     const r = dice(seed);
     const n = 15;
     const ring = Array.from({ length: n }, (_, i) => {
@@ -539,9 +580,47 @@ export class TopFloorBuilder {
       return new THREE.Vector2(Math.cos(a) * 1.9 * d, Math.sin(a) * 1.5 * d);
     });
     const g = new THREE.Group();
-    const sky = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(ring)), new THREE.MeshBasicMaterial({ color: 0xf3cfae, side: THREE.DoubleSide, fog: false }));
-    sky.rotation.x = HP;
-    g.add(sky);
+    // The room up there: only ever seen through the hole, so it's drawn over the slab it's behind, and only inside the ring
+    const c = cv(256, 256, (x, w, h) => {
+      x.fillStyle = '#0d0b0a';
+      x.fillRect(0, 0, w, h);
+      const gl = x.createRadialGradient(w * 0.62, h * 0.4, 6, w * 0.62, h * 0.4, w * 0.62);
+      gl.addColorStop(0, 'rgba(120,84,48,0.75)');
+      gl.addColorStop(0.35, 'rgba(66,46,30,0.6)');
+      gl.addColorStop(1, 'rgba(10,8,7,0)');
+      x.fillStyle = gl;
+      x.fillRect(0, 0, w, h);
+      // Its ceiling: tiles, half of them down; pipes; a lamp swung over on one flex
+      x.strokeStyle = 'rgba(150,130,104,0.28)';
+      x.lineWidth = 2;
+      for (let i = 0; i < 9; i++) {
+        x.strokeRect(i * 32 - 8, -4, 32, h + 8);
+        x.strokeRect(-4, i * 32 - 4, w + 8, 32);
+      }
+      for (let i = 0; i < 22; i++) {
+        x.fillStyle = r() < 0.6 ? 'rgba(4,3,3,0.8)' : 'rgba(128,112,92,0.2)';
+        x.fillRect(Math.floor(r() * 8) * 32 - 7, Math.floor(r() * 8) * 32 - 3, 30, 30);
+      }
+      x.strokeStyle = 'rgba(96,34,24,0.7)';
+      x.lineWidth = 7;
+      x.beginPath();
+      x.moveTo(-4, h * 0.72);
+      x.lineTo(w + 4, h * 0.66);
+      x.stroke();
+      x.save();
+      x.translate(w * 0.62, h * 0.4);
+      x.rotate(0.5);
+      x.fillStyle = 'rgba(255,214,150,0.95)';
+      x.fillRect(-26, -5, 52, 10);
+      x.restore();
+    });
+    const up = new THREE.ShapeGeometry(new THREE.Shape(ring));
+    const u = up.attributes.uv as THREE.BufferAttribute;
+    const at = up.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < u.count; i++) u.setXY(i, 0.5 + at.getX(i) / 4.6, 0.5 + at.getY(i) / 4.6);
+    const over = new THREE.Mesh(up, new THREE.MeshBasicMaterial({ map: tex(c), side: THREE.DoubleSide, fog: false }));
+    over.rotation.x = HP;
+    g.add(over);
     g.add(model((k) => {
       for (let i = 0; i < n; i++) {
         const a = ring[i];
@@ -550,6 +629,10 @@ export class TopFloorBuilder {
         k.box('matte', [0x7d7972, 0x9a968d, 0x6b6862][i % 3], a.distanceTo(b) + 0.12, 0.2 + r() * 0.12, 0.2 + r() * 0.2, m.x * 1.03, -0.07, m.y * 1.03, (r() - 0.5) * 0.5, -Math.atan2(b.y - a.y, b.x - a.x), (r() - 0.5) * 0.3, 0.02);
         if (i % 2) k.hose('matte', 0x5a3524, [[m.x, -0.06, m.y], [m.x * 0.8, -0.14, m.y * 0.8], [m.x * (0.7 - r() * 0.1), -0.4 - r() * 0.4, m.y * 0.7]], 0.011, 7, 4);
       }
+      // What had been stood up there, half over the edge of it; a cable down out of it
+      k.box('satin', 0x4a3022, 1.2, 0.05, 0.6, 1.25, -0.02, -0.5, 0.1, 0.5, 0.34, 0.01);
+      k.box('satin', 0x2b3138, 0.05, 0.7, 0.05, 1.0, -0.22, -0.62, 0.1, 0.5, 0.34, 0);
+      k.hose('satin', 0x24272b, [[-0.9, 0, 0.3], [-0.84, -0.5, 0.34], [-0.95, -1.1, 0.26], [-0.8, -1.5, 0.3]], 0.012, 12, 5);
     }));
     g.position.y = ROOF_UNDER - 0.06;
     g.visible = false;
@@ -652,6 +735,19 @@ export class TopFloorBuilder {
     };
     K.kind('doorway', model(doorway), { fall: 'wall' });
     K.kind('leaf', model((k) => officeLeaf(k, 0.99, 2.2)), { fall: 'wall', light: 1.1 });
+    // Two of them side by side: three metres of wall with a way through it you could get a trolley down
+    K.kind('gate', model((k) => {
+      for (const s of [-1, 1]) {
+        k.box('matte', 0xbfc0ba, 0.65, CEIL, 0.1, s * 1.175, CEIL / 2, -0.06, 0, 0, 0, 0);
+        board(k, 'walnut', 0.6, 2.96, 0.026, s * 1.2, 1.6, 0.004);
+        k.box('satin', 0x3a3d42, 0.6, 0.1, 0.014, s * 1.2, 0.05, -0.117, 0, 0, 0, 0);
+        k.box('satin', 0x241a14, 0.07, 2.28, 0.19, s * 0.885, 1.14, -0.05, 0, 0, 0, 0.008);
+      }
+      k.box('matte', 0xbfc0ba, 1.7, 0.82, 0.1, 0, 2.69, -0.06, 0, 0, 0, 0);
+      board(k, 'walnut', 1.7, 0.78, 0.026, 0, 2.7, 0.004, { across: true });
+      k.box('satin', 0x241a14, 1.84, 0.07, 0.19, 0, 2.285, -0.05, 0, 0, 0, 0.008);
+      k.box('metal', 0xb08d4c, 1.7, 0.01, 0.14, 0, 0.005, -0.05, 0, 0, 0, 0);
+    }), { fall: 'wall' });
     // The offices' own walls: plaster, both sides
     K.kind('plaster', model((k) => {
       k.box('matte', 0xc6c5bd, 1.5, CEIL, 0.12, 0, CEIL / 2, 0, 0, 0, 0, 0);
@@ -719,10 +815,25 @@ export class TopFloorBuilder {
     }), { fall: 'stays', shadow: false });
     // ---- The frame: this stays up when the rest goes
     K.kind('slab', model((k) => {
-      k.box('matte', 0x6f6c66, DEEP + 1.6, 0.3, BAY, DEEP / 2 - 0.2, ROOF_UNDER + 0.15, 0, 0, 0, 0, 0);
-      for (let x = 0.4; x < DEEP; x += 1.2) k.box('matte', 0x5f5d58, 0.5, 0.05, BAY, x, ROOF_UNDER - 0.02, 0, 0, 0, 0, 0);
+      k.box('matte', 0x6f6c66, 17.4, 0.3, BAY, 7.7, ROOF_UNDER + 0.15, 0, 0, 0, 0, 0);
+      for (let x = 0.4; x < 16; x += 1.2) k.box('matte', 0x5f5d58, 0.5, 0.05, BAY, x, ROOF_UNDER - 0.02, 0, 0, 0, 0, 0);
       k.box('matte', 0x8b8881, 0.5, 0.5, BAY, -0.95, ROOF_UNDER + 0.2, 0, 0, 0, 0, 0);
     }), { fall: 'stays' });
+    // (and further in, where it goes on)
+    K.kind('slabIn', model((k) => {
+      k.box('matte', 0x6f6c66, 12.4, 0.3, BAY, 22, ROOF_UNDER + 0.16, 0, 0, 0, 0, 0);
+      for (let x = 16.8; x < 28; x += 1.2) k.box('matte', 0x5f5d58, 0.5, 0.05, BAY, x, ROOF_UNDER - 0.02, 0, 0, 0, 0, 0);
+    }), { fall: 'stays' });
+    {
+      // What's in the thickness of it: seen where something's gone through it
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(17, BAY), new THREE.MeshBasicMaterial({ color: 0x1b1613 }));
+      m.material.userData.kit = 'lit';
+      m.rotation.x = HP;
+      m.position.set(7.6, ROOF_UNDER + 0.14, 0);
+      const g = new THREE.Group();
+      g.add(m);
+      K.kind('screed', g, { fall: 'stays', shadow: false });
+    }
     K.kind('beam', model((k) => {
       for (const y of [0, 0.46]) k.box('satin', 0x4e3a30, DEEP + 0.4, 0.03, 0.26, DEEP / 2, ROOF_UNDER - 0.5 + y, 0, 0, 0, 0, 0);
       k.box('satin', 0x4e3a30, DEEP + 0.4, 0.46, 0.022, DEEP / 2, ROOF_UNDER - 0.27, 0, 0, 0, 0, 0);
@@ -768,8 +879,31 @@ export class TopFloorBuilder {
           k.hose('matte', [0x15171a, 0x7d2418, 0xb08a2a][i], [[0.1, y - 0.3, z], [-0.1 - r() * 0.2, y - 0.3 - l * 0.5, z + 0.05], [-0.05, y - 0.3 - l, z]], 0.012, 6, 4);
         }
       }
-      k.box('matte', 0xc6c5bd, 0.12, 2.4, 0.9, 0.3, 1.2, 0.9, 0, 0, 0.05, 0);
-    }), { fall: 'stays', shadow: false, far: 30 });
+    }), { fall: 'stays', shadow: false, far: 62 });
+    // And on this one: the rooms the other side of the offices' back wall, still stood there when it isn't
+    for (let v = 0; v < 3; v++) K.kind(`beyond${v}`, model((k) => {
+      const r = dice(131 + v * 23);
+      k.box('matte', 0x43474c, 5, 0.06, BAY, 2.5, -0.035, 0, 0, 0, 0, 0);
+      k.box('matte', 0x9b978e, 5, 0.05, BAY, 2.5, CEIL + 0.02, 0, 0, 0, 0, 0);
+      k.box('matte', [0x8d9184, 0x8f8a7e, 0x868d90][v], 0.06, CEIL, BAY, 4.92, CEIL / 2, 0, 0, 0, 0, 0);
+      k.box('satin', 0x55603f, 0.02, 0.07, BAY, 4.88, 1.1, 0, 0, 0, 0, 0);
+      if (v !== 1) {
+        k.box('matte', 0xa9a79e, 4.9, CEIL, 0.1, 2.5, CEIL / 2, 1.44, 0, 0, 0, 0);
+        k.box('satin', 0x4a3022, 0.95, 2.1, 0.03, 1.4 + v * 0.9, 1.05, 1.375, 0, 0, 0, 0);
+      }
+      k.box('matte', 0x6d5a42, 0.8, 0.05, 1.6, 2.4, 0.74, -0.1, 0, r() * 0.3, 0, 0);
+      for (const z of [-0.7, 0.5]) k.box('matte', 0x2b3138, 0.7, 0.7, 0.05, 2.4, 0.36, z, 0, 0, 0, 0);
+      k.box('satin', 0x14171b, 0.05, 0.36, 0.6, 2.5, 1.02, -0.1, 0, 0.2, 0, 0);
+      k.box('satin', 0x2b3138, 0.5, 0.09, 0.5, 1.5, 0.48, 0.1, 0, 0.6, 0, 0.02);
+      k.box('satin', 0x2b3138, 0.08, 0.55, 0.46, 1.28, 0.8, 0.2, 0, 0.6, 0, 0.02);
+      if (v === 1) for (let i = 0; i < 3; i++) k.box('satin', [0x5b656d, 0x4e575e, 0x66717a][i], 0.55, 1.35, 0.5, 4.6, 0.68, -0.9 + i * 0.54, 0, 0, 0, 0.01);
+      if (v === 2) {
+        k.box('satin', 0x4a3022, 0.36, 2.0, 1.2, 4.7, 1.0, 0.2, 0, 0, 0, 0);
+        for (let i = 0; i < 16; i++) k.box('matte', [0x7a2a22, 0x24405c, 0x2f5540, 0xb09a5a][i % 4], 0.2, 0.26, 0.09 + r() * 0.05, 4.55, 0.36 + Math.floor(i / 4) * 0.44, -0.24 + (i % 4) * 0.26, 0, 0, 0, 0);
+      }
+      // (a lamp on the battery over its door)
+      k.box('glow', 0xffc58a, 0.5, 0.02, 1.0, 2.4, CEIL - 0.02, -0.2, 0, 0, 0, 0);
+    }), { fall: 'stays', shadow: false, far: 62 });
     // What this one's stood on: the front of it going on down, and what's left of each floor, broken off along it
     for (let v = 0; v < 3; v++) K.kind(`pit${v}`, model((k) => {
       const r = dice(61 + v * 17);
@@ -876,6 +1010,65 @@ export class TopFloorBuilder {
       k.box('matte', 0x74241f, 2.98, 0.004, 3.98, 0, 0.0235, 0, 0, 0, 0, 0);
       for (let i = 0; i < 3; i++) for (const [w, c, y] of [[1.1, 0xb08a48, 0.026], [0.96, 0x1c3a34, 0.028], [0.34, 0xb08a48, 0.03]] as const) k.box('matte', c, w * 0.72, 0.004, w * 0.72, 0, y, (i - 1) * 1.28, 0, Math.PI / 4, 0, 0);
     }));
+    // ---- What the new tenants have carried up here
+    thing('crate', model((k) => {
+      k.box('satin', 0x4c5338, 0.92, 0.42, 0.56, 0, 0.23, 0, 0, 0, 0, 0.012);
+      k.box('satin', 0x3f452e, 0.95, 0.06, 0.59, 0, 0.45, 0, 0, 0, 0, 0.012);
+      for (const s of [-1, 1]) {
+        k.box('satin', 0x353a27, 0.05, 0.44, 0.6, s * 0.3, 0.23, 0, 0, 0, 0, 0.004);
+        k.box('metal', G.steel, 0.07, 0.08, 0.02, s * 0.3, 0.38, 0.305, 0, 0, 0, 0.004);
+        k.hose('matte', 0x8a7a54, [[s * 0.47, 0.32, -0.09], [s * 0.52, 0.27, 0], [s * 0.47, 0.32, 0.09]], 0.012, 8, 5);
+        k.box('matte', 0x2a2520, 0.8, 0.03, 0.06, 0, 0.015, s * 0.2, 0, 0, 0, 0);
+      }
+      for (let i = 0; i < 3; i++) k.box('matte', 0xd8cda4, 0.2 - i * 0.05, 0.022, 0.002, -0.02, 0.3 - i * 0.045, 0.2815, 0, 0, 0, 0);
+    }));
+    thing('mess', model((k) => {
+      k.box('satin', 0x8b7c66, 1.8, 0.04, 0.8, 0, 0.74, 0, 0, 0, 0, 0.012);
+      k.box('metal', 0x8d9498, 1.82, 0.02, 0.82, 0, 0.72, 0, 0, 0, 0, 0);
+      for (const s of [-1, 1]) {
+        for (const q of [-1, 1]) k.rod('metal', 0x5b636b, [s * 0.8, 0.72, q * 0.3], [s * 0.72, 0, q * 0.34], 0.018, 7);
+        k.rod('metal', 0x5b636b, [s * 0.76, 0.3, -0.32], [s * 0.76, 0.3, 0.32], 0.012, 6);
+      }
+      // Somebody's breakfast; a map with a mug on the corner of it; a magazine out of a rifle
+      k.box('matte', 0xe6dfc8, 0.62, 0.003, 0.44, -0.2, 0.763, 0.05, 0, 0.12, 0, 0);
+      for (const [x, z, a, l] of [[-0.3, 0.02, 0.4, 0.4], [-0.12, 0.1, -0.5, 0.3], [-0.2, 0.0, 1.3, 0.28]] as const) k.box('matte', 0x8a3a2c, l, 0.002, 0.012, x, 0.766, z, 0, a, 0, 0);
+      k.cyl('satin', 0xe4e2da, 0.04, 0.035, 0.09, -0.45, 0.805, -0.1, 0, 0, 0, 14);
+      k.cyl('satin', 0x2a5a8a, 0.04, 0.035, 0.09, 0.42, 0.805, 0.2, 0, 0, 0, 14);
+      k.box('satin', 0x23272c, 0.05, 0.028, 0.2, 0.2, 0.775, -0.16, 0, 0.7, 0, 0.006);
+      k.box('matte', 0xc9a25c, 0.14, 0.05, 0.1, 0.6, 0.785, -0.12, 0, 0.3, 0, 0.012);
+    }), 1.1);
+    thing('locker', model((k) => {
+      for (const s of [-1, 0, 1]) {
+        k.box('satin', s ? 0x5b6b64 : 0x52615b, 0.38, 1.86, 0.46, s * 0.385, 0.99, 0, 0, 0, 0, 0.006);
+        for (let i = 0; i < 4; i++) k.box('matte', 0x1f2724, 0.2, 0.012, 0.004, s * 0.385, 1.66 + i * 0.035, 0.232, 0, 0, 0, 0);
+        k.box('metal', G.steel, 0.02, 0.12, 0.03, s * 0.385 + 0.14, 1.05, 0.24, 0, 0, 0, 0.004);
+        k.box('matte', 0xe0dac4, 0.12, 0.05, 0.003, s * 0.385 - 0.06, 1.52, 0.232, 0, 0, 0, 0);
+      }
+      k.box('satin', 0x33403b, 1.18, 0.06, 0.5, 0, 0.03, 0, 0, 0, 0, 0);
+      // A vest hung off the end one's handle, a helmet up on top
+      k.box('matte', 0x5a5138, 0.3, 0.42, 0.1, 0.4, 1.0, 0.31, 0.06, 0, 0.04, 0.05);
+      k.ball('matte', 0x4a4a34, 0.14, -0.3, 1.98, 0, 1, 0.75, 1.1, 18);
+    }));
+    thing('rack', this.gunRack());
+    thing('banner', this.banner(), 1.3);
+    {
+      const c = cv(256, 96, (g, w, h) => {
+        g.fillStyle = '#0c3b22';
+        g.fillRect(0, 0, w, h);
+        g.fillStyle = '#d9ffe6';
+        g.font = '800 66px "Segoe UI",Arial,sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('EXIT', w / 2, h / 2 + 3, 220);
+      });
+      const g = model((k) => k.box('satin', 0x1d2124, 0.62, 0.26, 0.06, 0, 0, 0, 0, 0, 0, 0.01));
+      const lit = new THREE.MeshBasicMaterial({ map: tex(c), color: 0xbfffd6, toneMapped: false });
+      lit.userData.kit = 'lit';
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.21), lit);
+      m.position.z = 0.032;
+      g.add(m);
+      K.kind('exitlit', g, { fall: 'thing', shadow: false });
+    }
     // ---- What gets in the way, put where it lands
     K.kind('girder', model((k) => {
       for (const y of [-0.15, 0.15]) k.box('satin', 0x5a4034, 4.6, 0.03, 0.24, 0, y, 0, 0, 0, 0, 0);
@@ -953,6 +1146,77 @@ export class TopFloorBuilder {
         k.hose(i % 2 ? 'matte' : 'satin', [0x5a3524, 0x2a5ca6, 0x5a3524, 0xc8a02a][i % 4], [[x, 1.2, z], [x + (r() - 0.5) * 0.5, 1.8 + r() * 0.3, z + 0.1], [x + (r() - 0.5) * 1.1, 2.0 + r() * 0.5, z + (r() - 0.5) * 0.8]], 0.012, 7, 4);
       }
     }));
+    return g;
+  }
+
+  /** Their rifles, stood up along it. */
+  private gunRack(): THREE.Group {
+    const g = model((k) => {
+      for (const s of [-1, 1]) k.box('satin', 0x3a2c20, 0.06, 1.16, 0.3, s * 0.72, 0.58, 0, 0, 0, 0, 0.008);
+      k.box('satin', 0x4a3828, 1.5, 0.1, 0.32, 0, 0.05, 0, 0, 0, 0, 0.008);
+      k.box('satin', 0x4a3828, 1.44, 0.07, 0.06, 0, 0.86, -0.08, 0, 0, 0, 0.008);
+      k.box('matte', 0x2a211a, 1.44, 0.9, 0.02, 0, 0.5, -0.14, 0, 0, 0, 0);
+    });
+    for (let i = 0; i < 5; i++) {
+      const a = rackAK();
+      // (muzzle up, leant back on the bar)
+      const h = new THREE.Group();
+      h.rotation.set(HP - 0.1, 0, 0);
+      h.position.set(-0.54 + i * 0.27, 0.46, 0.02);
+      h.add(a);
+      g.add(h);
+    }
+    return g;
+  }
+
+  /** Whose floor it is now: paint, through a stencil, on somebody's dust sheet. */
+  private banner(): THREE.Group {
+    const W = 3.4;
+    const H = 1.15;
+    const c = cv(1360, 460, (g, w, h) => {
+      const r = dice(311);
+      g.fillStyle = '#6b6a4c';
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 2600; i++) {
+        g.fillStyle = r() < 0.5 ? 'rgba(30,28,18,0.10)' : 'rgba(214,206,166,0.08)';
+        g.fillRect(r() * w, r() * h, 1 + r() * 50, 1);
+        g.fillRect(r() * w, r() * h, 1, 1 + r() * 40);
+      }
+      // Folds in it
+      for (let i = 0; i < 9; i++) {
+        const x = (i + 0.3 + r() * 0.5) * (w / 9);
+        const gr = g.createLinearGradient(x - 30, 0, x + 30, 0);
+        gr.addColorStop(0, 'rgba(0,0,0,0)');
+        gr.addColorStop(0.45, 'rgba(0,0,0,0.26)');
+        gr.addColorStop(0.55, 'rgba(255,250,214,0.16)');
+        gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr;
+        g.fillRect(x - 30, 0, 60, h);
+      }
+      g.textAlign = 'center';
+      g.fillStyle = 'rgba(236,230,206,0.94)';
+      g.font = '900 168px "Arial Black",Arial,sans-serif';
+      g.fillText('DIAL CENTRAL', w / 2, 208, w - 130);
+      g.font = '800 74px Arial,sans-serif';
+      g.fillText('THIS FLOOR IS UNDER NEW MANAGEMENT', w / 2, 348, w - 190);
+      // (the paint's thin, and the stencil had bridges in it)
+      g.globalCompositeOperation = 'source-atop';
+      for (let i = 0; i < 1500; i++) {
+        g.fillStyle = `rgba(100,99,70,${r() * 0.55})`;
+        g.fillRect(r() * w, r() * h, 1 + r() * 7, 1 + r() * 2.4);
+      }
+      g.fillStyle = 'rgba(104,103,74,0.95)';
+      for (let i = 0; i < 26; i++) g.fillRect(60 + i * 49, 92, 4, 130);
+    });
+    const g = model((k) => {
+      k.cyl('satin', 0x4a3828, 0.018, 0.018, W + 0.16, 0, H / 2 + 0.01, 0.02, 0, 0, HP, 9);
+      for (const s of [-1, 1]) k.hose('matte', 0x8a7a54, [[s * (W / 2 + 0.05), H / 2 + 0.01, 0.02], [s * (W / 2 - 0.1), H / 2 + 0.16, 0.01], [s * (W / 2 - 0.24), H / 2 + 0.26, 0.005]], 0.007, 8, 4);
+    });
+    const p = new THREE.PlaneGeometry(W, H, 24, 4);
+    const at = p.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < at.count; i++) at.setZ(i, 0.03 + 0.022 * Math.sin(at.getX(i) * 6.2) * (0.5 - at.getY(i) / H));
+    p.computeVertexNormals();
+    g.add(new THREE.Mesh(p, new THREE.MeshStandardMaterial({ map: tex(c), roughness: 0.95 })));
     return g;
   }
 
@@ -1222,9 +1486,13 @@ export class TopFloorBuilder {
       insideLight(new THREE.MeshStandardMaterial({ map: gf.map, roughnessMap: gf.rough, roughness: 1, envMap: e, envMapIntensity: 0.25 })),
       insideLight(new THREE.MeshStandardMaterial({ map: officeFloor(), roughness: 0.95 }))
     ];
+    const more = officeFloor();
+    more.repeat.set(2, 1);
+    mats.push(insideLight(new THREE.MeshStandardMaterial({ map: more, roughness: 0.95 })));
     const zones = [
       { x0: -0.1, x1: WALL_X, set: cracks(-0.1, WALL_X, 3, 2, 5) },
-      { x0: WALL_X, x1: DEEP + 0.1, set: cracks(WALL_X, DEEP + 0.1, 4, 2, 11) }
+      { x0: WALL_X, x1: DEEP + 0.1, set: cracks(WALL_X, DEEP + 0.1, 4, 2, 11) },
+      { x0: DEEP + 0.1, x1: WIDE + 0.1, set: cracks(DEEP + 0.1, WIDE + 0.1, 8, 2, 29) }
     ];
     const CELL = 0.125;
     const nz = Math.round(BAY / CELL);
@@ -1256,22 +1524,24 @@ export class TopFloorBuilder {
     for (let b = 0; b < BAYS; b++) {
       const z = -(b + 1) * BAY;
       zones.forEach((zn, zi) => {
+        if (zi === 2 && !innerAt(b)) return;
         at[zi][b] = zn.set.map((s, i) => K.put(`floor${zi}_${i}`, s.at.x, 0, z + s.at.y));
         this.shards[b].push(...at[zi][b]);
       });
     }
     return (x, z) => {
-      const zi = x < WALL_X ? 0 : 1;
+      const zi = x < WALL_X ? 0 : x < DEEP + 0.1 ? 1 : 2;
       const zn = zones[zi];
       if (x < zn.x0 || x > zn.x1 || z > 0 || z < END_Z) return null;
       const b = Math.min(BAYS - 1, Math.floor(-z / BAY));
+      if (zi === 2 && !innerAt(b)) return null;
       const lz = z + (b + 1) * BAY;
       const g = grids[zi];
       const ix = Math.min(g.nx - 1, Math.floor((x - zn.x0) / CELL));
       const iz = Math.min(nz - 1, Math.max(0, Math.floor(lz / CELL)));
       const c = g.grid[ix * nz + iz];
       const bb = b - ((c % 3) - 1);
-      return at[zi][Math.max(0, Math.min(BAYS - 1, bb))][Math.floor(c / 3)];
+      return at[zi][zi === 2 ? Math.max(INNER.at, Math.min(INNER.at + INNER.n - 1, bb)) : Math.max(0, Math.min(BAYS - 1, bb))][Math.floor(c / 3)];
     };
   }
 
@@ -1316,7 +1586,9 @@ export class TopFloorBuilder {
     const zs = [z0 - 0.75, z0 - 2.25];
     const last = i === s.n - 1;
     const forkOpen = s.type === 'fork' && (i === 0 || i === 4 || last);
-    const midWall = s.type === 'hall' || s.type === 'end' || (s.type === 'fork' && !forkOpen);
+    const inner = s.type === 'inner';
+    const back = inner ? WIDE : DEEP;
+    const midWall = s.type === 'hall' || s.type === 'end' || s.type === 'guns' || inner || (s.type === 'fork' && !forkOpen);
     // ---- The front
     for (const z of [z0, z0 - 1.5]) K.put('fin', 0, 0, z, HP);
     K.put('rails', 0, 0, zc, HP);
@@ -1333,12 +1605,12 @@ export class TopFloorBuilder {
       this.proxy(0.44, CEIL, 0.44, 0.5, CEIL / 2, z0, 'stone');
     }
     // ---- The back wall of the offices
-    for (const z of zs) this.panel('plaster', DEEP, z, -HP);
+    for (const z of zs) this.panel('plaster', back, z, -HP);
     // ---- Overhead
     for (const z of zs) for (const x of [0.98, 2.94]) K.put('timber', x, CEIL, z, HP * 2, { s: [1, 1, 1] });
     K.put('strip', 1.96, CEIL - 0.03, zc, HP);
     if (s.type === 'hall' || s.type === 'end' ? r() < 0.6 : true) {
-      for (const z of zs) for (let k = 0; k < 4; k++) K.put((k === 1 || k === 2) && z === zs[b % 2] ? 'lamp' : 'tile', 4.8 + k * 1.47, CEIL, z, 0, { s: [1, 1, 1.04] });
+      for (const z of zs) for (let k = 0; k < (inner ? 12 : 4); k++) K.put((k % 4 === 1 || k % 4 === 2) && z === zs[b % 2] ? 'lamp' : 'tile', 4.8 + k * 1.47, CEIL, z, 0, { s: [1, 1, 1.04] });
     }
     K.put('duct', b % 2 ? 1.1 : 1.12, 3.5, zc);
     K.put('pipes', 3.0, 3.5, zc);
@@ -1347,15 +1619,27 @@ export class TopFloorBuilder {
     this.wires.push(K.put('wires', 1.2 + r() * 2.2, 3.86, z0 - r() * 3, r() * 6, { s: [1, 0.12, 1] }));
     if (r() < 0.6) this.wires.push(K.put('wires', 5 + r() * 4, 3.86, z0 - r() * 3, r() * 6, { s: [1, 0.12, 1] }));
     K.put('slab', 0, 0, zc);
+    if (s.ev === 'rotor') K.put('screed', 0, 0, zc);
     if (b % 2 === 0) K.put('beam', 0, 0, z0);
-    K.put('cut', DEEP + 0.25, 0, zc);
+    if (inner) {
+      K.put('slabIn', 0, 0, zc);
+      K.put('beam', DEEP + 0.4, 0, z0);
+      for (const x of [12.6, 18.6]) K.put('pipes', x, 3.55, zc);
+      K.put('duct', 15.4, 3.5, zc);
+      if (r() < 0.7) this.wires.push(K.put('wires', 12 + r() * 9, 3.86, z0 - r() * 3, r() * 6, { s: [1, 0.12, 1] }));
+    }
+    K.put('cut', back + 0.25, 0, zc);
+    K.put(`beyond${(b * 2 + (b >> 2)) % 3}`, back + 0.12, 0, zc);
     K.put(`pit${b % 3}`, 0, 0, zc);
     // ---- For bullets
-    this.proxy(DEEP + 0.4, 0.2, BAY, DEEP / 2, -0.1, zc, 'carpet');
-    this.proxy(DEEP + 0.4, 0.2, BAY, DEEP / 2, CEIL + 0.12, zc, 'wall');
-    this.proxy(0.2, CEIL, BAY, DEEP + 0.02, CEIL / 2, zc);
+    this.proxy(back + 0.4, 0.2, BAY, back / 2, -0.1, zc, 'carpet');
+    this.proxy(back + 0.4, 0.2, BAY, back / 2, CEIL + 0.12, zc, 'wall');
+    this.proxy(0.2, CEIL, BAY, back + 0.02, CEIL / 2, zc);
+    if (inner) this.inside(i, z0);
     // ---- The corridor's wall
-    if (midWall) {
+    const gate = (s.type === 'guns' && (i === 1 || i === s.n - 2)) || (inner && (i === 1 || last));
+    if (midWall && gate) this.gate(WALL_X - 0.02, zc, -HP, i === 1 ? 1 : -1);
+    else if (midWall) {
       this.proxy(0.16, CEIL, BAY, WALL_X, CEIL / 2, zc, 'wood');
       const doorBay = (s.type === 'hall' || s.type === 'end') && i % 3 === 1 && !(s.type === 'end' && i > 8);
       zs.forEach((z, h) => {
@@ -1369,7 +1653,7 @@ export class TopFloorBuilder {
       });
       // What's on it, and stood along it (nothing where the blades come in: he's told to keep to this side, and it's clear for him)
       const rotor = SECTIONS.find((q) => q.ev === 'rotor')!.at;
-      const clear = b >= rotor - 4 && b < rotor + 7;
+      const clear = (b >= rotor - 4 && b < rotor + 7) || s.type === 'guns' || inner;
       if (!doorBay) {
         const wide = b % 2 === 0;
         const a = (Math.floor(b / 1.5) * 2 + (wide ? 0 : 1)) % 6;
@@ -1390,13 +1674,148 @@ export class TopFloorBuilder {
     // ---- Behind it
     if (s.type === 'hall' || s.type === 'end') this.office(b, i, s, zc);
     else if (s.type === 'fork' || s.type === 'open') this.desks(b, i, s, zc);
+    else if (s.type === 'guns') this.lounge(i, z0);
     // ---- The walls across, where rooms give on to open floor
     const cross = (z: number): void => {
       for (let k = 0; k < 4; k++) this.panel(k % 2 ? 'plaster' : 'glazed', WALL_X + 0.75 + k * 1.5, z, 0);
       this.proxy(DEEP - WALL_X, CEIL, 0.14, (DEEP + WALL_X) / 2, CEIL / 2, z);
     };
-    if ((s.type === 'hall' || s.type === 'end') && i === 0) cross(z0);
+    if ((s.type === 'hall' || s.type === 'end' || s.type === 'guns') && i === 0) cross(z0);
     if (s.type === 'hall' && last) cross(z0 - BAY);
+  }
+
+  /** Double doors, there: in a wall that faces `ry`. They open away from its face (1), or toward it (−1). */
+  private gate(x: number, z: number, ry: number, way: number): Gate {
+    const K = this.kit;
+    const p = K.put('gate', x, 0, z, ry);
+    const a = V(Math.cos(ry), 0, -Math.sin(ry));
+    const leaf = (s: number): Part => K.put('leaf', x + a.x * s * 0.85 + (a.z ? 0.05 : 0), 0.01, z + a.z * s * 0.85 - (a.x ? 0.05 : 0), s < 0 ? ry : ry + Math.PI, { s: [0.86, 1, 1] });
+    const box = (from: number, to: number, y0: number, y1: number): Collider => {
+      const q = [V(x, 0, z).addScaledVector(a, from), V(x, 0, z).addScaledVector(a, to)];
+      const tx = Math.abs(a.z) > 0.5 ? 0.11 : 0;
+      const tz = tx ? 0 : 0.11;
+      return this.wall(Math.min(q[0].x, q[1].x) - tx, Math.max(q[0].x, q[1].x) + tx, y0, y1, Math.min(q[0].z, q[1].z) - tz, Math.max(q[0].z, q[1].z) + tz);
+    };
+    this.walls.set(p, box(-1.5, -0.86, 0, CEIL));
+    const shut = box(-0.86, 0.86, 0, 2.25);
+    this.more.set(p, [box(0.86, 1.5, 0, CEIL), box(-0.86, 0.86, 2.25, CEIL), shut]);
+    for (const s of [-1, 1]) {
+      const at = V(x, 0, z).addScaledVector(a, s * 1.18);
+      this.proxy(a.x ? 0.64 : 0.16, CEIL, a.x ? 0.16 : 0.64, at.x, CEIL / 2, at.z, 'wood');
+    }
+    const g: Gate = { x, z, ry, leaves: [leaf(-1), leaf(1)], open: 0, want: 0, way, shut };
+    this.gates.push(g);
+    return g;
+  }
+
+  /** Through the middle of the building: a room, a passage across it, another room, another passage back; three metres of it. */
+  private inside(i: number, z0: number): void {
+    const K = this.kit;
+    const zs = [z0 - 0.75, z0 - 2.25];
+    /** A wall across, from x0 to x1. */
+    const across = (z: number, x0: number, x1: number): void => {
+      for (let x = x0 + 0.75; x < x1; x += 1.5) this.panel(Math.round(x * 2) % 4 === 1 ? 'glazed' : 'plaster', x, z, 0);
+      this.proxy(x1 - x0, CEIL, 0.14, (x0 + x1) / 2, CEIL / 2, z);
+    };
+    /** And one along it. */
+    const along = (x: number): void => {
+      for (const z of zs) this.panel('plaster', x, z, -HP);
+      this.proxy(0.14, CEIL, BAY, x, CEIL / 2, z0 - 1.5);
+    };
+    const sign = (x: number, y: number, z: number, ry: number): void => void K.put('exitlit', x, y, z, ry);
+    if (i === 0) across(z0, WALL_X, WIDE);
+    if (i < 4) along(14.5);
+    if (i === 4) {
+      across(z0, WALL_X, 10);
+      this.gate(11.5, z0, 0, 1);
+      sign(11.5, 2.62, z0 + 0.1, 0);
+      across(z0, 13, WIDE);
+      along(10);
+    }
+    if (i === 5) {
+      across(z0, 10, 19);
+      this.gate(20.5, z0, 0, 1);
+      sign(20.5, 2.62, z0 + 0.1, 0);
+    }
+    if (i >= 5 && i < 9) along(10);
+    if (i === 9) {
+      across(z0, WALL_X, 10);
+      this.gate(11.5, z0, 0, 1);
+      sign(11.5, 2.62, z0 + 0.1, 0);
+      across(z0, 13, WIDE);
+      along(13);
+      across(z0 - BAY, 10, 13);
+      sign(WALL_X + 0.16, 2.62, z0 - 1.5, HP);
+    }
+    // ---- What's in them
+    const put = (kind: string, x: number, u: number, ry: number, w: number, d: number, h: number): void => {
+      if (Math.floor(u / BAY) === i) this.stand(kind, x, z0 + i * BAY - u, ry, w, d, h);
+    };
+    // (the first: where they've been eating, and keeping their kit)
+    for (const u of [1.6, 2.9, 7.4, 8.7]) put('locker', 14.15, u, -HP, 0.5, 1.2, 1.95);
+    put('mess', 9.9, 5.0, 0.08, 1.8, 0.85, 0.8);
+    put('mess', 6.4, 9.7, HP, 0.85, 1.8, 0.8);
+    put('rack', 8.6, 11.7, 0, 1.5, 0.34, 1.2);
+    put('crate', 12.9, 1.0, 0.1, 0.95, 0.6, 0.5);
+    put('crate', 5.0, 1.1, HP, 0.6, 0.95, 0.5);
+    put('sofa', 7.6, 0.75, Math.PI, 1.9, 0.9, 0.8);
+    // (the passage: what's always left stood in one)
+    put('cooler', 13.4, 12.42, Math.PI, 0.4, 0.4, 1.3);
+    put('planter', 16.4, 14.55, 1, 0.56, 0.56, 1);
+    // (and somebody's office)
+    const pair = (x: number, u: number): void => {
+      if (Math.floor(u / BAY) !== i) return;
+      const z = z0 + i * BAY - u;
+      this.walls.set(K.put('desk', x, 0, z + 0.42, 0), this.wall(x - 0.85, x + 0.85, 0, 1.24, z - 0.85, z + 0.85));
+      K.put('deskB', x, 0, z - 0.42, Math.PI);
+      K.put('chair', x + 0.2, 0, z + 1.15, Math.PI + 0.4);
+      K.put('chair', x - 0.1, 0, z - 1.15, 0.3);
+    };
+    pair(15.2, 17.4);
+    pair(12.1, 19.4);
+    pair(19.9, 21.4);
+    pair(17.5, 25.0);
+    pair(20.6, 25.0);
+    put('shelf', 10.3, 22.6, HP, 0.36, 1.3, 2.1);
+    put('copier', 21.4, 17.8, -HP, 0.8, 0.9, 1.2);
+    put('sideboard', 15.6, 26.7, 0, 1.4, 0.44, 0.84);
+    if (i === 6) K.put('board2', 21.9, 1.62, z0 - 1.5, -HP);
+    if (i === 5) K.put('art1', 13.4, 1.72, z0 - 0.09, Math.PI);
+    if (i === 4) K.put('notice', 14.8, 1.62, z0 - 2.92, 0);
+    if (i === 9) K.put('art4', 8.2, 1.72, z0 - 2.92, 0);
+    if (i === 2) K.put('banner', 14.42, 2.0, z0 - 0.2, -HP);
+    if (i % 3 === 1) K.put('beacon', i === 4 ? 21.9 : 14.4, 2.62, z0 - 1.5, -HP);
+    if (i === 9) K.put('beacon', 9, 2.62, z0 - 0.08, Math.PI);
+  }
+
+  /** The room by the gun: theirs, since this morning. */
+  private lounge(i: number, z0: number): void {
+    const K = this.kit;
+    const put = (kind: string, x: number, u: number, ry: number, w: number, d: number, h: number): void => {
+      if (Math.floor(u / BAY) === i) this.stand(kind, x, z0 + i * BAY - u, ry, w, d, h);
+    };
+    put('rack', 9.72, 2.0, -HP, 0.34, 1.5, 1.2);
+    put('crate', 9.4, 4.6, HP, 0.6, 0.95, 0.5);
+    put('sofa', 9.3, 7.6, -HP, 0.9, 1.9, 0.8);
+    put('lowtable', 7.9, 7.6, HP, 0.62, 1.2, 0.42);
+    put('mess', 5.1, 10.4, HP, 0.85, 1.8, 0.8);
+    put('sofa', 9.3, 12.6, -HP, 0.9, 1.9, 0.8);
+    put('crate', 9.4, 15.4, 0.2, 0.95, 0.6, 0.5);
+    put('crate', 8.5, 15.7, HP + 0.2, 0.6, 0.95, 0.5);
+    put('mess', 8.9, 18.6, HP, 0.85, 1.8, 0.8);
+    put('locker', 4.42, 17.2, HP, 0.5, 1.2, 1.95);
+    put('locker', 4.42, 18.5, HP, 0.5, 1.2, 1.95);
+    put('rack', 9.72, 22.4, -HP, 0.34, 1.5, 1.2);
+    put('planter', 4.6, 21.6, 2, 0.56, 0.56, 1);
+    put('sideboard', 7.2, 29.6, 0, 1.4, 0.44, 0.84);
+    if (i === 3) {
+      K.put('banner', DEEP - 0.08, 2.05, z0 - 1.1, -HP);
+      K.put('rug', 7.2, 0, z0 - 0.6);
+    }
+    if (i === 5) K.put('board2', DEEP - 0.08, 1.62, z0 - 1.5, -HP);
+    if (i === 7) K.put('art2', DEEP - 0.08, 1.75, z0 - 2.4, -HP);
+    if (i % 3 === 1) K.put('beacon', DEEP - 0.07, 2.62, z0 - 0.4, -HP);
+    if (i === 8) K.put('exitlit', WALL_X + 0.16, 2.62, z0 - 1.5, HP);
   }
 
   /** Something stood on the floor, too big to walk through. */
@@ -1438,8 +1857,13 @@ export class TopFloorBuilder {
       if (i) this.stand('copier', 9.2, zc, -HP, 0.8, 0.9, 1.2);
       return;
     }
+    // Four sets of shelves across the way through, two and two: they'll not be stood up for long
+    if (s.ev === 'fire' && i === 6) {
+      for (const [x, z] of [[4.95, zc + 0.9], [6.3, zc + 0.9], [7.65, zc - 0.9], [9.0, zc - 0.9]]) this.shelves.push(this.stand('shelf', x, z, Math.PI, 1.3, 0.36, 2.1));
+      return;
+    }
     // A pair of desks end on to the back wall, a chair to each
-    if (i % 2 === 1) {
+    if (i % 2 === 1 && !(s.ev === 'fire' && (i === 5 || i === 7))) {
       const z = zc;
       this.walls.set(K.put('desk', 8.8, 0, z + 0.42, 0), this.wall(7.95, 9.65, 0, 1.24, z - 0.85, z + 0.85));
       K.put('deskB', 8.8, 0, z - 0.42, Math.PI);
@@ -1522,8 +1946,14 @@ export class TopFloorBuilder {
     this.stand('sofa', 9.2, -8.2, -HP, 0.9, 1.9, 0.8);
     this.stand('lowtable', 7.7, -6.4, HP, 0.62, 1.2, 0.42);
     K.put('lampstand', 9.5, 0, -6.4);
+    this.stand('rack', 9.72, -2.6, -HP, 0.34, 1.5, 1.2);
+    // Somewhere to play cards: one of their crates between two more
+    this.stand('crate', 7.6, -12.4, 0, 0.95, 0.6, 0.5);
+    this.stand('crate', 7.6, -11.25, 0, 0.95, 0.6, 0.5);
+    this.stand('crate', 7.6, -13.55, 0, 0.95, 0.6, 0.5);
+    this.stand('crate', 9.3, -15.9, HP, 0.6, 0.95, 0.5);
+    K.put('banner', DEEP - 0.08, 2.1, -15.4, -HP);
     this.stand('plinth', 9.4, -10.6, -HP, 0.46, 0.46, 1.6);
-    this.stand('plinth', 9.4, -14.6, -HP, 0.46, 0.46, 1.6);
     for (const [x, z] of [[1.0, -1.2], [9.4, -1.2], [1.1, -9.2], [9.4, -17]]) this.stand('planter', x, z, z, 0.56, 0.56, 1);
     K.put('art0', DEEP - 0.08, 1.75, -4.6, -HP);
     K.put('art2', DEEP - 0.08, 1.75, -8.2, -HP);
@@ -1562,20 +1992,85 @@ export class TopFloorBuilder {
             #include <colorspace_fragment>
           }`
       });
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(DEEP + (solid ? 5 : 0.2), -END_Z + 3), mat);
-      m.rotation.x = -HP;
-      m.position.set(DEEP / 2 + (solid ? 2.4 : 0.05), y, END_Z / 2 + 1.4);
-      m.renderOrder = solid ? 0 : 1 + y * 0.01;
-      this.group.add(m);
+      for (const [x0, x1, z0, z1] of [[-0.1, 16.3, 3, END_Z], [16.3, 28.4, -INNER.at * BAY + 0.2, -(INNER.at + INNER.n) * BAY - 0.2]]) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z0 - z1), mat);
+        m.rotation.x = -HP;
+        m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
+        m.renderOrder = solid ? 0 : 1 + y * 0.01;
+        this.group.add(m);
+      }
     }
     const back = model((k) => {
       k.box('matte', 0x77736b, DEEP + 4.4, 26, 0.3, DEEP / 2 + 2, -13.4, 2.9, 0, 0, 0, 0);
+      k.box('matte', 0x5f5b55, 7, 46, 0.3, 13.6, -8, 2.92, 0, 0, 0, 0);
     });
     this.group.add(back);
   }
 
+  /** The rest of the tower, past the last of the rooms there are: storey over storey of it, however much of this side of it's gone. There's no daylight that way. */
+  private tower(): void {
+    const c = cv(768, 538, (g, w, h) => {
+      // Six metres of one storey: the slab over it, a dark room, a door, a desk with something left on
+      const m = w / 6;
+      const r = dice(613);
+      g.fillStyle = '#2f2b27';
+      g.fillRect(0, 0, w, h);
+      const f = g.createLinearGradient(0, 0, 0, h);
+      f.addColorStop(0, 'rgba(0,0,0,0.5)');
+      f.addColorStop(0.5, 'rgba(0,0,0,0)');
+      f.addColorStop(1, 'rgba(0,0,0,0.4)');
+      g.fillStyle = f;
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = '#6d6962';
+      g.fillRect(0, 0, w, 0.5 * m);
+      g.fillStyle = '#8b867d';
+      g.fillRect(0, 0.42 * m, w, 0.07 * m);
+      for (let i = 0; i < 60; i++) {
+        g.fillStyle = r() < 0.5 ? 'rgba(20,18,15,0.35)' : 'rgba(170,164,152,0.2)';
+        g.fillRect(r() * w, r() * 0.42 * m, 4 + r() * 40, 2 + r() * 9);
+      }
+      g.fillStyle = '#4b4640';
+      for (const x of [0, 3 * m]) g.fillRect(x, 0.5 * m, 0.34 * m, h);
+      g.fillStyle = '#1d1814';
+      g.fillRect(1.1 * m, h - 2.2 * m, 0.95 * m, 2.2 * m);
+      g.fillStyle = '#151210';
+      g.fillRect(3.9 * m, h - 0.76 * m, 1.6 * m, 0.76 * m);
+      g.fillRect(4.3 * m, h - 1.2 * m, 0.7 * m, 0.42 * m);
+      g.fillStyle = 'rgba(226,166,98,0.5)';
+      g.fillRect(4.2 * m, 0.58 * m, 1.2 * m, 0.06 * m);
+      const l = g.createRadialGradient(4.8 * m, 0.7 * m, 4, 4.8 * m, 0.7 * m, 1.7 * m);
+      l.addColorStop(0, 'rgba(210,150,90,0.4)');
+      l.addColorStop(1, 'rgba(210,150,90,0)');
+      g.fillStyle = l;
+      g.fillRect(3.1 * m, 0.5 * m, 3 * m, 3 * m);
+    });
+    const t = tex(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    const mat = insideLight(new THREE.MeshStandardMaterial({ map: t, roughness: 0.95, side: THREE.DoubleSide }));
+    const y0 = -0.3 - 4.2 * 7.5;
+    const y1 = 14;
+    const sheet = (x0: number, z0: number, x1: number, z1: number): void => {
+      const w = Math.hypot(x1 - x0, z1 - z0);
+      const g = new THREE.PlaneGeometry(w, y1 - y0);
+      const u = g.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < u.count; i++) u.setXY(i, (u.getX(i) * w) / 6, (y0 + u.getY(i) * (y1 - y0) + 0.3) / 4.2);
+      const p = new THREE.Mesh(g, mat);
+      p.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+      p.rotation.y = Math.atan2(-(z1 - z0), x1 - x0);
+      this.group.add(p);
+    };
+    const a = -INNER.at * BAY + 0.09;
+    const b = -(INNER.at + INNER.n) * BAY - 0.09;
+    sheet(15.3, 3, 15.3, a);
+    sheet(10.2, a, 27.5, a);
+    sheet(27.4, a, 27.4, b);
+    sheet(27.5, b, 10.2, b);
+    sheet(15.3, b, 15.3, END_Z - 0.4);
+  }
+
   private frame(): void {
-    for (let b = 0; b <= BAYS; b += 4) this.kit.put('column', DEEP - 0.1, 0, -b * BAY - 0.3);
+    for (let b = 0; b <= BAYS; b += 4) if (!innerAt(b)) this.kit.put('column', DEEP - 0.1, 0, -b * BAY - 0.3);
+    for (const x of [10, 18.6]) for (const u of [0.24, 29.76]) this.kit.put('column', x, 0, -INNER.at * BAY - u);
   }
 
   // -------------------------------------------------- the end of it, the stairs, the roof
@@ -1590,7 +2085,7 @@ export class TopFloorBuilder {
       const dx1 = 2.5;
       const z = END_Z - 0.2;
       k.box('matte', con[0], dx0 + 0.6, 34, 0.4, (dx0 - 0.6) / 2, 3.9 - 17, z, 0, 0, 0, 0);
-      k.box('matte', con[1], DEEP + 0.4 - dx1, 34, 0.4, (DEEP + 0.4 + dx1) / 2, 3.9 - 17, z, 0, 0, 0, 0);
+      k.box('matte', con[1], 16.6 - dx1, 34, 0.4, (16.6 + dx1) / 2, 3.9 - 17, z, 0, 0, 0, 0);
       k.box('matte', con[0], dx1 - dx0, 1.75, 0.4, (dx0 + dx1) / 2, 3.02, z, 0, 0, 0, 0);
       k.box('matte', con[2], dx1 - dx0, 30, 0.4, (dx0 + dx1) / 2, -15.06, z, 0, 0, 0, 0);
       // Its face to the corridor: the same walnut, a green-lit sign, a red frame
@@ -1890,6 +2385,7 @@ export class TopFloorBuilder {
     kitLight.uFlash.value = 0;
     kitLight.uAlarm.value = 0;
     for (const v of kitLight.uBurn.value) v.set(0, -999, 0, 0);
+    kitLight.uCut.value.set(0, -999, 0, 0);
     return { sun, hemi };
   }
 }

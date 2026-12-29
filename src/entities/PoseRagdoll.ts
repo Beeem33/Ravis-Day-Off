@@ -59,11 +59,15 @@ export function captureLimbs(e: Enemy): LimbPose {
  * Put every rig group at a world place, and the model after it. `hands`: how much of
  * his own hand goals (the reach his update gave his arms) to keep, 0 for none.
  */
-export function applyLimbs(e: Enemy, pose: LimbPose, hands = 0): void {
+export function applyLimbs(e: Enemy, pose: LimbPose, hands = 0, flat?: [number, number]): void {
   const r = rigOf(e);
   const d = r.drive;
   d.kneel = 0;
   for (const g of [d.handL, d.handR] as { w: number }[]) g.w *= hands;
+  if (flat) {
+    d.plantL = flat[0];
+    d.plantR = flat[1];
+  }
   for (const n of LIMB_ORDER) {
     const o = d[n];
     const par = o.parent!;

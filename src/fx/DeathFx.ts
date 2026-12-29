@@ -52,29 +52,32 @@ export class DeathFx {
    * `slow`/`slowFor`: how slow the world goes and for how long (real seconds), if not the usual.
    * `promptAt`: when the prompt comes in (ms), if there's something to be seen first.
    * `look`: the picture's filter, if not the usual grey.
+   * `song`: false for none. `black`: nothing to see, only the words.
    */
-  start(prompt: HTMLElement | null, o: { slow?: number; slowFor?: number; promptAt?: number; look?: string } = {}): void {
+  start(prompt: HTMLElement | null, o: { slow?: number; slowFor?: number; promptAt?: number; look?: string; song?: boolean; black?: boolean } = {}): void {
     if (this.on) return;
     this.on = true;
     this.at = performance.now();
     // Grey
     const canvas = this.engine.renderer.domElement;
-    canvas.style.transition = 'filter 1.8s ease-out';
-    canvas.style.filter = o.look ?? 'grayscale(1) contrast(1.12) brightness(0.84)';
+    canvas.style.transition = o.black ? 'none' : 'filter 1.8s ease-out';
+    canvas.style.filter = o.black ? 'brightness(0)' : o.look ?? 'grayscale(1) contrast(1.12) brightness(0.84)';
     // Everything off the screen but the prompt, which comes in later, low down
     this.hideAllBut(prompt);
     if (prompt) {
-      prompt.style.transition = 'opacity 2.5s';
+      prompt.style.transition = o.black ? 'opacity 0.9s' : 'opacity 2.5s';
       prompt.style.opacity = '0';
       prompt.style.background = 'linear-gradient(to bottom, rgba(0,0,0,0) 45%, rgba(0,0,0,0.78) 100%)';
-      prompt.style.justifyContent = 'flex-end';
-      prompt.style.paddingBottom = '10vh';
+      if (!o.black) {
+        prompt.style.justifyContent = 'flex-end';
+        prompt.style.paddingBottom = '10vh';
+      }
       this.timers.push(window.setTimeout(() => (prompt.style.opacity = '1'), o.promptAt ?? PROMPT_AT));
     }
     // Silence but the song
     this.audio.stopBossMusic(0.8);
     this.audio.hushSfx(true, 0.5);
-    this.audio.startTrackMusic(DEATH_SONG, 0, 0, 1, 0.8);
+    if (o.song !== false) this.audio.startTrackMusic(DEATH_SONG, 0, 0, 1, 0.8);
     // Slow, then back up to speed
     const slow = o.slow ?? SLOW;
     const slowFor = o.slowFor ?? SLOW_FOR;

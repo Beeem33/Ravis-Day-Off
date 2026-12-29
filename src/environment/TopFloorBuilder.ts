@@ -1161,13 +1161,17 @@ export class TopFloorBuilder {
           this.walls.set(leaf, this.wall(WALL_X - 0.12, WALL_X + 0.12, 0, CEIL, z - 0.75, z + 0.75));
         } else this.panel(s.type === 'fork' ? (h ? 'slats' : 'walnut') : Math.floor(b / 2) % 2 ? 'slats' : 'walnut', WALL_X - 0.02, z, -HP);
       });
-      // What's on it, and stood along it
+      // What's on it, and stood along it (nothing where the blades come in: he's told to keep to this side, and it's clear for him)
+      const rotor = SECTIONS.find((q) => q.ev === 'rotor')!.at;
+      const clear = b >= rotor - 4 && b < rotor + 7;
       if (!doorBay) {
         const wide = b % 2 === 0;
         const a = (Math.floor(b / 1.5) * 2 + (wide ? 0 : 1)) % 6;
         if (i % 3 === 0 || s.type === 'fork') {
           K.put(`art${a}`, WALL_X - 0.045, 1.72, zc, -HP);
-          if (r() < 0.5) this.stand('sideboard', 3.66, zc, -HP, 0.44, 1.4, 0.84);
+          if (r() < 0.5 && !clear) this.stand('sideboard', 3.66, zc, -HP, 0.44, 1.4, 0.84);
+        } else if (clear) {
+          if (b % 5 === 3) r();
         } else if (b % 5 === 1) this.stand('plinth', 3.62, zs[0], -HP, 0.46, 0.46, 1.6);
         else if (b % 5 === 3) this.stand('planter', 3.58, zs[1], r() * 6, 0.56, 0.56, 1.0);
         else if (b % 5 === 4) this.stand('bench', 3.6, zc, -HP, 0.7, 1.7, 0.7);

@@ -650,8 +650,9 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   private guardsOut(): void {
     const door = this.doorsFrom(this.ps + 7);
-    if (door[0]) this.burst(door[0], 2, 'aim');
-    if (door[1]) this.later(0.35, () => this.burst(door[1], 1, 'aim'));
+    // (slow to it, these: the helicopter gets there first, and nobody's shot for doing as he's told and getting down)
+    if (door[0]) this.burst(door[0], 2, 'aim', 2.9);
+    if (door[1]) this.later(0.35, () => this.burst(door[1], 1, 'aim', 2.6));
     this.later(0.5, () => this.say('GUARD', 'There he is! He\'s got nowhere to—', 0.7));
     this.later(1.7, () => {
       this.ship.firing = true;
@@ -1892,7 +1893,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   }
 
   /** `n` of them out of that door, into the corridor. */
-  private burst(d: HallDoor, n: number, then: Mode): void {
+  private burst(d: HallDoor, n: number, then: Mode, draw = 0.35): void {
     this.openDoor(d);
     for (let i = 0; i < n; i++) {
       const m = this.take(true);
@@ -1903,7 +1904,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       m.then = then;
       m.t = -i * 0.28;
       m.hp = 2;
-      m.fireT = 0.35 + R() * 0.4;
+      m.fireT = draw + R() * 0.4;
     }
   }
 

@@ -1,3 +1,4 @@
+import { drawCam, drawPicture, drawTube, printFit, type CamName, type PictureName } from '../core/Pictures';
 import * as THREE from 'three';
 
 /**
@@ -206,41 +207,11 @@ export function signCanvas(lines: string[], bg = '#14213d', fg = '#f2e6c8', w = 
 /** A grainy security-camera frame of the cabin, green-grey with a timestamp. */
 export function cctvCanvas(n: number): HTMLCanvasElement {
   return canvas(256, 160, (g) => {
-    const r = rng(20 + n);
-    const grd = g.createLinearGradient(0, 0, 0, 160);
-    grd.addColorStop(0, '#2c3a33');
-    grd.addColorStop(1, '#121a16');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, 256, 160);
-    // A corridor going away: the vanishing lines and a doorway
-    g.strokeStyle = 'rgba(170,200,180,0.5)';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(0, 160);
-    g.lineTo(108, 70);
-    g.moveTo(256, 160);
-    g.lineTo(148, 70);
-    g.moveTo(0, 0);
-    g.lineTo(108, 52);
-    g.moveTo(256, 0);
-    g.lineTo(148, 52);
-    g.stroke();
-    g.strokeRect(108, 52, 40, 18);
-    if (n % 2 === 0) {
-      // Somebody in it
-      g.fillStyle = 'rgba(30,40,35,0.9)';
-      g.fillRect(118 + r() * 30, 88, 14, 40);
-      g.beginPath();
-      g.arc(125 + r() * 30, 82, 7, 0, Math.PI * 2);
-      g.fill();
-    }
-    for (let i = 0; i < 2600; i++) {
-      g.fillStyle = `rgba(200,230,210,${r() * 0.12})`;
-      g.fillRect(r() * 256, r() * 160, 1, 1);
-    }
+    drawCam(g, (['jet1', 'jet2', 'jet3', 'jet4'] as CamName[])[n % 4], 0, 0, 256, 160);
+    drawTube(g, 0, 0, 256, 160);
     g.fillStyle = '#d8f0dc';
     g.font = 'bold 13px monospace';
-    g.fillText(`CAM 0${n + 1}  ${['AFT GALLEY', 'SUITE', 'LOUNGE', 'FWD'][n % 4]}`, 8, 18);
+    g.fillText(`CAM 0${n + 1}  ${['BOARDROOM', 'BAR', 'BOARD FWD', 'LOUNGE'][n % 4]}`, 8, 18);
     g.fillText('REC ●', 200, 18);
     g.fillText('41,000 FT  03:12:44', 8, 150);
   });
@@ -346,155 +317,11 @@ export function cloudCanvas(seed: number, density: number): HTMLCanvasElement {
 
 const HAND_FONT = '"Comic Sans MS", "Segoe Print", "Bradley Hand", cursive';
 
-/** The boss as his portraits have him: the cap, the beard, a smile he's very pleased with. */
-export function bossFace(g: CanvasRenderingContext2D, x: number, y: number, r: number): void {
-  g.fillStyle = '#d9a57c';
-  for (const s of [-1, 1]) {
-    g.beginPath();
-    g.ellipse(x + s * r * 0.95, y + r * 0.05, r * 0.18, r * 0.26, 0, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.beginPath();
-  g.ellipse(x, y, r, r * 1.12, 0, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#4a2e1c';
-  g.beginPath();
-  g.ellipse(x, y + r * 0.42, r * 0.98, r * 0.72, 0, 0, Math.PI);
-  g.fill();
-  g.lineCap = 'round';
-  g.strokeStyle = '#8a3026';
-  g.lineWidth = r * 0.1;
-  g.beginPath();
-  g.arc(x + r * 0.1, y + r * 0.36, r * 0.3, 0.25, Math.PI - 0.7);
-  g.stroke();
-  g.fillStyle = '#1a1a1a';
-  for (const s of [-1, 1]) {
-    g.beginPath();
-    g.arc(x + s * r * 0.36, y - r * 0.06, r * 0.08, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.strokeStyle = '#3a2416';
-  g.lineWidth = r * 0.1;
-  for (const s of [-1, 1]) {
-    g.beginPath();
-    g.moveTo(x + s * r * 0.18, y - r * 0.25);
-    g.lineTo(x + s * r * 0.55, y - r * (s > 0 ? 0.38 : 0.3));
-    g.stroke();
-  }
-  g.strokeStyle = '#b07a55';
-  g.lineWidth = r * 0.07;
-  g.beginPath();
-  g.moveTo(x, y);
-  g.lineTo(x - r * 0.08, y + r * 0.2);
-  g.lineTo(x + r * 0.06, y + r * 0.22);
-  g.stroke();
-  // The cap: crown, band, peak and its gold badge
-  g.fillStyle = '#1c2741';
-  g.beginPath();
-  g.ellipse(x, y - r * 0.55, r * 1.02, r * 0.62, 0, Math.PI, Math.PI * 2);
-  g.fill();
-  g.fillRect(x - r * 1.02, y - r * 0.62, r * 2.04, r * 0.16);
-  g.beginPath();
-  g.ellipse(x + r * 0.2, y - r * 0.48, r * 0.95, r * 0.15, 0, 0, Math.PI);
-  g.fill();
-  g.fillStyle = '#c9a24a';
-  g.fillRect(x - r * 0.15, y - r * 0.98, r * 0.3, r * 0.2);
-}
-
-/** A dark suit's shoulders, a white collar and a gold tie, under a face at (x, y) of size r. */
-export function bossSuit(g: CanvasRenderingContext2D, x: number, y: number, r: number): void {
-  g.fillStyle = '#20232b';
-  g.beginPath();
-  g.ellipse(x, y + r * 2.6, r * 1.9, r * 1.5, 0, Math.PI, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#f2f2ee';
-  g.beginPath();
-  g.moveTo(x - r * 0.45, y + r * 1.15);
-  g.lineTo(x + r * 0.45, y + r * 1.15);
-  g.lineTo(x, y + r * 1.9);
-  g.fill();
-  g.fillStyle = '#c9a24a';
-  g.beginPath();
-  g.moveTo(x - r * 0.12, y + r * 1.2);
-  g.lineTo(x + r * 0.12, y + r * 1.2);
-  g.lineTo(x + r * 0.16, y + r * 2.0);
-  g.lineTo(x, y + r * 2.2);
-  g.lineTo(x - r * 0.16, y + r * 2.0);
-  g.fill();
-}
-
-/** Ravi, as a photo on somebody's wall: brown, short black hair, a worried look, his blue shirt. */
-export function raviFace(g: CanvasRenderingContext2D, x: number, y: number, r: number): void {
-  g.fillStyle = '#7fa6d6';
-  g.beginPath();
-  g.ellipse(x, y + r * 2.5, r * 1.8, r * 1.4, 0, Math.PI, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#8a5c3b';
-  g.fillRect(x - r * 0.3, y + r * 0.8, r * 0.6, r * 0.5);
-  g.beginPath();
-  g.ellipse(x, y, r * 0.9, r * 1.08, 0, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#141010';
-  g.beginPath();
-  g.ellipse(x, y - r * 0.55, r * 0.92, r * 0.55, 0, Math.PI, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#1a1a1a';
-  for (const s of [-1, 1]) {
-    g.beginPath();
-    g.arc(x + s * r * 0.33, y - r * 0.02, r * 0.08, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.strokeStyle = '#1a1210';
-  g.lineWidth = r * 0.09;
-  g.lineCap = 'round';
-  for (const s of [-1, 1]) {
-    g.beginPath();
-    g.moveTo(x + s * r * 0.15, y - r * 0.3);
-    g.lineTo(x + s * r * 0.5, y - r * 0.22);
-    g.stroke();
-  }
-  g.strokeStyle = '#4a2a1a';
-  g.beginPath();
-  g.arc(x, y + r * 0.62, r * 0.22, Math.PI + 0.5, Math.PI * 2 - 0.5);
-  g.stroke();
-}
-
 /** A gilt-framed portrait of the boss for the corridor, with its little brass caption. */
 export function portraitCanvas(kind: 'baby' | 'golf' | 'board' | 'nap', caption: string): HTMLCanvasElement {
   return canvas(256, 320, (g) => {
-    const bg: Record<typeof kind, [string, string]> = { baby: ['#bcd8f0', '#e8f2fb'], golf: ['#8fc4ef', '#4e9a3c'], board: ['#5a1420', '#2a0a10'], nap: ['#e9dcc0', '#c9b48e'] };
-    const gr = g.createLinearGradient(0, 0, 0, 270);
-    gr.addColorStop(0, bg[kind][0]);
-    gr.addColorStop(1, bg[kind][1]);
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 256, 270);
-    if (kind === 'baby') {
-      // Head and shoulders, formal
-      bossSuit(g, 128, 130, 34);
-      bossFace(g, 128, 130, 40);
-    } else if (kind === 'golf') {
-      // On the course, a club over his shoulder
-      bossSuit(g, 120, 118, 30);
-      bossFace(g, 120, 118, 30);
-      g.strokeStyle = '#c9ccd2';
-      g.lineWidth = 5;
-      g.beginPath();
-      g.moveTo(150, 150);
-      g.lineTo(196, 52);
-      g.stroke();
-    } else if (kind === 'board') {
-      // At the head of the table
-      g.fillStyle = '#3a2416';
-      g.fillRect(0, 196, 256, 74);
-      bossSuit(g, 128, 118, 30);
-      bossFace(g, 128, 118, 32);
-    } else {
-      // At his desk
-      g.fillStyle = '#5a3a20';
-      g.fillRect(0, 190, 256, 80);
-      bossSuit(g, 128, 122, 30);
-      bossFace(g, 128, 122, 32);
-    }
+    const sat: Record<typeof kind, PictureName> = { baby: 'chair_sky', golf: 'chair_golf', board: 'chair_cigar', nap: 'chair_desk' };
+    drawPicture(g, sat[kind], 0, 0, 256, 270);
     g.fillStyle = '#e8d9a8';
     g.fillRect(0, 270, 256, 50);
     g.fillStyle = '#3a2a10';
@@ -521,7 +348,7 @@ export function noticeCanvas(title: string, lines: string[], o: { w?: number; h?
     g.fillStyle = o.accent ?? '#7a1a1a';
     g.font = `bold ${Math.round(w / 11)}px ${o.hand ? HAND_FONT : 'Georgia'}`;
     const at = Math.max(h * 0.14, w / 22 + 26);
-    g.fillText(title, w / 2, at);
+    g.fillText(title, w / 2, at, w - 52);
     g.fillStyle = o.fg ?? '#222';
     const size = Math.min(Math.round(w / 15), Math.floor((h * 0.74) / lines.length) - 6);
     g.font = `${o.hand ? '' : 'bold '}${size}px ${o.hand ? HAND_FONT : 'Arial, Helvetica, sans-serif'}`;
@@ -546,22 +373,12 @@ export function whiteboardCanvas(): HTMLCanvasElement {
     g.fillText('2. Cars to the compound', 34, 140);
     g.fillText('3. Transfers by noon', 34, 182);
     g.fillText('4. Crew stays aboard', 34, 224);
-    // A stick man with a knife, circled, and "HIM"
-    g.strokeStyle = '#222';
+    // The man himself, sketched from the file and circled
+    g.save();
+    g.globalCompositeOperation = 'multiply';
+    drawPicture(g, 'him', 368, 82, 86, 160, { cy: 0.4, zoom: 1 });
+    g.restore();
     g.lineWidth = 3;
-    g.beginPath();
-    g.arc(410, 120, 16, 0, Math.PI * 2);
-    g.moveTo(410, 136);
-    g.lineTo(410, 186);
-    g.moveTo(410, 150);
-    g.lineTo(384, 170);
-    g.moveTo(410, 150);
-    g.lineTo(440, 140);
-    g.moveTo(410, 186);
-    g.lineTo(392, 222);
-    g.moveTo(410, 186);
-    g.lineTo(428, 222);
-    g.stroke();
     g.strokeStyle = '#d02020';
     g.beginPath();
     g.ellipse(410, 165, 58, 82, 0, 0, Math.PI * 2);
@@ -579,11 +396,11 @@ export function wantedCanvas(): HTMLCanvasElement {
     g.fillRect(0, 0, 256, 340);
     g.fillStyle = '#3a2410';
     g.textAlign = 'center';
-    g.font = 'bold 50px Georgia';
-    g.fillText('WANTED', 128, 58);
-    g.fillStyle = '#bfd3ea';
-    g.fillRect(48, 76, 160, 150);
-    raviFace(g, 128, 140, 40);
+    printFit(g, 'WANTED', 128, 58, 220, 50, 'bold $px Georgia');
+    drawPicture(g, 'ravi', 48, 76, 160, 150, { cy: 0.35, zoom: 1.12 });
+    g.strokeStyle = '#3a2410';
+    g.lineWidth = 3;
+    g.strokeRect(48, 76, 160, 150);
     g.fillStyle = '#3a2410';
     g.font = 'bold 30px Georgia';
     g.fillText('RAVI', 128, 262);
@@ -597,30 +414,11 @@ export function ambitionCanvas(): HTMLCanvasElement {
   return canvas(320, 400, (g) => {
     g.fillStyle = '#060606';
     g.fillRect(0, 0, 320, 400);
-    const gr = g.createLinearGradient(0, 30, 0, 270);
-    gr.addColorStop(0, '#2e6ea8');
-    gr.addColorStop(1, '#0a2846');
-    g.fillStyle = gr;
-    g.fillRect(30, 30, 260, 240);
+    // The fin, and the little boat it's going for
+    drawPicture(g, 'fin', 30, 30, 260, 240);
     g.strokeStyle = '#d8d8d8';
     g.lineWidth = 2;
     g.strokeRect(30, 30, 260, 240);
-    // The fin, and the little boat it's going for
-    g.fillStyle = '#5a6874';
-    g.beginPath();
-    g.moveTo(120, 200);
-    g.quadraticCurveTo(150, 120, 196, 106);
-    g.quadraticCurveTo(180, 150, 200, 200);
-    g.fill();
-    g.fillStyle = '#c94a2a';
-    g.fillRect(232, 186, 40, 10);
-    g.fillStyle = '#ffffff';
-    g.fillRect(250, 168, 3, 18);
-    g.strokeStyle = '#9cc4e4';
-    g.beginPath();
-    g.moveTo(30, 200);
-    g.lineTo(290, 200);
-    g.stroke();
     g.fillStyle = '#f0f0f0';
     g.textAlign = 'center';
     g.font = '34px Georgia';
@@ -661,9 +459,7 @@ export function raviPhotoCanvas(): HTMLCanvasElement {
   return canvas(128, 160, (g) => {
     g.fillStyle = '#f4f4f0';
     g.fillRect(0, 0, 128, 160);
-    g.fillStyle = '#bcd0e6';
-    g.fillRect(8, 8, 112, 112);
-    raviFace(g, 64, 62, 26);
+    drawPicture(g, 'ravi', 8, 8, 112, 112, { cy: 0.35, zoom: 1.1 });
     g.fillStyle = '#d01818';
     g.font = 'bold 26px ' + HAND_FONT;
     g.textAlign = 'center';
@@ -960,16 +756,14 @@ export function magazineCanvas(n: number): HTMLCanvasElement {
       ['#e6b93a', '#201a10', 'CIGAR', '50 TO SMOKE NOW'],
       ['#22262b', '#e9e4d8', 'BOSS', 'WHY HE SLEEPS WELL']
     ][n % 4];
+    const face = (['chair_desk', 'chair_sky', 'chair_cigar', 'chair_golf'] as PictureName[])[n % 4];
     g.fillStyle = bg;
     g.fillRect(0, 0, 168, 224);
-    bossSuit(g, 84, 116, 30);
-    bossFace(g, 84, 116, 32);
+    drawPicture(g, face, 0, 46, 168, 154);
     g.fillStyle = ink;
     g.textAlign = 'center';
-    g.font = 'bold 40px Georgia';
-    g.fillText(name, 84, 44);
-    g.font = 'bold 14px Arial';
-    g.fillText(line, 84, 212);
+    printFit(g, name, 84, 38, 156, 42, 'bold $px Georgia');
+    printFit(g, line, 84, 217, 156, 14, 'bold $px Arial');
   });
 }
 

@@ -954,9 +954,9 @@ export class Level5Builder {
       x.fillStyle = '#d8b21c';
       x.font = 'bold 30px Arial';
       x.textAlign = 'center';
-      x.fillText('11 kV BUSBAR', 128, 56);
+      x.fillText('11 kV BUSBAR', 128, 56, 220);
       x.font = 'bold 20px Arial';
-      x.fillText('DISCHARGES WITHOUT WARNING', 128, 94);
+      x.fillText('DISCHARGES WITHOUT WARNING', 128, 94, 220);
       const t = new THREE.CanvasTexture(c);
       t.colorSpace = THREE.SRGBColorSpace;
       const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.25), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));

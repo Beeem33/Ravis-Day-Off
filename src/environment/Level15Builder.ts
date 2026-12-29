@@ -1950,7 +1950,7 @@ export class Level15Builder {
     pg.fillStyle = '#1b2a6e';
     pg.font = 'bold 44px Arial';
     pg.textAlign = 'center';
-    pg.fillText('FIELD SUIT — AW CLASS', 256, 58);
+    pg.fillText('FIELD SUIT — AW CLASS', 256, 58, 480);
     pg.font = '26px Arial';
     pg.fillText('INSPECT SEALS BEFORE USE', 256, 102);
     const pt = new THREE.CanvasTexture(pc);

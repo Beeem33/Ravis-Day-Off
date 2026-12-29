@@ -682,7 +682,7 @@ export function warningSign(lines: string[], w = 0.7, h = 0.45): THREE.Group {
     x.textAlign = 'center';
     const size = lines.length > 2 ? 26 : 32;
     x.font = 'bold ' + size + 'px Arial, Helvetica, sans-serif';
-    lines.forEach((l, i) => x.fillText(l, 140, 36 + (i + 1) * ((180 - 36) / (lines.length + 1)) + size * 0.35));
+    lines.forEach((l, i) => x.fillText(l, 140, 36 + (i + 1) * ((180 - 36) / (lines.length + 1)) + size * 0.35, 258));
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     mat = new THREE.MeshLambertMaterial({ map: tex });

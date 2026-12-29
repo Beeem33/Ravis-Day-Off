@@ -1,3 +1,4 @@
+import { drawPicture, printFit } from '../core/Pictures';
 import * as THREE from 'three';
 import { BreakableGlass } from './BreakableGlass';
 import { mergeStatic } from './mergeStatic';
@@ -116,9 +117,10 @@ export class IntroOfficeBuilder {
    */
   private static newsCanvas(): HTMLCanvasElement {
     const c = document.createElement('canvas');
-    c.width = 320;
-    c.height = 200;
+    c.width = 640;
+    c.height = 400;
     const g = c.getContext('2d')!;
+    g.scale(2, 2);
     g.fillStyle = '#f4f2ec';
     g.fillRect(0, 0, 320, 200);
     // Masthead
@@ -143,19 +145,11 @@ export class IntroOfficeBuilder {
     g.fillStyle = '#444';
     g.font = 'italic 9px Georgia, serif';
     g.fillText('Nationwide raids target phone fraud rings', 10, 84);
-    // Photo block: agents in a doorway
-    g.fillStyle = '#2b3138';
-    g.fillRect(10, 92, 120, 78);
-    g.fillStyle = '#151a1f';
-    for (let i = 0; i < 3; i++) {
-      g.fillRect(24 + i * 32, 108, 18, 46);
-      g.beginPath();
-      g.arc(33 + i * 32, 102, 8, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.fillStyle = '#d8d4c8';
+    // The photograph: them, coming up a corridor
+    drawPicture(g, 'raid', 10, 92, 120, 78);
+    g.fillStyle = '#5a5750';
     g.font = '7px monospace';
-    g.fillText('Agents enter a Tempe office', 12, 180);
+    g.fillText('Agents enter a Tempe office', 10, 180);
     // Body text as ruled lines
     g.strokeStyle = '#b9b6ad';
     g.lineWidth = 3;
@@ -706,51 +700,17 @@ export class IntroOfficeBuilder {
    */
   private employeePhoto(x: number, y: number, z: number, faceZ: -1 | 1 = 1): void {
     const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 160;
+    c.width = 256;
+    c.height = 320;
     const g = c.getContext('2d')!;
-    g.fillStyle = '#c8ced8'; // studio backdrop
-    g.fillRect(0, 0, 128, 160);
+    drawPicture(g, 'month', 0, 52, 256, 268, { cy: 0.4 });
     g.fillStyle = '#1d3f6e'; // banner
-    g.fillRect(0, 0, 128, 26);
+    g.fillRect(0, 0, 256, 54);
     g.fillStyle = '#f4f2ec';
-    g.font = 'bold 13px monospace';
     g.textAlign = 'center';
-    g.fillText('EMPLOYEE OF', 64, 12);
-    g.fillText('THE MONTH', 64, 23);
-    // Shoulders in the white shirt
-    g.fillStyle = '#f4f2ec';
-    g.beginPath();
-    g.ellipse(64, 152, 42, 34, 0, 0, Math.PI * 2);
-    g.fill();
-    // Head
-    g.fillStyle = '#8a5c3b';
-    g.beginPath();
-    g.ellipse(64, 96, 26, 30, 0, 0, Math.PI * 2);
-    g.fill();
-    // The blue cap
-    g.fillStyle = '#1d3f6e';
-    g.beginPath();
-    g.ellipse(64, 76, 27, 20, 0, Math.PI, 0);
-    g.fill();
-    g.fillRect(37, 74, 54, 6);
-    g.fillRect(30, 78, 68, 5); // peak
-    // Face: same wide eyes, but smiling for the photo
-    g.fillStyle = '#f6f4ef';
-    g.beginPath();
-    g.ellipse(54, 96, 6, 5, 0, 0, Math.PI * 2);
-    g.ellipse(74, 96, 6, 5, 0, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#17110c';
-    g.beginPath();
-    g.ellipse(54, 96, 2.6, 2.6, 0, 0, Math.PI * 2);
-    g.ellipse(74, 96, 2.6, 2.6, 0, 0, Math.PI * 2);
-    g.fill();
-    g.strokeStyle = '#3a2416';
-    g.lineWidth = 2.5;
-    g.beginPath();
-    g.arc(64, 108, 11, 0.25 * Math.PI, 0.75 * Math.PI);
-    g.stroke();
+    g.textBaseline = 'middle';
+    printFit(g, 'EMPLOYEE OF', 128, 17, 230, 24, 'bold $px Arial, sans-serif');
+    printFit(g, 'THE MONTH', 128, 40, 230, 24, 'bold $px Arial, sans-serif');
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;

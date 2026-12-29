@@ -1,3 +1,4 @@
+import { drawCam, drawPicture, type CamName } from '../core/Pictures';
 import * as THREE from 'three';
 import { LabKit, cutPrint, kitFinishes, lines, packSheet, text, triangle, type Draw, type KitSet, type PrintSheet } from './LabKit';
 import { ceilingTileCanvas } from './OfficeLevelBuilder';
@@ -167,7 +168,7 @@ const sign = (label: string, sub = '', num = ''): Draw => (g, w, h) => {
   g.fillStyle = AMBER;
   g.fillRect(0, h - 7, w, 7);
   g.textBaseline = 'middle';
-  text(g, label, 16, sub ? h * 0.36 : h * 0.47, label.length > 9 ? 27 : 33, CREAM, 'bold', 'left');
+  text(g, label, 16, sub ? h * 0.36 : h * 0.47, num && w < 300 && label.length > 8 ? 25 : label.length > 9 ? 27 : 33, CREAM, 'bold', 'left');
   if (sub) text(g, sub, 16, h * 0.68, 17, '#b9c3d3', '', 'left');
   if (num) text(g, num, w - 14, 22, 18, AMBER, 'bold', 'right');
 };
@@ -190,63 +191,13 @@ const tablet = (room: string, who: string): Draw => (g, w, h) => {
 /** An office seen through its window from across the atrium. */
 const office = (lit: boolean, seed: number): Draw => (g, w, h) => {
   const r = rng(seed);
-  const wall = lit ? '#d6cfbe' : '#24272c';
-  fill(g, w, h, wall);
-  const ceil = g.createLinearGradient(0, 0, 0, h * 0.24);
-  ceil.addColorStop(0, lit ? '#f6f2e6' : '#1a1c20');
-  ceil.addColorStop(1, lit ? '#d9d3c4' : '#22252a');
-  g.fillStyle = ceil;
-  g.fillRect(0, 0, w, h * 0.22);
-  for (let x = 10; x < w; x += 58) {
-    g.fillStyle = lit ? '#ffffff' : '#363a40';
-    g.beginPath();
-    g.moveTo(x, h * 0.06);
-    g.lineTo(x + 36, h * 0.06);
-    g.lineTo(x + 32, h * 0.15);
-    g.lineTo(x + 4, h * 0.15);
-    g.fill();
-  }
-  // A whiteboard, a door, a plant on the far wall
-  g.fillStyle = lit ? '#f8f8f4' : '#3a3e44';
-  g.fillRect(30 + r() * 60, h * 0.3, 52, 24);
-  g.fillStyle = lit ? '#7a5a3a' : '#17120e';
-  g.fillRect(170 + r() * 50, h * 0.28, 19, h * 0.44);
-  g.fillStyle = lit ? '#4f7a44' : '#141c14';
-  for (let i = 0; i < 12; i++) {
-    g.beginPath();
-    g.ellipse(142 + (r() - 0.5) * 20, h * 0.55 + (r() - 0.5) * 22, 3, 9, r() * 6, 0, 7);
-    g.fill();
-  }
-  g.fillStyle = lit ? '#8f938f' : '#15171a';
-  g.fillRect(0, h * 0.72, w, h * 0.28);
-  // Desks, partitions, screens left on, chairs pushed back
-  for (let x = 4; x < w; x += 50 + r() * 12) {
-    g.fillStyle = lit ? '#66758a' : '#1e2228';
-    g.fillRect(x, h * 0.52, 42, 26);
-    g.fillStyle = lit ? '#54627a' : '#191c22';
-    g.fillRect(x, h * 0.52, 42, 3);
-    g.fillStyle = lit ? '#e9e2d2' : '#2c3036';
-    g.fillRect(x - 3, h * 0.71, 48, 5);
-    g.fillStyle = '#101419';
-    g.fillRect(x + 9, h * 0.57, 18, 13);
-    g.fillStyle = r() < 0.7 ? (r() < 0.5 ? '#8fc4f2' : '#c23a3a') : '#1a2430';
-    g.fillRect(x + 10, h * 0.575, 16, 10);
-    g.fillStyle = lit ? '#2a2e34' : '#0c0d10';
-    g.fillRect(x + 28, h * 0.66, 11, 18);
-  }
-  // Whoever's still in there, down behind a desk
-  if (r() < 0.65) {
-    const x = 60 + r() * 130;
-    g.fillStyle = lit ? '#3a2c26' : '#0b0b0d';
-    g.beginPath();
-    g.arc(x, h * 0.66, 6, 0, 7);
-    g.fill();
-    g.fillStyle = lit ? '#8a3a34' : '#101216';
-    g.beginPath();
-    g.ellipse(x, h * 0.8, 11, 12, 0, 0, 7);
-    g.fill();
-  }
-  const down = (lit ? 0.12 + r() * 0.4 : 0.55 + r() * 0.35) * h;
+  // The floor beyond, people still at it down there; or the lights out
+  if (lit) {
+    drawPicture(g, seed % 2 ? 'room_a' : 'room_b', 0, 0, w, h, { zoom: 1.45 + r() * 0.35, cx: 0.25 + r() * 0.7, cy: 0.3 });
+    g.fillStyle = 'rgba(255,246,224,0.12)';
+    g.fillRect(0, 0, w, h);
+  } else fill(g, w, h, '#1c1f23');
+  const down = (lit ? 0.1 + r() * 0.3 : 0.55 + r() * 0.35) * h;
   g.fillStyle = lit ? '#cfc9b8' : '#33363b';
   g.fillRect(0, 0, w, down);
   for (let y = 0; y < down; y += 4) {
@@ -321,7 +272,7 @@ const banner = (bg: string, fg: string, top: string, a: string[], small: string)
   a.forEach((s, i) => text(g, s, w / 2, h * 0.42 + i * 62, s.length > 6 ? 47 : 62, fg));
   g.fillStyle = fg;
   g.fillRect(w * 0.3, h * 0.42 + a.length * 62 - 30, w * 0.4, 5);
-  text(g, small, w / 2, h * 0.94, 17, fg, '');
+  text(g, small, w / 2, h * 0.94, small.length > 28 ? 13.5 : 17, fg, '');
   // Weave, and the light in the folds
   for (let y = 0; y < h; y += 3) {
     g.fillStyle = `rgba(0,0,0,${0.02 + r() * 0.03})`;
@@ -337,7 +288,7 @@ const memo = (seed: number, head: string, c: string, paper = '#f7f4ea'): Draw =>
   g.fillStyle = c;
   g.fillRect(0, 0, w, 17);
   g.textBaseline = 'middle';
-  text(g, head, w / 2, 9, 11, '#fff');
+  text(g, head, w / 2, 9, head.length > 14 && w < 110 ? 9 : 11, '#fff');
   lines(g, 8, 26, w - 16, Math.floor((h - 34) / 9), 9);
   if (seed % 2) {
     g.fillStyle = c;
@@ -646,18 +597,7 @@ const PRINTS = {
   lost: [96, 124, (g, w, h) => {
     fill(g, w, h, '#fbfaf4');
     text(g, 'LOST', w / 2, 28, 28, '#c0221c');
-    g.fillStyle = '#c9b49a';
-    g.fillRect(16, 38, 64, 46);
-    g.fillStyle = '#4a3222';
-    g.beginPath();
-    g.arc(48, 62, 13, 0, 7);
-    g.moveTo(37, 54);
-    g.lineTo(36, 42);
-    g.lineTo(46, 50);
-    g.moveTo(59, 54);
-    g.lineTo(60, 42);
-    g.lineTo(50, 50);
-    g.fill();
+    drawPicture(g, 'stapler', 14, 37, 68, 48, { zoom: 1.25 });
     text(g, 'my stapler', w / 2, 100, 12, '#333', '');
     text(g, '(the cat took it)', w / 2, 114, 9, '#666', '');
   }],
@@ -782,24 +722,7 @@ const PRINTS = {
     round(g, 116, 80, 38, 25, 3, '#2fae5c');
   }],
   news: [320, 180, (g, w, h) => {
-    const s = g.createLinearGradient(0, 0, 0, h);
-    s.addColorStop(0, '#6f8ca4');
-    s.addColorStop(1, '#c9b49a');
-    g.fillStyle = s;
-    g.fillRect(0, 0, w, h);
-    // The building from the air, vans round it, blue lights
-    g.fillStyle = '#8f8a80';
-    g.fillRect(0, 96, w, 84);
-    g.fillStyle = '#d6d0c2';
-    g.fillRect(96, 38, 124, 78);
-    g.fillStyle = '#9db8c8';
-    for (let y = 0; y < 5; y++) for (let x = 0; x < 9; x++) g.fillRect(102 + x * 13, 44 + y * 13, 9, 8);
-    for (const [x, y] of [[40, 122], [84, 130], [232, 118], [262, 134]]) {
-      g.fillStyle = '#16181c';
-      g.fillRect(x, y, 30, 13);
-      g.fillStyle = '#5aa0ff';
-      g.fillRect(x + 11, y - 3, 8, 3);
-    }
+    drawPicture(g, 'raidtv', 0, 0, w, 144, { cy: 0.3 });
     g.fillStyle = '#b3121b';
     g.fillRect(0, 142, w, 24);
     g.fillStyle = '#10131a';
@@ -861,26 +784,10 @@ const PRINTS = {
   }],
   cctv: [224, 140, (g, w, h) => {
     fill(g, w, h, '#0a0c0d');
-    const r = rng(3);
     for (let i = 0; i < 4; i++) {
       const x = 3 + (i % 2) * 111;
       const y = 3 + Math.floor(i / 2) * 68;
-      const s = g.createLinearGradient(x, y, x, y + 64);
-      s.addColorStop(0, '#39443f');
-      s.addColorStop(1, '#78857c');
-      g.fillStyle = s;
-      g.fillRect(x, y, 107, 64);
-      g.fillStyle = '#28302c';
-      for (let k = 0; k < 4; k++) g.fillRect(x + 8 + k * 25, y + 14 + r() * 12, 13, 24);
-      g.fillStyle = '#0d0f0e';
-      for (let k = 0; k < 3; k++) {
-        const px = x + 14 + r() * 78;
-        g.fillRect(px, y + 32, 6, 18);
-        g.fillRect(px + 5, y + 36, 9, 2.4);
-        g.beginPath();
-        g.arc(px + 3, y + 29, 3.4, 0, 7);
-        g.fill();
-      }
+      drawCam(g, (['lobby', 'hallA', 'canteen', 'floorB'] as CamName[])[i], x, y, 107, 64);
       text(g, `CAM ${i + 1}`, x + 4, y + 61, 9, '#d8ffe0', '', 'left', 'monospace');
     }
   }],
@@ -1031,21 +938,17 @@ const PRINTS = {
   leafletC: [64, 92, memo(15, 'JOIN US', '#2e8b57')],
   leafletD: [64, 92, memo(17, 'PENSION?', '#c0392b')],
   magA: [92, 124, (g, w, h) => {
-    fill(g, w, h, '#c8352c');
-    text(g, 'HOLD', w / 2, 30, 30, '#fff');
-    g.fillStyle = '#f0c8a0';
-    g.beginPath();
-    g.arc(46, 72, 20, 0, 7);
-    g.fill();
-    g.fillStyle = '#20242c';
-    g.fillRect(24, 90, 44, 34);
+    drawPicture(g, 'thumbsup', 0, 32, w, h - 48, { cx: 0.42, cy: 0 });
+    g.fillStyle = 'rgba(200,53,44,0.92)';
+    g.fillRect(0, 0, w, 34);
+    g.fillRect(0, 107, w, 17);
+    text(g, 'HOLD', w / 2, 30, 32, '#fff');
     text(g, 'THE MUSIC ISSUE', w / 2, 118, 9, '#ffe9a0');
   }],
   magB: [92, 124, (g, w, h) => {
     fill(g, w, h, '#2c5f9a');
     text(g, 'CLOSER', w / 2, 26, 21, '#fff');
-    g.fillStyle = '#e8d24a';
-    g.fillRect(14, 40, 64, 50);
+    drawPicture(g, 'newcar', 8, 36, 76, 55);
     lines(g, 14, 98, 64, 3, 8, 'rgba(255,255,255,0.8)');
   }],
   wet: [128, 256, (g, w, h) => {
@@ -1146,7 +1049,7 @@ const PRINTS = {
   }],
   offA: [248, 112, office(true, 301)],
   offB: [248, 112, office(true, 77)],
-  offC: [248, 112, office(true, 905)],
+  offC: [248, 112, office(true, 906)],
   offD: [248, 112, office(false, 41)],
   offE: [248, 112, office(false, 640)]
 } satisfies Record<string, [number, number, Draw]>;

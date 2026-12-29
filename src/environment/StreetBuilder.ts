@@ -1,3 +1,4 @@
+import { drawAdvert } from '../core/Pictures';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { leafyTree } from './LeafyTree';
@@ -1570,26 +1571,10 @@ function billboardAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, 
     {
       key: 'gas711',
       draw: () => {
-        // A roadside fuel stop: dark board, a pump on the left, the price on a lit panel
-        g.fillStyle = '#14233a';
-        g.fillRect(0, 0, PW, PH);
+        // A roadside fuel stop: dark board, a pump on the left, the price beside it
+        drawAdvert(g, 'ad_pump', PW, PH);
         g.fillStyle = '#f2a516';
         g.fillRect(0, PH - 34, PW, 34);
-        // The pump
-        g.fillStyle = '#e8e4dc';
-        g.fillRect(70, 70, 120, 210);
-        g.fillStyle = '#14233a';
-        g.fillRect(88, 92, 84, 56);
-        g.fillStyle = '#f2a516';
-        g.fillRect(96, 100, 68, 40);
-        g.strokeStyle = '#e8e4dc';
-        g.lineWidth = 12;
-        g.beginPath();
-        g.moveTo(190, 120);
-        g.lineTo(232, 120);
-        g.lineTo(232, 230);
-        g.lineTo(212, 250);
-        g.stroke();
         say('711 GAS STATION', 280, 112, 104, '#ffffff');
         say('NEXT EXIT · OPEN 24 HRS', 284, 188, 50, '#f2a516');
         say('REGULAR $3.99', 284, 262, 56, '#ffd84a');
@@ -1599,68 +1584,35 @@ function billboardAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, 
     {
       key: 'deadbull',
       draw: () => {
-        const grd = g.createLinearGradient(0, 0, PW, 0);
-        grd.addColorStop(0, '#0d2c7a');
-        grd.addColorStop(1, '#1d4fc4');
-        g.fillStyle = grd;
-        g.fillRect(0, 0, PW, PH);
-        // The can
-        g.fillStyle = '#c9ced6';
-        g.fillRect(70, 40, 130, 260);
-        g.fillStyle = '#d42a2a';
-        g.fillRect(70, 110, 130, 110);
-        say('DB', 135, 165, 64, '#f7d23a', true, 'center');
-        say('DEADBULL', 250, 120, 120, '#f7d23a');
-        say('GIVES YOU A SECOND LIFE', 254, 230, 52, '#ffffff');
+        drawAdvert(g, 'ad_can', PW, PH);
+        say('DEADBULL', 280, 120, 120, '#f7d23a');
+        say('GIVES YOU A SECOND LIFE', 284, 230, 52, '#ffffff');
       }
     },
     {
       key: 'dialcentral',
       draw: () => {
-        g.fillStyle = '#10161f';
-        g.fillRect(0, 0, PW, PH);
-        g.strokeStyle = '#3ad18b';
-        g.lineWidth = 16;
-        g.beginPath();
-        g.arc(150, 170, 90, Math.PI * 1.05, Math.PI * 1.95);
-        g.stroke();
-        g.fillStyle = '#3ad18b';
-        g.fillRect(52, 160, 34, 70);
-        g.fillRect(214, 160, 34, 70);
-        say('DIAL CENTRAL', 290, 125, 84, '#ffffff');
-        say("WE'RE ALWAYS LISTENING.", 294, 225, 50, '#3ad18b');
+        drawAdvert(g, 'ad_headset', PW, PH);
+        say('DIAL CENTRAL', 350, 125, 84, '#ffffff');
+        say("WE'RE ALWAYS LISTENING.", 354, 225, 50, '#3ad18b');
       }
     },
     {
       key: 'lawyer',
       draw: () => {
-        g.fillStyle = '#f5d415';
-        g.fillRect(0, 0, PW, PH);
+        drawAdvert(g, 'ad_lawyer', PW, PH);
         g.fillStyle = '#111111';
-        g.fillRect(0, 0, PW, 22);
-        g.fillRect(0, PH - 22, PW, 22);
-        say('HURT IN A CAR CHASE?', PW / 2, 100, 80, '#111111', true, 'center');
-        say('CALL 1-800-SUE-THEM', PW / 2, 195, 86, '#c41d1d', true, 'center');
-        say('BIG MIKE · ATTORNEY AT LAW', PW / 2, 280, 40, '#111111', true, 'center');
+        g.fillRect(0, 0, PW, 18);
+        g.fillRect(0, PH - 18, PW, 18);
+        say('HURT IN A CAR CHASE?', 330, 92, 80, '#111111');
+        say('CALL 1-800-SUE-THEM', 330, 182, 86, '#c41d1d');
+        say('BIG MIKE · ATTORNEY AT LAW', 332, 268, 40, '#111111');
       }
     },
     {
       key: 'doughnut',
       draw: () => {
-        g.fillStyle = '#ffb3cf';
-        g.fillRect(0, 0, PW, PH);
-        g.fillStyle = '#c98a4b';
-        g.beginPath();
-        g.arc(170, 170, 120, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = '#ff5f9e';
-        g.beginPath();
-        g.arc(170, 170, 104, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = '#ffb3cf';
-        g.beginPath();
-        g.arc(170, 170, 40, 0, Math.PI * 2);
-        g.fill();
+        drawAdvert(g, 'ad_doughnut', PW, PH);
         say('DOUGHNUT DEPOT', 330, 120, 88, '#5a1630');
         say('COPS EAT FREE', 334, 225, 64, '#ffffff');
       }
@@ -1668,26 +1620,21 @@ function billboardAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, 
     {
       key: 'jets',
       draw: () => {
-        const grd = g.createLinearGradient(0, 0, 0, PH);
-        grd.addColorStop(0, '#5aa2e6');
-        grd.addColorStop(1, '#d9ecfb');
-        g.fillStyle = grd;
-        g.fillRect(0, 0, PW, PH);
-        drawPlane(g, 170, 170, 220, '#ffffff');
-        say('SKYLINE JET CHARTERS', 320, 125, 74, '#0f2a4a');
-        say('LEAVE IT ALL BEHIND.', 324, 220, 54, '#0f2a4a', false);
+        drawAdvert(g, 'ad_jet', PW, PH, -50);
+        say('SKYLINE JET CHARTERS', 372, 125, 74, '#0f2a4a');
+        say('LEAVE IT ALL BEHIND.', 376, 220, 54, '#0f2a4a', false);
       }
     },
     {
       key: 'scrap',
       draw: () => {
-        g.fillStyle = '#4b5232';
-        g.fillRect(0, 0, PW, PH);
+        drawAdvert(g, 'ad_scrap', PW, PH, 14);
         g.strokeStyle = '#e8c547';
         g.lineWidth = 10;
         g.strokeRect(18, 18, PW - 36, PH - 36);
-        say("THE GENERAL'S SCRAP", PW / 2, 110, 82, '#e8c547', true, 'center');
-        say('WE BUY ANY CAR. WE THROW THE REST.', PW / 2, 220, 44, '#ffffff', true, 'center');
+        say("THE GENERAL'S SCRAP", 345, 92, 82, '#e8c547');
+        say('WE BUY ANY CAR.', 347, 180, 62, '#ffffff');
+        say('WE THROW THE REST.', 347, 256, 62, '#ffffff');
       }
     },
     {
@@ -1793,39 +1740,7 @@ function billboardAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, 
     {
       key: 'dayoff',
       draw: () => {
-        const grd = g.createLinearGradient(0, 0, PW, 0);
-        grd.addColorStop(0, '#23272e');
-        grd.addColorStop(1, '#3d434d');
-        g.fillStyle = grd;
-        g.fillRect(0, 0, PW, PH);
-        // A necktie, striped
-        g.fillStyle = '#c41d1d';
-        g.beginPath();
-        g.moveTo(110, 40);
-        g.lineTo(170, 40);
-        g.lineTo(158, 82);
-        g.lineTo(122, 82);
-        g.closePath();
-        g.fill();
-        g.beginPath();
-        g.moveTo(122, 88);
-        g.lineTo(158, 88);
-        g.lineTo(190, 250);
-        g.lineTo(140, 305);
-        g.lineTo(90, 250);
-        g.closePath();
-        g.fill();
-        g.save();
-        g.clip();
-        g.strokeStyle = '#8f1414';
-        g.lineWidth = 12;
-        g.beginPath();
-        for (const y of [130, 190, 250]) {
-          g.moveTo(80, y + 30);
-          g.lineTo(200, y - 30);
-        }
-        g.stroke();
-        g.restore();
+        drawAdvert(g, 'ad_tie', PW, PH, -20);
         say('DAY OFF?', 250, 100, 128, '#ffffff');
         say('NEVER HEARD OF IT.', 254, 205, 70, '#ffcf3a');
         say('— YOUR BOSS', PW - 44, 285, 42, '#c9ced6', false, 'right');
@@ -1834,36 +1749,10 @@ function billboardAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, 
     {
       key: 'heli',
       draw: () => {
-        const grd = g.createLinearGradient(0, 0, 0, PH);
-        grd.addColorStop(0, '#e3eef9');
-        grd.addColorStop(1, '#a9cbea');
-        g.fillStyle = grd;
-        g.fillRect(0, 0, PW, PH);
-        // A helicopter: rotor, mast, body, tail, skids, window
-        g.fillStyle = '#1b2a3a';
-        g.fillRect(30, 104, 200, 8);
-        g.fillRect(120, 110, 10, 30);
-        g.beginPath();
-        g.ellipse(125, 180, 72, 44, 0, 0, Math.PI * 2);
-        g.fill();
-        g.beginPath();
-        g.moveTo(180, 162);
-        g.lineTo(262, 172);
-        g.lineTo(262, 182);
-        g.lineTo(180, 200);
-        g.closePath();
-        g.fill();
-        g.fillRect(256, 146, 10, 56);
-        g.fillRect(70, 248, 120, 8);
-        g.fillRect(95, 218, 8, 32);
-        g.fillRect(150, 218, 8, 32);
-        g.fillStyle = '#8fc0ea';
-        g.beginPath();
-        g.ellipse(88, 170, 28, 20, 0, 0, Math.PI * 2);
-        g.fill();
-        say('HELICOPTER INSURANCE', 290, 84, 55, '#0f2a4a');
-        say('BECAUSE THINGS FALL.', 292, 180, 58, '#c41d1d');
-        say('ASK ABOUT OUR FALLING-CAR BUNDLE', 294, 268, 32, '#0f2a4a', false);
+        drawAdvert(g, 'ad_heli', PW, PH, -44);
+        say('HELICOPTER INSURANCE', 392, 84, 55, '#0f2a4a');
+        say('BECAUSE THINGS FALL.', 394, 180, 58, '#c41d1d');
+        say('ASK ABOUT OUR FALLING-CAR BUNDLE', 396, 268, 32, '#0f2a4a', false);
       }
     },
     {
@@ -1907,90 +1796,32 @@ function billboardAtlas(): { canvas: HTMLCanvasElement; regions: Record<string, 
     {
       key: 'speedcam',
       draw: () => {
-        g.fillStyle = '#121212';
-        g.fillRect(0, 0, PW, PH);
         // The camera on its pole, asleep
-        g.fillStyle = '#7d848b';
-        g.fillRect(132, 205, 20, PH - 205);
-        g.fillRect(64, 96, 156, 20);
-        g.fillStyle = '#a3aab1';
-        g.fillRect(70, 112, 144, 98);
-        g.fillStyle = '#222222';
-        g.beginPath();
-        g.arc(142, 161, 36, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = '#3a4a5a';
-        g.beginPath();
-        g.arc(142, 161, 20, 0, Math.PI * 2);
-        g.fill();
-        say('z', 232, 92, 34, '#ffffff', true, 'center');
-        say('z', 252, 66, 42, '#ffffff', true, 'center');
-        say('Z', 276, 38, 52, '#ffffff', true, 'center');
-        say('SPEED CAMERA AHEAD', 300, 108, 58, '#f7d23a');
-        say('IT HAS GIVEN UP.', 302, 222, 78, '#ffffff');
+        drawAdvert(g, 'ad_camera', PW, PH);
+        say('z', 262, 92, 34, '#ffffff', true, 'center');
+        say('z', 280, 66, 42, '#ffffff', true, 'center');
+        say('Z', 303, 38, 52, '#ffffff', true, 'center');
+        say('SPEED CAMERA AHEAD', 320, 108, 58, '#f7d23a');
+        say('IT HAS GIVEN UP.', 322, 222, 78, '#ffffff');
       }
     },
     {
       key: 'brakes',
       draw: () => {
-        g.fillStyle = '#c8102e';
-        g.fillRect(0, 0, PW, PH);
         // A drilled brake disc and its calliper
-        g.fillStyle = '#c3c9d0';
-        g.beginPath();
-        g.arc(135, 170, 108, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = '#6b7178';
-        for (let k = 0; k < 10; k++) {
-          const a = (k / 10) * Math.PI * 2;
-          g.beginPath();
-          g.arc(135 + Math.cos(a) * 78, 170 + Math.sin(a) * 78, 8, 0, Math.PI * 2);
-          g.fill();
-        }
-        g.fillStyle = '#8a9097';
-        g.beginPath();
-        g.arc(135, 170, 46, 0, Math.PI * 2);
-        g.fill();
-        g.strokeStyle = '#f7d23a';
-        g.lineWidth = 34;
-        g.beginPath();
-        g.arc(135, 170, 96, -1.1, -0.2);
-        g.stroke();
-        say("STOPPY'S BRAKES", 270, 112, 76, '#ffffff');
-        say('YOU CLEARLY NEED US.', 272, 226, 59, '#ffe14d');
+        drawAdvert(g, 'ad_brake', PW, PH);
+        say("STOPPY'S BRAKES", 325, 112, 76, '#ffffff');
+        say('YOU CLEARLY NEED US.', 327, 226, 59, '#ffe14d');
       }
     },
     {
       key: 'dents',
       draw: () => {
-        g.fillStyle = '#16324f';
-        g.fillRect(0, 0, PW, PH);
-        hole(58, 64, 9);
-        hole(236, 282, 10);
         // A sticking plaster, slapped on at an angle
-        g.save();
-        g.translate(140, 172);
-        g.rotate(-0.55);
-        g.fillStyle = '#e3b17f';
-        g.beginPath();
-        g.arc(-80, 0, 40, Math.PI / 2, Math.PI * 1.5);
-        g.arc(80, 0, 40, -Math.PI / 2, Math.PI / 2);
-        g.closePath();
-        g.fill();
-        g.fillStyle = '#f6dcbf';
-        g.fillRect(-38, -28, 76, 56);
-        g.fillStyle = '#c99566';
-        for (const x of [-100, -80, -60, 60, 80, 100]) {
-          for (const y of [-14, 14]) {
-            g.beginPath();
-            g.arc(x, y, 4, 0, Math.PI * 2);
-            g.fill();
-          }
-        }
-        g.restore();
-        say('BULLET HOLE REPAIR', 290, 92, 63, '#ff9b3d');
-        say('WHILE-U-DRIVE', 292, 192, 80, '#ffffff');
-        say('NO QUESTIONS ASKED.', 294, 276, 36, '#9fb8d0');
+        drawAdvert(g, 'ad_plaster', PW, PH);
+        say('BULLET HOLE REPAIR', 350, 92, 63, '#ff9b3d');
+        say('WHILE-U-DRIVE', 352, 192, 80, '#ffffff');
+        say('NO QUESTIONS ASKED.', 354, 276, 36, '#9fb8d0');
       }
     }
   ];

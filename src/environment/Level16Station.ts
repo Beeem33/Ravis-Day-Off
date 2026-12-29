@@ -1344,27 +1344,82 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     mesh(new THREE.PlaneGeometry(0.42, 0.3), std({ map: wp, roughness: 0.6 }), -2.75, 1.9, z0 + 0.012);
     // The canyon map pinned over the bench
     const mp = canvasTex(400, 560, (c) => {
-      c.fillStyle = '#d8d0b0';
-      c.fillRect(0, 0, 400, 560);
-      c.strokeStyle = 'rgba(106,90,58,0.3)';
-      for (let k = 0; k < 40; k++) {
+      // A survey sheet: the canyon and the plateaux either side as contours,
+      // shaded as if lit from the north-west, a grid over it, and their notes
+      const W = 400;
+      const H = 560;
+      const mid = (y: number): number => 200 + Math.sin(y * 0.015) * 80 + Math.sin(y * 0.041) * 14;
+      const high = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        const m = mid(y);
+        for (let x = 0; x < W; x++) {
+          const rough = Math.sin(x * 0.031 + Math.sin(y * 0.023) * 2.1) * Math.cos(y * 0.027 + Math.sin(x * 0.019) * 1.7) + 0.5 * Math.sin(x * 0.071 + y * 0.043) * Math.cos(y * 0.067 - x * 0.021) + 0.22 * Math.sin(x * 0.19 + y * 0.13) * Math.sin(y * 0.17 - x * 0.09);
+          const off = Math.abs(x - m) + rough * 9;
+          const wall = Math.min(1, Math.max(0, (off - 24) / 44));
+          high[y * W + x] = wall * wall * (3 - 2 * wall) * 5.2 + rough * (0.25 + wall * 1.25) + Math.min(2.4, off * 0.012);
+        }
+      }
+      const im = c.createImageData(W, H);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          const h = high[i];
+          const dx = high[y * W + Math.min(W - 1, x + 1)] - h;
+          const dy = high[Math.min(H - 1, y + 1) * W + x] - h;
+          const lit = Math.min(1.16, Math.max(0.5, 0.96 + (dx + dy) * 1.5));
+          const k = Math.min(1, Math.max(0, h / 8.5));
+          // A contour wherever a level's crossed between this point and the next, every fifth one heavier
+          const at = Math.floor(h * 2.2);
+          const line = at !== Math.floor((h + dx) * 2.2) || at !== Math.floor((h + dy) * 2.2) ? (at % 5 === 0 ? 0.45 : 0.72) : 1;
+          im.data[i * 4] = (150 + 84 * k) * lit * line;
+          im.data[i * 4 + 1] = (142 + 70 * k) * lit * line;
+          im.data[i * 4 + 2] = (112 + 52 * k) * lit * (line < 1 ? line * 0.9 : 1);
+          im.data[i * 4 + 3] = 255;
+        }
+      }
+      c.putImageData(im, 0, 0);
+      c.strokeStyle = 'rgba(40,60,90,0.28)';
+      c.lineWidth = 1;
+      for (let k = 50; k < H; k += 50) {
         c.beginPath();
-        for (let y = 0; y <= 560; y += 10) c.lineTo(200 + Math.sin(y * 0.015 + k * 0.4) * 60 + (k - 20) * 9, y);
+        c.moveTo(0, k);
+        c.lineTo(W, k);
+        if (k < W) {
+          c.moveTo(k, 0);
+          c.lineTo(k, H);
+        }
         c.stroke();
       }
-      c.strokeStyle = '#6a5a3a';
-      c.lineWidth = 4;
-      for (const s of [-1, 1]) {
-        c.beginPath();
-        for (let y = 0; y <= 560; y += 6) c.lineTo(200 + Math.sin(y * 0.015) * 80 + s * 50, y);
-        c.stroke();
-      }
-      c.fillStyle = '#cc2222';
-      c.font = 'bold 26px Arial';
-      c.fillText('X', 184, 40);
-      c.fillText('BASE', 160, 540);
-      c.fillStyle = '#2a8a4a';
-      c.fillRect(140, 280, 120, 34);
+      // The way through, walked and marked in pen
+      c.strokeStyle = '#c21f1f';
+      c.lineWidth = 3;
+      c.setLineDash([11, 7]);
+      c.beginPath();
+      for (let y = 506; y >= 60; y -= 6) c.lineTo(mid(y) + Math.sin(y * 0.09) * 5, y);
+      c.stroke();
+      c.setLineDash([]);
+      c.fillStyle = '#c21f1f';
+      c.font = 'bold 34px "Segoe Print", "Comic Sans MS", cursive';
+      c.textAlign = 'center';
+      c.fillText('X', mid(40), 52);
+      const tag = (s: string, x: number, y: number, ink: string): void => {
+        c.font = 'bold 18px "Segoe Print", "Comic Sans MS", cursive';
+        const w = c.measureText(s).width + 14;
+        c.fillStyle = 'rgba(246,242,226,0.9)';
+        c.fillRect(x - w / 2, y - 17, w, 25);
+        c.fillStyle = ink;
+        c.fillText(s, x, y + 2);
+      };
+      tag('BASE', mid(520), 532, '#1b2c6a');
+      tag('nests?', mid(290) + 74, 290, '#2a6a3a');
+      c.strokeStyle = '#2a6a3a';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.ellipse(mid(290), 290, 34, 24, 0.2, 0, Math.PI * 2);
+      c.stroke();
+      c.strokeStyle = '#efe8d0';
+      c.lineWidth = 18;
+      c.strokeRect(0, 0, W, H);
     });
     const mapM = mesh(new THREE.PlaneGeometry(0.5, 0.7), std({ map: mp, roughness: 0.9 }), 0.9, 1.6, z1 - 0.02);
     mapM.rotation.y = Math.PI;

@@ -351,8 +351,8 @@ function doorCanvas(): HTMLCanvasElement {
   g.fillText('CC', 256, 204);
   g.font = 'bold 26px Courier New, monospace';
   g.fillStyle = '#d8d2c4';
-  g.fillText('CONTAINMENT LEVEL 5', 256, 350);
-  g.fillText('AUTHORISED PERSONNEL ONLY', 256, 386);
+  g.fillText('CONTAINMENT LEVEL 5', 256, 350, 330);
+  g.fillText('AUTHORISED PERSONNEL ONLY', 256, 386, 330);
   return c;
 }
 
@@ -3448,7 +3448,7 @@ export class Level13Builder {
       g.font = 'bold 44px Courier New, monospace';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText(text, 256, 64);
+      g.fillText(text, 256, 64, 472);
       const t = new THREE.CanvasTexture(c);
       t.colorSpace = THREE.SRGBColorSpace;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(8, 2), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));

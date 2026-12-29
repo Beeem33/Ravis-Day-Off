@@ -1,3 +1,4 @@
+import { drawCam, drawPicture, type CamName, type PictureName } from '../core/Pictures';
 import * as THREE from 'three';
 import { makeCanvas, noiseTile } from './Level8Builder';
 
@@ -68,53 +69,30 @@ function ecHex(g: CanvasRenderingContext2D, x: number, y: number, r: number, col
 export type PosterKind = 'teamwork' | 'safety' | 'hang' | 'payload' | 'employee' | 'specimens';
 
 export function posterTexture(kind: PosterKind): THREE.CanvasTexture {
-  const c = makeCanvas(384, 512);
+  const c = makeCanvas(576, 768);
   const g = c.getContext('2d')!;
+  g.scale(1.5, 1.5);
   g.textAlign = 'center';
   g.textBaseline = 'alphabetic';
-  if (kind === 'teamwork') {
-    const gr = g.createLinearGradient(0, 0, 0, 512);
-    gr.addColorStop(0, '#5aa2d8');
-    gr.addColorStop(1, '#bfe0f4');
-    g.fillStyle = gr;
+  /** The usual sort: a black mount, a photograph with a thin line round it, a big word and a small one. */
+  const mounted = (pic: PictureName, word: string, line: string, by = '', fit = {}): void => {
+    g.fillStyle = '#0b0b0d';
     g.fillRect(0, 0, 384, 512);
-    g.fillStyle = '#fff6c8';
-    g.beginPath();
-    g.arc(300, 90, 34, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#5d8a4a';
-    g.beginPath();
-    g.arc(192, 470, 230, Math.PI, 0);
-    g.fill();
-    // Five in overalls, hand in hand on the hill
-    for (let i = 0; i < 5; i++) {
-      const x = 72 + i * 60;
-      g.fillStyle = '#e8c21a';
-      g.fillRect(x - 14, 268, 28, 44);
-      g.beginPath();
-      g.arc(x, 258, 15, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#20303a';
-      g.fillRect(x - 9, 252, 18, 9);
-      if (i < 4) {
-        g.strokeStyle = '#e8c21a';
-        g.lineWidth = 6;
-        g.beginPath();
-        g.moveTo(x + 14, 284);
-        g.lineTo(x + 46, 284);
-        g.stroke();
-      }
-    }
-    g.fillStyle = '#000';
-    g.fillRect(0, 352, 384, 160);
-    g.strokeStyle = '#d8c58a';
-    g.lineWidth = 3;
-    g.strokeRect(10, 10, 364, 492);
+    drawPicture(g, pic, 26, 26, 332, 322, fit);
+    g.strokeStyle = '#d8d2c0';
+    g.lineWidth = 2;
+    g.strokeRect(20, 20, 344, 334);
     g.fillStyle = '#f3ecd6';
-    g.font = 'bold 50px Georgia, serif';
-    g.fillText('TEAMWORK', 192, 410);
+    g.font = 'bold 46px Georgia, serif';
+    g.fillText(word, 192, 412);
     g.font = 'italic 19px Georgia, serif';
-    wrap(g, 'Together, everyone achieves more.', 192, 446, 320, 24);
+    const y = wrap(g, line, 192, 446, 320, 24);
+    g.fillStyle = '#a9a496';
+    g.font = '16px Georgia, serif';
+    if (by) g.fillText(by, 192, y + 6);
+  };
+  if (kind === 'teamwork') {
+    mounted('teamwork', 'TEAMWORK', 'Together, everyone achieves more.');
   } else if (kind === 'safety') {
     g.fillStyle = '#f4f2ea';
     g.fillRect(0, 0, 384, 512);
@@ -152,101 +130,23 @@ export function posterTexture(kind: PosterKind): THREE.CanvasTexture {
     g.fillStyle = '#444';
     wrap(g, 'Report all spills and hazards to your supervisor immediately.', 192, 440, 320, 21);
   } else if (kind === 'hang') {
-    const gr = g.createLinearGradient(0, 0, 0, 512);
-    gr.addColorStop(0, '#8fc6ee');
-    gr.addColorStop(1, '#e6f2fb');
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 384, 512);
-    g.strokeStyle = '#6b4a2a';
-    g.lineWidth = 16;
-    g.beginPath();
-    g.moveTo(0, 80);
-    g.quadraticCurveTo(200, 100, 384, 60);
-    g.stroke();
-    // The kitten hanging on to the branch by its front paws
-    g.strokeStyle = '#e08a3a';
-    g.lineCap = 'round';
-    g.lineWidth = 14;
-    g.beginPath();
-    g.moveTo(170, 92);
-    g.lineTo(176, 190);
-    g.moveTo(214, 90);
-    g.lineTo(208, 190);
-    g.stroke();
-    g.fillStyle = '#e08a3a';
-    g.beginPath();
-    g.ellipse(192, 290, 46, 74, 0, 0, Math.PI * 2);
-    g.fill();
-    g.beginPath();
-    g.arc(192, 200, 40, 0, Math.PI * 2);
-    g.fill();
-    for (const k of [-1, 1]) {
-      g.beginPath();
-      g.moveTo(192 + k * 12, 168);
-      g.lineTo(192 + k * 38, 150);
-      g.lineTo(192 + k * 36, 186);
-      g.fill();
-    }
-    g.fillStyle = '#c96d22';
-    for (let k = 0; k < 4; k++) g.fillRect(160, 250 + k * 22, 64, 6);
-    g.strokeStyle = '#e08a3a';
-    g.lineWidth = 12;
-    g.beginPath();
-    g.moveTo(176, 350);
-    g.lineTo(170, 400);
-    g.moveTo(208, 350);
-    g.lineTo(214, 400);
-    g.moveTo(232, 330);
-    g.quadraticCurveTo(280, 340, 270, 400);
-    g.stroke();
-    g.fillStyle = '#111';
-    for (const k of [-1, 1]) {
-      g.beginPath();
-      g.arc(192 + k * 14, 198, 6, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.fillStyle = '#f2a0a0';
-    g.beginPath();
-    g.arc(192, 212, 5, 0, Math.PI * 2);
-    g.fill();
-    g.lineCap = 'butt';
+    drawPicture(g, 'hang', 0, 0, 384, 512, { cy: 0 });
+    g.fillStyle = 'rgba(248,246,238,0.94)';
+    g.fillRect(0, 414, 384, 98);
     g.fillStyle = '#1b2a44';
-    g.font = 'bold 46px Arial, sans-serif';
+    g.font = 'bold 44px Arial, sans-serif';
     g.fillText('HANG IN THERE!', 192, 460);
-    g.font = 'italic 16px Arial, sans-serif';
+    g.font = 'italic 17px Arial, sans-serif';
     g.fillText('Only 14 more years until the pension.', 192, 490);
   } else if (kind === 'payload') {
-    const gr = g.createLinearGradient(0, 0, 0, 512);
-    gr.addColorStop(0, '#2a1440');
-    gr.addColorStop(0.6, '#d8572a');
-    gr.addColorStop(1, '#f6b33c');
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 384, 512);
-    g.fillStyle = '#111';
-    g.beginPath();
-    g.moveTo(192, 70);
-    g.quadraticCurveTo(230, 130, 222, 270);
-    g.lineTo(162, 270);
-    g.quadraticCurveTo(154, 130, 192, 70);
-    g.fill();
-    g.beginPath();
-    g.moveTo(162, 230);
-    g.lineTo(130, 300);
-    g.lineTo(166, 270);
-    g.moveTo(222, 230);
-    g.lineTo(254, 300);
-    g.lineTo(218, 270);
-    g.fill();
-    g.fillStyle = '#ffe48a';
-    g.beginPath();
-    g.moveTo(170, 272);
-    g.lineTo(192, 350);
-    g.lineTo(214, 272);
-    g.fill();
-    g.fillStyle = '#111';
-    g.fillRect(0, 396, 384, 116);
+    drawPicture(g, 'launch', 0, 0, 384, 512);
+    const low = g.createLinearGradient(0, 330, 0, 512);
+    low.addColorStop(0, 'rgba(8,6,12,0)');
+    low.addColorStop(0.55, 'rgba(8,6,12,0.85)');
+    g.fillStyle = low;
+    g.fillRect(0, 330, 384, 182);
     g.fillStyle = '#f6e7c1';
-    g.font = 'bold 36px Georgia, serif';
+    g.font = 'bold 38px Georgia, serif';
     g.fillText('AIM HIGH', 192, 440);
     g.fillText('REACH FURTHER', 192, 482);
   } else if (kind === 'employee') {
@@ -259,17 +159,9 @@ export function posterTexture(kind: PosterKind): THREE.CanvasTexture {
     g.font = 'bold 30px Georgia, serif';
     g.fillText('EMPLOYEE', 192, 72);
     g.fillText('OF THE MONTH', 192, 106);
-    g.fillStyle = '#c9cfd4';
-    g.fillRect(102, 130, 180, 200);
-    g.fillStyle = '#222';
-    g.beginPath();
-    g.arc(192, 215, 48, 0, Math.PI * 2);
-    g.fill();
-    g.fillRect(132, 262, 120, 68);
-    g.fillStyle = '#000';
-    g.fillRect(160, 204, 64, 14);
-    g.fillStyle = '#e9e9e9';
-    g.fillRect(186, 262, 12, 40);
+    g.fillStyle = '#3a2a14';
+    g.fillRect(97, 125, 190, 210);
+    drawPicture(g, 'todd', 102, 130, 180, 200);
     g.fillStyle = '#222';
     g.font = 'bold 28px Georgia, serif';
     g.fillText('TODD M.', 192, 376);
@@ -278,39 +170,7 @@ export function posterTexture(kind: PosterKind): THREE.CanvasTexture {
     g.font = 'italic 16px Georgia, serif';
     wrap(g, 'For outstanding attendance and a great attitude.', 192, 440, 300, 20);
   } else {
-    // QUALITY: mountains at dawn, the motto under them
-    const sky = g.createLinearGradient(0, 0, 0, 300);
-    sky.addColorStop(0, '#2c3e6b');
-    sky.addColorStop(1, '#e9a46a');
-    g.fillStyle = sky;
-    g.fillRect(0, 0, 384, 300);
-    g.fillStyle = '#2b2f3a';
-    g.beginPath();
-    g.moveTo(0, 300);
-    g.lineTo(110, 130);
-    g.lineTo(170, 210);
-    g.lineTo(250, 90);
-    g.lineTo(384, 300);
-    g.fill();
-    g.fillStyle = '#e8eef4';
-    g.beginPath();
-    g.moveTo(250, 90);
-    g.lineTo(226, 126);
-    g.lineTo(276, 128);
-    g.fill();
-    g.fillStyle = '#0d0d0f';
-    g.fillRect(0, 300, 384, 212);
-    g.strokeStyle = '#d4d4d4';
-    g.lineWidth = 2;
-    g.strokeRect(16, 16, 352, 480);
-    g.fillStyle = '#f2f2f2';
-    g.font = 'bold 40px Georgia, serif';
-    g.fillText('QUALITY', 192, 360);
-    g.font = '19px Georgia, serif';
-    wrap(g, 'Do it right the first time.', 192, 400, 320, 24);
-    g.font = 'italic 17px Georgia, serif';
-    g.fillStyle = '#aaa';
-    g.fillText('— Director Halvorsen', 192, 460);
+    mounted('dusk', 'QUALITY', 'Do it right the first time.', '— Director Halvorsen');
   }
   return tex(c);
 }
@@ -397,141 +257,84 @@ export function orderSheet(i: number, w = 0.21, h = 0.28): THREE.Mesh {
 // ================================================================ comics
 
 export function comicTexture(i: number): THREE.CanvasTexture {
-  const c = makeCanvas(600, 240);
+  const c = makeCanvas(900, 360);
   const g = c.getContext('2d')!;
+  g.scale(1.5, 1.5);
   g.fillStyle = '#fbfaf4';
   g.fillRect(0, 0, 600, 240);
   g.fillStyle = '#111';
   g.font = 'bold 16px "Comic Sans MS", cursive';
   g.textAlign = 'left';
   g.fillText(i % 2 ? 'OFFICE LIFE   by Gary, Sector 7' : 'BREAK ROOM   by Priya (Lab 4B)', 10, 20);
-  const panel = (k: number): number => {
+  /** One frame of it: the picture starts `drop` down, on its own ground, to leave the words some sky. */
+  const panel = (k: number, pic: PictureName, ground = '#fff', drop = 0): number => {
     const x = 10 + k * 196;
+    g.fillStyle = ground;
+    g.fillRect(x, 30, 186, 200);
+    drawPicture(g, pic, x, 30 + drop, 186, 200 - drop, { cy: 0 });
     g.strokeStyle = '#111';
     g.lineWidth = 3;
     g.strokeRect(x, 30, 186, 200);
     return x;
   };
-  const sci = (x: number, y: number, singed = false): void => {
-    g.fillStyle = '#f0c8a0';
-    g.beginPath();
-    g.arc(x, y, 16, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-    g.strokeRect(x - 11, y - 4, 9, 7);
-    g.strokeRect(x + 2, y - 4, 9, 7);
-    g.fillStyle = '#fff';
-    g.beginPath();
-    g.moveTo(x - 20, y + 70);
-    g.lineTo(x, y + 18);
-    g.lineTo(x + 20, y + 70);
-    g.closePath();
-    g.fill();
-    g.stroke();
-    if (singed) {
-      g.fillStyle = '#222';
-      for (let k = -2; k <= 2; k++) {
-        g.beginPath();
-        g.arc(x + k * 6, y - 16, 5, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.strokeStyle = '#888';
-      g.beginPath();
-      g.moveTo(x + 6, y - 24);
-      g.quadraticCurveTo(x + 14, y - 40, x + 4, y - 52);
-      g.stroke();
-      g.strokeStyle = '#111';
-    }
-  };
-  const bubble = (x: number, y: number, w: number, text: string, tailX: number, tailY: number): void => {
+  /** Words in a box, a tail on it pointing at whoever's saying them. */
+  const says = (x: number, y: number, w: number, lines: string[], tailX: number, tailY: number): void => {
+    const h = lines.length * 14 + 10;
     g.fillStyle = '#fff';
     g.strokeStyle = '#111';
     g.lineWidth = 2;
     g.beginPath();
-    g.ellipse(x, y, w / 2, 26, 0, 0, Math.PI * 2);
-    g.fill();
+    g.roundRect(x, y, w, h, 9);
     g.stroke();
+    g.fill();
+    const from = Math.max(x + 12, Math.min(x + w - 24, tailX - 6));
     g.beginPath();
-    g.moveTo(x - 6, y + 22);
+    g.moveTo(from, y + h - 1);
     g.lineTo(tailX, tailY);
-    g.lineTo(x + 8, y + 22);
+    g.lineTo(from + 12, y + h - 1);
+    g.stroke();
     g.fill();
     g.fillStyle = '#111';
     g.font = '13px "Comic Sans MS", cursive';
     g.textAlign = 'center';
-    wrap(g, text, x, y - 4, w - 20, 14);
-  };
-  // The office coffee machine: a box with a pot under its spout
-  const tank = (x: number, sparks = false): void => {
-    g.fillStyle = '#555c66';
-    g.fillRect(x + 100, 100, 70, 120);
-    g.strokeRect(x + 100, 100, 70, 120);
-    g.fillStyle = '#222';
-    g.fillRect(x + 110, 150, 50, 50);
-    g.fillStyle = '#c9e6f0';
-    g.fillRect(x + 118, 168, 34, 30);
-    g.strokeRect(x + 118, 168, 34, 30);
-    g.fillStyle = '#6b3a1a';
-    g.fillRect(x + 119, 182, 32, 15);
-    g.fillStyle = '#e33';
-    g.beginPath();
-    g.arc(x + 157, 116, 5, 0, Math.PI * 2);
-    g.fill();
-    if (sparks) {
-      g.strokeStyle = '#f2b81c';
-      g.lineWidth = 3;
-      for (let k = 0; k < 4; k++) {
-        g.beginPath();
-        g.moveTo(x + 135, 100);
-        g.lineTo(x + 115 + k * 14, 78 - (k % 2) * 10);
-        g.stroke();
-      }
-      g.strokeStyle = '#111';
-    }
+    lines.forEach((l, n) => g.fillText(l, x + w / 2, y + 16 + n * 14));
   };
   if (i % 2 === 0) {
-    let x = panel(0);
-    sci(x + 50, 130);
-    tank(x);
-    bubble(x + 80, 64, 140, 'Is it fixed yet?', x + 56, 104);
-    x = panel(1);
-    sci(x + 50, 130);
-    tank(x, true);
-    bubble(x + 120, 64, 90, '...', x + 136, 100);
-    x = panel(2);
-    sci(x + 50, 130, true);
-    tank(x);
-    bubble(x + 82, 64, 150, 'Put “mostly” in the report.', x + 56, 104);
-  } else {
-    let x = panel(0);
-    sci(x + 50, 130);
-    sci(x + 130, 130);
-    bubble(x + 92, 62, 170, 'Who keeps leaving old lunches in the staff fridge?', x + 120, 102);
-    x = panel(1);
-    g.fillStyle = '#e6e6e6';
-    g.fillRect(x + 40, 60, 106, 160);
-    g.strokeRect(x + 40, 60, 106, 160);
-    // A tub gone green at the back of the shelf
-    g.fillStyle = '#9cbf5a';
-    g.fillRect(x + 72, 120, 40, 50);
-    g.strokeRect(x + 72, 120, 40, 50);
-    g.fillStyle = '#6f8f3a';
-    for (let k = 0; k < 6; k++) {
-      g.beginPath();
-      g.arc(x + 78 + (k % 3) * 13, 130 + Math.floor(k / 3) * 18, 4, 0, Math.PI * 2);
-      g.fill();
-    }
-    x = panel(2);
-    g.fillStyle = '#9cbf5a';
-    g.fillRect(x + 50, 80, 86, 110);
-    g.strokeRect(x + 50, 80, 86, 110);
-    g.fillStyle = '#fff';
-    g.fillRect(x + 56, 120, 74, 34);
-    g.fillStyle = '#111';
-    g.font = 'bold 12px "Comic Sans MS", cursive';
+    let x = panel(0, 'strip_a1');
+    says(x + 8, 38, 92, ['Is it', 'fixed yet?'], x + 122, 78);
+    x = panel(1, 'strip_a2');
+    g.save();
+    g.translate(x + 40, 98);
+    g.rotate(-0.22);
+    g.font = 'bold 26px Impact, "Arial Black", sans-serif';
     g.textAlign = 'center';
-    g.fillText('GARY’S LUNCH', x + 93, 134);
-    g.fillText('DO NOT EAT', x + 93, 149);
+    g.lineWidth = 5;
+    g.strokeStyle = '#111';
+    g.strokeText('FZZT!', 0, 0);
+    g.fillStyle = '#e0301c';
+    g.fillText('FZZT!', 0, 0);
+    g.restore();
+    x = panel(2, 'strip_a3');
+    says(x + 6, 38, 108, ['Put “mostly”', 'in the report.'], x + 126, 80);
+  } else {
+    let x = panel(0, 'strip_b1', '#ffc45c', 44);
+    says(x + 6, 36, 174, ['Who keeps leaving old', 'lunches in the staff fridge?'], x + 138, 86);
+    panel(1, 'strip_b2');
+    x = panel(2, 'strip_b3');
+    g.save();
+    g.translate(x + 96, 132);
+    g.rotate(-0.04);
+    g.fillStyle = '#fff';
+    g.strokeStyle = '#111';
+    g.lineWidth = 2;
+    g.fillRect(-56, -20, 112, 40);
+    g.strokeRect(-56, -20, 112, 40);
+    g.fillStyle = '#111';
+    g.font = 'bold 13px "Comic Sans MS", cursive';
+    g.textAlign = 'center';
+    g.fillText('GARY’S LUNCH', 0, -3);
+    g.fillText('DO NOT EAT', 0, 13);
+    g.restore();
   }
   return tex(c);
 }
@@ -690,8 +493,7 @@ export function screenTexture(kind: ScreenKind, w = 512, h = 320): THREE.CanvasT
     for (let i = 0; i < 4; i++) {
       const x = (i % 2) * (w / 2);
       const y = Math.floor(i / 2) * (h / 2);
-      const n = noiseTile(128, [44 + i * 6, 52, 48], { fine: 30, blobs: 6, blobAmp: 20 });
-      g.drawImage(n, x + 4, y + 4, w / 2 - 8, h / 2 - 8);
+      drawCam(g, (['s0', 's2', 's1', 's3'] as CamName[])[i], x + 4, y + 4, w / 2 - 8, h / 2 - 8);
       g.fillStyle = 'rgba(0,0,0,0.35)';
       g.fillRect(x + 4, y + 4, w / 2 - 8, 22);
       g.fillStyle = '#e8e8e8';
@@ -1136,9 +938,9 @@ export function doorSign(top: string, bottom: string, w = 0.9, h = 0.3): THREE.M
   g.fillStyle = '#fff';
   g.textAlign = 'center';
   g.font = 'bold 40px Arial, sans-serif';
-  g.fillText(top, 192, 58);
+  g.fillText(top, 192, 58, 350);
   g.font = 'bold 22px Arial, sans-serif';
-  g.fillText(bottom, 192, 96);
+  g.fillText(bottom, 192, 96, 350);
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex(c), roughness: 0.5 }));
 }
 

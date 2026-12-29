@@ -1,3 +1,4 @@
+import { drawPicture } from '../core/Pictures';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
 import { rackAK } from '../entities/AkModel';
@@ -886,46 +887,11 @@ function badgeTexture(): THREE.Texture {
   g.fillStyle = '#9fd3c4';
   g.fillText('DISCREET REMOVAL SERVICES  ·  EST. 2003', 146, 190);
 
-  // Photo: grey-blue backdrop, black suit, sunglasses
-  const px = 34;
-  const py = 230;
-  const pw = 190;
-  const ph = 240;
-  g.fillStyle = '#8fa3b5';
-  g.fillRect(px, py, pw, ph);
-  g.fillStyle = '#15171a';
-  g.beginPath();
-  g.ellipse(px + pw / 2, py + ph + 30, 100, 95, 0, Math.PI, 0);
-  g.fill();
-  g.fillStyle = '#f2f2f2';
-  g.beginPath();
-  g.moveTo(px + pw / 2 - 22, py + ph - 62);
-  g.lineTo(px + pw / 2 + 22, py + ph - 62);
-  g.lineTo(px + pw / 2, py + ph - 10);
-  g.closePath();
-  g.fill();
-  g.fillStyle = '#7a1f22';
-  g.fillRect(px + pw / 2 - 6, py + ph - 58, 12, 44);
-  g.fillStyle = '#d7a27c';
-  g.fillRect(px + pw / 2 - 18, py + 130, 36, 40);
-  g.beginPath();
-  g.ellipse(px + pw / 2, py + 100, 52, 64, 0, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#3b2a1f';
-  g.beginPath();
-  g.ellipse(px + pw / 2, py + 52, 54, 26, 0, Math.PI, 0);
-  g.fill();
-  g.fillStyle = '#0d0e10';
-  rr(px + pw / 2 - 46, py + 86, 40, 22, 8);
-  g.fill();
-  rr(px + pw / 2 + 6, py + 86, 40, 22, 8);
-  g.fill();
-  g.fillRect(px + pw / 2 - 8, py + 92, 16, 5);
-  g.strokeStyle = '#7d4b3a';
-  g.lineWidth = 3;
-  g.beginPath();
-  g.arc(px + pw / 2, py + 128, 12, 0.2 * Math.PI, 0.8 * Math.PI);
-  g.stroke();
+  // His photo: grey backdrop, black suit, sunglasses
+  drawPicture(g, 'todd', 34, 230, 190, 240, { zoom: 1.04 });
+  g.strokeStyle = 'rgba(20,24,28,0.5)';
+  g.lineWidth = 2;
+  g.strokeRect(34, 230, 190, 240);
 
   // Details
   const tx = 244;

@@ -1,3 +1,4 @@
+import { drawPicture } from '../core/Pictures';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
@@ -280,11 +281,13 @@ const PRINTS = {
     gr.addColorStop(1, '#234a8c');
     g.fillStyle = gr;
     g.fillRect(0, 0, 512, 290);
-    C.bossSuit(g, 392, 128, 40);
-    C.bossFace(g, 392, 128, 44);
+    drawPicture(g, 'chair_desk', 292, 20, 204, 200);
+    g.strokeStyle = '#f7d774';
+    g.lineWidth = 3;
+    g.strokeRect(292, 20, 204, 200);
     g.fillStyle = '#f7d774';
     g.font = 'bold 31px Georgia';
-    g.fillText('BUSINESS WEEKLY', 22, 50);
+    g.fillText('BUSINESS WEEKLY', 22, 50, 256);
     g.fillStyle = '#fff';
     g.font = 'bold 24px Georgia';
     g.fillText('MARKETS CLOSE', 22, 112);
@@ -294,7 +297,7 @@ const PRINTS = {
     g.fillRect(0, 236, 512, 36);
     g.fillStyle = '#fff';
     g.font = 'bold 20px Arial';
-    g.fillText('LIVE 06:12    CHAIRMAN "RELAXED" AHEAD OF ISLA TRIP', 14, 261);
+    g.fillText('LIVE 06:12    CHAIRMAN "RELAXED" AHEAD OF ISLA TRIP', 14, 261, 484);
   }),
   laptop: screen(256, 160, (g) => {
     g.fillStyle = '#dfe6ee';

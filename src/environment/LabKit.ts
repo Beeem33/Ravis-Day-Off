@@ -1,3 +1,4 @@
+import { drawPicture } from '../core/Pictures';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeVertices } from '../core/mergeVertices';
@@ -767,7 +768,7 @@ const sign = (top: string, bg: string, head: string, body: string[], icon: 'bio'
     }
   }
   const x = icon === 'none' ? w / 2 : w * 0.66;
-  body.forEach((b, i) => text(g, b, x, h * (0.5 + i * (0.42 / Math.max(2, body.length))), h * (body.length > 2 ? 0.115 : 0.14), '#1a1d20'));
+  body.forEach((b, i) => text(g, b, x, h * (0.5 + i * (0.42 / Math.max(2, body.length))), h * (icon !== 'none' && b.length > 11 ? 0.1 : body.length > 2 ? 0.115 : 0.14), '#1a1d20'));
   g.strokeStyle = '#1a1d20';
   g.lineWidth = 3;
   g.strokeRect(3, 3, w - 6, h - 6);
@@ -1094,20 +1095,10 @@ const PRINTS = {
     ink('week', 440, 212, 16);
     ink('mass', 246, 74, 16);
     // A drawing of one of them, arms too long
-    g.strokeStyle = '#26292c';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.arc(118, 214, 13, 0, Math.PI * 2);
-    g.moveTo(118, 227);
-    g.lineTo(118, 262);
-    g.lineTo(106, 288);
-    g.moveTo(118, 262);
-    g.lineTo(130, 288);
-    g.moveTo(118, 236);
-    g.quadraticCurveTo(170, 220, 214, 268);
-    g.moveTo(118, 236);
-    g.quadraticCurveTo(66, 220, 30, 272);
-    g.stroke();
+    g.save();
+    g.globalCompositeOperation = 'multiply';
+    drawPicture(g, 'subject', 26, 184, 184, 112, { cy: 0.32, zoom: 1.02 });
+    g.restore();
     ink('← still growing', 226, 262, 19, '#b02418');
     ink('ask for more funding', 296, 290, 17);
   }],

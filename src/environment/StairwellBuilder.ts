@@ -1179,7 +1179,7 @@ function floorSignMat(label: string): THREE.MeshLambertMaterial {
   g.textBaseline = 'middle';
   g.fillText(label, 64, 70);
   g.font = 'bold 12px Arial, sans-serif';
-  g.fillText('STAIRWELL B', 64, 14);
+  g.fillText('STAIRWELL B', 64, 14, 118);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   m = new THREE.MeshLambertMaterial({ map: t });
@@ -1198,7 +1198,7 @@ function labelMat(text: string, fg: string, bg: string): THREE.MeshLambertMateri
   g.font = 'bold 36px Arial, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(text, 128, 44);
+  g.fillText(text, 128, 44, 240);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return new THREE.MeshLambertMaterial({ map: t });

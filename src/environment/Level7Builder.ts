@@ -1,3 +1,4 @@
+import { drawCam, drawTube, type CamName } from '../core/Pictures';
 import * as THREE from 'three';
 import type { BreakableGlass } from './BreakableGlass';
 import { Collider, Waypoint, noiseCanvas, ceilingTileCanvas, makeTex } from './OfficeLevelBuilder';
@@ -1243,7 +1244,8 @@ export class Level7Builder {
           new THREE.PlaneGeometry(0.84, 0.5),
           kind === 'snow' ? snowMat : new THREE.MeshBasicMaterial({ map: cctvTexture(label, k, kind) })
         );
-        scr.position.set(wallX - 0.05, y, zc);
+        // (proud of the bezel's face, or the two fight over the same depth)
+        scr.position.set(wallX - 0.056, y, zc);
         scr.rotation.y = -Math.PI / 2;
         this.group.add(scr);
         this.dressing.push(scr);
@@ -1253,7 +1255,7 @@ export class Level7Builder {
     }
     // The big one in the middle: dead too
     const big = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.56), snowMat);
-    big.position.set(wallX - 0.05, 1.81, 19.6);
+    big.position.set(wallX - 0.056, 1.81, 19.6);
     big.rotation.y = -Math.PI / 2;
     this.group.add(big);
     this.put(new THREE.Group().add(this.box(0.06, 0.6, 0.94, this.frameMat, wallX - 0.02, 1.81, 19.6)), 0, 0);
@@ -1587,103 +1589,20 @@ function tileCanvas(floor: boolean): HTMLCanvasElement {
  * with the camera's name and the time burned in.
  */
 function cctvTexture(label: string, seed: number, kind: 'office' | 'corridor'): THREE.CanvasTexture {
-  const W = 256;
-  const Hh = 160;
+  const W = 288;
+  const Hh = 180;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = Hh;
   const g = c.getContext('2d')!;
-  let s = seed * 7919 + 13;
-  const rnd = (): number => {
-    s = (s * 9301 + 49297) % 233280;
-    return s / 233280;
-  };
-  g.fillStyle = '#15191b';
-  g.fillRect(0, 0, W, Hh);
-  // Where it all runs away to
-  const vx = 128 + (rnd() - 0.5) * 70;
-  const vy = kind === 'office' ? 44 : 52;
-  const half = kind === 'office' ? 78 : 26;
-  // Back wall, side walls, floor
-  g.fillStyle = '#3b4346';
-  g.fillRect(vx - half, 8, half * 2, vy - 8);
-  g.fillStyle = '#2f3639';
-  g.beginPath();
-  g.moveTo(0, 0);
-  g.lineTo(vx - half, 8);
-  g.lineTo(vx - half, vy);
-  g.lineTo(0, Hh);
-  g.fill();
-  g.beginPath();
-  g.moveTo(W, 0);
-  g.lineTo(vx + half, 8);
-  g.lineTo(vx + half, vy);
-  g.lineTo(W, Hh);
-  g.fill();
-  g.fillStyle = '#272d30';
-  g.beginPath();
-  g.moveTo(0, Hh);
-  g.lineTo(W, Hh);
-  g.lineTo(vx + half, vy);
-  g.lineTo(vx - half, vy);
-  g.fill();
-  // Ceiling lights, getting smaller towards the back
-  g.fillStyle = '#9aa6a8';
-  for (const d of [0.15, 0.4, 0.75]) {
-    const w = 10 + d * 50;
-    g.fillRect(vx - w / 2, 8 - d * 6, w, 2 + d * 3);
-  }
-  if (kind === 'office') {
-    // Rows of desks, near ones bigger; now and then one on its side
-    for (const d of [0.12, 0.3, 0.52, 0.78]) {
-      const y = vy + (Hh - vy) * d;
-      const sc = 0.3 + d * 1.1;
-      for (let col = -2; col <= 2; col++) {
-        const x = vx + col * 52 * sc;
-        if (x < -30 || x > W + 30) continue;
-        if (rnd() < 0.22) {
-          // Over on its side
-          g.fillStyle = '#3f4649';
-          g.fillRect(x - 16 * sc, y - 10 * sc, 32 * sc, 12 * sc);
-          continue;
-        }
-        g.fillStyle = '#4d5558';
-        g.fillRect(x - 19 * sc, y, 38 * sc, 7 * sc);
-        g.fillStyle = rnd() < 0.7 ? '#7b959e' : '#2a3133';
-        g.fillRect(x - 5 * sc, y - 9 * sc, 10 * sc, 8 * sc);
-        g.fillStyle = '#1d2224';
-        g.beginPath();
-        g.arc(x + 4 * sc, y + 12 * sc, 4.5 * sc, 0, Math.PI * 2);
-        g.fill();
-      }
-    }
-    // Paper on the floor
-    g.fillStyle = 'rgba(200,205,205,0.45)';
-    for (let i = 0; i < 14; i++) g.fillRect(rnd() * W, vy + 20 + rnd() * (Hh - vy - 20), 4, 3);
-  } else {
-    // Doors down both sides
-    g.fillStyle = '#1e2325';
-    for (const d of [0.2, 0.45, 0.75]) {
-      const y = vy + (Hh - vy) * d;
-      const xL = vx - half - (vx - half) * d;
-      const xR = vx + half + (W - vx - half) * d;
-      const hgt = 26 + d * 70;
-      g.fillRect(xL + 4, y - hgt, 10 + d * 14, hgt);
-      g.fillRect(xR - 14 - d * 14, y - hgt, 10 + d * 14, hgt);
-    }
-  }
-  // Grain and scanlines
-  for (let i = 0; i < 1100; i++) {
-    const v = 30 + Math.random() * 70;
-    g.fillStyle = 'rgba(' + v + ',' + (v + 6) + ',' + (v + 8) + ',0.32)';
-    g.fillRect(Math.random() * W, Math.random() * Hh, 1, 1);
-  }
-  g.fillStyle = 'rgba(0,0,0,0.22)';
-  for (let y = 0; y < Hh; y += 3) g.fillRect(0, y, W, 1);
+  // The floors and the corridors as they are now, each screen a different one
+  const views: CamName[] = kind === 'office' ? ['floorB', 'floorA', 'desks', 'recov', 'lobby'] : ['hallB', 'hallA'];
+  drawCam(g, views[seed % views.length], 0, 0, W, Hh, { zoom: 1 + (seed % 3) * 0.08, cx: (seed * 0.37) % 1 });
+  drawTube(g, 0, 0, W, Hh);
   g.fillStyle = '#d8e0e4';
   g.font = 'bold 13px monospace';
   g.fillText(label, 8, 18);
-  g.fillText('06:4' + (seed % 10) + ':1' + ((seed * 3) % 10), 186, 152);
+  g.fillText('06:4' + (seed % 10) + ':1' + ((seed * 3) % 10), 214, 170);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;

@@ -37,6 +37,7 @@ import { Level19SkyScene } from './scenes/Level19SkyScene';
 import { FPSPlayer } from './entities/FPSPlayer';
 import { HitmanVisual } from './entities/HitmanVisual';
 import { modelsLate } from './core/loadGlb';
+import { loadPictures } from './core/Pictures';
 import { RaviVisual } from './entities/RaviVisual';
 import { loadAK } from './entities/AkModel';
 import { loadGunModels } from './entities/GunModels';
@@ -552,7 +553,7 @@ engine.uiRoot = uiRoot;
 engine.setScene(new MainMenuScene(ctx));
 // The menu's song from the moment the page is up (or the first click, where the browser insists on one)
 audio.prestartMenuMusic();
-// The agents' model and Ravi's own load behind the menu; a level asked for
+// The agents' model, Ravi's own and the photographs load behind the menu; a level asked for
 // before they have arrived waits for them under its loading card (unless
 // one of them just won't come)
 engine.holdScenesUntil(
@@ -561,7 +562,8 @@ engine.holdScenesUntil(
       HitmanVisual.load(`${import.meta.env.BASE_URL}models/hitman.glb`),
       RaviVisual.load(`${import.meta.env.BASE_URL}models/ravi.glb`),
       loadAK(),
-      loadGunModels()
+      loadGunModels(),
+      loadPictures(import.meta.env.BASE_URL)
     ]),
     modelsLate
   ])

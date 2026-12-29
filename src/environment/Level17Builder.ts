@@ -1,3 +1,4 @@
+import { drawCam, drawPicture, drawTube, type CamName } from '../core/Pictures';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
@@ -368,25 +369,21 @@ const paperTex = (lines: string[], stamp?: string): THREE.CanvasTexture =>
 export function drawTV(g: CanvasRenderingContext2D, t: number): void {
   const W = 256;
   const H = 144;
-  const grd = g.createLinearGradient(0, 0, 0, H);
-  grd.addColorStop(0, '#16324a');
-  grd.addColorStop(1, '#0a1622');
-  g.fillStyle = grd;
-  g.fillRect(0, 0, W, H);
-  // The presenter: a head and shoulders, the backdrop of a skyline
-  g.fillStyle = 'rgba(90,140,190,0.35)';
-  for (let i = 0; i < 9; i++) g.fillRect(140 + i * 13, 70 - ((i * 37) % 30), 10, 60);
-  g.fillStyle = '#2a2a34';
-  g.fillRect(48, 70, 70, 50);
-  g.fillStyle = '#c8986a';
-  g.beginPath();
-  g.arc(83, 58, 16 + Math.sin(t * 9) * 0.4, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#3a2418';
-  g.fillRect(67, 40, 32, 10);
-  // The mouth going
-  g.fillStyle = '#5a2a20';
-  g.fillRect(78, 64, 10, 2 + Math.abs(Math.sin(t * 13)) * 3);
+  // The desk; and every so often, what they've got of it
+  const cut = t % 13 > 8;
+  if (cut) {
+    drawPicture(g, 'raidtv', 0, 0, W, 104, { cy: 0.12, zoom: 1.02 + ((t % 13) - 8) * 0.025 });
+  } else {
+    drawPicture(g, 'news', 0, 0, W, 104, { cx: 0.95, cy: 0.08 });
+    // Talking: the mouth opening and closing on the picture
+    g.fillStyle = 'rgba(60,22,16,0.85)';
+    const open = Math.max(0, Math.sin(t * 13) * 0.6 + Math.sin(t * 7.3) * 0.5);
+    g.fillRect(W * 0.6555 - 2.5, 41.5, 5, open * 2.2);
+    // Over their shoulder, the pictures coming in
+    g.fillStyle = '#d8e4f0';
+    g.fillRect(18, 22, 108, 64);
+    drawPicture(g, 'raidtv', 20, 24, 104, 60);
+  }
   // The strap and the ticker
   g.fillStyle = '#c81a1a';
   g.fillRect(0, 104, W, 18);
@@ -410,56 +407,23 @@ export function drawTV(g: CanvasRenderingContext2D, t: number): void {
 }
 
 /**
- * One of the lounge's camera feeds at time t: grainy green-grey CCTV of a
- * corridor somewhere on the floor, the crew running through it and the odd
- * muzzle flash — what the night shift were watching.
+ * One of the lounge's camera feeds at time t: grainy green-grey CCTV of the
+ * building's floors and corridors — what the night shift were watching.
  */
 export function drawFeed(g: CanvasRenderingContext2D, k: number, t: number): void {
   const W = 256;
   const H = 150;
-  g.fillStyle = '#0b100e';
-  g.fillRect(0, 0, W, H);
-  // The corridor
-  const vx = 110 + (k % 3) * 18;
-  g.strokeStyle = 'rgba(150,190,170,0.5)';
-  g.lineWidth = 2;
-  g.beginPath();
-  g.moveTo(0, H);
-  g.lineTo(vx - 26, 62);
-  g.lineTo(vx + 26, 62);
-  g.lineTo(W, H);
-  g.moveTo(vx - 26, 62);
-  g.lineTo(vx - 26, 18);
-  g.lineTo(vx + 26, 18);
-  g.lineTo(vx + 26, 62);
-  g.stroke();
-  // Doors down its sides
-  g.fillStyle = 'rgba(120,150,140,0.25)';
-  for (let i = 0; i < 3; i++) {
-    const f = 0.25 + i * 0.25;
-    g.fillRect(vx - 26 - (vx - 26) * f, 62 - 44 * (1 - f) + 20 * f, 10 + 14 * f, 40 * f + 12);
-  }
-  // The crew, running through it, small figures getting bigger as they come
-  const n = 2 + (k % 3);
-  for (let i = 0; i < n; i++) {
-    const ph = (t * (0.22 + 0.05 * i) + i * 0.37 + k * 0.13) % 1;
-    const s = 0.25 + ph * 1.3;
-    const x = vx + Math.sin(i * 2.1 + k) * 40 * ph;
-    const y = 62 + ph * 80;
-    g.fillStyle = 'rgba(200,225,210,0.75)';
-    g.fillRect(x - 3 * s, y - 22 * s, 6 * s, 16 * s);
-    g.beginPath();
-    g.arc(x, y - 25 * s, 3 * s, 0, Math.PI * 2);
-    g.fill();
-    const leg = Math.sin(t * 14 + i) * 3 * s;
-    g.fillRect(x - 3 * s + leg, y - 6 * s, 2 * s, 7 * s);
-    g.fillRect(x + 1 * s - leg, y - 6 * s, 2 * s, 7 * s);
-    if (Math.sin(t * 23 + i * 7 + k) > 0.93) {
-      g.fillStyle = 'rgba(255,250,220,0.95)';
-      g.beginPath();
-      g.arc(x + 7 * s, y - 16 * s, 4 * s, 0, Math.PI * 2);
-      g.fill();
-    }
+  // Each screen goes round two cameras, with a flick of nothing between them
+  const views: [CamName, CamName][] = [['hallA', 'canteen'], ['hallB', 'desks'], ['recov', 'floorA'], ['bay', 'lobby'], ['lab', 'records'], ['floorB', 'hallA']];
+  const turn = t / (5.5 + (k % 3)) + k * 0.31;
+  const into = turn % 1;
+  if (into < 0.02 && t > 0) {
+    g.fillStyle = '#2a322e';
+    g.fillRect(0, 0, W, H);
+  } else {
+    // (a cheap camera on a bracket: never quite still)
+    drawCam(g, views[k % 6][Math.floor(turn) % 2], 0, 0, W, H, { zoom: 1.06, cx: 0.5 + 0.35 * Math.sin(t * 0.25 + k), cy: 0.5 });
+    drawTube(g, 0, 0, W, H);
   }
   // Grain, a roll bar, the overlay
   for (let i = 0; i < 260; i++) {
@@ -3561,26 +3525,8 @@ export class Level17Builder {
     const feeds = [0, 1, 2, 3, 4, 5].map((k) =>
       this.sm({
         map: canvas(256, 160, (g) => {
-          g.fillStyle = '#0a0e10';
-          g.fillRect(0, 0, 256, 160);
-          grain(g, 256, 160, 2500, 0.25);
-          g.strokeStyle = 'rgba(160,200,180,0.5)';
-          g.lineWidth = 2;
-          // Corridors in perspective
-          g.beginPath();
-          g.moveTo(0, 160);
-          g.lineTo(100, 70);
-          g.lineTo(156, 70);
-          g.lineTo(256, 160);
-          g.moveTo(100, 70);
-          g.lineTo(100, 20);
-          g.moveTo(156, 70);
-          g.lineTo(156, 20);
-          g.stroke();
-          if (k % 2 === 0) {
-            g.fillStyle = 'rgba(200,220,210,0.6)';
-            g.fillRect(120 + k * 4, 80, 8, 24);
-          }
+          drawCam(g, (['lab', 'hallB', 'records', 'recov', 'bay', 'canteen'] as CamName[])[k], 0, 0, 256, 160);
+          drawTube(g, 0, 0, 256, 160);
           g.fillStyle = 'rgba(220,255,230,0.9)';
           g.font = '12px monospace';
           g.fillText(`CAM ${String(k + 1).padStart(2, '0')}  B-WING`, 8, 14);

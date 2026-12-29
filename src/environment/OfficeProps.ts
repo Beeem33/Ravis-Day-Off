@@ -1,3 +1,4 @@
+import { drawPicture, printFit } from '../core/Pictures';
 import * as THREE from 'three';
 import { pottedPlant } from './Foliage';
 import { binModel, cabinetModel, chairModel, cupboardModel, deskModel, fridgeModel, microwaveModel, monitorModel, phoneModel, pullStation, returnDeskModel, roundTable, stackChair, vanityModel } from './OfficeModels';
@@ -421,633 +422,78 @@ export function wallArt(
 
   let mat = artMats.get(kind);
   if (!mat) {
-    const px = Math.round(W * 260);
-    const py = Math.round(H * 260);
+    const px = Math.round(W * 380);
+    const py = Math.round(H * 380);
     const c = document.createElement('canvas');
     c.width = px;
     c.height = py;
     const g = c.getContext('2d')!;
 
+    const LOUD = 'bold $px Impact, "Arial Black", sans-serif';
+    const band = (from: number, ground: string): void => {
+      g.fillStyle = ground;
+      g.fillRect(0, py * from, px, py * (1 - from));
+    };
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
     if (kind === 'together') {
-      g.fillStyle = '#101828';
-      g.fillRect(0, 0, px, py);
-      g.fillStyle = '#f4f2ec';
-      g.textAlign = 'center';
-      g.font = `bold ${Math.round(py * 0.14)}px Impact, Arial Black, sans-serif`;
-      g.fillText('CALL TOGETHER,', px / 2, py * 0.21);
-      g.fillText('FALL TOGETHER', px / 2, py * 0.37);
-
-      // A line of the floor staff in their own uniform — white shirt, blue
-      // chinos, ball cap — hands joined all the way along. The end two get
-      // their outer arm as well, hanging at their side: the chain has to
-      // finish somewhere, but nobody should look like they lost a limb.
-      const n = 5;
-      const footY = py * 0.965;
-      const gapX = px / n;
-      const unit = py * 0.062; // one body-width, everything scales off this
-      for (let i = 0; i < n; i++) {
-        const x = gapX * (i + 0.5);
-        const headR = unit * 0.5;
-        const headY = footY - unit * 6.0;
-        const shoulderY = footY - unit * 5.1;
-        const hipY = footY - unit * 2.9;
-
-        // Legs — blue chinos, with a gap between them
-        g.fillStyle = '#33507d';
-        g.fillRect(x - unit * 0.52, hipY, unit * 0.44, footY - hipY);
-        g.fillRect(x + unit * 0.08, hipY, unit * 0.44, footY - hipY);
-        g.fillStyle = '#15171a';
-        g.fillRect(x - unit * 0.58, footY - unit * 0.16, unit * 0.5, unit * 0.16);
-        g.fillRect(x + unit * 0.08, footY - unit * 0.16, unit * 0.5, unit * 0.16);
-
-        // Shirt
-        g.fillStyle = '#f2f2ee';
-        g.fillRect(x - unit * 0.6, shoulderY, unit * 1.2, hipY - shoulderY);
-        // Collar and placket, so it reads as a shirt not a vest
-        g.strokeStyle = '#c9c9c2';
-        g.lineWidth = Math.max(1, px * 0.0022);
-        g.beginPath();
-        g.moveTo(x, shoulderY);
-        g.lineTo(x, hipY);
-        g.stroke();
-        g.fillStyle = '#c9c9c2';
-        g.fillRect(x - unit * 0.6, shoulderY, unit * 1.2, unit * 0.12);
-
-        // Head and cap
-        g.fillStyle = '#c98d63';
-        g.beginPath();
-        g.arc(x, headY, headR, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = '#1d3f6e';
-        g.beginPath();
-        g.arc(x, headY - headR * 0.15, headR * 1.02, Math.PI, 0);
-        g.fill();
-        g.fillRect(x - headR * 1.02, headY - headR * 0.2, headR * 2.04, headR * 0.22);
-        // Peak, alternating side so the row is not five clones
-        const peak = i % 2 ? 1 : -1;
-        g.fillRect(x + (peak > 0 ? headR * 0.9 : -headR * 2.0), headY - headR * 0.1, headR * 1.1, headR * 0.2);
-        // Neck
-        g.fillStyle = '#b07c56';
-        g.fillRect(x - unit * 0.14, headY + headR * 0.75, unit * 0.28, shoulderY - (headY + headR * 0.75) + 0.5);
-
-        // Arms. Inner ones reach across to meet the neighbour's halfway; the
-        // outer arm on each end figure hangs down at their side.
-        g.strokeStyle = '#c98d63';
-        g.lineWidth = unit * 0.26;
-        g.lineCap = 'round';
-        const armY = shoulderY + unit * 0.35;
-        const joinY = shoulderY + unit * 1.5;
-        for (const side of [-1, 1]) {
-          const linked = side < 0 ? i > 0 : i < n - 1;
-          g.beginPath();
-          g.moveTo(x + side * unit * 0.5, armY);
-          if (linked) {
-            g.lineTo(x + side * gapX * 0.5, joinY);
-          } else {
-            // Hanging arm: out a little, then straight down past the hip
-            g.lineTo(x + side * unit * 0.78, armY + unit * 1.1);
-            g.lineTo(x + side * unit * 0.7, hipY + unit * 0.25);
-          }
-          g.stroke();
-        }
-      }
-      // Joined hands, drawn last so they sit on top of both arms
-      g.fillStyle = '#e0a87e';
-      for (let i = 0; i < n - 1; i++) {
-        g.beginPath();
-        g.arc(gapX * (i + 1), footY - py * 0.062 * 5.1 + py * 0.062 * 1.5, py * 0.062 * 0.2, 0, Math.PI * 2);
-        g.fill();
-      }
+      // The floor staff, hand in hand along a parapet
+      drawPicture(g, 'together', 0, 0, px, py);
+      const shade = g.createLinearGradient(0, 0, 0, py * 0.45);
+      shade.addColorStop(0, 'rgba(10,18,34,0.72)');
+      shade.addColorStop(1, 'rgba(10,18,34,0)');
+      g.fillStyle = shade;
+      g.fillRect(0, 0, px, py * 0.45);
+      g.fillStyle = '#f7f4ea';
+      g.shadowColor = 'rgba(0,0,0,0.55)';
+      g.shadowBlur = py * 0.02;
+      printFit(g, 'CALL TOGETHER,', px / 2, py * 0.12, px * 0.9, Math.round(py * 0.14), LOUD);
+      printFit(g, 'FALL TOGETHER', px / 2, py * 0.27, px * 0.9, Math.round(py * 0.14), LOUD);
     } else if (kind === 'dial') {
       g.fillStyle = '#f6f1e2';
       g.fillRect(0, 0, px, py);
+      drawPicture(g, 'phone', px * 0.05, py * 0.31, px * 0.9, py * 0.63);
       g.fillStyle = '#b8271f';
-      g.fillRect(0, 0, px, py * 0.05);
-      g.fillRect(0, py * 0.95, px, py * 0.05);
-      g.fillStyle = '#b8271f';
-      g.textAlign = 'center';
-      g.font = `bold ${Math.round(py * 0.1)}px Impact, Arial Black, sans-serif`;
-      g.fillText('DIAL LIKE', px / 2, py * 0.22);
-      g.fillText('YOU MEAN IT!', px / 2, py * 0.34);
-      // Desk phone: base, cradle, handset, coiled cord, keypad
-      const bx = px / 2;
-      const by = py * 0.62;
-      g.fillStyle = '#24272c';
-      g.beginPath();
-      g.roundRect(bx - px * 0.25, by, px * 0.5, py * 0.19, px * 0.02);
-      g.fill();
-      g.fillStyle = '#3a3f46';
-      g.beginPath();
-      g.roundRect(bx - px * 0.27, by - py * 0.11, px * 0.54, py * 0.1, px * 0.035);
-      g.fill();
-      g.fillStyle = '#8d939b';
-      for (let r = 0; r < 3; r++) {
-        for (let col = 0; col < 3; col++) {
-          g.fillRect(bx - px * 0.12 + col * px * 0.09, by + py * 0.03 + r * py * 0.045, px * 0.055, py * 0.03);
-        }
-      }
-      g.strokeStyle = '#24272c';
-      g.lineWidth = Math.max(2, px * 0.014);
-      g.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const cx = bx + px * 0.24 + Math.sin(i * 1.7) * px * 0.035;
-        g.moveTo(cx, by - py * 0.04 + i * py * 0.026);
-        g.lineTo(cx + px * 0.05, by - py * 0.03 + i * py * 0.026);
-      }
-      g.stroke();
-    } else if (kind === 'house') {
-      // Somebody's place out in the suburbs — the kind of snapshot people pin
-      // up because it is what the money is supposed to be for.
-      const sky = g.createLinearGradient(0, 0, 0, py * 0.72);
-      sky.addColorStop(0, '#8fb9de');
-      sky.addColorStop(1, '#d9e7ef');
-      g.fillStyle = sky;
-      g.fillRect(0, 0, px, py * 0.72);
-      g.fillStyle = '#fdf6d8';
-      g.beginPath();
-      g.arc(px * 0.17, py * 0.16, py * 0.075, 0, Math.PI * 2);
-      g.fill();
-      // Lawn
-      g.fillStyle = '#6f9c4c';
-      g.fillRect(0, py * 0.7, px, py * 0.3);
-      g.fillStyle = '#628c43';
-      g.fillRect(0, py * 0.7, px, py * 0.035);
-      // Path up to the door
-      g.fillStyle = '#c9c3b2';
-      g.beginPath();
-      g.moveTo(px * 0.46, py * 0.78);
-      g.lineTo(px * 0.54, py * 0.78);
-      g.lineTo(px * 0.6, py);
-      g.lineTo(px * 0.4, py);
-      g.closePath();
-      g.fill();
-      // Walls
-      const hx = px * 0.26;
-      const hw = px * 0.48;
-      const hy = py * 0.4;
-      const hh = py * 0.38;
-      g.fillStyle = '#e6ded0';
-      g.fillRect(hx, hy, hw, hh);
-      g.fillStyle = '#d3c9b8';
-      g.fillRect(hx, hy, hw, py * 0.02);
-      // Roof
-      g.fillStyle = '#8e5a44';
-      g.beginPath();
-      g.moveTo(hx - px * 0.05, hy);
-      g.lineTo(hx + hw / 2, hy - py * 0.2);
-      g.lineTo(hx + hw + px * 0.05, hy);
-      g.closePath();
-      g.fill();
-      // Chimney with a curl of smoke
-      g.fillStyle = '#7d4f3c';
-      g.fillRect(hx + hw * 0.72, hy - py * 0.19, px * 0.045, py * 0.15);
-      g.strokeStyle = 'rgba(255,255,255,0.62)';
-      g.lineWidth = Math.max(2, px * 0.007);
-      for (let i = 0; i < 5; i++) {
-        const smokeX = hx + hw * 0.74 + Math.sin(i * 1.3) * px * 0.02;
-        g.beginPath();
-        g.moveTo(smokeX, hy - py * (0.2 + i * 0.03));
-        g.lineTo(smokeX + px * 0.02, hy - py * (0.215 + i * 0.03));
-        g.stroke();
-      }
-      // Door and windows, lit from inside
-      g.fillStyle = '#5e4632';
-      g.fillRect(px * 0.455, hy + hh * 0.42, px * 0.09, hh * 0.58);
-      g.fillStyle = '#d8b24a';
-      g.beginPath();
-      g.arc(px * 0.532, hy + hh * 0.72, px * 0.008, 0, Math.PI * 2);
-      g.fill();
-      for (const wx of [0.33, 0.62]) {
-        g.fillStyle = '#f6df9a';
-        g.fillRect(px * wx, hy + hh * 0.2, px * 0.1, hh * 0.28);
-        g.strokeStyle = '#e6ded0';
-        g.lineWidth = Math.max(2, px * 0.008);
-        g.beginPath();
-        g.moveTo(px * (wx + 0.05), hy + hh * 0.2);
-        g.lineTo(px * (wx + 0.05), hy + hh * 0.48);
-        g.moveTo(px * wx, hy + hh * 0.34);
-        g.lineTo(px * (wx + 0.1), hy + hh * 0.34);
-        g.stroke();
-      }
-      // A tree either side
-      for (const tx of [0.1, 0.9]) {
-        g.fillStyle = '#5c4327';
-        g.fillRect(px * tx - px * 0.012, py * 0.56, px * 0.024, py * 0.18);
-        g.fillStyle = '#4f7d3a';
-        g.beginPath();
-        g.arc(px * tx, py * 0.52, py * 0.1, 0, Math.PI * 2);
-        g.fill();
-      }
+      g.fillRect(0, 0, px, py * 0.035);
+      g.fillRect(0, py * 0.965, px, py * 0.035);
+      printFit(g, 'DIAL LIKE', px / 2, py * 0.115, px * 0.9, Math.round(py * 0.11), LOUD);
+      printFit(g, 'YOU MEAN IT!', px / 2, py * 0.23, px * 0.9, Math.round(py * 0.11), LOUD);
     } else if (kind === 'newcar') {
-      // The staff snapshot: somebody grinning beside the car the bonus bought.
-      g.fillStyle = '#e9e4d8';
+      // The staff snapshot: somebody beside the car the bonus bought
+      g.fillStyle = '#f1ede3';
       g.fillRect(0, 0, px, py);
-      const iw = px * 0.9;
-      const ih = py * 0.74;
-      const ix = (px - iw) / 2;
-      const iy = py * 0.05;
-      const forecourt = g.createLinearGradient(0, iy, 0, iy + ih * 0.6);
-      forecourt.addColorStop(0, '#6ea3d4');
-      forecourt.addColorStop(1, '#c5dcea');
-      g.fillStyle = forecourt;
-      g.fillRect(ix, iy, iw, ih * 0.6);
-      g.fillStyle = '#6b6f74';
-      g.fillRect(ix, iy + ih * 0.6, iw, ih * 0.4);
-      g.fillStyle = '#7a7f85';
-      g.fillRect(ix, iy + ih * 0.6, iw, ih * 0.02);
-      // Dealership bunting across the sky
-      g.strokeStyle = '#f2f2f2';
-      g.lineWidth = Math.max(1, px * 0.004);
-      g.beginPath();
-      g.moveTo(ix, iy + ih * 0.1);
-      g.lineTo(ix + iw, iy + ih * 0.06);
-      g.stroke();
-      for (let i = 0; i < 11; i++) {
-        const fx = ix + (iw * i) / 10;
-        const fy = iy + ih * (0.1 - (i / 10) * 0.04);
-        g.fillStyle = ['#d94b3f', '#e8c34a', '#3f7fd9'][i % 3];
-        g.beginPath();
-        g.moveTo(fx, fy);
-        g.lineTo(fx + px * 0.016, fy);
-        g.lineTo(fx + px * 0.008, fy + ih * 0.06);
-        g.closePath();
-        g.fill();
-      }
-      // The car: a low red saloon, three-quarter on
-      const carX = ix + iw * 0.62;
-      const carY = iy + ih * 0.78;
-      const carW = iw * 0.52;
-      g.fillStyle = 'rgba(0,0,0,0.22)';
-      g.beginPath();
-      g.ellipse(carX, carY + ih * 0.1, carW * 0.55, ih * 0.035, 0, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#c0271e';
-      g.beginPath();
-      g.roundRect(carX - carW / 2, carY - ih * 0.12, carW, ih * 0.17, ih * 0.03);
-      g.fill();
-      g.beginPath();
-      g.moveTo(carX - carW * 0.3, carY - ih * 0.11);
-      g.lineTo(carX - carW * 0.16, carY - ih * 0.26);
-      g.lineTo(carX + carW * 0.2, carY - ih * 0.26);
-      g.lineTo(carX + carW * 0.32, carY - ih * 0.11);
-      g.closePath();
-      g.fill();
-      g.fillStyle = '#9fc4dd';
-      g.beginPath();
-      g.moveTo(carX - carW * 0.25, carY - ih * 0.13);
-      g.lineTo(carX - carW * 0.14, carY - ih * 0.235);
-      g.lineTo(carX + carW * 0.17, carY - ih * 0.235);
-      g.lineTo(carX + carW * 0.26, carY - ih * 0.13);
-      g.closePath();
-      g.fill();
-      g.fillStyle = '#1a1a1c';
-      for (const wx of [-0.3, 0.3]) {
-        g.beginPath();
-        g.arc(carX + carW * wx, carY + ih * 0.055, ih * 0.055, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.fillStyle = '#8d939b';
-      for (const wx of [-0.3, 0.3]) {
-        g.beginPath();
-        g.arc(carX + carW * wx, carY + ih * 0.055, ih * 0.022, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.fillStyle = '#f4e7b0';
-      g.fillRect(carX - carW / 2 - px * 0.004, carY - ih * 0.07, px * 0.022, ih * 0.035);
-      // The employee, arm up, keys in hand
-      const mx = ix + iw * 0.2;
-      const groundY = carY + ih * 0.12;
-      g.fillStyle = '#c98d63';
-      g.beginPath();
-      g.arc(mx, groundY - ih * 0.5, ih * 0.062, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#221a14';
-      g.beginPath();
-      g.arc(mx, groundY - ih * 0.53, ih * 0.064, Math.PI, 0);
-      g.fill();
-      g.strokeStyle = '#4a2e22';
-      g.lineWidth = Math.max(2, px * 0.005);
-      g.beginPath();
-      g.arc(mx, groundY - ih * 0.495, ih * 0.03, 0.25, Math.PI - 0.25);
-      g.stroke();
-      g.fillStyle = '#2b2b2b';
-      for (const ex of [-0.022, 0.022]) {
-        g.beginPath();
-        g.arc(mx + ih * ex, groundY - ih * 0.515, ih * 0.008, 0, Math.PI * 2);
-        g.fill();
-      }
-      // Shirt and chinos — the floor uniform
-      g.fillStyle = '#f2f2ee';
-      g.fillRect(mx - ih * 0.062, groundY - ih * 0.44, ih * 0.124, ih * 0.19);
-      g.fillStyle = '#33507d';
-      g.fillRect(mx - ih * 0.062, groundY - ih * 0.25, ih * 0.055, ih * 0.25);
-      g.fillRect(mx + ih * 0.007, groundY - ih * 0.25, ih * 0.055, ih * 0.25);
-      g.fillStyle = '#1e1e20';
-      g.fillRect(mx - ih * 0.068, groundY - ih * 0.02, ih * 0.062, ih * 0.02);
-      g.fillRect(mx + ih * 0.006, groundY - ih * 0.02, ih * 0.062, ih * 0.02);
-      // Near arm down, far arm thrown up with the keys
-      g.strokeStyle = '#c98d63';
-      g.lineWidth = ih * 0.028;
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(mx - ih * 0.055, groundY - ih * 0.42);
-      g.lineTo(mx - ih * 0.085, groundY - ih * 0.27);
-      g.moveTo(mx + ih * 0.055, groundY - ih * 0.42);
-      g.lineTo(mx + ih * 0.12, groundY - ih * 0.55);
-      g.stroke();
-      g.fillStyle = '#d8d8d8';
-      g.beginPath();
-      g.arc(mx + ih * 0.128, groundY - ih * 0.575, ih * 0.012, 0, Math.PI * 2);
-      g.fill();
-      // Caption on the mount below the photo
-      g.fillStyle = '#2b2b2b';
-      g.textAlign = 'center';
-      g.font = 'bold ' + Math.round(py * 0.075) + 'px Georgia, serif';
-      g.fillText('TOP CLOSER — Q3', px / 2, py * 0.92);
+      drawPicture(g, 'newcar', px * 0.035, py * 0.05, px * 0.93, py * 0.77);
+      g.fillStyle = '#2a2e35';
+      printFit(g, 'TOP CLOSER — Q3', px / 2, py * 0.91, px * 0.9, Math.round(py * 0.1), LOUD);
     } else if (kind === 'thumbsup') {
-      // A staff photo of somebody delighted with very little. Dressed like the
-      // rest of the floor: white shirt, sleeves to the wrist, dark tie.
-      g.fillStyle = '#cfd6dd';
-      g.fillRect(0, 0, px, py);
-      g.fillStyle = '#b9c2cb';
-      g.fillRect(0, py * 0.6, px, py * 0.4);
-      const cx = px / 2;
-      const headR = px * 0.115;
-      const headY = py * 0.29;
-
-      // Shirt
-      g.fillStyle = '#f2f2ee';
-      g.beginPath();
-      g.moveTo(cx - px * 0.19, py * 0.8);
-      g.lineTo(cx - px * 0.155, py * 0.44);
-      g.lineTo(cx + px * 0.155, py * 0.44);
-      g.lineTo(cx + px * 0.19, py * 0.8);
-      g.closePath();
-      g.fill();
-      // Collar and tie
-      g.fillStyle = '#e2e2dc';
-      g.beginPath();
-      g.moveTo(cx - px * 0.07, py * 0.435);
-      g.lineTo(cx, py * 0.51);
-      g.lineTo(cx + px * 0.07, py * 0.435);
-      g.closePath();
-      g.fill();
-      g.fillStyle = '#7d2733';
-      g.beginPath();
-      g.moveTo(cx, py * 0.5);
-      g.lineTo(cx - px * 0.028, py * 0.55);
-      g.lineTo(cx, py * 0.75);
-      g.lineTo(cx + px * 0.028, py * 0.55);
-      g.closePath();
-      g.fill();
-
-      // The raised arm, in a SLEEVE — upper arm out, forearm up
-      g.strokeStyle = '#f2f2ee';
-      g.lineWidth = px * 0.072;
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(cx + px * 0.13, py * 0.5);
-      g.lineTo(cx + px * 0.215, py * 0.45);
-      g.lineTo(cx + px * 0.2, py * 0.35);
-      g.stroke();
-      // Cuff, then the bare wrist below the hand
-      g.strokeStyle = '#e2e2dc';
-      g.lineWidth = px * 0.076;
-      g.beginPath();
-      g.moveTo(cx + px * 0.202, py * 0.365);
-      g.lineTo(cx + px * 0.199, py * 0.335);
-      g.stroke();
-
-      // The hand: a closed fist, with the thumb laid up its SIDE at an angle.
-      // Short, thick and offset — a long straight digit on top of a fist is
-      // the other gesture entirely.
-      const fx = cx + px * 0.198;
-      const fy = py * 0.285;
-      g.fillStyle = '#d59b73';
-      g.beginPath();
-      g.ellipse(fx, fy, px * 0.052, py * 0.042, 0, 0, Math.PI * 2);
-      g.fill();
-      // Curled fingers, drawn as two soft ridges across the fist
-      g.strokeStyle = '#bd865f';
-      g.lineWidth = px * 0.008;
-      g.beginPath();
-      g.moveTo(fx - px * 0.03, fy - py * 0.006);
-      g.lineTo(fx + px * 0.03, fy - py * 0.004);
-      g.moveTo(fx - px * 0.028, fy + py * 0.014);
-      g.lineTo(fx + px * 0.028, fy + py * 0.016);
-      g.stroke();
-      // Thumb: up and outboard, thick, stopping well short of finger length
-      g.strokeStyle = '#d59b73';
-      g.lineWidth = px * 0.036;
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(fx - px * 0.03, fy - py * 0.018);
-      g.lineTo(fx - px * 0.052, fy - py * 0.06);
-      g.stroke();
-
-      // Head, hair, and a face that means it
-      g.fillStyle = '#d59b73';
-      g.beginPath();
-      g.arc(cx, headY, headR, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = '#2a1f18';
-      g.beginPath();
-      g.arc(cx, headY - headR * 0.26, headR * 0.99, Math.PI * 1.03, Math.PI * 1.97);
-      g.fill();
-      g.fillStyle = '#241a14';
-      g.beginPath();
-      g.arc(cx - headR * 0.36, headY - headR * 0.03, headR * 0.1, 0, Math.PI * 2);
-      g.arc(cx + headR * 0.36, headY - headR * 0.03, headR * 0.1, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = '#241a14';
-      g.lineWidth = px * 0.012;
-      g.beginPath();
-      g.arc(cx, headY + headR * 0.2, headR * 0.45, 0.22 * Math.PI, 0.78 * Math.PI);
-      g.stroke();
-
-      g.fillStyle = '#1d232a';
-      g.fillRect(0, py * 0.83, px, py * 0.17);
+      drawPicture(g, 'thumbsup', 0, 0, px, py * 0.85, { cx: 0.45 });
+      band(0.85, '#1d232a');
       g.fillStyle = '#f2efe6';
-      g.textAlign = 'center';
-      g.font = 'bold ' + Math.round(py * 0.085) + 'px Impact, Arial Black, sans-serif';
-      g.fillText("ALL IN A DAY'S WORK", px / 2, py * 0.945);
+      printFit(g, "ALL IN A DAY'S WORK", px / 2, py * 0.93, px * 0.92, Math.round(py * 0.09), LOUD);
     } else if (kind === 'upperfloor') {
-      // Painted to match the figure that actually walks the floor: white
-      // shirt with full sleeves, blue trousers, that skin tone, dark hair —
-      // with a red cap instead of the blue one, and a gold watch. Straight
-      // face, no expression.
-      const SKIN = '#8a5c3b';
-      const SHIRT = '#f4f2ec';
-      const TROUSER = '#2f4a7a';
-      g.fillStyle = '#b8c2cc';
-      g.fillRect(0, 0, px, py);
-      g.fillStyle = '#a3aeba';
-      g.fillRect(0, py * 0.66, px, py * 0.34);
-      const cx = px / 2;
-      const headR = px * 0.125;
-      const headY = py * 0.235;
-
-      // Trousers
-      g.fillStyle = TROUSER;
-      g.fillRect(cx - px * 0.15, py * 0.6, px * 0.13, py * 0.4);
-      g.fillRect(cx + px * 0.02, py * 0.6, px * 0.13, py * 0.4);
-      // Shoes
-      g.fillStyle = '#22252a';
-      g.fillRect(cx - px * 0.16, py * 0.965, px * 0.15, py * 0.035);
-      g.fillRect(cx + px * 0.01, py * 0.965, px * 0.15, py * 0.035);
-
-      // Shirt, with sleeves all the way to the wrist
-      g.fillStyle = SHIRT;
-      g.beginPath();
-      g.moveTo(cx - px * 0.17, py * 0.62);
-      g.lineTo(cx - px * 0.15, py * 0.36);
-      g.lineTo(cx + px * 0.15, py * 0.36);
-      g.lineTo(cx + px * 0.17, py * 0.62);
-      g.closePath();
-      g.fill();
-      g.strokeStyle = SHIRT;
-      g.lineWidth = px * 0.072;
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(cx - px * 0.14, py * 0.4);
-      g.lineTo(cx - px * 0.2, py * 0.58);
-      g.moveTo(cx + px * 0.14, py * 0.4);
-      g.lineTo(cx + px * 0.2, py * 0.58);
-      g.stroke();
-      // Collar
-      g.fillStyle = '#e3e3dd';
-      g.beginPath();
-      g.moveTo(cx - px * 0.06, py * 0.358);
-      g.lineTo(cx, py * 0.42);
-      g.lineTo(cx + px * 0.06, py * 0.358);
-      g.closePath();
-      g.fill();
-
-      // Hands, and the gold watch on the left wrist
-      g.fillStyle = SKIN;
-      g.beginPath();
-      g.arc(cx - px * 0.208, py * 0.615, px * 0.032, 0, Math.PI * 2);
-      g.arc(cx + px * 0.208, py * 0.615, px * 0.032, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = '#c9a227';
-      g.lineWidth = px * 0.022;
-      g.beginPath();
-      g.moveTo(cx + px * 0.182, py * 0.578);
-      g.lineTo(cx + px * 0.214, py * 0.585);
-      g.stroke();
-      g.fillStyle = '#e8c84a';
-      g.beginPath();
-      g.arc(cx + px * 0.2, py * 0.582, px * 0.019, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = '#8a6f18';
-      g.lineWidth = px * 0.005;
-      g.beginPath();
-      g.arc(cx + px * 0.2, py * 0.582, px * 0.019, 0, Math.PI * 2);
-      g.stroke();
-
-      // Head
-      g.fillStyle = SKIN;
-      g.beginPath();
-      g.arc(cx, headY, headR, 0, Math.PI * 2);
-      g.fill();
-      // Hair showing under the cap
-      g.fillStyle = '#120d0a';
-      g.beginPath();
-      g.arc(cx, headY - headR * 0.1, headR * 0.99, Math.PI * 1.02, Math.PI * 1.98);
-      g.fill();
-      // Red cap: crown and peak
-      g.fillStyle = '#b4231f';
-      g.beginPath();
-      g.arc(cx, headY - headR * 0.2, headR * 1.02, Math.PI, Math.PI * 2);
-      g.fill();
-      g.fillRect(cx - headR * 1.02, headY - headR * 0.28, headR * 2.04, headR * 0.24);
-      g.fillStyle = '#8e1a17';
-      g.beginPath();
-      g.ellipse(cx + headR * 0.55, headY - headR * 0.02, headR * 0.85, headR * 0.2, 0, 0, Math.PI * 2);
-      g.fill();
-
-      // Straight face: two eyes and a level mouth, nothing else
-      g.fillStyle = '#241a14';
-      g.beginPath();
-      g.arc(cx - headR * 0.36, headY + headR * 0.16, headR * 0.11, 0, Math.PI * 2);
-      g.arc(cx + headR * 0.36, headY + headR * 0.16, headR * 0.11, 0, Math.PI * 2);
-      g.fill();
-      g.strokeStyle = '#241a14';
-      g.lineWidth = px * 0.013;
-      g.lineCap = 'butt';
-      g.beginPath();
-      g.moveTo(cx - headR * 0.3, headY + headR * 0.58);
-      g.lineTo(cx + headR * 0.3, headY + headR * 0.58);
-      g.stroke();
-
-      // The only text on it
-      g.fillStyle = '#1b2027';
-      g.fillRect(0, py * 0.865, px, py * 0.135);
+      drawPicture(g, 'upperfloor', 0, 0, px, py * 0.88, { cy: 0.3 });
+      band(0.88, '#1b2027');
       g.fillStyle = '#f2efe6';
-      g.textAlign = 'center';
-      g.font = 'bold ' + Math.round(py * 0.062) + 'px Impact, Arial Black, sans-serif';
-      g.fillText('UPPER FLOOR EMPLOYEE', px / 2, py * 0.955);
+      printFit(g, 'UPPER FLOOR EMPLOYEE', px / 2, py * 0.943, px * 0.92, Math.round(py * 0.066), LOUD);
     } else if (kind === 'ourhome') {
-      // The building, drawn with all the affection of a stock clipart licence
-      g.fillStyle = '#9fb6cc';
-      g.fillRect(0, 0, px, py);
-      g.fillStyle = '#7f9a5c';
-      g.fillRect(0, py * 0.7, px, py * 0.3);
-      const bw = px * 0.44;
-      const bh = py * 0.46;
-      const bx = px / 2 - bw / 2;
-      const by = py * 0.7 - bh;
-      g.fillStyle = '#8c8f93';
-      g.fillRect(bx, by, bw, bh);
-      g.fillStyle = '#75787c';
-      g.fillRect(bx + bw, by + py * 0.03, px * 0.05, bh - py * 0.03);
-      // Windows, in a dull grid
-      g.fillStyle = '#5d7285';
-      const cols = 4;
-      const rows = 5;
-      for (let r = 0; r < rows; r++) {
-        for (let cc = 0; cc < cols; cc++) {
-          g.fillRect(bx + bw * (0.12 + cc * 0.22), by + bh * (0.1 + r * 0.16), bw * 0.13, bh * 0.09);
-        }
-      }
-      // Door
-      g.fillStyle = '#3f4c58';
-      g.fillRect(px / 2 - bw * 0.07, py * 0.7 - bh * 0.12, bw * 0.14, bh * 0.12);
-      g.fillStyle = '#f0f2f4';
-      g.fillRect(bx, by, bw, py * 0.012);
+      // The building itself, on a good day
+      drawPicture(g, 'home', 0, 0, px, py * 0.84, { cx: 0.35, cy: 0.35, zoom: 1.06 });
+      band(0.84, '#f3eee0');
       g.fillStyle = '#1d232a';
-      g.textAlign = 'center';
-      g.font = 'bold ' + Math.round(py * 0.095) + 'px Georgia, serif';
-      g.fillText('OUR BELOVED HOME', px / 2, py * 0.88);
+      printFit(g, 'OUR BELOVED HOME', px / 2, py * 0.925, px * 0.92, Math.round(py * 0.1), 'bold $px Georgia, serif');
     } else {
-      // Landscapes: banded sky, a sun, a horizon silhouette
-      const palettes = {
-        dunes: ['#f3c98b', '#e8a765', '#c9703c', '#8c4a2f'],
-        coast: ['#bfe3f0', '#79c2dd', '#3f8fb5', '#1d4f6b'],
-        peaks: ['#dfe7f2', '#a9bcd4', '#6d84a3', '#3c4a63']
-      }[kind];
-      for (let i = 0; i < 4; i++) {
-        g.fillStyle = palettes[i];
-        g.fillRect(0, (py * i) / 4, px, py / 4 + 1);
-      }
-      g.fillStyle = 'rgba(255,247,222,0.9)';
-      g.beginPath();
-      g.arc(px * 0.72, py * 0.28, py * 0.11, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = palettes[3];
-      g.beginPath();
-      g.moveTo(0, py);
-      for (let i = 0; i <= 10; i++) {
-        const hx = (px * i) / 10;
-        const hy = py * (kind === 'peaks' ? 0.5 + Math.abs(Math.sin(i * 1.1)) * 0.22 : 0.66 + Math.sin(i * 0.8) * 0.05);
-        g.lineTo(hx, hy);
-      }
-      g.lineTo(px, py);
-      g.closePath();
-      g.fill();
+      // Landscapes, and somebody's place in the suburbs: a print in a white mount
+      const m = Math.round(py * 0.055);
+      g.fillStyle = '#f2efe8';
+      g.fillRect(0, 0, px, py);
+      drawPicture(g, kind, m, m, px - m * 2, py - m * 2);
+      g.strokeStyle = 'rgba(40,36,30,0.35)';
+      g.lineWidth = 2;
+      g.strokeRect(m - 1, m - 1, px - m * 2 + 2, py - m * 2 + 2);
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
     mat = new THREE.MeshLambertMaterial({ map: tex });
     artMats.set(kind, mat);
   }
@@ -1726,11 +1172,12 @@ export function roomSign(label: string, sub = ''): THREE.Group {
     g.fillStyle = '#e8e4d8';
     g.textAlign = 'center';
     g.font = 'bold 40px Arial, Helvetica, sans-serif';
-    g.fillText(label, 128, sub ? 47 : 60);
+    // (a long name is set narrower, not run off the plate)
+    g.fillText(label, 128, sub ? 47 : 60, 230);
     if (sub) {
       g.font = '24px Arial, Helvetica, sans-serif';
       g.fillStyle = '#a9b0b8';
-      g.fillText(sub, 128, 78);
+      g.fillText(sub, 128, 78, 230);
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -1749,109 +1196,30 @@ export function roomSign(label: string, sub = ''): THREE.Group {
 let comicMat: THREE.MeshLambertMaterial | null = null;
 
 /**
- * The comic's cover, drawn rather than typeset: a speed-line burst, a caped
- * figure mid-punch, and the title over the top. A block of colour with a
- * title on it reads as a textbook; the figure is what makes it a comic at a
+ * The comic's cover: one of the staff in a cape and a mask, printed in flat
+ * inks and dots, and the title over the top. A block of colour with a title
+ * on it reads as a textbook; the figure is what makes it a comic at a
  * glance, which is all you ever get of a prop on a break-room table.
  */
 function comicCover(): THREE.MeshLambertMaterial {
   if (comicMat) return comicMat;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 176;
+  c.width = 256;
+  c.height = 352;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#f0b429';
-  g.fillRect(0, 0, 128, 176);
-
-  // Speed lines radiating from behind him
-  g.strokeStyle = 'rgba(255,255,255,0.55)';
-  g.lineWidth = 3;
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2 + 0.2;
-    g.beginPath();
-    g.moveTo(64 + Math.cos(a) * 26, 96 + Math.sin(a) * 26);
-    g.lineTo(64 + Math.cos(a) * 90, 96 + Math.sin(a) * 90);
-    g.stroke();
-  }
-
-  // Cape, thrown out behind him
-  g.fillStyle = '#8f1d2f';
-  g.beginPath();
-  g.moveTo(58, 74);
-  g.lineTo(20, 104);
-  g.lineTo(38, 112);
-  g.lineTo(30, 138);
-  g.lineTo(64, 116);
-  g.closePath();
-  g.fill();
-
-  // Torso, legs, and the fist coming at you
-  g.fillStyle = '#1f4fa0';
-  g.beginPath();
-  g.moveTo(52, 72);
-  g.lineTo(78, 72);
-  g.lineTo(84, 116);
-  g.lineTo(48, 116);
-  g.closePath();
-  g.fill();
-  g.fillStyle = '#16326a';
-  g.fillRect(52, 114, 12, 34);
-  g.fillRect(68, 114, 12, 30);
-  g.fillStyle = '#d9a066';
-  g.beginPath();
-  g.arc(66, 60, 13, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#2a1a12';
-  g.beginPath();
-  g.arc(66, 54, 13, Math.PI * 1.05, Math.PI * 1.95);
-  g.fill();
-  // Mask band
-  g.fillStyle = '#1f4fa0';
-  g.fillRect(54, 56, 24, 7);
-  // The punching arm, foreshortened, with an oversized fist
-  g.strokeStyle = '#d9a066';
-  g.lineWidth = 11;
-  g.lineCap = 'round';
-  g.beginPath();
-  g.moveTo(76, 82);
-  g.lineTo(94, 92);
-  g.stroke();
-  g.fillStyle = '#e0aa73';
-  g.beginPath();
-  g.arc(99, 94, 13, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = '#8a5a34';
-  g.lineWidth = 1.6;
-  g.beginPath();
-  g.moveTo(90, 90);
-  g.lineTo(108, 90);
-  g.moveTo(90, 96);
-  g.lineTo(108, 96);
-  g.stroke();
-  // A little chest emblem: a handset
-  g.fillStyle = '#f0b429';
-  g.beginPath();
-  g.arc(65, 86, 8, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#16326a';
-  g.fillRect(61, 82, 8, 3);
-  g.fillRect(61, 89, 8, 3);
-  g.fillRect(60, 82, 3, 10);
-
+  g.scale(2, 2);
+  drawPicture(g, 'voip', 0, 0, 128, 176, { cy: 1 });
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
   // Title, and the strapline in a banner along the bottom
   g.fillStyle = '#d3172c';
-  g.fillRect(0, 4, 128, 30);
+  g.fillRect(0, 0, 128, 31);
   g.fillStyle = '#ffe9a8';
-  g.textAlign = 'center';
-  g.font = 'bold 21px Impact, Arial Black, sans-serif';
-  g.fillText('CAPTAIN', 64, 20);
-  g.font = 'bold 15px Impact, Arial Black, sans-serif';
-  g.fillText('V O I P', 64, 32);
+  printFit(g, 'CAPTAIN VOIP', 64, 17, 118, 24, 'bold $px Impact, "Arial Black", sans-serif');
   g.fillStyle = '#16326a';
-  g.fillRect(0, 152, 128, 24);
+  g.fillRect(0, 158, 128, 18);
   g.fillStyle = '#ffffff';
-  g.font = 'bold 11px Arial, sans-serif';
-  g.fillText('ISSUE #12 - HOLD MUSIC!', 64, 168);
+  printFit(g, 'ISSUE #12 - HOLD MUSIC!', 64, 167.5, 120, 11, 'bold $px Arial, sans-serif');
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;

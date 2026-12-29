@@ -1,3 +1,4 @@
+import { drawCam, type CamName } from '../core/Pictures';
 import * as THREE from 'three';
 import type { Collider } from './OfficeLevelBuilder';
 import { ceilingTileCanvas, spreadsheetCanvas } from './OfficeLevelBuilder';
@@ -361,14 +362,7 @@ function screenMat(kind: ScreenKind, variant = 0): THREE.MeshBasicMaterial {
         for (let q = 0; q < 4; q++) {
           const x = (q % 2) * 160;
           const y = Math.floor(q / 2) * 100;
-          const grd = g.createLinearGradient(x, y, x, y + 100);
-          grd.addColorStop(0, '#5a6066');
-          grd.addColorStop(1, '#2a2e32');
-          g.fillStyle = grd;
-          g.fillRect(x, y, 160, 100);
-          g.fillStyle = 'rgba(0,0,0,0.35)';
-          g.fillRect(x + 20 + r() * 60, y + 40, 50, 40);
-          g.fillRect(x + r() * 120, y + 60 + r() * 20, 14, 30);
+          drawCam(g, (['floorA', 'lobby', 'hallB', 'floorB'] as CamName[])[(q + variant) % 4], x, y, 160, 100);
           g.fillStyle = '#e8e8e8';
           g.font = '9px monospace';
           g.fillText(`CAM 0${q + 1 + variant * 4}`, x + 6, y + 12);

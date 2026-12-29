@@ -5,7 +5,7 @@ import { AIR } from '../environment/AlienAir';
 import { GripFlesh } from '../environment/GripFlesh';
 import { SinkholeBuilder, type SinkExtras } from '../environment/SinkholeBuilder';
 import type { Level16Data } from '../environment/Level16Builder';
-import { DENS, LEDGES, REF, SUN, TOP, angleOf, floorY, inTunnel, onSurface, polar, sinkCeiling, sinkConfine, sinkGround, sinkNormal, smooth, wallFace } from '../environment/SinkholeWorld';
+import { DENS, LEDGES, REF, SUN, TOP, angleOf, floorY, holeAt, inTunnel, moonAt, onSurface, polar, sinkCeiling, sinkConfine, sinkGround, sinkNormal, smooth, wallFace } from '../environment/SinkholeWorld';
 import { Hound } from '../entities/AlienCreatures';
 import { Crawler } from '../entities/Crawler';
 import { Drifter, Flock } from '../entities/Drifter';
@@ -31,9 +31,10 @@ import { ACID_G, Level16Scene, type Hit, type World16 } from './Level16Scene';
  *  Ledge 1      hounds out of the den in it
  *  Ledge 2      a gulper and two hounds at each other: it eats one, and brings it up again
  *  Ledge 3      behind the falls: what's in the hole there has him by the ankle; what's over it lands on his face
- *  Ledge 4      shoot down the mat of roots, let the sun in
- *  Ledge 5      crawlers at a gulper; then across the hole under the belly of the drifter
- *  Ledge 6      the last of them, two grips, and out over the rim
+ *  Ledge 4      out over the drop by two grips, one after the other; everything that roosts in there comes out past him
+ *  Ledge 5      shoot down the mat of roots, let the moon in
+ *  Ledge 6      crawlers at a gulper; then across the hole under the belly of the drifter
+ *  Ledge 7      the last of them, two grips, and out over the rim
  */
 
 type Level = Level16Data & SinkExtras;
@@ -41,13 +42,14 @@ type Level = Level16Data & SinkExtras;
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const ease = (x: number): number => smooth(0, 1, x);
 /** The ledges by number (0 the floor), how high each is. */
-const HIGH = [0, 10.2, 21, 23.3, 35, 46, 50, TOP];
+const HIGH = [0, 17, 35, 37.3, 57, 79, 90, 94, TOP];
 /** How far from a grip he hangs, and how fast it hauls him there. */
 const HANG = 2.3;
 const REEL = 14.5;
 const GRAV = 10.5;
 const HOUND_BLOOD = 0x9ad02a;
 const RED = 0x8a0a14;
+const WHITE = new THREE.Color(1, 1, 1);
 /** F presses: to cut through what's got his ankle; to be done with the thing on his face. */
 const CUTS = 9;
 const STABS = 12;
@@ -120,7 +122,7 @@ export class SinkholeScene extends Level16Scene {
 
   private knots: { mesh: THREE.Mesh; at: THREE.Vector3; hp: number }[] = [];
   private matFall = -1;
-  private sunIn = 0;
+  private moonIn = 0;
 
   private done = new Set<string>();
   private falling = 0;
@@ -146,11 +148,6 @@ export class SinkholeScene extends Level16Scene {
   }
 
   enter(): void {
-    const s = this.ctx.engine.renderer.shadowMap;
-    s.enabled = true;
-    s.type = THREE.PCFSoftShadowMap;
-    s.autoUpdate = false;
-    s.needsUpdate = true;
     super.enter();
     const p = this.player;
     p.noLift = 1.2;
@@ -162,15 +159,10 @@ export class SinkholeScene extends Level16Scene {
       REF.y = p.position.y;
       return sinkCeiling(x, z);
     };
-    // His own hands and what's in them, in the shade when he is
-    p.camera.traverse((o) => (o.receiveShadow = true));
     this.wind = this.ctx.audio.windLoop(0.5);
   }
 
   exit(): void {
-    const s = this.ctx.engine.renderer.shadowMap;
-    s.enabled = false;
-    s.autoUpdate = true;
     this.wind?.stop();
     this.wind = null;
     super.exit();
@@ -189,13 +181,15 @@ export class SinkholeScene extends Level16Scene {
       case 2:
         return at(344, 23.6, 2, polar(318, 25));
       case 3:
-        return at(261, 25.6, 3, polar(247, 19.8));
+        return at(259, 25.4, 3, polar(234, 17.6));
       case 4:
-        return at(243, 24.6, 4, polar(205, 20));
+        return at(190, 25, 4, polar(209, 19.8));
       case 5:
-        return at(177.5, 26, 5, polar(160, 22));
+        return at(217, 25, 5, polar(196, 18));
       case 6:
-        return at(53, 25.4, 6, polar(20, 23));
+        return at(177.5, 26, 6, polar(160, 22));
+      case 7:
+        return at(53, 25.4, 7, polar(20, 23));
       default:
         return this.level.start;
     }
@@ -211,26 +205,17 @@ export class SinkholeScene extends Level16Scene {
     this.harvested = true;
     this.giveArms();
     this.packs = [];
-    Object.assign(this.particles.dustTint, { r: 0.5, g: 0.43, b: 0.37 });
+    Object.assign(this.particles.dustTint, { r: 0.2, g: 0.21, b: 0.3 });
 
-    // ---- The sun, in over the open side of it
-    this.moon.color.set(0xffdcaa);
-    this.moon.intensity = 4.6;
-    this.moon.position.copy(SUN).multiplyScalar(150).add(V(0, 30, 0));
-    this.moon.target.position.set(0, 30, 0);
-    this.moon.castShadow = true;
-    this.moon.shadow.mapSize.set(4096, 4096);
-    const c = this.moon.shadow.camera;
-    c.left = c.bottom = -62;
-    c.right = c.top = 62;
-    c.near = 10;
-    c.far = 300;
-    this.moon.shadow.bias = -0.003;
-    this.moon.shadow.normalBias = 0.2;
-    this.hemi.color.set(0x8fa4d8);
-    this.hemi.groundColor.set(0x4a4650);
-    this.hemi.intensity = 0.75;
-    // What there is of the rest of it where he is, on him and the creatures (the rock has its own laid on it)
+    // ---- The moon, in over the open side of it. (The rock and the plants have it laid on them already: this is for
+    // him, and what moves, and only as much of it as gets to where he is)
+    this.moon.color.set(0xbcd8ff);
+    this.moon.intensity = 0;
+    this.moon.position.copy(SUN).multiplyScalar(150);
+    this.hemi.color.set(0x7e86c4);
+    this.hemi.groundColor.set(0x3a3048);
+    this.hemi.intensity = 0.7;
+    // What there is of the rest of it where he is
     this.fill = new THREE.DirectionalLight(0xffffff, 0);
     S.add(this.fill, this.fill.target);
     this.portalLight.intensity = 0;
@@ -250,23 +235,25 @@ export class SinkholeScene extends Level16Scene {
       L.shootables.push(h);
       this.gripHits.set(h, f);
     }
-    // Round the shaft from the fifth ledge, through the sun, to the sixth
+    // Round the shaft from the sixth ledge, through the moon, to the seventh
     this.drifter = new Drifter([
       [160, 13.6, 55.0], [195, 12.6, 55.8], [235, 12.4, 57.0], [275, 12.8, 57.4], [320, 13.2, 56.6], [0, 13.6, 56.0], [32, 13.8, 55.6], [75, 12.2, 56.2], [118, 12.4, 55.6]
-    ].map(([a, r, y]) => polar(a, r, y)));
+    ].map(([a, r, y]) => polar(a, r, y + 44)));
     S.add(this.drifter.group);
     this.ride = new GripFlesh('plain', V(0, 0, 0), V(0, -1, 0));
     this.ride.group.position.copy(Drifter.BELLY);
     this.drifter.group.add(this.ride.group);
     this.grips.push(this.ride);
-    this.flocks = [new Flock(46, V(4, 34, -6), 13), new Flock(30, V(-3, 52, 4), 11, 0x3a2a30), new Flock(26, V(20, 84, -20), 26)];
+    this.flocks = [new Flock(40, V(4, 50, -6), 13, 0x2a7cff), new Flock(26, V(-3, 86, 4), 11, 0x8a4aff), new Flock(22, V(20, 128, -20), 26, 0x4a6cff)];
+    // (at home till he comes up over their doorstep)
+    this.roost = new Flock(54, V(0, -200, 0), 1.6, 0x1ec8d8);
+    S.add(this.roost.mesh);
     for (const f of this.flocks) S.add(f.mesh);
 
     // ---- What lives in it, made now and kept out of sight
     const park = <T extends Hound>(h: T): T => {
       h.group.position.set(0, -200, 0);
       h.group.visible = false;
-      h.group.traverse((o) => (o.receiveShadow = true));
       S.add(h.group);
       return h;
     };
@@ -289,12 +276,13 @@ export class SinkholeScene extends Level16Scene {
     const cp = this.checkpoint;
     if (cp >= 1) this.done.add('floor');
     if (cp >= 2) {
-      this.grips[1].sealed = false;
+      this.grip('crust').sealed = false;
       this.done.add('dogs');
     }
     if (cp >= 3) for (const k of ['brawl1', 'hole', 'latch']) this.done.add(k);
-    if (cp >= 5) this.letSunIn(true);
-    if (cp >= 6) this.done.add('brawl2');
+    if (cp >= 5) this.done.add('roost');
+    if (cp >= 6) this.letMoonIn(true);
+    if (cp >= 7) this.done.add('brawl2');
     this.ledge = cp;
     this.populate();
     this.fadeEl.style.transition = 'none';
@@ -315,13 +303,18 @@ export class SinkholeScene extends Level16Scene {
       this.put('gulper', 322, 15, 0.5, 1);
     }
     if (!this.done.has('brawl1')) this.stageBrawl('eats', 2, 322, 25.2, 0, 'hound');
-    if (!this.done.has('brawl2')) this.stageBrawl('eaten', 5, 160, 25.4, 2, 'crawler');
-    if (this.checkpoint < 7) {
-      this.put('gulper', 15.5, 27, HIGH[6], 3);
+    if (!this.done.has('brawl2')) this.stageBrawl('eaten', 6, 160, 25.4, 2, 'crawler');
+    if (this.checkpoint < 5) this.put('gulper', 168, 27, HIGH[4], 4);
+    if (this.checkpoint < 8) {
+      this.put('gulper', 15.5, 27, HIGH[7], 3);
       // (put back here, he's stood where one of them would have been)
-      this.put('hound', this.checkpoint === 6 ? 9 : 46, 28.6, HIGH[6]);
-      this.put('hound', 23, 28.4, HIGH[6]);
+      this.put('hound', this.checkpoint === 7 ? 9 : 46, 28.6, HIGH[7]);
+      this.put('hound', 23, 28.4, HIGH[7]);
     }
+  }
+
+  private grip(kind: GripFlesh['kind']): GripFlesh {
+    return this.grips.find((f) => f.kind === kind)!;
   }
 
   /** One of the stock out at (deg, r) on the ledge about `y` high. */
@@ -360,11 +353,11 @@ export class SinkholeScene extends Level16Scene {
 
   // ============================================================ where he is
 
-  /** The ledge he's on (0 the floor, 7 the surface). */
+  /** The ledge he's on (0 the floor, 8 the surface). */
   private ledgeOf(p: THREE.Vector3): number {
     const a = angleOf(p.x, p.z);
-    if (p.y > TOP - 2.5) return 7;
-    for (const [k, l] of [[1, 0], [2, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6]]) {
+    if (p.y > TOP - 2.5) return 8;
+    for (const [k, l] of [[1, 0], [2, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7]]) {
       const L = LEDGES[l];
       if (Math.abs(p.y - L.y) < 2.2 && a > L.a0 - 2 && a < L.a1 + 2 && Math.hypot(p.x, p.z) > L.r - 4) return k;
     }
@@ -377,7 +370,7 @@ export class SinkholeScene extends Level16Scene {
     const pp = p.position;
     if (p.grounded) this.ledge = this.ledgeOf(pp);
     const l = this.ledge;
-    if (p.grounded && l > this.checkpoint && l < 7) {
+    if (p.grounded && l > this.checkpoint && l < 8) {
       // (the third's only counted once he's through what's on it)
       if (l !== 3 || this.done.has('latch')) {
         this.checkpoint = l;
@@ -687,33 +680,34 @@ export class SinkholeScene extends Level16Scene {
     this.particles.dust(k.at.clone(), 1.4, 1);
     g.updateMatrixWorld(true);
     for (const n of this.knots) n.mesh.getWorldPosition(n.at);
-    if (!this.knots.length) this.letSunIn(false);
+    if (!this.knots.length) this.letMoonIn(false);
   }
 
-  private letSunIn(already: boolean): void {
+  private letMoonIn(already: boolean): void {
     this.matFall = already ? 99 : 0;
     for (const k of this.knots) k.mesh.visible = false;
     this.knots = [];
+    const shy = this.grip('shy');
     if (already) {
       this.L.mat.group.visible = false;
-      this.sunIn = 1;
-      this.grips[3].lit = true;
-      this.grips[3].open = 1;
+      this.moonIn = 1;
+      shy.lit = true;
+      shy.open = 1;
       return;
     }
     this.ctx.audio.wallCollapse();
     this.shake = Math.max(this.shake, 0.7);
     for (let i = 0; i < 4; i++) this.particles.dust(this.L.mat.group.position.clone().add(V((Math.random() - 0.5) * 3, -0.5, (Math.random() - 0.5) * 3)), 2, 2);
     this.later(1.5, () => {
-      this.grips[3].lit = true;
+      shy.lit = true;
       this.ctx.audio.revealSting();
     });
     // Everything that likes the dark comes to see
-    // (down off the roof of it, at the far end of the ledge)
+    // (down off the rock over the far end of the ledge)
     this.later(3.0, () => this.ctx.audio.crawlerChitter(8));
-    this.later(3.6, () => this.dropIn(213, 25.5, 4));
-    this.later(4.3, () => this.dropIn(219, 26.5, 4));
-    this.later(7.5, () => this.checkpoint === 4 && this.dropIn(215, 26, 4));
+    this.later(3.6, () => this.dropIn(240, 25.5, 5));
+    this.later(4.3, () => this.dropIn(234, 26.5, 5));
+    this.later(7.5, () => this.checkpoint === 5 && this.dropIn(238, 26, 5));
   }
 
   private updateMat(dt: number): void {
@@ -724,25 +718,22 @@ export class SinkholeScene extends Level16Scene {
       (halo.material as THREE.SpriteMaterial).opacity = 0.3 + 0.4 * beat;
     });
     if (this.matFall < 0 || this.matFall > 20) {
-      this.sunIn += ((this.matFall > 20 ? 1 : 0) - this.sunIn) * Math.min(1, dt * 2);
+      this.moonIn += ((this.matFall > 20 ? 1 : 0) - this.moonIn) * Math.min(1, dt * 2);
       return;
     }
     const g = this.L.mat.group;
-    const was = this.matFall;
     this.matFall += dt;
     const t = this.matFall;
     g.position.y -= Math.min(26, t * 11) * dt;
     g.rotation.x += dt * 0.7;
     g.rotation.z -= dt * 0.45;
     if (Math.random() < dt * 20) this.particles.dust(g.position.clone(), 1.2, 1);
-    this.sunIn = ease((t - 0.25) / 1.8);
-    if (was < 0.3 && t >= 0.3) this.ctx.engine.renderer.shadowMap.needsUpdate = true;
+    this.moonIn = ease((t - 0.25) / 1.8);
     if (g.position.y < 1.2) {
       this.matFall = 99;
       g.visible = false;
       this.particles.dust(g.position.clone().setY(1), 5, 6);
       this.ctx.audio.towerCollapse(60);
-      this.ctx.engine.renderer.shadowMap.needsUpdate = true;
     }
   }
 
@@ -1829,11 +1820,39 @@ export class SinkholeScene extends Level16Scene {
         this.ctx.audio.houndScreech(8, 'bark');
       });
     }
+    // Up over the lip of the fourth, and what lives in the hole there goes out past him
+    if (this.ledge === 4 && !this.done.has('roost')) {
+      this.done.add('roost');
+      this.roostT = -0.25;
+    }
     // Past the hole behind the falls
     if (this.ledge === 3 && !this.done.has('hole') && a > 262 && a < 279 && !this.hounds.some((h) => h.alive && h.group.position.distanceTo(p.position) < 9)) this.startHole();
   }
 
   protected updatePortal(): void {}
+
+  private roost!: Flock;
+  private roostT = -99;
+  /** Out of the hole in the back of the fourth ledge, round his head, and off out over the drop. */
+  private updateRoost(dt: number): void {
+    if (this.roostT < -1) return;
+    const was = this.roostT;
+    this.roostT += dt;
+    const t = this.roostT;
+    if (was < 0 && t >= 0) {
+      for (let i = 0; i < 4; i++) this.later(i * 0.16, () => this.ctx.audio.crawlerChitter(5 + i * 2));
+      this.ctx.audio.kickWhoosh();
+      this.shake = Math.max(this.shake, 0.3);
+    }
+    // (close over his head and to either side of it; then off across the shaft, and up)
+    const den = polar(DENS[3].a, 36.5, DENS[3].y - 0.3);
+    const by = this.player.camera.position.clone().add(V(0, 0.9, 0));
+    const b = ease((t - 2.0) / 4);
+    this.roost.leave(den, t);
+    this.roost.at.copy(by).lerp(V(0, 72, 0), b);
+    this.roost.spread = 2.7 + 8 * b;
+    this.roost.update(dt * (1 + 1.6 * (1 - b)));
+  }
 
   protected updateWorld(dt: number): void {
     const p = this.player;
@@ -1848,13 +1867,14 @@ export class SinkholeScene extends Level16Scene {
     const D = this.drifter;
     const riding = this.hang?.f === this.ride;
     let rate = riding ? 1.35 : 0.8;
-    if (!riding && this.ledge === 5) {
+    if (!riding && this.ledge === 6) {
       const off = Math.hypot(D.group.position.x - p.position.x, D.group.position.z - p.position.z);
       rate = off > 17 ? 2.6 : 0.55;
     }
     D.update(dt * rate);
     D.belly(this.ride.at).add(V(0, -0.35, 0));
     for (const f of this.flocks) f.update(dt);
+    this.updateRoost(dt);
     if (this.hang) {
       this.tongue.tip.copy(this.hang.f.at);
       this.tongue.len = this.tongue.tip.distanceTo(this.tongue.from);
@@ -1885,38 +1905,41 @@ export class SinkholeScene extends Level16Scene {
     const eye = p.camera.position;
     const fog = this.scene.fog as THREE.FogExp2;
     const up = smooth(TOP - 8, TOP + 2, eye.y);
+    const high = smooth(20, TOP - 6, eye.y);
     const tun = inTunnel(eye.x, eye.z) && eye.y < 8 ? smooth(29, 36, eye.z) : 0;
-    const shade = this.ledge === 5 ? 1 : 0;
     const k = Math.min(1, dt * 3);
-    fog.color.lerp(new THREE.Color(0x5a6a86).lerp(new THREE.Color(0x20242e), tun * 0.6).lerp(new THREE.Color(0x8a94ac), up), k);
-    fog.density += ((up > 0 ? THREE.MathUtils.lerp(0.0085, 0.004, up) : 0.0085 + tun * 0.012) - fog.density) * k;
+    // Night, and thicker the further down in it he is
+    fog.color.lerp(this.dusk.set(0x131634).lerp(this.dusk2.set(0x1e1d42), high).lerp(this.dusk2.set(0x04060c), tun * 0.8), k);
+    fog.density += (THREE.MathUtils.lerp(0.0165, 0.0115, high) + tun * 0.02 - up * 0.0045 - fog.density) * k;
     AIR.uAirT.value = this.t;
     AIR.uAirOn.value = 0;
     AIR.uCave.value = 0;
-    AIR.uBakeK.value = 1 + 0.05 * Math.sin(this.t * 0.7);
+    AIR.uBakeK.value = 1 + 0.06 * Math.sin(this.t * 0.7);
     AIR.uMistK.value = 0;
     AIR.uBeamC.value.set(0, 0, 0);
-    const c = fog.color.getRGB(new THREE.Color(), THREE.SRGBColorSpace);
+    const c = fog.color.getRGB(this.dusk2, THREE.SRGBColorSpace);
     AIR.uHaze.value.set(c.r, c.g, c.b);
-    this.hemi.intensity += (0.75 - tun * 0.45 - shade * 0.15 + up * 0.35 - this.hemi.intensity) * k;
-    this.moon.intensity = 4.6;
+    this.hemi.intensity += (0.62 - tun * 0.4 + up * 0.7 - this.hemi.intensity) * k;
+    // The moon on him, where it is; and whatever else there is where he's stood
+    const on = Math.max(moonAt(eye), holeAt(eye) * this.moonIn);
+    this.moon.intensity += (3.4 * on - this.moon.intensity) * k;
     const N = this.local;
     L.lightAt(eye, N.c, N.d);
     const m = Math.max(N.c.r, N.c.g, N.c.b, 1e-3);
-    this.fill!.color.lerp(N.c.multiplyScalar(1 / m).lerp(new THREE.Color(1, 1, 1), 0.35), k);
-    this.fill!.intensity += (0.5 + 2.4 * Math.min(1.1, m) - this.fill!.intensity) * k;
+    this.fill!.color.lerp(N.c.multiplyScalar(1 / m).lerp(WHITE, 0.3), k);
+    this.fill!.intensity += (0.35 + 2.2 * Math.min(1.1, m) - this.fill!.intensity) * k;
     // (never from straight overhead: some of it from behind him, or he'd see nothing by it)
     N.from.lerp(N.d.normalize().add(p.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-0.45)).normalize(), k);
     this.fill!.target.position.copy(eye);
     this.fill!.position.copy(eye).addScaledVector(N.from, 40);
-    // The suit's lamp where there's no sun to speak of
-    const lampWant = p.alive ? Math.max(tun, shade * 0.4, this.hole ? 0.35 : 0) : 0;
+    // The suit's lamp, where there's no moon to speak of
+    const lampWant = p.alive ? Math.max(tun, 0.72 * (1 - on) * (1 - up), this.hole ? 0.35 : 0) : 0;
     this.lampOn += (lampWant - this.lampOn) * Math.min(1, dt * 3);
-    this.lamp.distance = 34;
-    this.lamp.angle = 0.78;
+    this.lamp.distance = 40;
+    this.lamp.angle = 0.8;
     this.lamp.penumbra = 1;
     this.lamp.decay = 0.9;
-    this.lamp.intensity = 18 * this.lampOn;
+    this.lamp.intensity = 20 * this.lampOn;
     for (const m of L.clocks) {
       m.uniforms.uT.value = this.t;
       if (m.uniforms.uFog) {
@@ -1924,19 +1947,32 @@ export class SinkholeScene extends Level16Scene {
         m.uniforms.uDens.value = fog.density;
       }
     }
-    L.beam2.uniforms.uK.value = this.sunIn * 0.34;
-    for (const e of L.eyes) {
+    for (const f of [...this.flocks, this.roost]) f.haze(c.r, c.g, c.b);
+    L.beam2.uniforms.uK.value = this.moonIn * 0.42;
+    L.rockU.uHoleK.value = this.moonIn;
+    // ---- Nothing drawn that he couldn't make out
+    L.eyes.forEach((e, i) => {
       const d = e.at.distanceTo(eye);
-      const i = L.eyes.indexOf(e);
-      e.obj.visible = d > 5 && !(Math.sin(this.t * 0.9 + i * 2) > 0.985 || Math.sin(this.t * 0.53 + i) > 0.992);
+      e.obj.visible = d > 5 && d < 70 && !(Math.sin(this.t * 0.9 + i * 2) > 0.985 || Math.sin(this.t * 0.53 + i) > 0.992);
+    });
+    L.above.visible = eye.y > TOP - 16;
+    if (this.matFall < 20) L.mat.group.visible = eye.y > 60;
+    for (const s of L.small) s.o.visible = s.at.distanceToSquared(eye) < s.far * s.far;
+    for (const f of this.grips) if (f !== this.ride) f.group.visible = f.at.distanceToSquared(eye) < 60 * 60;
+    this.drifter.group.visible = eye.y > 58;
+    this.roost.mesh.visible = this.roostT > -1;
+    for (const m of this.traps) m.group.visible = m.group.position.distanceTo(eye) < 34;
+    for (const h of this.hounds) {
+      if (!h.alive) continue;
+      const g = h.group.position;
+      // (up on a ledge over his head: he can't see on to it)
+      h.group.visible = g.distanceToSquared(eye) < 38 * 38 && !(g.y > eye.y + 3.2 && h.state === 'lurk');
     }
-    L.glowMats.forEach((m, i) => (m.emissiveIntensity = (m.userData.base ??= m.emissiveIntensity) * (0.75 + 0.25 * Math.sin(this.t * (0.8 + i * 0.3) + i))));
-    for (const m of this.traps) m.group.visible = m.group.position.distanceTo(eye) < 45;
-    // Out of sight's out of mind: nothing two ledges off needs drawing
-    for (const h of this.hounds) if (h.alive) h.group.visible = h.group.position.distanceToSquared(eye) < 46 * 46;
     this.wind?.set(0.1 + 0.16 * smooth(20, TOP, eye.y) + 0.1 * smooth(16, 5, eye.distanceTo(L.falls.top)));
     this.wind?.setRush(p.velocity.y < -6 ? smooth(6, 20, -p.velocity.y) : 0);
   }
+  private dusk = new THREE.Color();
+  private dusk2 = new THREE.Color();
 
   // ============================================================ out
 
@@ -1952,7 +1988,7 @@ export class SinkholeScene extends Level16Scene {
     this.endFrom.p.copy(p.camera.position);
     this.endFrom.q.copy(p.camera.quaternion);
     this.ctx.audio.revealSting();
-    this.fadeEl.style.background = '#fff4e2';
+    this.fadeEl.style.background = '#000';
     this.later(4.6, () => {
       this.fadeEl.style.transition = 'opacity 1.6s';
       this.fadeEl.style.opacity = '1';

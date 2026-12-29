@@ -66,6 +66,8 @@ interface AirOpts {
   bark?: THREE.Texture;
   /** How much of the ground's light is thrown on it (1 if not said). */
   glow?: number;
+  /** It's one of the plain ones (Lambert), and lit all the same. */
+  plain?: boolean;
   /** Makes its own light: none of the ground's thrown on it. */
   own?: boolean;
   /** Growth on whatever faces up. */
@@ -78,11 +80,14 @@ interface AirOpts {
 export const TP_MAP = '#ifdef USE_MAP\n diffuseColor *= tpSample(map, tpScale);\n#endif';
 const done = new WeakSet<THREE.Material>();
 
+/** This one sees to its own air: left alone by airOn. */
+export const ownAir = (mat: THREE.Material): void => void done.add(mat);
+
 /** The alien air on a material, over whatever else has been done to its shader. */
 export function air<M extends THREE.Material>(mat: M, o: AirOpts = {}): M {
   if (done.has(mat)) return mat;
   done.add(mat);
-  const lit = (mat as unknown as THREE.MeshStandardMaterial).isMeshStandardMaterial;
+  const lit = (mat as unknown as THREE.MeshStandardMaterial).isMeshStandardMaterial || !!o.plain;
   const add = mat.blending === THREE.AdditiveBlending;
   // (its bumps are its own picture's: read once, for both)
   const std = mat as unknown as THREE.MeshStandardMaterial;

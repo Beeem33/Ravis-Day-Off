@@ -542,7 +542,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
     for (let i = 0; i < 64; i++) this.nearPool.push({ box: new THREE.Box3() });
 
-    this.checkpoint = Math.min(this.from, this.part === 2 ? 1 : this.part === 3 ? 6 : 7);
+    this.checkpoint = Math.min(this.from, this.part === 2 ? 1 : 7);
 
     const start = this.checkpointPose(this.checkpoint);
     this.player = new FPSPlayer(start.pos.clone(), start.yaw, input, audio, bus);

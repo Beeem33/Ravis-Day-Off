@@ -179,37 +179,107 @@ export class Drifter {
   }
 }
 
-/** A flock of small things turning together in the light: a shape and two wings each, all of it on the card. */
+/** A flock of what lives in the holes: a long thin body and two webbed wings, light showing in the web of them; all of it on the card. */
 export class Flock {
   readonly mesh: THREE.Mesh;
-  private u = { uT: { value: 0 }, uAt: { value: new THREE.Vector3() }, uR: { value: 12 }, uFog: { value: new THREE.Vector3(0.3, 0.36, 0.46) } };
+  private u = { uT: { value: 0 }, uAt: { value: new THREE.Vector3() }, uR: { value: 12 }, uFog: { value: new THREE.Vector3(0.05, 0.05, 0.12) }, uTint: { value: new THREE.Color() }, uFrom: { value: new THREE.Vector3() }, uGo: { value: 99 } };
 
-  constructor(n: number, at: THREE.Vector3, r: number, color = 0x2a2036) {
+  constructor(n: number, at: THREE.Vector3, r: number, tint = 0x3a6cff) {
     this.u.uAt.value.copy(at);
     this.u.uR.value = r;
-    // Two wings and a body, drawn out to points
-    const v = [0, 0, 0.16, 0, 0, -0.18, 0.34, 0, -0.06, 0, 0, 0.16, -0.34, 0, -0.06, 0, 0, -0.18, 0.02, 0.01, 0.1, -0.02, 0.01, 0.1, 0, 0.01, -0.34];
+    this.u.uTint.value.set(tint);
+    const v: number[] = [];
+    // (what each corner is: how far out along the wing, how far back across it, 0 wing / 1 body)
+    const w: number[] = [];
+    const put = (x: number, y: number, z: number, a: number, b: number, k: number): void => {
+      v.push(x, y, z);
+      w.push(a, b, k);
+    };
+    // The body: four long sides, a head at the front of it, a tail
+    const ring: [number, number][] = [[0.26, 0.012], [0.2, 0.034], [0.08, 0.04], [-0.12, 0.022], [-0.4, 0.002]];
+    for (let j = 0; j + 1 < ring.length; j++)
+      for (let i = 0; i < 4; i++) {
+        const [z0, r0] = ring[j];
+        const [z1, r1] = ring[j + 1];
+        const c = (q: number): [number, number] => [Math.cos((q * Math.PI) / 2), Math.sin((q * Math.PI) / 2)];
+        const [a, b] = [c(i), c(i + 1)];
+        const t0 = j / 4;
+        const t1 = (j + 1) / 4;
+        put(a[0] * r0, a[1] * r0, z0, t0, a[1], 1);
+        put(b[0] * r0, b[1] * r0, z0, t0, b[1], 1);
+        put(a[0] * r1, a[1] * r1, z1, t1, a[1], 1);
+        put(b[0] * r0, b[1] * r0, z0, t0, b[1], 1);
+        put(b[0] * r1, b[1] * r1, z1, t1, b[1], 1);
+        put(a[0] * r1, a[1] * r1, z1, t1, a[1], 1);
+      }
+    // The wings: the bone along the front of each, the web hung back from it to points
+    const lead = [[0.02, 0.14], [0.17, 0.2], [0.32, 0.13], [0.45, -0.04]];
+    const back = [[0.02, -0.16], [0.13, -0.09], [0.27, -0.13], [0.45, -0.05]];
+    for (const s of [1, -1])
+      for (let i = 0; i < 3; i++) {
+        const q = [lead[i], lead[i + 1], back[i], back[i + 1]];
+        const a = [i / 3, (i + 1) / 3, i / 3, (i + 1) / 3];
+        const b = [0, 0, 1, 1];
+        for (const k of [0, 1, 2, 1, 3, 2]) put(q[k][0] * s, 0, q[k][1], a[k], b[k], 0);
+      }
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    g.setAttribute('w', new THREE.Float32BufferAttribute(w, 3));
     const sd = new Float32Array(n * 3);
     for (let i = 0; i < n * 3; i++) sd[i] = Math.random();
     g.setAttribute('sd', new THREE.InstancedBufferAttribute(sd, 3));
     g.instanceCount = n;
-    const c = new THREE.Color(color);
     const m = new THREE.ShaderMaterial({
       uniforms: this.u,
-      vertexShader: `attribute vec3 sd; uniform float uT; uniform vec3 uAt; uniform float uR; varying float vD; varying float vL;
+      vertexShader: `attribute vec3 sd; attribute vec3 w; uniform float uT; uniform vec3 uAt; uniform float uR; uniform vec3 uFrom; uniform float uGo; varying float vD; varying vec3 vW; varying float vS; varying float vL;
         vec3 way(float t) { float a = t * (0.42 + sd.x * 0.1) + sd.y * 1.7; float r = uR * (0.6 + 0.4 * sin(t * 0.23 + sd.z * 1.3)) + (sd.x - 0.5) * uR * 0.4;
-          return uAt + vec3(cos(a) * r, sin(t * 0.31 + sd.y * 0.9) * uR * 0.36 + (sd.z - 0.5) * uR * 0.4 + sin(t * 1.3 + sd.x * 6.0) * 0.5, sin(a) * r * 0.85); }
+          // (one after another, those still on their way from where they were)
+          float g = smoothstep(0.0, 1.0, (uGo - sd.y * 1.9) / 1.0); r *= 0.25 + 0.75 * g;
+          return mix(uFrom, uAt, g) + (0.3 + 0.7 * g) * vec3(cos(a) * r, sin(t * 0.31 + sd.y * 0.9) * uR * 0.36 + (sd.z - 0.5) * uR * 0.4 + sin(t * 1.3 + sd.x * 6.0) * 0.5, sin(a) * r * 0.85); }
         void main(){ float t = uT + sd.z * 2.4; vec3 p = way(t); vec3 f = normalize(way(t + 0.12) - p); vec3 s = normalize(cross(vec3(0.0, 1.0, 0.0), f)); vec3 u = cross(f, s);
-          float flap = sin(uT * (9.0 + sd.x * 4.0) + sd.y * 20.0) * (0.55 + 0.45 * sin(uT * 0.9 + sd.z * 9.0));
-          float w = abs(position.x) / 0.34; vec3 q = p + (s * position.x * (1.0 - abs(flap) * 0.2) + u * (position.y + w * flap * 0.3) + f * position.z) * (0.8 + sd.x * 0.6);
-          vL = 0.5 + 0.5 * flap * sign(position.x + 0.001); vec4 mv = viewMatrix * vec4(q, 1.0); vD = -mv.z; gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform vec3 uFog; varying float vD; varying float vL; void main(){ vec3 c = vec3(${c.r.toFixed(3)}, ${c.g.toFixed(3)}, ${c.b.toFixed(3)}) + vec3(0.42, 0.34, 0.3) * vL * 0.45; gl_FragColor = vec4(mix(c, uFog, 1.0 - exp(-vD * vD * 0.00016)), 1.0); }`,
+          float beat = uT * (9.0 + sd.x * 4.0) + sd.y * 20.0; float how = 0.55 + 0.45 * sin(uT * 0.9 + sd.z * 9.0);
+          float o = w.z > 0.5 ? 0.0 : w.x;
+          // (the ends of them coming after the rest)
+          float up = (sin(beat) * o * 0.16 + sin(beat - 1.1) * o * o * 0.24) * how;
+          float in_ = 1.0 - abs(sin(beat)) * 0.16 * o;
+          vec3 q = p + (s * position.x * in_ + u * (position.y + up) + f * (position.z - o * 0.05 * cos(beat))) * (0.8 + sd.x * 0.6);
+          vW = w; vS = sd.y; vL = 0.5 + 0.5 * sin(beat); vec4 mv = viewMatrix * vec4(q, 1.0); vD = -mv.z; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `uniform vec3 uFog; uniform vec3 uTint; varying float vD; varying vec3 vW; varying float vS; varying float vL;
+        void main(){
+          vec3 c;
+          if (vW.z > 0.5) {
+            // The back of it dark, its belly paler; a row of lights down it, and one in its head
+            c = mix(vec3(0.05, 0.045, 0.075), vec3(0.015, 0.014, 0.03), vW.y * 0.5 + 0.5);
+            c += uTint * smoothstep(0.75, 1.0, sin(vW.x * 34.0)) * (1.0 - abs(vW.y)) * 0.7;
+          } else {
+            // The web, thin toward its edge, the bones across it
+            float bone = 1.0 - smoothstep(0.0, 0.10, abs(fract(vW.x * 3.0 + 0.5) - 0.5));
+            float web = smoothstep(0.0, 0.25, vW.y);
+            c = mix(vec3(0.02, 0.018, 0.04), uTint * (0.16 + 0.26 * vL), web * (1.0 - bone * 0.8));
+            c += uTint * 0.8 * smoothstep(0.84, 1.0, vW.y) * (1.0 - bone);
+          }
+          gl_FragColor = vec4(mix(c, uFog, 1.0 - exp(-vD * vD * 0.0002)), 1.0);
+        }`,
       side: THREE.DoubleSide
     });
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.frustumCulled = false;
+  }
+  /** On their way out of `from`, `t` seconds after the first of them went. */
+  leave(from: THREE.Vector3, t: number): void {
+    this.u.uFrom.value.copy(from);
+    this.u.uGo.value = t;
+  }
+  /** The colour of the air they're off in. */
+  haze(x: number, y: number, z: number): void {
+    this.u.uFog.value.set(x, y, z);
+  }
+  /** Where they're wheeling about, and how wide. */
+  get at(): THREE.Vector3 {
+    return this.u.uAt.value;
+  }
+  set spread(r: number) {
+    this.u.uR.value = r;
   }
   update(dt: number): void {
     this.u.uT.value += dt;

@@ -30,6 +30,7 @@ import { Level14Scene } from './scenes/Level14Scene';
 import { Level15Scene } from './scenes/Level15Scene';
 import { Level16Scene } from './scenes/Level16Scene';
 import { SinkholeScene } from './scenes/SinkholeScene';
+import { TopFloorScene } from './scenes/TopFloorScene';
 import { Level19Scene } from './scenes/Level19Scene';
 import { Level17Scene } from './scenes/Level17Scene';
 import { Level18Scene } from './scenes/Level18Scene';
@@ -145,7 +146,8 @@ const LEVEL_SCENES: Record<LevelId, { title: string; make: (cp: number, handed: 
   level20: { title: 'LEVEL 20 — THE BOSS', make: (cp) => new Level20Scene(ctx, cp) },
   level21: { title: 'LEVEL 21 — THE RIDE HOME', make: () => new Level21Scene(ctx) },
   // Only from the menu's level select: nothing leads to them, and they lead back to the menu
-  sinkhole: { title: 'TEST LEVEL — THE SINKHOLE', make: (cp) => new SinkholeScene(ctx, cp) }
+  sinkhole: { title: 'TEST LEVEL — THE SINKHOLE', make: (cp) => new SinkholeScene(ctx, cp) },
+  topfloor: { title: 'TEST LEVEL — THE TOP FLOOR', make: (cp) => new TopFloorScene(ctx, cp) }
 };
 /** Into a level, and the run's slot saved there. */
 const play = (level: LevelId, cp = 0, handed = false): void => {
@@ -205,6 +207,7 @@ const RESTART: [string, LevelId, number][] = [
   [Events.RestartLevel16, 'level16', 0],
   [Events.RestartLevel16b, 'level16b', 0],
   [Events.RestartSinkhole, 'sinkhole', 0],
+  [Events.RestartTopfloor, 'topfloor', 0],
   [Events.RestartLevel17, 'level17', 0],
   [Events.RestartLevel18, 'level18', 0],
   [Events.RestartLevel18b, 'level18b', 0],

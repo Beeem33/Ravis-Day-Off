@@ -1,0 +1,1671 @@
+import * as THREE from 'three';
+import type { Collider } from './OfficeLevelBuilder';
+import type { BreakableGlass } from './BreakableGlass';
+import { BreakKit, DUE, GONE, STILL, insideLight, kitLight, type Part } from './BreakKit';
+import { gkit, carpetCanvas, stoneCanvas, tex, type GK, type GPrint } from './GalleryKit';
+import {
+  G, bench, board, cooler, dice, exitBlade, extinguisher, floorLamp, liftLeaf, lowTable, noticeBoard, officeLeaf, pictureLight, sofa, speaker, sprinkler, troffer, wallClock
+} from './GalleryProps';
+import { flatMonitor, mfp, sideboard, taskChair, workDesk } from './WorkstationProps';
+import { atriumReflection } from './GalleryKit';
+import { drawPicture, type PictureName } from '../core/Pictures';
+import { DawnClouds, SUN, city, glowTexture, skyDome } from './Level18Roof';
+import { flowerPot } from './OfficeProps';
+
+/**
+ * The top floor of Camo Company's tower: the one under the roof. A corridor
+ * down the whole of its long side, glass from the floor to over his head all
+ * the way along it, the sun coming up over the city through it; and behind
+ * the corridor's wall, the offices. In places the wall stops and there are
+ * two ways on: along the glass, or through the desks.
+ *
+ * World: he runs along −z. The glass is at x 0 (the drop beyond it, −x), the
+ * corridor's wall at x 4, the back wall of the offices at x 10; the floor at
+ * y 0, its ceiling at 3.1, the roof's slab over that at 3.9. All of it (but
+ * the roof, and the frame that holds it up) is loose parts: see BreakKit.
+ */
+
+const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+const HP = Math.PI / 2;
+
+/** One bay of it, along z. */
+export const BAY = 3;
+export const WALL_X = 4;
+export const DEEP = 10;
+export const CEIL = 3.1;
+export const ROOF_UNDER = 3.9;
+export const ROOF_TOP = 4.5;
+/** The sun, up over the city ahead and to the left. */
+export const SUN2 = V(-0.5, 0.155, -0.86).normalize();
+
+export type Lane = 'glass' | 'desks';
+export type ForkKind = 'rocket' | 'fire' | 'plant' | 'strafe' | 'beams' | 'rotor';
+export interface Section {
+  type: 'lobby' | 'hall' | 'fork' | 'open' | 'end';
+  /** Its first bay, and how many. */
+  at: number;
+  n: number;
+  ev?: ForkKind;
+}
+
+const LAYOUT: [Section['type'], number, ForkKind?][] = [
+  ['lobby', 6],
+  ['hall', 15],
+  ['fork', 9, 'rocket'],
+  ['hall', 7],
+  ['fork', 9, 'fire'],
+  ['open', 8],
+  ['fork', 9, 'plant'],
+  ['hall', 7],
+  ['fork', 9, 'strafe'],
+  ['open', 8],
+  ['fork', 9, 'beams'],
+  ['hall', 7],
+  ['fork', 9, 'rotor'],
+  ['end', 11]
+];
+export const SECTIONS: Section[] = [];
+{
+  let at = 0;
+  for (const [type, n, ev] of LAYOUT) {
+    SECTIONS.push({ type, at, n, ev });
+    at += n;
+  }
+}
+export const BAYS = SECTIONS[SECTIONS.length - 1].at + SECTIONS[SECTIONS.length - 1].n;
+/** Where the floor ends and the stairs' wall is. */
+export const END_Z = -BAYS * BAY;
+/** The stairs up: from the door in that wall, between these; how far to their foot, how long they are, how high. */
+export const STAIR = { x0: 0.7, x1: 3.0, foot: END_Z - 1.9, run: 7.28, rise: ROOF_TOP, steps: 26, land: 1.9 };
+/** The door out on to the roof. */
+export const TOP_DOOR_Z = STAIR.foot - STAIR.run - STAIR.land;
+export const bayZ = (i: number): number => -(i + 0.5) * BAY;
+export const sectionAt = (z: number): Section => {
+  const b = Math.max(0, Math.min(BAYS - 1, Math.floor(-z / BAY)));
+  return SECTIONS.find((s) => b >= s.at && b < s.at + s.n)!;
+};
+
+/** A door in the corridor's wall that something comes out of. */
+export interface HallDoor {
+  z: number;
+  leaf: Part;
+  open: number;
+  want: number;
+}
+
+export interface TopFloorData {
+  group: THREE.Group;
+  kit: BreakKit;
+  colliders: Collider[];
+  shootables: THREE.Object3D[];
+  glassPanes: BreakableGlass[];
+  doors: HallDoor[];
+  /** The panes along the front, by which half-bay; and what's left in the frame of each once it's gone. */
+  panes: Part[];
+  jags: Part[];
+  /** The bits of floor a point's over, whether they're there or not. */
+  floorPart(x: number, z: number): Part | null;
+  /** How high the floor (or the stairs, or the roof) is there: −1000 where there's none. */
+  ground(x: number, z: number): number;
+  wires: Part[];
+  /** Things that come down in his way, kept till they're wanted. */
+  spare: { girder: Part[]; chunk: Part[]; plant: Part[] };
+  /** Where the sky's come in through the roof: put where it's wanted. */
+  skyHole: THREE.Group;
+  /** The colliders along each bay, off once it's gone. */
+  byBay: Collider[][];
+  walls: Map<Part, Collider>;
+  lift: { l: Part; r: Part; car: THREE.Group };
+  stairDoor: THREE.Group;
+  topDoor: THREE.Group;
+  roof: THREE.Group;
+  sun: THREE.DirectionalLight;
+  hemi: THREE.HemisphereLight;
+  sky: THREE.Group;
+  exitGlow: THREE.Mesh;
+}
+
+// ------------------------------------------------------------ the floor's cracks
+
+interface Shard {
+  /** Its outline, about its middle. */
+  ring: THREE.Vector2[];
+  at: THREE.Vector2;
+}
+
+/** A bay's floor as it'll break: a jumble of cells that fits the next bay's the same way. x0..x1 by one bay. */
+function cracks(x0: number, x1: number, nx: number, nz: number, seed: number): Shard[] {
+  const r = dice(seed);
+  const P: THREE.Vector2[] = [];
+  const w = (x1 - x0) / nx;
+  const d = BAY / nz;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) P.push(new THREE.Vector2(x0 + (i + 0.5 + (r() - 0.5) * 0.7) * w, (j + 0.5 + (i % 2 ? 0.25 : -0.25) + (r() - 0.5) * 0.6) * d));
+  const all: THREE.Vector2[] = [];
+  for (const k of [-1, 0, 1]) for (const p of P) all.push(new THREE.Vector2(p.x, p.y + k * BAY));
+  const out: Shard[] = [];
+  P.forEach((p, i) => {
+    let poly = [new THREE.Vector2(x0, p.y - 4), new THREE.Vector2(x1, p.y - 4), new THREE.Vector2(x1, p.y + 4), new THREE.Vector2(x0, p.y + 4)];
+    all.forEach((q, j) => {
+      if (j === P.length + i) return;
+      const mx = (p.x + q.x) / 2;
+      const my = (p.y + q.y) / 2;
+      const nxv = q.x - p.x;
+      const nyv = q.y - p.y;
+      const side = (v: THREE.Vector2): number => (v.x - mx) * nxv + (v.y - my) * nyv;
+      const next: THREE.Vector2[] = [];
+      for (let k = 0; k < poly.length; k++) {
+        const a = poly[k];
+        const b = poly[(k + 1) % poly.length];
+        const sa = side(a);
+        const sb = side(b);
+        if (sa <= 0) next.push(a);
+        if (sa < 0 !== sb < 0 && sa !== sb) next.push(a.clone().lerp(b, sa / (sa - sb)));
+      }
+      poly = next;
+    });
+    out.push({ ring: poly.map((v) => v.clone().sub(p)), at: p.clone() });
+  });
+  return out;
+}
+
+/** One of those cells as a lump of floor: what's walked on, and the broken concrete under it with its steel sticking out. */
+function shardModel(s: Shard, top: THREE.Material, x0: number, x1: number, seed: number): THREE.Group {
+  const r = dice(seed);
+  const g = new THREE.Group();
+  const n = s.ring.length;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const at = (v: THREE.Vector2): [number, number] => [(v.x + s.at.x - x0) / (x1 - x0), -(v.y + s.at.y) / BAY];
+  for (let i = 1; i < n - 1; i++) for (const v of [s.ring[0], s.ring[i + 1], s.ring[i]]) {
+    pos.push(v.x, 0, v.y);
+    uv.push(...at(v));
+  }
+  const t = new THREE.BufferGeometry();
+  t.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  t.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  t.computeVertexNormals();
+  g.add(new THREE.Mesh(t, top));
+  // The lump: straight sides at the top (it fits its neighbours), rough below
+  const c: number[] = [];
+  const col: number[] = [];
+  const H = 0.3;
+  const mid = s.ring.map((v) => ({ x: v.x * (0.9 + r() * 0.1), y: -0.1 - r() * 0.07, z: v.y * (0.9 + r() * 0.1) }));
+  const low = s.ring.map((v) => ({ x: v.x * (0.62 + r() * 0.3), y: -H + r() * 0.09, z: v.y * (0.62 + r() * 0.3) }));
+  const tri = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, k: number): void => {
+    c.push(a.x, a.y, a.z, b.x, b.y, b.z, d.x, d.y, d.z);
+    for (let i = 0; i < 3; i++) col.push(0.5 * k, 0.485 * k, 0.46 * k);
+  };
+  const ringTop = s.ring.map((v) => ({ x: v.x, y: -0.004, z: v.y }));
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const k = 0.75 + r() * 0.35;
+    tri(ringTop[i], ringTop[j], mid[i], k);
+    tri(ringTop[j], mid[j], mid[i], k);
+    tri(mid[i], mid[j], low[i], k * 0.85);
+    tri(mid[j], low[j], low[i], k * 0.9);
+  }
+  const base = { x: 0, y: -H - 0.05, z: 0 };
+  for (let i = 0; i < n; i++) tri(low[i], low[(i + 1) % n], base, 0.62 + r() * 0.2);
+  const cg = new THREE.BufferGeometry();
+  cg.setAttribute('position', new THREE.Float32BufferAttribute(c, 3));
+  cg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  cg.computeVertexNormals();
+  g.add(new THREE.Mesh(cg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide })));
+  // Bars out of the broken edges (inside the next lump along, till they come apart)
+  const k = gkit();
+  for (let i = 0; i < 3; i++) {
+    const a = s.ring[Math.floor(r() * n)];
+    const l = 0.16 + r() * 0.3;
+    const d = new THREE.Vector2(a.x, a.y).normalize();
+    k.hose('matte', 0x5a3524, [[a.x * 0.8, -0.13, a.y * 0.8], [a.x + d.x * l * 0.4, -0.14, a.y + d.y * l * 0.4], [a.x + d.x * l, -0.17 - r() * 0.14, a.y + d.y * l + (r() - 0.5) * 0.1]], 0.009, 5, 4);
+  }
+  g.add(k.build());
+  return g;
+}
+
+// -------------------------------------------------------------- what's printed
+
+const cv = (w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void): HTMLCanvasElement => {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d')!, w, h);
+  return c;
+};
+
+/** The corridor's floor, 4 m by a bay: a runner of deep green between two of black stone, a line of brass either side of it. */
+function galleryFloor(): { map: THREE.CanvasTexture; rough: THREE.CanvasTexture } {
+  const W = 1024;
+  const H = 768;
+  const px = W / 4;
+  const carpet = carpetCanvas();
+  const stone = stoneCanvas();
+  const c = cv(W, H, (g) => {
+    g.drawImage(stone, 0, 0, W, H);
+    g.fillStyle = 'rgba(16,15,17,0.86)';
+    g.fillRect(0, 0, W, H);
+    // The stone's own veins, a little of them left
+    g.globalAlpha = 0.12;
+    g.globalCompositeOperation = 'lighter';
+    g.drawImage(stone, 0, 0, W, H);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.fillStyle = 'rgba(0,0,0,0.6)';
+    for (const y of [0, H / 2]) g.fillRect(0, y - 1, W, 2.5);
+    const a = 0.62 * px;
+    const b = 3.42 * px;
+    g.save();
+    g.beginPath();
+    g.rect(a, 0, b - a, H);
+    g.clip();
+    g.drawImage(carpet, a, 0, b - a, H);
+    g.fillStyle = 'rgba(13,44,36,0.8)';
+    g.fillRect(a, 0, b - a, H);
+    // Its border, and a lattice of gold down the middle that carries on from bay to bay
+    g.strokeStyle = 'rgba(196,158,84,0.75)';
+    g.lineWidth = 5;
+    for (const x of [a + 26, b - 26]) {
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x, H);
+      g.stroke();
+    }
+    g.lineWidth = 2;
+    for (const x of [a + 40, b - 40]) {
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x, H);
+      g.stroke();
+    }
+    const n = 6;
+    const s = H / n;
+    g.lineWidth = 2.4;
+    g.strokeStyle = 'rgba(196,158,84,0.42)';
+    const cols = Math.round((b - a - 110) / s);
+    const x0 = (a + b) / 2 - (cols * s) / 2;
+    for (let i = 0; i < cols; i++) for (let j = 0; j < n; j++) {
+      const cx = x0 + (i + 0.5) * s;
+      const cy = (j + 0.5) * s;
+      g.beginPath();
+      g.moveTo(cx, cy - s / 2);
+      g.lineTo(cx + s / 2, cy);
+      g.lineTo(cx, cy + s / 2);
+      g.lineTo(cx - s / 2, cy);
+      g.closePath();
+      g.stroke();
+      g.fillStyle = (i + j) % 2 ? 'rgba(168,58,40,0.55)' : 'rgba(196,158,84,0.4)';
+      g.beginPath();
+      g.moveTo(cx, cy - 13);
+      g.lineTo(cx + 13, cy);
+      g.lineTo(cx, cy + 13);
+      g.lineTo(cx - 13, cy);
+      g.fill();
+    }
+    g.restore();
+    g.fillStyle = '#b08a42';
+    g.fillRect(a - 5, 0, 5, H);
+    g.fillRect(b, 0, 5, H);
+  });
+  const ro = cv(256, 192, (g, w, h) => {
+    g.fillStyle = 'rgb(0,46,0)';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgb(0,236,0)';
+    g.fillRect((0.62 / 4) * w, 0, (2.8 / 4) * w, h);
+  });
+  const rough = new THREE.CanvasTexture(ro);
+  const map = tex(c);
+  for (const t of [map, rough]) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  return { map, rough };
+}
+
+/** The offices': carpet tile, laid quarter-turned. */
+function officeFloor(): THREE.CanvasTexture {
+  const t = tex(
+    cv(1024, 512, (g, W, H) => {
+      const r = dice(91);
+      const s = H / 6;
+      for (let i = 0; i < 12; i++) for (let j = 0; j < 6; j++) {
+        const v = r() * 9;
+        g.fillStyle = `rgb(${58 + v},${64 + v},${74 + v})`;
+        g.fillRect(i * s, j * s, s + 1, s + 1);
+        g.save();
+        g.beginPath();
+        g.rect(i * s, j * s, s, s);
+        g.clip();
+        for (let k = 0; k < 90; k++) {
+          const u = r() * s;
+          const a = r() * s;
+          const l = 6 + r() * 30;
+          g.fillStyle = r() < 0.5 ? 'rgba(20,24,32,0.35)' : r() < 0.86 ? 'rgba(128,138,152,0.28)' : 'rgba(206,128,58,0.35)';
+          if ((i + j) % 2) g.fillRect(i * s + u, j * s + a, 2, l);
+          else g.fillRect(i * s + a, j * s + u, l, 2);
+        }
+        g.restore();
+        g.strokeStyle = 'rgba(10,12,16,0.35)';
+        g.lineWidth = 1;
+        g.strokeRect(i * s, j * s, s, s);
+      }
+    })
+  );
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** What hangs down the corridor: the pictures on one sheet, how each is cut from it. */
+const ART: { name: PictureName; w: number; h: number; cy?: number }[] = [
+  { name: 'peaks', w: 1.7, h: 1.05 },
+  { name: 'chair_jet' as PictureName, w: 0.95, h: 1.2 },
+  { name: 'coast', w: 1.7, h: 1.05 },
+  { name: 'chair_desk', w: 0.95, h: 1.2 },
+  { name: 'dunes', w: 1.7, h: 1.05 },
+  { name: 'chair_golf', w: 0.95, h: 1.2 }
+];
+ART[1].name = 'chair_sky';
+
+function artSheet(): { t: THREE.CanvasTexture; cut: [number, number, number, number][] } {
+  const cut: [number, number, number, number][] = [];
+  const W = 1536;
+  const H = 1024;
+  const c = cv(W, H, (g) => {
+    let x = 0;
+    let y = 0;
+    for (const a of ART) {
+      const w = a.w > 1 ? 512 : 256;
+      const h = Math.round((w * a.h) / a.w);
+      if (x + w > W) {
+        x = 0;
+        y += 330;
+      }
+      drawPicture(g, a.name, x, y, w, h);
+      cut.push([x / W, 1 - (y + h) / H, (x + w) / W, 1 - y / H]);
+      x += w + 4;
+    }
+  });
+  return { t: tex(c), cut };
+}
+
+function signSheet(): THREE.CanvasTexture {
+  return tex(
+    cv(1024, 256, (g, w, h) => {
+      g.fillStyle = '#14181d';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = '#c39a48';
+      g.fillRect(0, h - 14, w, 6);
+      g.fillStyle = '#f1ead8';
+      g.font = '700 92px "Segoe UI",Arial,sans-serif';
+      g.textBaseline = 'middle';
+      g.fillText('ROOF ACCESS', 60, 100, 640);
+      g.font = '400 40px "Segoe UI",Arial,sans-serif';
+      g.fillStyle = '#b9b2a2';
+      g.fillText('FLOOR 23  ·  STAIR AT END OF CORRIDOR', 62, 186, 760);
+      // (it's on the wall to his right, and the way on is to the reader's left)
+      g.strokeStyle = '#c39a48';
+      g.lineWidth = 16;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(960, 105);
+      g.lineTo(780, 105);
+      g.moveTo(840, 50);
+      g.lineTo(780, 105);
+      g.lineTo(840, 160);
+      g.stroke();
+    })
+  );
+}
+
+// ---------------------------------------------------------------- the builder
+
+const model = (fn: (k: GK) => void): THREE.Group => {
+  const k = gkit();
+  fn(k);
+  return k.build();
+};
+
+export class TopFloorBuilder {
+  private readonly kit = new BreakKit();
+  private readonly colliders: Collider[] = [];
+  private readonly byBay: Collider[][] = Array.from({ length: BAYS }, () => []);
+  private readonly shootables: THREE.Object3D[] = [];
+  private readonly walls = new Map<Part, Collider>();
+  private readonly doors: HallDoor[] = [];
+  private readonly panes: Part[] = [];
+  private readonly jags: Part[] = [];
+  private readonly wires: Part[] = [];
+  private readonly rnd = dice(2317);
+  private readonly group = new THREE.Group();
+  private readonly proxyMat = new THREE.MeshBasicMaterial();
+
+  build(): TopFloorData {
+    this.kinds();
+    const floor = this.floors();
+    for (const s of SECTIONS) for (let i = 0; i < s.n; i++) this.bay(s, i);
+    this.frame();
+    const lift = this.liftLobby();
+    const spare = { girder: this.spare('girder', 7), chunk: this.spare('chunk', 18), plant: this.spare('plant', 1) };
+    const skyHole = this.skyHole();
+    this.group.add(this.kit.finish());
+    const end = this.stairs();
+    const sky = this.outside();
+    const { sun, hemi } = this.light();
+    // The ends of it, and the glass line's rail: nobody walks out of the front of the building
+    this.wall(-0.6, 0.16, 0, 3.9, END_Z - 0.2, 0.4, false);
+    this.wall(DEEP, DEEP + 0.4, 0, 3.9, END_Z - 0.2, 0.4, false);
+    this.depths();
+    const ground = (x: number, z: number): number => {
+      if (z > 0.05) return x > 0.4 && x < 9 && z < 2.6 ? 0 : -1000;
+      if (z >= END_Z) {
+        const p = floor(x, z);
+        if (!p) return x > -0.2 && x < DEEP + 0.2 ? -1000 : -1000;
+        if (p.state === STILL) return 0;
+        if (p.state === DUE) return p.t < 0.5 ? -p.sag * (1 - p.t / 0.5) ** 2 : 0;
+        return -1000;
+      }
+      // The stairs, and the roof at the top of them
+      if (z < TOP_DOOR_Z + 0.1) return STAIR.rise;
+      if (x < STAIR.x0 - 0.2 || x > STAIR.x1 + 0.2) return -1000;
+      const up = STAIR.foot - z;
+      if (up <= 0) return 0;
+      if (up >= STAIR.run) return STAIR.rise;
+      return Math.min(STAIR.rise, (up / STAIR.run) * STAIR.rise + 0.09);
+    };
+    this.kit.floorAt = (x, z) => (x < -0.1 || x > DEEP + 0.4 ? -1000 : ground(x, z));
+    return {
+      group: this.group,
+      kit: this.kit,
+      colliders: this.colliders,
+      shootables: this.shootables,
+      glassPanes: [],
+      doors: this.doors,
+      panes: this.panes,
+      jags: this.jags,
+      floorPart: floor,
+      wires: this.wires,
+      spare,
+      skyHole,
+      ground,
+      byBay: this.byBay,
+      walls: this.walls,
+      lift,
+      ...end,
+      sun,
+      hemi,
+      sky
+    };
+  }
+
+  private spare(name: string, n: number): Part[] {
+    return Array.from({ length: n }, () => {
+      const p = this.kit.put(name, 0, -300, 0);
+      p.state = GONE;
+      return p;
+    });
+  }
+
+  /** A hole through the roof's slab, seen from under it: the sky, the broken edge round it, its bars bent down. */
+  private skyHole(): THREE.Group {
+    const r = dice(83);
+    const n = 15;
+    const ring = Array.from({ length: n }, (_, i) => {
+      const a = (i / n) * Math.PI * 2;
+      const d = 0.86 + r() * 0.26;
+      return new THREE.Vector2(Math.cos(a) * 1.9 * d, Math.sin(a) * 1.5 * d);
+    });
+    const g = new THREE.Group();
+    const sky = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(ring)), new THREE.MeshBasicMaterial({ color: 0xf3cfae, side: THREE.DoubleSide, fog: false }));
+    sky.rotation.x = HP;
+    g.add(sky);
+    g.add(model((k) => {
+      for (let i = 0; i < n; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % n];
+        const m = a.clone().add(b).multiplyScalar(0.5);
+        k.box('matte', [0x7d7972, 0x9a968d, 0x6b6862][i % 3], a.distanceTo(b) + 0.12, 0.2 + r() * 0.12, 0.2 + r() * 0.2, m.x * 1.03, -0.07, m.y * 1.03, (r() - 0.5) * 0.5, -Math.atan2(b.y - a.y, b.x - a.x), (r() - 0.5) * 0.3, 0.02);
+        if (i % 2) k.hose('matte', 0x5a3524, [[m.x, -0.06, m.y], [m.x * 0.8, -0.14, m.y * 0.8], [m.x * (0.7 - r() * 0.1), -0.4 - r() * 0.4, m.y * 0.7]], 0.011, 7, 4);
+      }
+    }));
+    g.position.y = ROOF_UNDER - 0.06;
+    g.visible = false;
+    this.group.add(g);
+    return g;
+  }
+
+  // -------------------------------------------------------------- the parts
+
+  private kinds(): void {
+    const K = this.kit;
+    const e = atriumReflection();
+    // ---- The front: fins, rails, the glass
+    K.kind('fin', model((k) => {
+      k.box('metal', 0x5b5249, 0.05, 2.86, 0.2, 0, 1.43, 0, 0, 0, 0, 0.008);
+      k.box('metal', 0x8b7350, 0.022, 2.86, 0.05, 0, 1.43, 0.12, 0, 0, 0, 0);
+      for (const y of [0.3, 1.43, 2.56]) k.box('metal', G.gun, 0.07, 0.07, 0.03, 0, y, 0.09, 0, 0, 0, 0.004);
+    }), { fall: 'wall' });
+    K.kind('rails', model((k) => {
+      // (its length along X; the room is on +Z)
+      k.box('metal', 0x5b5249, 3, 0.12, 0.16, 0, 0.06, 0, 0, 0, 0, 0.01);
+      k.box('metal', 0x5b5249, 3, 0.12, 0.16, 0, 2.86, 0, 0, 0, 0, 0.01);
+      k.box('matte', 0xcfc8ba, 3, 0.2, 0.22, 0, 3.0, 0.03, 0, 0, 0, 0.01);
+      k.cyl('metal', 0xb08d4c, 0.024, 0.024, 3, 0, 1.02, 0.15, 0, 0, HP, 12, true);
+      for (const x of [-0.75, 0.75]) {
+        k.rod('metal', G.gun, [x, 1.02, 0.15], [x, 0.96, 0.03], 0.012, 6);
+        k.cyl('metal', G.gun, 0.03, 0.03, 0.012, x, 0.96, 0.03, HP, 0, 0, 10);
+      }
+      // A grille along the foot of the glass, warm air up out of it
+      k.box('metal', 0x3c3a37, 3, 0.012, 0.13, 0, 0.012, 0.17, 0, 0, 0, 0);
+      for (let x = -1.46; x < 1.5; x += 0.06) k.box('matte', 0x0c0c0d, 0.03, 0.002, 0.1, x, 0.0195, 0.17, 0, 0, 0, 0);
+    }), { fall: 'wall' });
+    const glass = new THREE.MeshPhysicalMaterial({ color: 0xdfeaf0, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.1, depthWrite: false, envMap: e, envMapIntensity: 0.55, specularIntensity: 1 });
+    glass.userData.pane = true;
+    const pane = new THREE.Group();
+    pane.add(new THREE.Mesh(new THREE.BoxGeometry(1.44, 2.68, 0.014).translate(0, 1.46, 0), new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.1 })));
+    K.kind('pane', pane, { fall: 'glass', shadow: false, order: 4 });
+    K.kinds.get('pane')!.surfaces[0].mat = glass;
+    // What's left standing in the frame when a pane's gone: teeth of it, round the edge
+    {
+      const pos: number[] = [];
+      const r = dice(77);
+      const tooth = (x: number, y: number, dx: number, dy: number, w: number, l: number): void => {
+        const px = -dy * w * 0.5;
+        const py = dx * w * 0.5;
+        const lean = (r() - 0.5) * w * 1.2;
+        for (const z of [0.005, -0.005]) pos.push(x + px, y + py, z, x - px, y - py, z, x + dx * l - dy * lean, y + dy * l + dx * lean, z);
+      };
+      for (let x = -0.68; x < 0.7; x += 0.09 + r() * 0.1) {
+        tooth(x, 0.12, 0, 1, 0.1 + r() * 0.14, 0.06 + r() * r() * 0.55);
+        if (r() < 0.8) tooth(x, 2.8, 0, -1, 0.1 + r() * 0.12, 0.05 + r() * r() * 0.5);
+      }
+      for (let y = 0.2; y < 2.75; y += 0.1 + r() * 0.14) {
+        tooth(-0.72, y, 1, 0, 0.1 + r() * 0.12, 0.04 + r() * r() * 0.32);
+        tooth(0.72, y, -1, 0, 0.1 + r() * 0.12, 0.04 + r() * r() * 0.32);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.computeVertexNormals();
+      const jag = new THREE.Group();
+      jag.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.1 })));
+      K.kind('jag', jag, { fall: 'wall', shadow: false, order: 4 });
+      K.kinds.get('jag')!.surfaces[0].mat = new THREE.MeshStandardMaterial({ color: 0xd8ecf2, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.42, side: THREE.DoubleSide, envMap: e, envMapIntensity: 1.1 });
+    }
+    // ---- The corridor's wall (1.5 m of it; its face to +Z): walnut one way, slatted the other, the offices' plaster behind
+    const back = (k: GK, w = 1.5): void => {
+      k.box('matte', 0xbfc0ba, w, CEIL, 0.1, 0, CEIL / 2, -0.06, 0, 0, 0, 0);
+      k.box('satin', 0x3a3d42, w, 0.1, 0.014, 0, 0.05, -0.117, 0, 0, 0, 0);
+    };
+    const foot = (k: GK, w = 1.5): void => {
+      k.box('satin', 0x1b1613, w, 0.12, 0.03, 0, 0.06, 0.012, 0, 0, 0, 0);
+      k.box('metal', 0xb08d4c, w, 0.008, 0.034, 0, 0.125, 0.012, 0, 0, 0, 0);
+    };
+    K.kind('walnut', model((k) => {
+      back(k);
+      foot(k);
+      for (const s of [-1, 1]) board(k, 'walnut', 0.735, 2.0, 0.026, s * 0.375, 1.16, 0.004);
+      board(k, 'walnut', 1.485, 0.8, 0.026, 0, 2.6, 0.004, { across: true });
+      k.box('metal', 0xb08d4c, 1.5, 0.012, 0.012, 0, 2.18, 0.008, 0, 0, 0, 0);
+      k.box('metal', 0xb08d4c, 0.01, 2.06, 0.012, 0, 1.15, 0.008, 0, 0, 0, 0);
+      k.box('satin', 0x2a1d15, 1.5, 0.08, 0.05, 0, 3.05, 0.02, 0, 0, 0, 0.01);
+    }), { fall: 'wall' });
+    K.kind('slats', model((k) => {
+      back(k);
+      foot(k);
+      k.box('matte', 0x191512, 1.5, 2.96, 0.012, 0, 1.62, -0.004, 0, 0, 0, 0);
+      for (let i = 0; i < 15; i++) k.box('satin', [0x6f4a30, 0x7a5236, 0x664329][i % 3], 0.056, 2.9, 0.034, -0.7 + i * 0.1, 1.6, 0.018, 0, 0, 0, 0);
+      k.box('satin', 0x2a1d15, 1.5, 0.08, 0.05, 0, 3.05, 0.03, 0, 0, 0, 0.01);
+    }), { fall: 'wall' });
+    const doorway = (k: GK): void => {
+      for (const s of [-1, 1]) {
+        k.box('matte', 0xbfc0ba, 0.22, CEIL, 0.1, s * 0.64, CEIL / 2, -0.06, 0, 0, 0, 0);
+        board(k, 'walnut', 0.2, 2.96, 0.026, s * 0.645, 1.6, 0.004);
+        k.box('satin', 0x241a14, 0.06, 2.26, 0.17, s * 0.53, 1.13, -0.03, 0, 0, 0, 0.008);
+      }
+      k.box('matte', 0xbfc0ba, 1.5, 0.84, 0.1, 0, 2.68, -0.06, 0, 0, 0, 0);
+      board(k, 'walnut', 1.485, 0.8, 0.026, 0, 2.7, 0.004, { across: true });
+      k.box('satin', 0x241a14, 1.12, 0.06, 0.17, 0, 2.25, -0.03, 0, 0, 0, 0.008);
+      k.box('metal', 0xb08d4c, 1.02, 0.01, 0.12, 0, 0.005, -0.03, 0, 0, 0, 0);
+    };
+    K.kind('doorway', model(doorway), { fall: 'wall' });
+    K.kind('leaf', model((k) => officeLeaf(k, 0.99, 2.2)), { fall: 'wall', light: 1.1 });
+    // The offices' own walls: plaster, both sides
+    K.kind('plaster', model((k) => {
+      k.box('matte', 0xc6c5bd, 1.5, CEIL, 0.12, 0, CEIL / 2, 0, 0, 0, 0, 0);
+      for (const s of [-1, 1]) {
+        k.box('satin', 0x3a3d42, 1.5, 0.1, 0.014, 0, 0.05, s * 0.067, 0, 0, 0, 0);
+        k.box('matte', 0x8b9284, 1.5, 0.96, 0.004, 0, 0.58, s * 0.061, 0, 0, 0, 0);
+        k.box('satin', 0x55603f, 1.5, 0.07, 0.006, 0, 1.1, s * 0.062, 0, 0, 0, 0);
+        k.box('matte', 0x9d9c95, 0.008, CEIL - 1.2, 0.003, 0.746, 2.1, s * 0.0615, 0, 0, 0, 0);
+      }
+    }), { fall: 'wall' });
+    K.kind('glazed', model((k) => {
+      for (const y of [0.05, 1.0, 2.35, 3.05]) k.box('satin', 0x23272c, 1.5, y === 1 ? 0.04 : 0.1, 0.09, 0, y, 0, 0, 0, 0, 0.004);
+      for (const s of [-1, 1]) k.box('satin', 0x23272c, 0.05, CEIL, 0.09, s * 0.725, CEIL / 2, 0, 0, 0, 0, 0.004);
+      k.box('matte', 0xc6c5bd, 1.4, 0.62, 0.05, 0, 2.7, 0, 0, 0, 0, 0);
+      k.box('matte', 0x6d7479, 1.4, 0.88, 0.05, 0, 0.54, 0, 0, 0, 0, 0);
+    }), { fall: 'wall' });
+    K.kind('light', model((k) => {
+      k.box('glass', 0, 1.4, 1.3, 0.01, 0, 1.68, 0, 0, 0, 0, 0);
+    }), { fall: 'glass', shadow: false });
+    // ---- Overhead: timber over the corridor, tile over the desks, what's above either
+    K.kind('timber', model((k) => {
+      k.box('matte', 0x14110f, 1.48, 0.03, 1.72, 0, 0.03, 0, 0, 0, 0, 0);
+      for (let i = 0; i < 12; i++) k.box('satin', [0x8a6540, 0x7c5937, 0x93704a][i % 3], 1.48, 0.05, 0.07, 0, 0, -0.79 + i * 0.1436, 0, 0, 0, 0);
+      for (const s of [-1, 1]) k.box('metal', G.gun, 0.03, 0.02, 1.7, s * 0.5, 0.055, 0, 0, 0, 0, 0);
+    }), { fall: 'ceiling', light: 1.1 });
+    K.kind('strip', model((k) => {
+      k.box('satin', 0x26221e, 2.96, 0.09, 0.3, 0, 0.045, 0, 0, 0, 0, 0.006);
+      k.box('glow', 0xffe2b4, 2.9, 0.012, 0.2, 0, -0.002, 0, 0, 0, 0, 0);
+      for (const s of [-1, 1]) k.box('metal', 0xb08d4c, 2.96, 0.03, 0.02, 0, -0.004, s * 0.13, 0, 0, 0, 0);
+      for (const x of [-1.2, 1.2]) k.rod('metal', G.gun, [x, 0.09, 0], [x, 0.75, 0], 0.008, 5);
+    }), { fall: 'ceiling' });
+    K.kind('tile', model((k) => {
+      k.box('matte', 0xcfcdc4, 1.47, 0.025, 1.43, 0, 0.012, 0, 0, 0, 0, 0);
+      k.box('satin', 0xe6e4dc, 0.03, 0.03, 1.45, -0.735, -0.002, 0, 0, 0, 0, 0);
+      k.box('satin', 0xe6e4dc, 1.47, 0.03, 0.03, 0, -0.002, -0.71, 0, 0, 0, 0);
+    }), { fall: 'ceiling', light: 1.35 });
+    K.kind('lamp', model((k) => {
+      k.box('matte', 0xcfcdc4, 1.47, 0.02, 1.43, 0, 0.022, 0, 0, 0, 0, 0);
+      troffer(k, 1.2, 0.6);
+      k.in(0.5, 0, 0.52, 0, 0, 0, () => sprinkler(k));
+    }), { fall: 'ceiling' });
+    K.kind('duct', model((k) => {
+      k.box('metal', 0x8d9498, 0.62, 0.36, 2.94, 0, 0, 0, 0, 0, 0, 0.01);
+      for (const z of [-1.47, -0.5, 0.5, 1.47]) k.box('metal', 0x747b80, 0.68, 0.42, 0.03, 0, 0, z, 0, 0, 0, 0);
+      for (const z of [-1, 1]) for (const s of [-1, 1]) k.rod('metal', G.gun, [s * 0.35, -0.2, z], [s * 0.35, 0.42, z], 0.006, 5);
+      k.box('metal', 0x7d8488, 0.3, 0.2, 0.3, 0.42, 0, 0.2, 0, 0, 0, 0.006);
+    }), { fall: 'ceiling' });
+    K.kind('pipes', model((k) => {
+      k.cyl('satin', 0x8f2a20, 0.04, 0.04, 3, 0, 0, 0, HP, 0, 0, 9, true);
+      k.cyl('metal', 0x9aa2a8, 0.022, 0.022, 3, 0.16, 0.05, 0, HP, 0, 0, 7, true);
+      k.cyl('metal', 0x9aa2a8, 0.022, 0.022, 3, 0.24, 0.05, 0, HP, 0, 0, 7, true);
+      k.cyl('satin', 0x8f2a20, 0.055, 0.055, 0.1, 0, 0, 0.9, HP, 0, 0, 10);
+      k.box('metal', G.gun, 0.46, 0.03, 0.04, 0.1, 0.1, -0.7, 0, 0, 0, 0);
+      for (const s of [-0.1, 0.3]) k.rod('metal', G.gun, [s, 0.1, -0.7], [s, 0.45, -0.7], 0.005, 4);
+    }), { fall: 'ceiling' });
+    // Cables, tucked up over the ceiling till there isn't one
+    K.kind('wires', model((k) => {
+      const r = dice(9);
+      for (let i = 0; i < 9; i++) {
+        const x = (r() - 0.5) * 0.9;
+        const z = (r() - 0.5) * 0.9;
+        const l = 0.5 + r() * 1.5;
+        k.hose('satin', [0x2a5ca6, 0xc8a02a, 0x24272b, 0xd8d4c8, 0x8a2a24, 0x24272b][i % 6], [[x, 0, z], [x + 0.05, -l * 0.35, z + 0.04], [x - 0.04, -l * 0.75, z], [x + (r() - 0.5) * 0.3, -l, z + (r() - 0.5) * 0.3]], 0.006, 10, 4);
+      }
+    }), { fall: 'stays', shadow: false });
+    // ---- The frame: this stays up when the rest goes
+    K.kind('slab', model((k) => {
+      k.box('matte', 0x6f6c66, DEEP + 1.6, 0.3, BAY, DEEP / 2 - 0.2, ROOF_UNDER + 0.15, 0, 0, 0, 0, 0);
+      for (let x = 0.4; x < DEEP; x += 1.2) k.box('matte', 0x5f5d58, 0.5, 0.05, BAY, x, ROOF_UNDER - 0.02, 0, 0, 0, 0, 0);
+      k.box('matte', 0x8b8881, 0.5, 0.5, BAY, -0.95, ROOF_UNDER + 0.2, 0, 0, 0, 0, 0);
+    }), { fall: 'stays' });
+    K.kind('beam', model((k) => {
+      for (const y of [0, 0.46]) k.box('satin', 0x4e3a30, DEEP + 0.4, 0.03, 0.26, DEEP / 2, ROOF_UNDER - 0.5 + y, 0, 0, 0, 0, 0);
+      k.box('satin', 0x4e3a30, DEEP + 0.4, 0.46, 0.022, DEEP / 2, ROOF_UNDER - 0.27, 0, 0, 0, 0, 0);
+      for (let x = 1; x < DEEP; x += 1.8) k.box('satin', 0x4e3a30, 0.02, 0.44, 0.24, x, ROOF_UNDER - 0.27, 0, 0, 0, 0, 0);
+    }), { fall: 'stays' });
+    K.kind('column', model((k) => {
+      k.cyl('satin', 0x34302c, 0.2, 0.2, 60, 0, ROOF_UNDER - 30, 0, 0, 0, 0, 16, true);
+      k.cyl('satin', 0x2b2724, 0.235, 0.235, CEIL, 0, CEIL / 2, 0, 0, 0, 0, 24, true);
+      for (const y of [0.05, 1.05, 3.02]) k.cyl('metal', 0xb08d4c, 0.245, 0.245, 0.035, 0, y, 0, 0, 0, 0, 24, true);
+    }), { fall: 'stays' });
+    // The rest of the tower, where this strip of it's come away: storey under storey, cut through
+    K.kind('cut', model((k) => {
+      const r = dice(41);
+      for (let f = 0; f < 7; f++) {
+        const y = -0.3 - f * 4.2;
+        const reach = 0.3 + r() * 1.1;
+        // The storey's floor, broken off short, bars out of it
+        for (let i = 0; i < 6; i++) {
+          const w = 0.4 + r() * reach;
+          k.box('matte', [0x7d7972, 0x6b6862, 0x86827a][i % 3], w, 0.22 + r() * 0.1, 0.56 + r() * 0.1, -w / 2, y - 0.14, -1.25 + i * 0.5, 0, (r() - 0.5) * 0.3, (r() - 0.5) * 0.1, 0);
+          if (r() < 0.75) k.hose('matte', 0x5a3524, [[-w + 0.1, y - 0.12, -1.25 + i * 0.5], [-w - 0.2, y - 0.16, -1.25 + i * 0.5], [-w - 0.3 - r() * 0.4, y - 0.4 - r() * 0.3, -1.25 + i * 0.5 + (r() - 0.5) * 0.2]], 0.011, 5, 4);
+        }
+        // The room behind it: its back wall, its ceiling light, the shape of a desk
+        k.box('matte', [0x4a4c50, 0x554f46, 0x3f474a][f % 3], 0.05, 3.7, 3, 4, y + 1.9, 0, 0, 0, 0, 0);
+        k.box('matte', 0x3a3d42, 4, 0.05, 3, 2, y, 0, 0, 0, 0, 0);
+        k.box('matte', 0x8a8780, 4, 0.05, 3, 2, y + 3.2, 0, 0, 0, 0, 0);
+        k.box('glow', f % 2 ? 0x7a5a34 : 0x9fb4c8, 0.6, 0.02, 1.2, 1.9, y + 3.16, 0, 0, 0, 0, 0);
+        k.box('matte', 0x6d5a42, 0.8, 0.05, 1.6, 2.6, y + 0.75, (r() - 0.5) * 0.8, 0, r() * 0.4, 0, 0);
+        k.box('matte', 0x22262b, 0.5, 0.7, 1.4, 2.7, y + 0.36, 0, 0, 0, 0, 0);
+        if (f % 2) k.box('matte', 0xb5b2a8, 3.2 + r(), 3.2, 0.1, 2.2, y + 1.6, 1.45, 0, 0, 0, 0);
+        for (let i = 0; i < 3; i++) {
+          const z = (r() - 0.5) * 2.6;
+          const l = 0.6 + r() * 1.6;
+          k.hose('matte', [0x15171a, 0x7d2418, 0xb08a2a][i], [[0.1, y - 0.3, z], [-0.1 - r() * 0.2, y - 0.3 - l * 0.5, z + 0.05], [-0.05, y - 0.3 - l, z]], 0.012, 6, 4);
+        }
+      }
+      k.box('matte', 0xc6c5bd, 0.12, 2.4, 0.9, 0.3, 1.2, 0.9, 0, 0, 0.05, 0);
+    }), { fall: 'stays', shadow: false, far: 46 });
+    // What this one's stood on: the front of it going on down, and what's left of each floor, broken off along it
+    for (let v = 0; v < 3; v++) K.kind(`pit${v}`, model((k) => {
+      const r = dice(61 + v * 17);
+      for (let f = 0; f < 6; f++) {
+        const y = -0.3 - f * 4.2;
+        k.box('matte', 0x77736b, 0.3, 1.0, BAY, -0.17, y - 0.62, 0, 0, 0, 0, 0);
+        k.box('satin', 0x3a3530, 0.36, 0.08, BAY, -0.17, y - 1.14, 0, 0, 0, 0, 0);
+        for (const z of [-0.75, 0.75]) k.box('satin', 0x2b2724, 0.22, 3.2, 0.12, -0.17, y - 2.7, z, 0, 0, 0, 0);
+        k.box('satin', 0x2b2724, 0.08, 0.06, BAY, -0.17, y - 2.3, 0, 0, 0, 0, 0);
+        // A blind still down here and there
+        if (r() < 0.5) k.box('matte', 0xa39d8e, 0.02, 0.8 + r() * 1.6, 1.36, -0.1, y - 1.6 - r() * 0.3, 0, (r() - 0.5) * 0.3, 0, 0, 0);
+        if (!f) continue;
+        const reach = 0.5 + r() * 0.9 + f * 0.12;
+        for (let i = 0; i < 5; i++) {
+          const w = 0.35 + r() * reach;
+          const z = -1.2 + i * 0.6;
+          k.box('matte', [0x7d7972, 0x6b6862, 0x86827a][(i + f) % 3], w, 0.24 + r() * 0.1, 0.6 + r() * 0.08, w / 2, y - 0.14, z, 0, (r() - 0.5) * 0.3, (r() - 0.6) * 0.16, 0);
+          if (r() < 0.7) k.hose('matte', 0x5a3524, [[w - 0.1, y - 0.12, z], [w + 0.2, y - 0.18, z], [w + 0.3 + r() * 0.5, y - 0.45 - r() * 0.5, z + (r() - 0.5) * 0.3]], 0.012, 5, 4);
+        }
+        // A length of it hung off its steel; whatever had been stood on it; the pipes from over the ceiling
+        if (r() < 0.55) k.box('matte', 0x736f68, 1.5 + r(), 0.22, 1.1, reach + 0.55, y - 0.95, (r() - 0.5) * 1.6, 0, r() * 0.5, -0.8 - r() * 0.5, 0);
+        if (r() < 0.6) k.box('matte', [0x7a6448, 0x454c55, 0x8a2f26][f % 3], 0.7, 0.72, 1.3, 0.62, y + 0.36, (r() - 0.5) * 1.2, 0, r() * 0.7, r() < 0.4 ? -0.35 : 0, 0);
+        if (r() < 0.5) k.cyl('satin', 0x8f2a20, 0.045, 0.045, 1.7 + r(), reach * 0.7, y - 1.1, (r() - 0.5) * 2, r() * 0.8, 0, 0.5 + r() * 0.5, 7);
+        for (let i = 0; i < 2; i++) {
+          const z = (r() - 0.5) * 2.6;
+          const l = 0.8 + r() * 1.8;
+          k.hose('matte', [0x15171a, 0xb08a2a][i], [[0.5, y - 0.3, z], [0.75, y - 0.3 - l * 0.5, z + 0.05], [0.6, y - 0.3 - l, z]], 0.012, 6, 4);
+        }
+      }
+    }), { fall: 'stays', shadow: false, far: 58 });
+    // ---- Pictures, and their lights
+    const sheet = artSheet();
+    const artMat = new THREE.MeshStandardMaterial({ map: sheet.t, roughness: 0.55 });
+    ART.forEach((a, i) => {
+      const g = model((k) => {
+        const f = i % 2 ? 0x9c7a3c : 0x17120f;
+        for (const s of [-1, 1]) {
+          k.box(i % 2 ? 'metal' : 'satin', f, a.w + 0.14, 0.07, 0.05, 0, s * (a.h / 2 + 0.035), 0.03, 0, 0, 0, 0.012);
+          k.box(i % 2 ? 'metal' : 'satin', f, 0.07, a.h + 0.02, 0.05, s * (a.w / 2 + 0.035), 0, 0.03, 0, 0, 0, 0.012);
+        }
+        k.box('matte', 0x0f0d0c, a.w + 0.1, a.h + 0.1, 0.012, 0, 0, 0.008, 0, 0, 0, 0);
+        k.in(0, a.h / 2 + 0.12, 0.02, 0, 0, 0, () => pictureLight(k, a.w * 0.42));
+      });
+      const c = sheet.cut[i];
+      const q = new THREE.PlaneGeometry(a.w, a.h);
+      const u = q.attributes.uv as THREE.BufferAttribute;
+      for (let v = 0; v < 4; v++) u.setXY(v, c[0] + (c[2] - c[0]) * u.getX(v), c[1] + (c[3] - c[1]) * u.getY(v));
+      const m = new THREE.Mesh(q, artMat);
+      m.position.z = 0.022;
+      g.add(m);
+      K.kind(`art${i}`, g, { fall: 'thing', light: 1.3 });
+    });
+    {
+      const g = model((k) => {
+        k.box('metal', 0xb08d4c, 1.74, 0.46, 0.012, 0, 0, 0.012, 0, 0, 0, 0.004);
+      });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.425), new THREE.MeshStandardMaterial({ map: signSheet(), roughness: 0.5 }));
+      m.position.z = 0.02;
+      g.add(m);
+      K.kind('roofsign', g, { fall: 'thing' });
+    }
+    // ---- What's stood about in it
+    const thing = (name: string, m: THREE.Object3D, light = 1): void => void K.kind(name, m, { fall: 'thing', light });
+    thing('bench', model((k) => bench(k)));
+    thing('lampstand', model((k) => floorLamp(k)), 1.2);
+    thing('lowtable', model((k) => lowTable(k)));
+    thing('sofa', model((k) => sofa(k, 0x5c2b22)), 0.8);
+    thing('cooler', model((k) => cooler(k)));
+    thing('exting', model((k) => extinguisher(k)));
+    thing('notice', model((k) => noticeBoard(k)), 1.2);
+    thing('clock', model((k) => wallClock(k)), 1.2);
+    thing('exit', model((k) => exitBlade(k)), 1.2);
+    thing('speaker', model((k) => speaker(k)));
+    thing('plinth', model((k) => {
+      // Somebody's bust, on its plinth
+      k.box('satin', 0x26211d, 0.44, 0.08, 0.44, 0, 0.04, 0, 0, 0, 0, 0.01);
+      k.box('satin', 0x322b26, 0.36, 0.92, 0.36, 0, 0.54, 0, 0, 0, 0, 0.01);
+      k.box('metal', 0xb08d4c, 0.18, 0.07, 0.006, 0, 0.72, 0.183, 0, 0, 0, 0);
+      k.box('satin', 0x26211d, 0.42, 0.05, 0.42, 0, 1.02, 0, 0, 0, 0, 0.01);
+      const b = 0xa38a62;
+      k.cyl('metal', b, 0.07, 0.1, 0.09, 0, 1.09, 0, 0, 0, 0, 18);
+      k.ball('metal', b, 0.19, 0, 1.2, 0, 1.15, 0.55, 0.62, 18);
+      k.cyl('metal', b, 0.055, 0.07, 0.14, 0, 1.33, 0.01, 0.12, 0, 0, 16);
+      k.ball('metal', b, 0.105, 0, 1.47, 0.015, 0.88, 1.18, 1, 20);
+      k.ball('metal', b, 0.03, 0, 1.455, 0.115, 0.7, 1.1, 1, 10);
+      for (const s of [-1, 1]) {
+        k.ball('metal', b, 0.02, s * 0.095, 1.47, 0.01, 0.5, 1.4, 1, 8);
+        k.ball('metal', b, 0.028, s * 0.036, 1.495, 0.092, 1.2, 0.5, 0.6, 8);
+      }
+      k.ball('metal', b, 0.1, 0, 1.52, -0.01, 0.94, 0.9, 1.02, 16);
+    }), 0.8);
+    thing('planter', this.planter());
+    thing('desk', this.deskSet(1), 0.9);
+    thing('deskB', this.deskSet(-1), 0.9);
+    thing('chair', taskChair(0x2b3138), 1.1);
+    thing('screen', flatMonitor(new THREE.MeshStandardMaterial({ color: 0x0b1016, emissive: 0x4c7ea8, emissiveIntensity: 0.5, roughness: 0.3 })), 1.2);
+    thing('copier', mfp(), 0.8);
+    thing('sideboard', sideboard(1.4, 0.8, 0.42, 0x4a3022, 3));
+    thing('shelf', this.bookcase());
+    thing('board2', this.whiteboard(), 1.2);
+    thing('rug', model((k) => {
+      k.box('matte', 0x6a1f1c, 3.4, 0.016, 4.4, 0, 0.012, 0, 0, 0, 0, 0);
+      k.box('matte', 0xb08a48, 3.1, 0.004, 4.1, 0, 0.021, 0, 0, 0, 0, 0);
+      k.box('matte', 0x74241f, 2.98, 0.004, 3.98, 0, 0.0235, 0, 0, 0, 0, 0);
+      for (let i = 0; i < 3; i++) for (const [w, c, y] of [[1.1, 0xb08a48, 0.026], [0.96, 0x1c3a34, 0.028], [0.34, 0xb08a48, 0.03]] as const) k.box('matte', c, w * 0.72, 0.004, w * 0.72, 0, y, (i - 1) * 1.28, 0, Math.PI / 4, 0, 0);
+    }));
+    // ---- What gets in the way, put where it lands
+    K.kind('girder', model((k) => {
+      for (const y of [-0.15, 0.15]) k.box('satin', 0x5a4034, 4.6, 0.03, 0.24, 0, y, 0, 0, 0, 0, 0);
+      k.box('satin', 0x513a2f, 4.6, 0.3, 0.02, 0, 0, 0, 0, 0, 0, 0);
+      for (const x of [-1.8, -0.6, 0.6, 1.8]) k.box('satin', 0x513a2f, 0.02, 0.28, 0.22, x, 0, 0, 0, 0, 0, 0);
+      for (const s of [-1, 1]) for (const y of [-0.08, 0.08]) k.bolt(s * 2.2, y, 0.012, 0.02, 0, 0, true);
+      k.box('matte', 0x8d8981, 0.7, 0.26, 0.4, 2.1, 0.2, 0, 0.2, 0.3, 0.1, 0.05);
+    }), { fall: 'thing', light: 0.5 });
+    K.kind('chunk', model((k) => {
+      const r = dice(63);
+      for (let i = 0; i < 5; i++) k.box('matte', [0x8a867e, 0x77736c, 0x9a968d][i % 3], 0.3 + r() * 0.5, 0.18 + r() * 0.3, 0.3 + r() * 0.4, (r() - 0.5) * 0.5, 0.1 + r() * 0.3, (r() - 0.5) * 0.5, r(), r() * 3, r(), 0.05);
+      k.hose('matte', 0x5a3524, [[0.1, 0.3, 0], [0.3, 0.6, 0.1], [0.5, 0.75, -0.05]], 0.012, 6, 4);
+      k.hose('matte', 0x5a3524, [[-0.1, 0.3, 0.1], [-0.35, 0.5, 0.2], [-0.4, 0.72, 0.4]], 0.012, 6, 4);
+    }), { fall: 'thing', light: 0.7 });
+    K.kind('plant', this.plantUnit(), { fall: 'thing', light: 0.3 });
+    K.kind('liftleaf', model((k) => liftLeaf(k, 1.2, 2.5, 1)), { fall: 'wall' });
+  }
+
+  private planter(): THREE.Group {
+    const g = model((k) => {
+      k.box('satin', 0x2a2521, 0.56, 0.62, 0.56, 0, 0.31, 0, 0, 0, 0, 0.02);
+      k.box('metal', 0xb08d4c, 0.575, 0.02, 0.575, 0, 0.56, 0, 0, 0, 0, 0);
+      k.box('matte', 0x2a1e16, 0.5, 0.03, 0.5, 0, 0.61, 0, 0, 0, 0, 0);
+      const r = dice(17);
+      // Long leaves, arching over
+      for (let i = 0; i < 22; i++) {
+        const a = i * 2.399;
+        const up = 0.55 + r() * 0.75;
+        const out = 0.16 + r() * 0.42;
+        const pts: number[] = [];
+        const w = 0.035 + r() * 0.02;
+        const at = (u: number): THREE.Vector3 => V(Math.cos(a) * out * u * (0.5 + u * 0.7), 0.62 + up * Math.sin(u * 1.9) * 0.98, Math.sin(a) * out * u * (0.5 + u * 0.7));
+        const side = V(-Math.sin(a), 0, Math.cos(a));
+        for (let j = 0; j < 5; j++) {
+          const u0 = j / 5;
+          const u1 = (j + 1) / 5;
+          const wd = (u: number): number => w * Math.sin(Math.min(1, u * 1.25 + 0.14) * Math.PI * 0.93) + 0.002;
+          const A = at(u0);
+          const B = at(u1);
+          const a0 = A.clone().addScaledVector(side, wd(u0));
+          const a1 = A.clone().addScaledVector(side, -wd(u0));
+          const b0 = B.clone().addScaledVector(side, wd(u1));
+          const b1 = B.clone().addScaledVector(side, -wd(u1));
+          for (const q of [a0, a1, b0, a1, b1, b0, a0, b0, a1, a1, b0, b1]) pts.push(q.x, q.y, q.z);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+        geo.computeVertexNormals();
+        k.add('satin', [0x2f5a2c, 0x3b6a34, 0x274c28, 0x4a7a3a][i % 4], geo);
+      }
+    });
+    return g;
+  }
+
+  private deskSet(side: number): THREE.Group {
+    const g = new THREE.Group();
+    g.add(workDesk(1.7, 0.8));
+    const scr = flatMonitor(new THREE.MeshStandardMaterial({ color: 0x0b1016, emissive: 0x54809f, emissiveIntensity: 0.6, roughness: 0.3 }));
+    scr.position.set(side * 0.2, 0.72, -0.18);
+    scr.rotation.y = side * 0.12;
+    g.add(scr);
+    g.add(
+      model((k) => {
+        k.box('satin', 0x1c1f23, 0.42, 0.02, 0.14, side * 0.2, 0.74, 0.14, 0, 0, 0, 0.004);
+        for (let i = 0; i < 4; i++) k.box('satin', 0x34383e, 0.38, 0.006, 0.022, side * 0.2, 0.752, 0.1 + i * 0.027, 0, 0, 0, 0);
+        k.box('matte', 0xe9e6da, 0.21, 0.03, 0.29, side * -0.42, 0.745, 0.05, 0, 0.2, 0, 0);
+        k.box('matte', 0xf2efe4, 0.21, 0.004, 0.29, side * -0.4, 0.763, 0.06, 0, -0.1, 0, 0);
+        k.cyl('satin', side > 0 ? 0xa8362a : 0x2a5a8a, 0.04, 0.036, 0.09, side * -0.68, 0.775, -0.12, 0, 0, 0, 14);
+        k.box('satin', 0x17191c, 0.2, 0.05, 0.18, side * -0.62, 0.755, -0.25, 0.1, side * 0.3, 0, 0.01);
+        // The screen between this one and the next
+        k.box('matte', 0x5d6a74, 1.7, 0.5, 0.03, 0, 0.98, -0.42, 0, 0, 0, 0.004);
+        k.box('metal', G.gun, 1.72, 0.02, 0.04, 0, 1.24, -0.42, 0, 0, 0, 0);
+        for (const [x, y, c] of [[-0.55, 1.05, 0xf2e27a], [-0.42, 0.96, 0xf0a8b8], [0.62, 1.04, 0xe9e6da]] as const) k.box('matte', c, 0.09, 0.09, 0.002, x, y, -0.403, 0, 0, 0.06, 0);
+      })
+    );
+    return g;
+  }
+
+  private bookcase(): THREE.Group {
+    return model((k) => {
+      const r = dice(29);
+      const w = 1.3;
+      const h = 2.1;
+      const d = 0.34;
+      const c = 0x4a3022;
+      for (const s of [-1, 1]) k.box('satin', c, 0.03, h, d, s * (w / 2), h / 2, 0, 0, 0, 0, 0);
+      k.box('matte', 0x2e1f17, w, h, 0.012, 0, h / 2, -d / 2 + 0.006, 0, 0, 0, 0);
+      for (let i = 0; i <= 5; i++) k.box('satin', c, w, 0.03, d, 0, 0.05 + i * 0.405, 0, 0, 0, 0, 0);
+      for (let i = 0; i < 5; i++) {
+        let x = -w / 2 + 0.03;
+        while (x < w / 2 - 0.1) {
+          const t = 0.025 + r() * 0.045;
+          const bh = 0.24 + r() * 0.1;
+          if (r() < 0.9) k.box('matte', [0x7a2a22, 0x24405c, 0x2f5540, 0xb09a5a, 0x3b3f46, 0xcfc6b0, 0x5a3a66][Math.floor(r() * 7)], t - 0.003, bh, 0.22, x + t / 2, 0.066 + i * 0.405 + bh / 2, -0.03, 0, 0, r() < 0.12 ? 0.16 : 0, 0);
+          else x += 0.12;
+          x += t;
+        }
+      }
+    });
+  }
+
+  private whiteboard(): THREE.Group {
+    const g = model((k) => {
+      for (const s of [-1, 1]) {
+        k.box('metal', G.steel, 1.86, 0.03, 0.03, 0, s * 0.56, 0.015, 0, 0, 0, 0.004);
+        k.box('metal', G.steel, 0.03, 1.1, 0.03, s * 0.915, 0, 0.015, 0, 0, 0, 0.004);
+      }
+      k.box('metal', G.steel, 0.9, 0.012, 0.07, 0, -0.575, 0.05, 0, 0, 0, 0);
+      for (const [x, c] of [[-0.2, 0xb02a22], [-0.05, 0x1d3f8a], [0.12, 0x2f7a4a]] as const) k.cyl('satin', c, 0.009, 0.009, 0.12, x, -0.56, 0.055, 0, 0, HP, 8);
+    });
+    const c = cv(512, 312, (x, w, h) => {
+      x.fillStyle = '#eef0ee';
+      x.fillRect(0, 0, w, h);
+      x.font = '700 30px "Segoe Print","Comic Sans MS",cursive';
+      x.fillStyle = '#b3271e';
+      x.fillText('DAYS SINCE LAST INCIDENT', 24, 46, 464);
+      x.font = '700 118px "Segoe Print","Comic Sans MS",cursive';
+      x.fillStyle = '#1b2f63';
+      x.fillText('0', 60, 190);
+      x.font = '700 24px "Segoe Print","Comic Sans MS",cursive';
+      x.fillStyle = '#23262b';
+      ['1. new carpet (AGAIN)', '2. windows — "bulletproof"??', '3. who is Ravi'].forEach((t, i) => x.fillText(t, 176, 120 + i * 42, 320));
+      x.strokeStyle = '#b3271e';
+      x.lineWidth = 4;
+      x.beginPath();
+      x.ellipse(300, 196, 130, 26, -0.03, 0, 7);
+      x.stroke();
+      x.strokeStyle = '#2f7a4a';
+      x.beginPath();
+      x.moveTo(40, 286);
+      for (let i = 0; i < 9; i++) x.lineTo(40 + i * 54, 286 - (i % 2 ? 16 : 0) - (i < 5 ? i * 9 : (9 - i) * 9));
+      x.stroke();
+    });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.1), new THREE.MeshStandardMaterial({ map: tex(c), roughness: 0.4 }));
+    m.position.z = 0.012;
+    g.add(m);
+    return g;
+  }
+
+  /** What comes through from the roof: an air-handling unit, the size of a van, its fans and its grilles. */
+  private plantUnit(): THREE.Group {
+    return model((k) => {
+      k.box('satin', 0x8a9298, 3.4, 1.7, 2.0, 0, 0.95, 0, 0, 0, 0, 0.03);
+      for (const s of [-1, 1]) {
+        k.box('metal', 0x4a5056, 3.5, 0.16, 0.14, 0, 0.08, s * 0.9, 0, 0, 0, 0.01);
+        for (const x of [-1.1, 0, 1.1]) {
+          k.box('satin', 0x767e84, 1.0, 1.4, 0.03, x, 0.95, s * 1.01, 0, 0, 0, 0.01);
+          for (let i = 0; i < 9; i++) k.box('satin', 0x59616a, 0.86, 0.06, 0.05, x, 0.42 + i * 0.13, s * 1.03, s * 0.5, 0, 0, 0);
+        }
+        k.box('satin', 0xd8a02a, 3.42, 0.1, 0.02, 0, 1.72, s * 1.005, 0, 0, 0, 0);
+      }
+      for (const x of [-0.85, 0.85]) {
+        k.cyl('satin', 0x5b636b, 0.72, 0.78, 0.22, x, 1.9, 0, 0, 0, 0, 26, true);
+        k.cyl('matte', 0x0d0f11, 0.7, 0.7, 0.02, x, 1.84, 0, 0, 0, 0, 24);
+        for (let i = 0; i < 6; i++) k.in(x, 1.9, 0, 0, (i * Math.PI) / 3, 0, () => k.box('metal', 0x3a4046, 0.62, 0.02, 0.2, 0.34, 0, 0, 0.4, 0, 0, 0));
+        for (const rr of [0.25, 0.48, 0.7]) k.ring('metal', 0x9aa2a8, rr, 0.01, x, 2.01, 0, HP, 0, 0, 24, 4);
+      }
+      k.cyl('metal', 0x9aa2a8, 0.2, 0.2, 1.1, 1.9, 1.2, 0.4, 0, 0, HP, 16, true);
+      k.hose('satin', 0x24272b, [[-1.7, 0.6, 0.3], [-2.2, 0.5, 0.4], [-2.5, 0.9, 0.2], [-2.6, 1.6, 0.3]], 0.05, 14, 7);
+      k.box('matte', 0x8d8981, 1.4, 0.3, 1.0, -1.3, -0.02, 0.8, 0.1, 0.4, 0.2, 0.06);
+      k.box('matte', 0x7a766e, 1.0, 0.3, 1.3, 1.2, 0.0, -0.9, -0.1, 0.2, -0.15, 0.06);
+      k.print('danger', 0.4, 0.32, 0, 1.2, 1.062);
+    });
+  }
+
+  // -------------------------------------------------------------- the floor
+
+  private floors(): (x: number, z: number) => Part | null {
+    const K = this.kit;
+    const gf = galleryFloor();
+    const e = atriumReflection();
+    const mats = [
+      insideLight(new THREE.MeshStandardMaterial({ map: gf.map, roughnessMap: gf.rough, roughness: 1, envMap: e, envMapIntensity: 0.25 })),
+      insideLight(new THREE.MeshStandardMaterial({ map: officeFloor(), roughness: 0.95 }))
+    ];
+    const zones = [
+      { x0: -0.1, x1: WALL_X, set: cracks(-0.1, WALL_X, 3, 2, 5) },
+      { x0: WALL_X, x1: DEEP + 0.1, set: cracks(WALL_X, DEEP + 0.1, 4, 2, 11) }
+    ];
+    const CELL = 0.125;
+    const nz = Math.round(BAY / CELL);
+    const grids = zones.map((zn, zi) => {
+      zn.set.forEach((s, i) => K.kind(`floor${zi}_${i}`, shardModel(s, mats[zi], zn.x0, zn.x1, 100 + zi * 50 + i), { fall: 'floor', light: 0.8 }));
+      // Which bit of it's at each spot of a bay (nearest middle: that's what the cells are), and whether it's the next bay's
+      const nx = Math.ceil((zn.x1 - zn.x0) / CELL);
+      const grid = new Int16Array(nx * nz);
+      for (let ix = 0; ix < nx; ix++) for (let iz = 0; iz < nz; iz++) {
+        const x = zn.x0 + (ix + 0.5) * CELL;
+        const z = (iz + 0.5) * CELL;
+        let best = 1e9;
+        let is = 0;
+        zn.set.forEach((s, i) => {
+          for (const k of [-1, 0, 1]) {
+            const d = (s.at.x - x) ** 2 + (s.at.y + k * BAY - z) ** 2;
+            if (d < best) {
+              best = d;
+              is = i * 3 + (k + 1);
+            }
+          }
+        });
+        grid[ix * nz + iz] = is;
+      }
+      return { nx, grid };
+    });
+    // (one bay over either end, so the edges are whole)
+    const at: Part[][][] = zones.map(() => []);
+    for (let b = 0; b < BAYS; b++) {
+      const z = -(b + 1) * BAY;
+      zones.forEach((zn, zi) => {
+        at[zi][b] = zn.set.map((s, i) => K.put(`floor${zi}_${i}`, s.at.x, 0, z + s.at.y));
+      });
+    }
+    return (x, z) => {
+      const zi = x < WALL_X ? 0 : 1;
+      const zn = zones[zi];
+      if (x < zn.x0 || x > zn.x1 || z > 0 || z < END_Z) return null;
+      const b = Math.min(BAYS - 1, Math.floor(-z / BAY));
+      const lz = z + (b + 1) * BAY;
+      const g = grids[zi];
+      const ix = Math.min(g.nx - 1, Math.floor((x - zn.x0) / CELL));
+      const iz = Math.min(nz - 1, Math.max(0, Math.floor(lz / CELL)));
+      const c = g.grid[ix * nz + iz];
+      const bb = b - ((c % 3) - 1);
+      return at[zi][Math.max(0, Math.min(BAYS - 1, bb))][Math.floor(c / 3)];
+    };
+  }
+
+  // ------------------------------------------------------------ a bay of it
+
+  /** Something he can't walk through. */
+  private wall(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, inBay = true): Collider {
+    const c: Collider = { box: new THREE.Box3(V(x0, y0, Math.min(z0, z1)), V(x1, y1, Math.max(z0, z1))) };
+    this.colliders.push(c);
+    if (inBay) this.byBay[Math.max(0, Math.min(BAYS - 1, Math.floor(-(z0 + z1) / 2 / BAY)))].push(c);
+    return c;
+  }
+
+  /** For bullets: a box, seen by nothing else. */
+  private proxy(w: number, h: number, d: number, x: number, y: number, z: number, surface = 'wall'): void {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.proxyMat);
+    m.position.set(x, y, z);
+    m.visible = false;
+    m.userData.surface = surface;
+    m.userData.bay = Math.floor(-z / BAY);
+    m.updateMatrixWorld();
+    this.group.add(m);
+    this.shootables.push(m);
+  }
+
+  /** 1.5 m of a wall with its middle at (x, z), its face turned `ry`; walked into, and shot. */
+  private panel(kind: string, x: number, z: number, ry: number, thick = 0.22): Part {
+    const p = this.kit.put(kind, x, 0, z, ry);
+    const along = Math.abs(Math.sin(ry)) > 0.5;
+    const hx = along ? thick / 2 : 0.75;
+    const hz = along ? 0.75 : thick / 2;
+    this.walls.set(p, this.wall(x - hx, x + hx, 0, CEIL, z - hz, z + hz));
+    return p;
+  }
+
+  private bay(s: Section, i: number): void {
+    const K = this.kit;
+    const r = this.rnd;
+    const b = s.at + i;
+    const z0 = -b * BAY;
+    const zc = z0 - BAY / 2;
+    const zs = [z0 - 0.75, z0 - 2.25];
+    const last = i === s.n - 1;
+    const forkOpen = s.type === 'fork' && (i === 0 || i === 4 || last);
+    const midWall = s.type === 'hall' || s.type === 'end' || (s.type === 'fork' && !forkOpen);
+    // ---- The front
+    for (const z of [z0, z0 - 1.5]) K.put('fin', 0, 0, z, HP);
+    K.put('rails', 0, 0, zc, HP);
+    for (const z of zs) {
+      this.panes.push(K.put('pane', 0, 0, z, HP));
+      this.jags.push(K.put('jag', 0, 0, z, HP, { s: 1e-4 }));
+    }
+    if (b % 4 === 2) {
+      K.put('column', 0.5, 0, z0);
+      this.wall(0.27, 0.73, 0, CEIL, z0 - 0.23, z0 + 0.23);
+      this.proxy(0.44, CEIL, 0.44, 0.5, CEIL / 2, z0, 'stone');
+    }
+    // ---- The back wall of the offices
+    for (const z of zs) this.panel('plaster', DEEP, z, -HP);
+    // ---- Overhead
+    for (const z of zs) for (const x of [0.98, 2.94]) K.put('timber', x, CEIL, z, HP * 2, { s: [1, 1, 1] });
+    K.put('strip', 1.96, CEIL - 0.03, zc, HP);
+    if (s.type === 'hall' || s.type === 'end' ? r() < 0.6 : true) {
+      for (const z of zs) for (let k = 0; k < 4; k++) K.put((k === 1 || k === 2) && z === zs[b % 2] ? 'lamp' : 'tile', 4.8 + k * 1.47, CEIL, z, 0, { s: [1, 1, 1.04] });
+    }
+    K.put('duct', b % 2 ? 1.1 : 1.12, 3.5, zc);
+    K.put('pipes', 3.0, 3.5, zc);
+    K.put('pipes', 7.2, 3.55, zc);
+    // (rolled up out of sight till what's under them goes)
+    this.wires.push(K.put('wires', 1.2 + r() * 2.2, 3.86, z0 - r() * 3, r() * 6, { s: [1, 0.12, 1] }));
+    if (r() < 0.6) this.wires.push(K.put('wires', 5 + r() * 4, 3.86, z0 - r() * 3, r() * 6, { s: [1, 0.12, 1] }));
+    K.put('slab', 0, 0, zc);
+    if (b % 2 === 0) K.put('beam', 0, 0, z0);
+    K.put('cut', DEEP + 0.25, 0, zc);
+    K.put(`pit${b % 3}`, 0, 0, zc);
+    // ---- For bullets
+    this.proxy(DEEP + 0.4, 0.2, BAY, DEEP / 2, -0.1, zc, 'carpet');
+    this.proxy(DEEP + 0.4, 0.2, BAY, DEEP / 2, CEIL + 0.12, zc, 'wall');
+    this.proxy(0.2, CEIL, BAY, DEEP + 0.02, CEIL / 2, zc);
+    // ---- The corridor's wall
+    if (midWall) {
+      this.proxy(0.16, CEIL, BAY, WALL_X, CEIL / 2, zc, 'wood');
+      const doorBay = (s.type === 'hall' || s.type === 'end') && i % 3 === 1 && !(s.type === 'end' && i > 8);
+      zs.forEach((z, h) => {
+        if (doorBay && h === 0) {
+          K.put('doorway', WALL_X - 0.02, 0, z, -HP);
+          // (hinged on its left as he comes to it; pushed out into the corridor)
+          const leaf = K.put('leaf', WALL_X - 0.05, 0.01, z - 0.495, -HP);
+          this.doors.push({ z, leaf, open: 0, want: 0 });
+          this.walls.set(leaf, this.wall(WALL_X - 0.12, WALL_X + 0.12, 0, CEIL, z - 0.75, z + 0.75));
+        } else this.panel(s.type === 'fork' ? (h ? 'slats' : 'walnut') : Math.floor(b / 2) % 2 ? 'slats' : 'walnut', WALL_X - 0.02, z, -HP);
+      });
+      // What's on it, and stood along it
+      if (!doorBay) {
+        const wide = b % 2 === 0;
+        const a = (Math.floor(b / 1.5) * 2 + (wide ? 0 : 1)) % 6;
+        if (i % 3 === 0 || s.type === 'fork') {
+          K.put(`art${a}`, WALL_X - 0.045, 1.72, zc, -HP);
+          if (r() < 0.5) this.stand('sideboard', 3.66, zc, -HP, 0.44, 1.4, 0.84);
+        } else if (b % 5 === 1) this.stand('plinth', 3.62, zs[0], -HP, 0.46, 0.46, 1.6);
+        else if (b % 5 === 3) this.stand('planter', 3.58, zs[1], r() * 6, 0.56, 0.56, 1.0);
+        else if (b % 5 === 4) this.stand('bench', 3.6, zc, -HP, 0.7, 1.7, 0.7);
+      } else if (r() < 0.6) K.put('exting', WALL_X - 0.03, 0, zs[1], -HP);
+    }
+    if (i === 0 && s.type !== 'lobby') K.put('exit', 2, CEIL, z0 - 0.3);
+    if (b % 7 === 3) K.put('speaker', 3.3, CEIL, zc);
+    // ---- Behind it
+    if (s.type === 'hall' || s.type === 'end') this.office(b, i, s, zc);
+    else if (s.type === 'fork' || s.type === 'open') this.desks(b, i, s, zc);
+    // ---- The walls across, where rooms give on to open floor
+    const cross = (z: number): void => {
+      for (let k = 0; k < 4; k++) this.panel(k % 2 ? 'plaster' : 'glazed', WALL_X + 0.75 + k * 1.5, z, 0);
+      this.proxy(DEEP - WALL_X, CEIL, 0.14, (DEEP + WALL_X) / 2, CEIL / 2, z);
+    };
+    if ((s.type === 'hall' || s.type === 'end') && i === 0) cross(z0);
+    if (s.type === 'hall' && last) cross(z0 - BAY);
+  }
+
+  /** Something stood on the floor, too big to walk through. */
+  private stand(kind: string, x: number, z: number, ry: number, w: number, d: number, h: number): Part {
+    const p = this.kit.put(kind, x, 0, z, ry);
+    this.walls.set(p, this.wall(x - w / 2, x + w / 2, 0, h, z - d / 2, z + d / 2));
+    return p;
+  }
+
+  /** The rooms off the corridor: seen when a door goes, or a wall does. */
+  private office(b: number, i: number, s: Section, zc: number): void {
+    const K = this.kit;
+    const r = this.rnd;
+    if (i % 3 === 2 && !(s.type === 'hall' && i === s.n - 1)) for (let k = 0; k < 4; k++) this.panel('plaster', WALL_X + 0.75 + k * 1.5, zc - 1.5, 0);
+    if (i % 3 === 0) {
+      K.put('desk', 7.6, 0, zc, -HP + (r() - 0.5) * 0.1);
+      K.put('chair', 8.5, 0, zc + (r() - 0.5) * 0.4, HP + (r() - 0.5));
+      K.put('shelf', 9.68, 0, zc - 0.9, -HP);
+    } else if (i % 3 === 1) {
+      K.put('chair', 6.2, 0, zc - 0.6, r() * 6);
+      K.put(b % 2 ? 'board2' : 'notice', 9.9, 1.6, zc, -HP);
+    } else {
+      K.put('sofa', 9.2, 0, zc, -HP);
+      K.put('lowtable', 7.8, 0, zc, HP);
+      K.put('lampstand', 9.5, 0, zc + 1.2, 0);
+    }
+  }
+
+  /** Open floor: desks back to back down the far side, the way through kept clear. */
+  private desks(b: number, i: number, s: Section, zc: number): void {
+    const K = this.kit;
+    const r = this.rnd;
+    const lane = s.type === 'fork';
+    if (lane && (i === 0 || i === s.n - 1)) {
+      if (i) this.stand('copier', 9.2, zc, -HP, 0.8, 0.9, 1.2);
+      return;
+    }
+    // A pair of desks end on to the back wall, a chair to each
+    if (i % 2 === 1) {
+      const z = zc;
+      this.walls.set(K.put('desk', 8.8, 0, z + 0.42, 0), this.wall(7.95, 9.65, 0, 1.24, z - 0.85, z + 0.85));
+      K.put('deskB', 8.8, 0, z - 0.42, Math.PI);
+      K.put('chair', 8.6 + r() * 0.4, 0, z + 1.15, Math.PI + (r() - 0.5));
+      K.put('chair', 8.6 + r() * 0.4, 0, z - 1.15, (r() - 0.5));
+    } else {
+      K.put(b % 4 ? 'board2' : 'notice', 9.92, 1.62, zc, -HP);
+      if (r() < 0.6) this.stand('shelf', 9.7, zc + 0.9, -HP, 0.36, 1.3, 2.1);
+      if (r() < 0.5) K.put('clock', 9.92, 2.5, zc - 0.8, -HP);
+    }
+    if (lane && i !== 4) {
+      // Along the back of the corridor's wall
+      if (i % 3 === 1) this.stand('shelf', 4.28, zc, HP, 0.36, 1.3, 2.1);
+      else if (i % 3 === 2) this.stand('cooler', 4.35, zc, HP, 0.4, 0.4, 1.3);
+    }
+    if (s.type === 'open') {
+      // Nothing between it and the glass: more desks down the middle, two ways round them
+      if (i % 3 === 1) {
+        this.walls.set(K.put('desk', 5.3, 0, zc + 0.42, 0), this.wall(4.45, 6.15, 0, 1.24, zc - 0.85, zc + 0.85));
+        K.put('deskB', 5.3, 0, zc - 0.42, Math.PI);
+        K.put('chair', 5.1 + r() * 0.4, 0, zc + 1.2, Math.PI + (r() - 0.5));
+        K.put('chair', 5.1 + r() * 0.4, 0, zc - 1.2, r() - 0.5);
+      } else if (i % 3 === 2) this.stand('planter', 3.7, zc, r() * 6, 0.56, 0.56, 1);
+    }
+  }
+
+  // -------------------------------------------------------------- the lobby
+
+  private liftLobby(): { l: Part; r: Part; car: THREE.Group } {
+    const K = this.kit;
+    // The wall behind him: stone, and the lift let into it
+    const wall = model((k) => {
+      const col = [0x4b443d, 0x443e38, 0x514a42];
+      for (let i = 0; i < 9; i++) for (let j = 0; j < 4; j++) {
+        const x = 0.62 + i * 1.12;
+        const y = 0.39 + j * 0.78;
+        if (x > 3.6 && x < 6.4 && j < 3) continue;
+        k.box('satin', col[(i * 5 + j * 3) % 3], 1.11, 0.77, 0.12, x, y, 0.06, 0, 0, 0, 0.006);
+      }
+      for (const s of [-1, 1]) k.box('metal', 0xb08d4c, 0.09, 2.62, 0.2, 5 + s * 1.26, 1.31, 0.05, 0, 0, 0, 0.008);
+      k.box('metal', 0xb08d4c, 2.62, 0.12, 0.2, 5, 2.62, 0.05, 0, 0, 0, 0.008);
+      k.box('metal', 0x2a2521, 2.44, 0.02, 0.22, 5, 0.008, 0.08, 0, 0, 0, 0);
+      k.print('liftNo' as GPrint, 0.3, 0.375, 6.75, 1.8, -0.002, 0, Math.PI, 0);
+      k.box('metal', G.steel, 0.12, 0.26, 0.02, 6.75, 1.15, -0.01, 0, 0, 0, 0.004);
+      for (const y of [1.2, 1.1]) k.cyl('glow', y > 1.15 ? 0xffc46a : 0x6a5a40, 0.022, 0.022, 0.01, 6.75, y, -0.024, HP, 0, 0, 14);
+    });
+    wall.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.castShadow = m.receiveShadow = !(m.material as THREE.Material).transparent;
+    });
+    this.group.add(wall);
+    this.wall(-0.6, 3.76, 0, 3.9, 0, 0.3, false);
+    this.wall(6.24, DEEP, 0, 3.9, 0, 0.3, false);
+    // The car he's stood in
+    const car = model((k) => {
+      k.box('satin', 0x2a2521, 2.5, 0.04, 2.3, 5, -0.02, 1.35, 0, 0, 0, 0);
+      k.box('matte', 0x5c2b22, 2.2, 0.01, 2.0, 5, 0.004, 1.35, 0, 0, 0, 0);
+      for (const s of [-1, 1]) {
+        k.box('metal', 0x8b8478, 0.04, 2.5, 2.3, 5 + s * 1.25, 1.25, 1.35, 0, 0, 0, 0);
+        for (let i = 0; i < 3; i++) board(k, 'walnut', 0.7, 2.0, 0.02, 0, 0, 0);
+        k.cyl('metal', 0xb08d4c, 0.02, 0.02, 1.9, 5 + s * 1.17, 0.95, 1.35, HP, 0, 0, 10);
+      }
+      k.box('metal', 0x9a9388, 2.5, 2.5, 0.04, 5, 1.25, 2.48, 0, 0, 0, 0);
+      k.box('satin', 0x1d1a17, 2.5, 0.05, 2.3, 5, 2.52, 1.35, 0, 0, 0, 0);
+      for (const x of [-0.6, 0.6]) for (const z of [0.8, 1.9]) k.cyl('glow', 0xffe2b4, 0.09, 0.09, 0.012, 5 + x, 2.49, z, 0, 0, 0, 18);
+      k.box('metal', G.steel, 0.02, 0.9, 0.24, 6.2, 1.25, 0.45, 0, 0, 0, 0.004);
+      for (let i = 0; i < 12; i++) k.cyl('glow', i === 11 ? 0xffc46a : 0x54493a, 0.02, 0.02, 0.01, 6.186, 0.95 + Math.floor(i / 2) * 0.11, 0.4 + (i % 2) * 0.1, 0, 0, HP, 12);
+    });
+    this.group.add(car);
+    this.wall(3.5, 3.76, 0, 3, 0, 2.7, false);
+    this.wall(6.24, 6.5, 0, 3, 0, 2.7, false);
+    this.wall(3.5, 6.5, 0, 3, 2.45, 2.7, false);
+    const l = K.put('liftleaf', 5 - 0.6, 0, 0.09, 0);
+    const rr = K.put('liftleaf', 5 + 0.6, 0, 0.09, Math.PI);
+    // Rugs, somewhere to wait, a stand of green, the sign for the roof
+    K.put('rug', 5, 0, -5);
+    K.put('rug', 5, 0, -11.5);
+    this.stand('sofa', 9.2, -4.6, -HP, 0.9, 1.9, 0.8);
+    this.stand('sofa', 9.2, -8.2, -HP, 0.9, 1.9, 0.8);
+    this.stand('lowtable', 7.7, -6.4, HP, 0.62, 1.2, 0.42);
+    K.put('lampstand', 9.5, 0, -6.4);
+    this.stand('plinth', 9.4, -10.6, -HP, 0.46, 0.46, 1.6);
+    this.stand('plinth', 9.4, -14.6, -HP, 0.46, 0.46, 1.6);
+    for (const [x, z] of [[1.0, -1.2], [9.4, -1.2], [1.1, -9.2], [9.4, -17]]) this.stand('planter', x, z, z, 0.56, 0.56, 1);
+    K.put('art0', DEEP - 0.08, 1.75, -4.6, -HP);
+    K.put('art2', DEEP - 0.08, 1.75, -8.2, -HP);
+    K.put('art3', DEEP - 0.08, 1.75, -12.6, -HP);
+    K.put('roofsign', WALL_X - 0.05, 2.42, -19.6, -HP);
+    return { l, r: rr, car };
+  }
+
+  // -------------------------------------------------------------- the frame
+
+  /** Under it all: the fires at the bottom, and the dust hung in layers over them. */
+  private depths(): void {
+    const noise = `
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      float fbm(vec2 p) { float a = 0.0, k = 0.5; for (int i = 0; i < 5; i++) { a += k * n2(p); p = p * 2.03 + 7.1; k *= 0.5; } return a; }`;
+    for (const [y, solid] of [[-23.5, 1], [-14.5, 0], [-7.6, 0]] as const) {
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { uTime: kitLight.uTime },
+        transparent: !solid,
+        depthWrite: !!solid,
+        side: THREE.DoubleSide,
+        vertexShader: 'varying vec3 vP; void main() { vP = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }',
+        fragmentShader: `varying vec3 vP; uniform float uTime; ${noise}
+          void main() {
+            vec2 p = vP.xz * 0.32;
+            float a = fbm(p + vec2(uTime * 0.12, uTime * 0.05) + fbm(p * 1.7 - uTime * 0.09));
+            ${solid
+              ? `float b = fbm(vP.xz * 0.11 + 3.0);
+              float g = smoothstep(0.46, 1.05, a * 0.75 + b * 0.4 + 0.14 * n2(vP.xz * 2.6 + vec2(uTime * 1.4, -uTime * 2.1)));
+              vec3 c = mix(vec3(0.09, 0.055, 0.042), vec3(0.62, 0.17, 0.045), smoothstep(0.0, 0.55, g)) + vec3(1.5, 0.75, 0.2) * smoothstep(0.55, 1.0, g);
+              c = mix(vec3(0.36, 0.2, 0.13), c, exp(-0.017 * distance(vP, cameraPosition)));
+              gl_FragColor = vec4(c, 1.0);`
+              : `float g = smoothstep(0.4, 0.8, a) * ${y < -10 ? '0.6' : '0.42'}; gl_FragColor = vec4(${y < -10 ? 'vec3(0.42, 0.2, 0.11)' : 'vec3(0.36, 0.26, 0.21)'}, g);`}
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }`
+      });
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(DEEP + (solid ? 5 : 0.2), -END_Z + 3), mat);
+      m.rotation.x = -HP;
+      m.position.set(DEEP / 2 + (solid ? 2.4 : 0.05), y, END_Z / 2 + 1.4);
+      m.renderOrder = solid ? 0 : 1 + y * 0.01;
+      this.group.add(m);
+    }
+    const back = model((k) => {
+      k.box('matte', 0x77736b, DEEP + 4.4, 26, 0.3, DEEP / 2 + 2, -13.4, 2.9, 0, 0, 0, 0);
+    });
+    this.group.add(back);
+  }
+
+  private frame(): void {
+    for (let b = 0; b <= BAYS; b += 4) this.kit.put('column', DEEP - 0.1, 0, -b * BAY - 0.3);
+  }
+
+  // -------------------------------------------------- the end of it, the stairs, the roof
+
+  private stairs(): { stairDoor: THREE.Group; topDoor: THREE.Group; roof: THREE.Group; exitGlow: THREE.Mesh } {
+    const S = STAIR;
+    const zTop = TOP_DOOR_Z;
+    const shell = model((k) => {
+      const con = [0x8b8880, 0x827f77, 0x949188];
+      // The wall across the end of the floor, a door's width out of it; and down the tower under it, for when there's nothing else
+      const dx0 = 1.3;
+      const dx1 = 2.5;
+      const z = END_Z - 0.2;
+      k.box('matte', con[0], dx0 + 0.6, 34, 0.4, (dx0 - 0.6) / 2, 3.9 - 17, z, 0, 0, 0, 0);
+      k.box('matte', con[1], DEEP + 0.4 - dx1, 34, 0.4, (DEEP + 0.4 + dx1) / 2, 3.9 - 17, z, 0, 0, 0, 0);
+      k.box('matte', con[0], dx1 - dx0, 1.75, 0.4, (dx0 + dx1) / 2, 3.02, z, 0, 0, 0, 0);
+      k.box('matte', con[2], dx1 - dx0, 30, 0.4, (dx0 + dx1) / 2, -15.06, z, 0, 0, 0, 0);
+      // Its face to the corridor: the same walnut, a green-lit sign, a red frame
+      for (let i = 0; i < 5; i++) if (i !== 1) board(k, 'walnut', 0.72, 3.0, 0.03, dx1 + 0.45 + (i - (i > 1 ? 1 : 0)) * 0.74, 1.55, END_Z + 0.02);
+      board(k, 'walnut', 0.72, 3.0, 0.03, 0.72, 1.55, END_Z + 0.02);
+      for (const s of [dx0 - 0.05, dx1 + 0.05]) k.box('satin', 0x8f2a20, 0.12, 2.24, 0.5, s, 1.12, z, 0, 0, 0, 0.01);
+      k.box('satin', 0x8f2a20, dx1 - dx0 + 0.2, 0.12, 0.5, (dx0 + dx1) / 2, 2.2, z, 0, 0, 0, 0.01);
+      k.in((dx0 + dx1) / 2, 2.95, END_Z + 0.25, 0, 0, 0, () => exitBlade(k, 0.12));
+      // The stairs' own walls: block, painted to the shoulder
+      const len = Math.abs(zTop - END_Z) - 0.2;
+      const zc = (zTop + END_Z - 0.2) / 2;
+      const H = 8.3;
+      for (const [x, s] of [[S.x0 - 0.1, 1], [S.x1 + 0.1, -1]] as const) {
+        k.box('matte', 0x9a9c94, 0.2, H, len, x, H / 2 - 0.3, zc, 0, 0, 0, 0);
+        for (let j = 0; j < 40; j++) k.box('matte', 0x7f827a, 0.004, 0.008, len, x + s * 0.101, j * 0.2, zc, 0, 0, 0, 0);
+        k.cyl('satin', 0xb8322a, 0.024, 0.024, Math.hypot(S.run, S.rise), x + s * 0.18, S.rise / 2 + 0.95, S.foot - S.run / 2, Math.atan2(S.rise, S.run) - HP, 0, 0, 10);
+        for (let i = 0; i < 5; i++) {
+          const u = (i + 0.5) / 5;
+          k.rod('satin', 0xb8322a, [x + s * 0.18, u * S.rise + 0.93, S.foot - u * S.run], [x + s * 0.1, u * S.rise + 0.86, S.foot - u * S.run], 0.012, 6);
+        }
+      }
+      k.box('matte', 0x8b8880, S.x1 - S.x0, 0.2, len, (S.x0 + S.x1) / 2, 7.9, zc, 0, 0, 0, 0);
+      k.box('matte', 0x8b8880, S.x1 - S.x0 + 0.3, 4.4, 0.3, (S.x0 + S.x1) / 2, 5.95, END_Z - 0.25, 0, 0, 0, 0);
+      // The way up
+      k.box('matte', 0x77756e, S.x1 - S.x0, 0.2, Math.abs(S.foot - END_Z), (S.x0 + S.x1) / 2, -0.1, (S.foot + END_Z) / 2, 0, 0, 0, 0);
+      const rise = S.rise / S.steps;
+      const go = S.run / S.steps;
+      for (let i = 0; i < S.steps; i++) {
+        const y = (i + 1) * rise;
+        const zz = S.foot - (i + 0.5) * go;
+        k.box('matte', con[i % 3], S.x1 - S.x0, rise + 0.16, go + 0.01, (S.x0 + S.x1) / 2, y - rise / 2 - 0.08, zz, 0, 0, 0, 0);
+        k.box('satin', 0xd8a02a, S.x1 - S.x0 - 0.3, 0.006, 0.05, (S.x0 + S.x1) / 2, y + 0.002, zz + go / 2 - 0.03, 0, 0, 0, 0);
+      }
+      k.box('matte', 0x77756e, S.x1 - S.x0, 0.2, S.land + 0.2, (S.x0 + S.x1) / 2, S.rise - 0.1, zTop + S.land / 2, 0, 0, 0, 0);
+      // The head of it: the wall with the roof door in
+      const tx0 = 1.3;
+      const tx1 = 2.4;
+      k.box('matte', con[0], tx0 - S.x0 + 0.3, 3.6, 0.24, (S.x0 - 0.3 + tx0) / 2, S.rise + 1.5, zTop, 0, 0, 0, 0);
+      k.box('matte', con[1], S.x1 + 0.3 - tx1, 3.6, 0.24, (S.x1 + 0.3 + tx1) / 2, S.rise + 1.5, zTop, 0, 0, 0, 0);
+      k.box('matte', con[2], tx1 - tx0, 1.3, 0.24, (tx0 + tx1) / 2, S.rise + 2.75, zTop, 0, 0, 0, 0);
+      for (const x of [tx0, tx1]) k.box('satin', 0x3a4046, 0.07, 2.14, 0.3, x, S.rise + 1.07, zTop, 0, 0, 0, 0);
+      k.box('satin', 0x3a4046, tx1 - tx0 + 0.07, 0.07, 0.3, (tx0 + tx1) / 2, S.rise + 2.12, zTop, 0, 0, 0, 0);
+      // Painted to the shoulder, the line of it going up with the stairs; a landing's worth either end
+      const tilt = Math.atan2(S.rise, S.run);
+      const hyp = Math.hypot(S.run, S.rise);
+      for (const [x, s] of [[S.x0, 1], [S.x1, -1]] as const) {
+        k.box('satin', 0x4f6157, 0.006, 1.24, hyp, x + s * 0.004, S.rise / 2 + 0.62, S.foot - S.run / 2, tilt, 0, 0, 0);
+        k.box('satin', 0xd8a02a, 0.008, 0.07, hyp, x + s * 0.005, S.rise / 2 + 1.36, S.foot - S.run / 2, tilt, 0, 0, 0);
+        k.box('satin', 0x4f6157, 0.007, 1.36, 1.72, x + s * 0.0045, 0.62, S.foot + 0.86, 0, 0, 0, 0);
+        k.box('satin', 0xd8a02a, 0.009, 0.07, 1.72, x + s * 0.0055, 1.33, S.foot + 0.86, 0, 0, 0, 0);
+        k.box('satin', 0x4f6157, 0.007, 1.36, S.land + 0.45, x + s * 0.0045, S.rise + 0.62, zTop + S.land / 2 + 0.225, 0, 0, 0, 0);
+        k.box('satin', 0xd8a02a, 0.009, 0.07, S.land, x + s * 0.0055, S.rise + 1.33, zTop + S.land / 2, 0, 0, 0, 0);
+      }
+      // Bulkhead lamps in their cages, on the battery
+      for (const [x, s, y, zz] of [[S.x0, 1, 2.45, S.foot - 0.7], [S.x1, -1, 4.75, S.foot - 4.2], [S.x0, 1, S.rise + 2.3, zTop + 1.2]] as const) {
+        k.box('satin', 0x2f3337, 0.06, 0.2, 0.36, x + s * 0.03, y, zz, 0, 0, 0, 0.01);
+        for (const dz of [-0.09, 0, 0.09]) k.box('metal', G.gun, 0.012, 0.18, 0.012, x + s * 0.115, y, zz + dz, 0, 0, 0, 0);
+        k.cyl('metal', 0x9aa2a8, 0.012, 0.012, 7.9 - y, x + s * 0.03, (7.9 + y) / 2, zz, 0, 0, 0, 6);
+      }
+      // What's been shaken down on to them
+      const q = dice(5);
+      for (let i = 0; i < 46; i++) {
+        const u = q();
+        const zz = u < 0.3 ? S.foot + q() * 1.6 : S.foot - q() * S.run;
+        const up = Math.max(0, S.foot - zz);
+        const y = up <= 0 ? 0 : (Math.floor((up / S.run) * S.steps) + 1) * (S.rise / S.steps);
+        const d = 0.03 + q() * q() * 0.16;
+        k.box('matte', [0x9a978e, 0x7d7972, 0xb4b0a6][i % 3], d, d * 0.6, d * 0.8, S.x0 + 0.15 + q() * (S.x1 - S.x0 - 0.3), y + d * 0.28, zz, 0, q() * 6, (q() - 0.5) * 0.3, 0);
+      }
+      k.in(S.x0 + 0.2, 0, S.foot + 1.2, 0, HP, 0, () => extinguisher(k));
+      // A pipe up the corner, a conduit, a bulkhead lamp gone out
+      k.cyl('satin', 0x8f2a20, 0.05, 0.05, 8.2, S.x1 - 0.12, 3.9, END_Z - 0.42, 0, 0, 0, 12);
+      k.cyl('metal', 0x9aa2a8, 0.016, 0.016, 8.2, S.x0 + 0.06, 3.9, END_Z - 0.6, 0, 0, 0, 8);
+      k.box('satin', 0xd8d4c8, 0.12, 0.2, 0.34, S.x0 + 0.06, S.rise + 1.9, zTop + 1.4, 0, 0, 0, 0.02);
+    });
+    const kitIn = (g: THREE.Object3D): void => g.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mm = m.material as THREE.Material;
+      m.castShadow = m.receiveShadow = !mm.transparent;
+    });
+    kitIn(shell);
+    this.group.add(shell);
+    // Colliders: the end wall round its door, the stairs' sides
+    this.wall(-0.6, 1.3, 0, 3.9, END_Z - 0.4, END_Z, false);
+    this.wall(2.5, DEEP + 0.4, 0, 3.9, END_Z - 0.4, END_Z, false);
+    this.wall(1.3, 2.5, 2.14, 3.9, END_Z - 0.4, END_Z, false);
+    this.wall(S.x0 - 0.3, S.x0, 0, 8, zTop, END_Z - 0.3, false);
+    this.wall(S.x1, S.x1 + 0.3, 0, 8, zTop, END_Z - 0.3, false);
+    this.wall(S.x0 - 0.3, 1.3, S.rise, S.rise + 3, zTop - 0.12, zTop + 0.12, false);
+    this.wall(2.4, S.x1 + 0.3, S.rise, S.rise + 3, zTop - 0.12, zTop + 0.12, false);
+    this.proxy(DEEP + 1, 8, 0.4, DEEP / 2, 4, END_Z - 3, 'concrete');
+
+    const door = (w: number, col: number, bar: boolean): THREE.Group => {
+      const g = model((k) => {
+        k.box('satin', col, w, 2.1, 0.05, w / 2, 1.05, 0, 0, 0, 0, 0.008);
+        for (const s of [-1, 1]) {
+          k.box('satin', col, w - 0.24, 0.8, 0.006, w / 2, 0.55, s * 0.027, 0, 0, 0, 0);
+          k.box('metal', G.steel, w - 0.06, 0.22, 0.004, w / 2, 0.14, s * 0.027, 0, 0, 0, 0);
+        }
+        if (bar) {
+          k.cyl('metal', G.steel, 0.018, 0.018, w - 0.2, w / 2, 1.02, 0.09, 0, 0, HP, 12);
+          for (const x of [0.12, w - 0.12]) k.box('satin', 0x2a2d31, 0.07, 0.14, 0.08, x, 1.02, 0.06, 0, 0, 0, 0.01);
+          k.print('fireDoor', 0.16, 0.16, w / 2, 1.62, 0.028);
+        }
+        for (const y of [0.3, 1.05, 1.8]) k.cyl('metal', G.steel, 0.014, 0.014, 0.12, 0, y, 0.03, 0, 0, 0, 8);
+      });
+      kitIn(g);
+      this.group.add(g);
+      return g;
+    };
+    const stairDoor = door(1.2, 0x8f2a20, true);
+    stairDoor.position.set(1.3, 0.01, END_Z - 0.05);
+    const topDoor = door(1.1, 0x5b6670, true);
+    topDoor.position.set(1.3, S.rise + 0.01, zTop + 0.02);
+
+    // The lamps' own light (theirs is off the battery, not the mains)
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xffedcf, toneMapped: false });
+    const halo = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffc987, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 });
+    for (const [x, s, y, zz] of [[S.x0, 1, 2.45, S.foot - 0.7], [S.x1, -1, 4.75, S.foot - 4.2], [S.x0, 1, S.rise + 2.3, zTop + 1.2]] as const) {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.13, 0.28), lampMat);
+      l.position.set(x + s * 0.075, y, zz);
+      const h = new THREE.Sprite(halo);
+      h.position.set(x + s * 0.2, y, zz);
+      h.scale.setScalar(1.3);
+      this.group.add(l, h);
+    }
+
+    // What it says on the wall
+    const say = cv(512, 512, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      g.fillStyle = 'rgba(232,226,208,0.92)';
+      g.textAlign = 'center';
+      g.font = '900 150px "Arial Black",Arial,sans-serif';
+      g.fillText('ROOF', w / 2, 190, 470);
+      g.font = '800 44px Arial,sans-serif';
+      g.fillText('CAMO COMPANY', w / 2, 262, 440);
+      g.lineWidth = 34;
+      g.lineCap = 'butt';
+      g.strokeStyle = g.fillStyle;
+      g.beginPath();
+      g.moveTo(130, 460);
+      g.lineTo(350, 330);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(262, 318);
+      g.lineTo(372, 318);
+      g.lineTo(340, 418);
+      g.stroke();
+      // (stencilled: the paint's thin)
+      g.globalCompositeOperation = 'destination-out';
+      const r = dice(77);
+      for (let i = 0; i < 900; i++) {
+        g.globalAlpha = r() * 0.6;
+        g.fillRect(r() * w, r() * h, 1 + r() * 5, 1 + r() * 2);
+      }
+    });
+    const stencil = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 1.35), insideLight(new THREE.MeshStandardMaterial({ map: tex(say), transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 })));
+    stencil.position.set(S.x1 - 0.004, 2.55, S.foot + 0.6);
+    stencil.rotation.y = -HP;
+    this.group.add(stencil);
+
+    // Daylight round the edges of it
+    const c = cv(128, 256, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      g.shadowColor = '#fff';
+      g.shadowBlur = 16;
+      g.strokeStyle = '#fff';
+      g.lineWidth = 5;
+      g.strokeRect(22, 20, w - 44, h - 40);
+      g.strokeRect(22, 20, w - 44, h - 40);
+    });
+    const exitGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.45), new THREE.MeshBasicMaterial({ map: tex(c), color: 0xffd6a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    exitGlow.position.set(1.85, S.rise + 1.06, zTop + 0.09);
+    this.group.add(exitGlow);
+
+    // The roof: enough of it for the look he gets
+    const roof = model((k) => {
+      k.box('matte', 0x77736c, 100, 0.3, 90, 40, S.rise - 0.16, zTop - 45, 0, 0, 0, 0);
+      k.box('matte', 0x77736c, 100, 0.3, Math.abs(zTop) + 24, 51.2, S.rise - 0.16, zTop / 2 + 12, 0, 0, 0, 0);
+      for (const [x, z, w, d] of [[-9.6, zTop - 45, 0.4, 90]] as const) k.box('matte', 0x8b8881, w, 0.7, d, x, S.rise + 0.2, z, 0, 0, 0, 0);
+      // Joints in it, a yellow line to the runway, lamps along that
+      for (let i = 0; i < 18; i++) k.box('matte', 0x4e4b46, 60, 0.004, 0.05, 20, S.rise, zTop - 4 - i * 5, 0, 0, 0, 0);
+      for (let i = 0; i < 12; i++) k.box('matte', 0x4e4b46, 0.05, 0.004, 90, -5 + i * 5, S.rise, zTop - 45, 0, 0, 0, 0);
+      for (let i = 0; i < 22; i++) k.box('matte', 0xd8a02a, 0.2, 0.006, 2.2, 6.5, S.rise + 0.002, zTop - 2 - i * 4, 0, 0, 0, 0);
+      for (let i = 0; i < 12; i++) {
+        k.cyl('metal', 0x5b636b, 0.09, 0.12, 0.2, 14, S.rise + 0.1, zTop - 6 - i * 7, 0, 0, 0, 12);
+        k.ball('glow', 0xffd48a, 0.09, 14, S.rise + 0.24, zTop - 6 - i * 7);
+      }
+      const r = dice(29);
+      const y0 = S.rise;
+      // Patched and repatched; standing water in the low places, with the morning in it
+      for (let i = 0; i < 26; i++) k.box('matte', [0x6b6761, 0x827e76, 0x5f5b55][i % 3], 1.5 + r() * 5, 0.004, 1.5 + r() * 5, -7 + r() * 34, y0 + 0.001 + i * 0.0004, zTop - 3 - r() * 60, 0, r() * 0.3, 0, 0);
+      for (const [x, z, w, d] of [[-2.4, -13, 2.6, 5], [1.4, -22, 3.4, 4], [-3.6, -31, 2.4, 7], [4.6, -34, 4, 3.4], [9, -16, 3, 2.2]] as const) {
+        for (let i = 0; i < 6; i++) k.cyl('metal', 0x8d8078, 1, 1, 0.004, x + (r() - 0.5) * w * 0.6, y0 + 0.013 + i * 0.0006, zTop + z + (r() - 0.5) * d * 0.6, 0, r() * 3, 0, 22, false);
+      }
+      // The parapet's cap and its rail
+      k.box('metal', 0x9aa0a4, 0.56, 0.05, 90, -9.6, y0 + 0.57, zTop - 45, 0, 0, 0, 0);
+      for (const y of [0.85, 1.15]) k.cyl('metal', 0x8a9096, 0.022, 0.022, 90, -9.6, y0 + y, zTop - 45, HP, 0, 0, 8);
+      for (let i = 0; i < 46; i++) k.cyl('metal', 0x8a9096, 0.02, 0.02, 0.62, -9.6, y0 + 0.87, zTop - 1 - i * 2, 0, 0, 0, 7);
+      // Ducts along to the units, on their feet, with the bends in them
+      const duct = (x: number, z0: number, z1: number, h: number): void => {
+        const L = z0 - z1;
+        k.box('metal', 0xa2a9ae, 0.8, 0.62, L, x, y0 + h, zTop + (z0 + z1) / 2, 0, 0, 0, 0.01);
+        for (let i = 0; i <= L / 1.5; i++) {
+          k.box('metal', 0x7f878c, 0.86, 0.68, 0.04, x, y0 + h, zTop + z0 - i * 1.5, 0, 0, 0, 0);
+          if (i % 2) for (const q of [-1, 1]) k.box('satin', 0x3a4046, 0.05, h, 0.05, x + q * 0.38, y0 + h / 2, zTop + z0 - i * 1.5, 0, 0, 0, 0);
+        }
+      };
+      duct(-6.2, -11.5, -26, 0.75);
+      duct(-6.2, -31, -44, 0.75);
+      k.box('metal', 0xa2a9ae, 3.4, 0.62, 0.8, -7.6, y0 + 0.75, zTop - 26.2, 0, 0, 0, 0.01);
+      for (const x of [-3.9, -3.62, -3.4]) k.cyl('satin', x < -3.8 ? 0x8f2a20 : 0xb0b6ba, 0.05, 0.05, 44, x, y0 + 0.2, zTop - 30, HP, 0, 0, 9);
+      for (let i = 0; i < 15; i++) k.box('satin', 0x3a4046, 0.9, 0.06, 0.1, -3.64, y0 + 0.12, zTop - 9 - i * 3, 0, 0, 0, 0);
+      // Vents, hatches, a run of cowls
+      for (const [x, z] of [[3.6, -8.6], [-1.2, -18.5], [8.8, -24], [2.2, -29], [11.5, -10]] as const) {
+        k.cyl('metal', 0x9aa2a8, 0.2, 0.2, 0.8, x, y0 + 0.4, zTop + z, 0, 0, 0, 16);
+        k.cyl('metal', 0x8a9298, 0.02, 0.36, 0.22, x, y0 + 0.98, zTop + z, 0, 0, 0, 18);
+        k.cyl('satin', 0x2f3337, 0.31, 0.31, 0.04, x, y0 + 0.86, zTop + z, 0, 0, 0, 18);
+      }
+      // The mast: lattice, its guys, a red lamp at the head and dishes part way up
+      const mx = -7.4;
+      const mz = zTop - 37;
+      for (const [ax, az] of [[-0.3, -0.3], [0.3, -0.3], [0.3, 0.3], [-0.3, 0.3]]) k.rod('metal', 0xb04a3a, [mx + ax, y0, mz + az], [mx + ax * 0.3, y0 + 17, mz + az * 0.3], 0.035, 6);
+      for (let i = 0; i < 17; i++) {
+        const w0 = 0.3 * (1 - 0.7 * (i / 17));
+        const w1 = 0.3 * (1 - 0.7 * ((i + 1) / 17));
+        const c = Math.floor(i / 3) % 2 ? 0xd8d4c8 : 0xb04a3a;
+        for (const [ax, az, bx, bz] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]]) k.rod('metal', c, [mx + ax * w0, y0 + i, mz + az * w0], [mx + bx * w1, y0 + i + 1, mz + bz * w1], 0.014, 5);
+      }
+      for (const [gx, gz] of [[5, 4], [5, -5], [-1.8, 7]]) k.rod('satin', 0x22262b, [mx, y0 + 13, mz], [mx + gx, y0, mz + gz], 0.012, 4);
+      k.ball('glow', 0xff4030, 0.16, mx, y0 + 17.2, mz);
+      for (const [y, a] of [[7.5, 0.4], [9.6, 2.2]]) {
+        k.cyl('satin', 0xe4e2da, 0.62, 0.62, 0.2, mx + Math.cos(a) * 0.5, y0 + y, mz + Math.sin(a) * 0.5, HP, 0, a + HP, 24);
+      }
+      for (let i = 0; i < 6; i++) k.box('satin', 0xe4e2da, 0.24, 1.5, 0.12, mx + Math.cos(i) * 0.42, y0 + 14.4, mz + Math.sin(i) * 0.42, 0, -i, 0, 0.02);
+    });
+    for (const [x, z, a] of [[-6.3, -9.4, HP], [-6.4, -28.6, HP], [6.8, -13, 0.1], [22, -20, 0.2], [13.5, -30, HP]] as const) {
+      const u = this.plantUnit();
+      u.position.set(x, S.rise, zTop + z);
+      u.rotation.y = a;
+      roof.add(u);
+    }
+    kitIn(roof);
+    roof.visible = false;
+    this.group.add(roof);
+    return { stairDoor, topDoor, roof, exitGlow };
+  }
+
+  // --------------------------------------------------------------- outside
+
+  private outside(): THREE.Group {
+    const g = new THREE.Group();
+    // The same sunrise and the same city as from the roof, the tower turned so its long side's down −z
+    const turn = new THREE.Group();
+    turn.rotation.y = -HP;
+    turn.position.set(52, 0, -240);
+    const town = city();
+    turn.add(town.group);
+    const low = new DawnClouds(-190, 60, 420, 2600, 3, { x: -110, z: 0, r: 520 }, 0.9);
+    const far = new DawnClouds(330, 90, 460, 2600, 7, null, 1.0);
+    turn.add(low.mesh, far.mesh);
+    g.add(turn);
+    const dome = skyDome();
+    g.add(dome);
+    g.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (m?.uniforms?.uSun) m.uniforms.uSun.value.copy(SUN2);
+    });
+    const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffa860, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true, opacity: 0.7 }));
+    flare.scale.setScalar(1500);
+    flare.position.copy(SUN2).multiplyScalar(7000);
+    g.add(flare);
+    void SUN;
+    this.group.add(g);
+    return g;
+  }
+
+  private light(): { sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight } {
+    const sun = new THREE.DirectionalLight(0xffa45c, 5.2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 1024);
+    const c = sun.shadow.camera as THREE.OrthographicCamera;
+    c.left = -17;
+    c.right = 17;
+    c.top = 9;
+    c.bottom = -9;
+    c.near = 5;
+    c.far = 170;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.03;
+    this.group.add(sun, sun.target);
+    const hemi = new THREE.HemisphereLight(0xb4c2e2, 0xa07c66, 2.3);
+    this.group.add(hemi);
+    kitLight.uPower.value = 1;
+    kitLight.uSky.value = 1;
+    kitLight.uFlash.value = 0;
+    return { sun, hemi };
+  }
+}

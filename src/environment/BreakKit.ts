@@ -1,0 +1,585 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices } from '../core/mergeVertices';
+import { atriumReflection } from './GalleryKit';
+
+/**
+ * BreakKit — a place put together out of loose parts: every panel, pane,
+ * tile, slab of floor and chair in it is a part of its own, stood where it
+ * belongs until something lets go of it. Then it falls, or it's thrown, and
+ * comes down on whatever's still there to come down on.
+ *
+ * Each kind of part is modelled once and drawn as many times as there are of
+ * it (one draw a material, however many), so a hundred bays of building cost
+ * a few dozen draws, and only the parts on the move cost anything to run.
+ *
+ * What the light does this far in from the glass is worked out in the
+ * shader: the sky through the windows gets weaker into the building.
+ */
+
+const V = (x = 0, y = 0, z = 0): THREE.Vector3 => new THREE.Vector3(x, y, z);
+
+// -------------------------------------------------------------- the finishes
+
+/** Shared by every material here: the ceiling lights being on (1) or dead (0), and how strong the sky is through the glass. */
+export const kitLight = {
+  uPower: { value: 1 },
+  uSky: { value: 1 },
+  /** Seconds, for what flickers. */
+  uTime: { value: 0 },
+  uFlash: { value: 0 }
+};
+
+/** The sky's light falling off into the building, and the ceiling lights' over it while there's power. */
+export function insideLight<T extends THREE.Material>(m: T): T {
+  m.userData.inside = true;
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, kitLight);
+    s.vertexShader =
+      'varying vec3 vIn;\nvarying float vUp;\n' +
+      s.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+  vec4 inW = vec4(transformed, 1.0);
+  vec3 inN = normal;
+  #ifdef USE_INSTANCING
+    inW = instanceMatrix * inW;
+    inN = mat3(instanceMatrix) * inN;
+  #endif
+  vIn = (modelMatrix * inW).xyz;
+  vUp = normalize(mat3(modelMatrix) * inN + vec3(0.0, 1e-5, 0.0)).y;`
+      );
+    s.fragmentShader =
+      'varying vec3 vIn;\nvarying float vUp;\nuniform float uPower;\nuniform float uSky;\nuniform float uFlash;\nuniform float uTime;\n' +
+      s.fragmentShader.replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+  {
+    float deep = clamp(vIn.x / 10.0, 0.0, 1.0);
+    // (outside, or down in the broken side of the tower, it has the whole sky)
+    float open = max(smoothstep(0.1, -0.6, vIn.x), smoothstep(-0.6, -2.5, vIn.y) * 0.75);
+    float sky = mix(mix(1.0, mix(0.4, 0.2, uPower), pow(deep, 0.62)), 1.15, open) * uSky * 0.62;
+    // Down between the storeys: no sun, less and less sky, and what's burning at the bottom
+    float pit = step(0.03, vIn.x) * step(vIn.x, 10.2) * smoothstep(-0.6, -3.2, vIn.y);
+    reflectedLight.directDiffuse *= 1.0 - 0.9 * pit;
+    reflectedLight.directSpecular *= 1.0 - 0.9 * pit;
+    sky *= mix(1.0, 0.75 * exp(vIn.y * 0.055), pit);
+    // Up in the angle of the ceiling, and along the foot of the wall, less of it gets there
+    float nook = 0.7 + 0.3 * smoothstep(0.0, 0.35, vIn.y) * smoothstep(3.7, 2.7, vIn.y);
+    reflectedLight.indirectDiffuse *= sky * mix(nook, 1.0, open);
+    vec3 lamp = vec3(1.0, 0.83, 0.62) * uPower * (1.0 - open) * (0.34 + 0.24 * max(vUp, 0.0) + 0.1 * abs(vUp)) * smoothstep(-0.4, 0.3, vIn.y);
+    reflectedLight.indirectDiffuse += lamp * diffuseColor.rgb;
+    reflectedLight.indirectDiffuse += vec3(1.0, 0.72, 0.42) * uFlash * diffuseColor.rgb;
+    float lick = 0.75 + 0.25 * sin(uTime * 7.0 + vIn.z * 0.7) * sin(uTime * 4.3 + vIn.z * 0.31 + vIn.x);
+    reflectedLight.indirectDiffuse += vec3(1.0, 0.34, 0.08) * pit * smoothstep(-1.5, -20.0, vIn.y) * (0.75 - 0.5 * vUp) * lick * 1.9 * diffuseColor.rgb;
+  }`
+      );
+  };
+  m.customProgramCacheKey = () => 'inside';
+  return m;
+}
+
+export type Fin = 'matte' | 'satin' | 'metal' | 'glow' | 'glass';
+let fins: Record<Fin, THREE.Material> | null = null;
+export function kitMats(): Record<Fin, THREE.Material> {
+  if (fins) return fins;
+  const e = atriumReflection();
+  const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+  // (what's lit is lit off the mains)
+  glow.onBeforeCompile = (s) => {
+    s.uniforms.uPower = kitLight.uPower;
+    s.fragmentShader = 'uniform float uPower;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= 0.045 + 0.955 * uPower;');
+  };
+  return (fins = {
+    matte: insideLight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 })),
+    satin: insideLight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, envMap: e, envMapIntensity: 0.22 })),
+    metal: insideLight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.85, envMap: e, envMapIntensity: 0.6 })),
+    glow,
+    glass: new THREE.MeshStandardMaterial({ color: 0xcfe2ea, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.14, depthWrite: false, envMap: e, envMapIntensity: 0.7 })
+  });
+}
+
+// ------------------------------------------------------------------- baking
+
+interface Surface {
+  mat: THREE.Material;
+  geo: THREE.BufferGeometry;
+}
+
+const strip = (g: THREE.BufferGeometry, keep: string[]): void => {
+  for (const a of Object.keys(g.attributes)) if (!keep.includes(a)) g.deleteAttribute(a);
+};
+
+/** A model, however it was put together, as one geometry a material: plain colours go on the vertices, and share the kit's own finishes. */
+export function bake(root: THREE.Object3D): Surface[] {
+  root.updateMatrixWorld(true);
+  const M = kitMats();
+  const by = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const put = (mat: THREE.Material, g: THREE.BufferGeometry): void => {
+    const l = by.get(mat);
+    if (l) l.push(g);
+    else by.set(mat, [g]);
+  };
+  const looks = new Map<string, THREE.Material>();
+  const c = new THREE.Color();
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.visible || !m.geometry) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const whole = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    whole.applyMatrix4(m.matrixWorld);
+    if (m.matrixWorld.determinant() < 0) {
+      // (mirrored: its faces the right way out again)
+      for (const a of Object.values(whole.attributes)) {
+        const b = a as THREE.BufferAttribute;
+        for (let i = 0; i < b.count; i += 3) for (let k = 0; k < b.itemSize; k++) {
+          const u = b.getComponent(i + 1, k);
+          b.setComponent(i + 1, k, b.getComponent(i + 2, k));
+          b.setComponent(i + 2, k, u);
+        }
+      }
+    }
+    if (!whole.attributes.normal) whole.computeVertexNormals();
+    mats.forEach((mat, mi) => {
+      let g = whole;
+      if (mats.length > 1) {
+        const parts: number[] = [];
+        for (const gr of m.geometry.groups) if (gr.materialIndex === mi) for (let i = 0; i < gr.count; i++) parts.push(gr.start + i);
+        if (!parts.length) return;
+        g = new THREE.BufferGeometry();
+        for (const [n, a] of Object.entries(whole.attributes)) {
+          const b = a as THREE.BufferAttribute;
+          const d = new Float32Array(parts.length * b.itemSize);
+          parts.forEach((from, i) => {
+            for (let k = 0; k < b.itemSize; k++) d[i * b.itemSize + k] = b.getComponent(from, k);
+          });
+          g.setAttribute(n, new THREE.BufferAttribute(d, b.itemSize));
+        }
+      }
+      const s = mat as THREE.MeshStandardMaterial;
+      const kit = mat.userData.kit as string | undefined;
+      const n = g.attributes.position.count;
+      const paint = (col: THREE.Color): void => {
+        const had = (kit || s.vertexColors) ? (g.attributes.color as THREE.BufferAttribute | undefined) : undefined;
+        const d = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) {
+          d[i * 3] = col.r * (had ? had.getX(i) : 1);
+          d[i * 3 + 1] = col.g * (had ? had.getY(i) : 1);
+          d[i * 3 + 2] = col.b * (had ? had.getZ(i) : 1);
+        }
+        g.setAttribute('color', new THREE.BufferAttribute(d, 3));
+        strip(g, ['position', 'normal', 'color']);
+      };
+      if (kit === 'glass' || (mat.transparent && !s.map && s.opacity < 0.6)) {
+        strip(g, ['position', 'normal']);
+        put(M.glass, g);
+      } else if (kit && kit !== 'label' && kit !== 'lit') {
+        paint(c.setRGB(1, 1, 1));
+        put(M[(kit === 'fluid' ? 'satin' : kit) as Fin], g);
+      } else if (!s.map && !mat.transparent && !(mat as THREE.ShaderMaterial).isShaderMaterial) {
+        const lit = s.emissive && s.emissive.getHex() !== 0 && s.emissiveIntensity > 0.2;
+        if (lit || (mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+          paint(lit ? c.copy(s.emissive).multiplyScalar(Math.min(1.2, s.emissiveIntensity)) : c.copy(s.color));
+          put(M.glow, g);
+        } else {
+          paint(c.copy(s.color));
+          put((s.metalness ?? 0) > 0.45 ? M.metal : (s.roughness ?? 0.8) < 0.55 || (mat as THREE.MeshPhongMaterial).shininess > 40 ? M.satin : M.matte, g);
+        }
+      } else {
+        // One with a picture on it: its own material, the same one for every copy that looks the same
+        const key = [mat.type, s.map?.uuid, s.color?.getHexString(), s.opacity, s.side, kit].join('|');
+        let own = looks.get(key);
+        if (!own) {
+          own = mat;
+          // (in the same light as the rest of it)
+          if (!mat.userData.inside && kit !== 'lit' && ((s as THREE.MeshStandardMaterial).isMeshStandardMaterial || (mat as THREE.MeshLambertMaterial).isMeshLambertMaterial)) own = insideLight(mat.clone());
+          looks.set(key, own);
+        }
+        if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+        if (s.vertexColors && g.attributes.color) strip(g, ['position', 'normal', 'uv', 'color']);
+        else strip(g, ['position', 'normal', 'uv']);
+        put(own, g);
+      }
+    });
+  });
+  const out: Surface[] = [];
+  for (const [mat, list] of by) {
+    const one = list.length > 1 ? mergeGeometries(list, false) : list[0];
+    if (!one) continue;
+    out.push({ mat, geo: mergeVertices(one, 1e-4) });
+  }
+  return out;
+}
+
+// -------------------------------------------------------------------- parts
+
+export const STILL = 0;
+/** About to go: counting down. */
+export const DUE = 1;
+export const FLY = 2;
+/** Come to rest somewhere it didn't start. */
+export const REST = 3;
+export const GONE = 4;
+
+export interface Part {
+  kind: Kind;
+  i: number;
+  p: THREE.Vector3;
+  q: THREE.Quaternion;
+  s: THREE.Vector3;
+  v: THREE.Vector3;
+  /** How it's turning (rad/s, about each axis of the world). */
+  w: THREE.Vector3;
+  state: number;
+  /** Seconds till it goes, while it's due; since it went, after. */
+  t: number;
+  /** What it does when its time comes (let go of, if nothing else): the push it's given. */
+  push: THREE.Vector3 | null;
+  /** Down a little, and tipping, before it goes: how far (m). */
+  sag: number;
+  /** Where that leaves it, to be drawn. */
+  m: Float32Array;
+}
+
+export type Fall = 'floor' | 'ceiling' | 'wall' | 'thing' | 'glass' | 'stays';
+
+export interface KindOpts {
+  /** How it behaves when what it's on goes. */
+  fall?: Fall;
+  shadow?: boolean;
+  /** Light stuff's thrown further, and heavy stuff not as far (1). */
+  light?: number;
+  order?: number;
+  /** How far off it's drawn (110). */
+  far?: number;
+  /** Only there to be seen once what's in front of it's gone. */
+  behind?: boolean;
+}
+
+export class Kind {
+  readonly parts: Part[] = [];
+  readonly meshes: THREE.InstancedMesh[] = [];
+  dirty = true;
+  /** Middle of it above its origin, and how far it reaches from there. */
+  readonly mid = V();
+  reach = 0.5;
+  /** Half of its smallest side: how high its middle is off the floor, lying flat. */
+  thin = 0.05;
+  constructor(readonly name: string, readonly surfaces: Surface[], readonly o: KindOpts) {
+    const box = new THREE.Box3();
+    for (const s of surfaces) {
+      s.geo.computeBoundingBox();
+      box.union(s.geo.boundingBox!);
+    }
+    box.getCenter(this.mid);
+    const d = box.getSize(V());
+    this.reach = d.length() / 2;
+    this.thin = Math.max(0.02, Math.min(d.x, d.y, d.z) / 2);
+  }
+}
+
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _a = V();
+const _b = V();
+const GRAV = 15;
+
+export class BreakKit {
+  readonly kinds = new Map<string, Kind>();
+  readonly group = new THREE.Group();
+  private readonly moving: Part[] = [];
+  /** Lying somewhere they didn't start. */
+  readonly rested: Part[] = [];
+  /** Where he is along it, and how far the end of it's come: what's worth drawing. */
+  private eye = 0;
+  private front = 1e9;
+  private shownAt = 1e9;
+  /** What's under a thing at (x, z): the floor's height there, or −Infinity where there's none left. */
+  floorAt: (x: number, z: number) => number = () => 0;
+  /** Something heavy's come down (or hit something): where, how fast, what. */
+  onLand: ((p: Part, speed: number) => void) | null = null;
+  onGo: ((p: Part) => void) | null = null;
+
+  /** A kind of part, from a model of it (its own origin where it's put). */
+  kind(name: string, model: THREE.Object3D, o: KindOpts = {}): Kind {
+    const k = new Kind(name, bake(model), o);
+    this.kinds.set(name, k);
+    return k;
+  }
+
+  /** One of it, there: turned about Y. */
+  put(name: string, x: number, y: number, z: number, ry = 0, o: { rx?: number; rz?: number; s?: number | [number, number, number] } = {}): Part {
+    const k = this.kinds.get(name);
+    if (!k) throw new Error(`no part called ${name}`);
+    const s = o.s ?? 1;
+    const p: Part = {
+      kind: k,
+      i: k.parts.length,
+      p: V(x, y, z),
+      q: new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rx ?? 0, ry, o.rz ?? 0, 'YXZ')),
+      s: typeof s === 'number' ? V(s, s, s) : V(...s),
+      v: V(),
+      w: V(),
+      state: STILL,
+      t: 0,
+      push: null,
+      sag: 0,
+      m: new Float32Array(16)
+    };
+    k.parts.push(p);
+    return p;
+  }
+
+  /** Everything put where it's going: made ready to draw. */
+  finish(): THREE.Group {
+    for (const k of this.kinds.values()) {
+      const n = k.parts.length;
+      if (!n) continue;
+      for (const s of k.surfaces) {
+        const m = new THREE.InstancedMesh(s.geo, s.mat, n);
+        m.frustumCulled = false;
+        const clear = s.mat.transparent;
+        m.castShadow = (k.o.shadow ?? true) && !clear && s.mat !== kitMats().glow;
+        m.receiveShadow = !clear;
+        m.renderOrder = k.o.order ?? (clear ? 3 : 0);
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        m.name = k.name;
+        k.meshes.push(m);
+        this.group.add(m);
+      }
+      for (const p of k.parts) this.draw(p);
+    }
+    this.flush();
+    return this.group;
+  }
+
+  private draw(p: Part): void {
+    p.kind.dirty = true;
+    _m.compose(p.p, p.q, p.s).toArray(p.m);
+  }
+
+  /** What's worth drawing: he's at `z` (going −z); it's all gone behind `front`. */
+  look(z: number, front = 1e9, cam: THREE.Vector3 | null = null): void {
+    this.eye = z;
+    this.cam = cam;
+    this.front = front;
+    if (Math.abs(z - this.shownAt) > 2) {
+      this.shownAt = z;
+      for (const k of this.kinds.values()) k.dirty = true;
+    }
+  }
+
+  private cam: THREE.Vector3 | null = null;
+  private readonly tmp = V();
+
+  /** Everything within sight, packed to the front of what's drawn. (`all`: the lot, to have it all sent to the card.) */
+  flush(all = false): void {
+    for (const k of this.kinds.values()) {
+      if (!k.dirty && !all) continue;
+      k.dirty = false;
+      if (!k.meshes.length) continue;
+      const lo = this.eye - (k.o.far ?? (k.o.fall === 'thing' ? 62 : 112));
+      const hi = this.eye + (k.o.fall === 'stays' ? 66 : 34);
+      const first = k.meshes[0].instanceMatrix.array as Float32Array;
+      let n = 0;
+      for (const p of k.parts) {
+        if (p.state === GONE) continue;
+        if (!all && (p.p.z < lo || p.p.z > hi || (k.o.behind && p.p.z < this.front - 5))) continue;
+        // (nothing in the air right across his eyes)
+        if (p.state === FLY && this.cam && this.middle(p, this.tmp).distanceTo(this.cam) < k.reach * 0.6 + 0.35) continue;
+        first.set(p.m, n * 16);
+        n++;
+      }
+      k.meshes.forEach((im, i) => {
+        if (i) (im.instanceMatrix.array as Float32Array).set(first.subarray(0, n * 16));
+        im.count = n;
+        im.visible = n > 0;
+        im.instanceMatrix.clearUpdateRanges();
+        im.instanceMatrix.addUpdateRange(0, n * 16);
+        im.instanceMatrix.needsUpdate = true;
+      });
+    }
+  }
+
+  /** The middle of a part, in the world. */
+  middle(p: Part, out = V()): THREE.Vector3 {
+    return out.copy(p.kind.mid).multiply(p.s).applyQuaternion(p.q).add(p.p);
+  }
+
+  /** Gone, there and then (a pane that's shattered). */
+  drop(p: Part): void {
+    if (p.state === GONE) return;
+    p.state = GONE;
+    this.draw(p);
+  }
+
+  /** Put somewhere else, still. */
+  place(p: Part, x: number, y: number, z: number, ry = 0): void {
+    p.p.set(x, y, z);
+    p.q.setFromEuler(new THREE.Euler(0, ry, 0));
+    p.state = STILL;
+    this.draw(p);
+  }
+
+  redraw(p: Part): void {
+    this.draw(p);
+  }
+
+  /** It'll go in `t` seconds, sagging `sag` metres first; `push` what it's given when it does. */
+  due(p: Part, t: number, push: THREE.Vector3 | null = null, sag = 0): void {
+    if (p.state === GONE || p.kind.o.fall === 'stays') return;
+    if (p.state === DUE) {
+      if (t < p.t) p.t = t;
+      return;
+    }
+    const wasOff = p.state === STILL;
+    p.state = DUE;
+    p.t = t;
+    p.push = push;
+    p.sag = sag;
+    if (wasOff || !this.moving.includes(p)) this.moving.push(p);
+  }
+
+  /** Thrown: this fast, turning over this hard. */
+  throw(p: Part, v: THREE.Vector3, spin = 4): void {
+    if (p.state === GONE || p.kind.o.fall === 'stays') return;
+    if (p.state === STILL || p.state === REST) this.moving.push(p);
+    p.state = FLY;
+    p.t = 0;
+    p.v.copy(v);
+    p.w.set((Math.random() - 0.5) * 2 * spin, (Math.random() - 0.5) * 1.4 * spin, (Math.random() - 0.5) * 2 * spin);
+    this.onGo?.(p);
+  }
+
+  /**
+   * A blast at `at`: everything within `r` of it thrown out from it, harder
+   * the nearer it was. `which` picks what goes (a floor only where it's
+   * meant to). Returns how many went.
+   */
+  blast(at: THREE.Vector3, r: number, power: number, which: (p: Part) => boolean = () => true, bias: THREE.Vector3 | null = null): number {
+    let n = 0;
+    for (const k of this.kinds.values()) {
+      if (k.o.fall === 'stays') continue;
+      const light = k.o.light ?? 1;
+      for (const p of k.parts) {
+        if (p.state === GONE) continue;
+        if (Math.abs(p.p.z - at.z) > r + 2) continue;
+        const c = this.middle(p, _a);
+        const d = c.distanceTo(at);
+        if (d > r || !which(p)) continue;
+        const f = 1 - d / r;
+        const out = _b.copy(c).sub(at);
+        if (out.lengthSq() < 0.01) out.set(Math.random() - 0.5, 0.5, Math.random() - 0.5);
+        out.normalize();
+        const v = V().copy(out).multiplyScalar(power * light * (0.35 + 0.65 * f) * (0.7 + Math.random() * 0.6));
+        v.y += power * 0.28 * light * (0.4 + Math.random() * 0.8);
+        if (bias) v.addScaledVector(bias, light * (0.5 + Math.random()));
+        this.throw(p, v, 3 + 6 * f);
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** Every part of these kinds between two places along it. */
+  *between(z0: number, z1: number, names?: string[]): Generator<Part> {
+    const lo = Math.min(z0, z1);
+    const hi = Math.max(z0, z1);
+    for (const k of this.kinds.values()) {
+      if (names && !names.includes(k.name)) continue;
+      for (const p of k.parts) if (p.p.z >= lo && p.p.z <= hi) yield p;
+    }
+  }
+
+  get loose(): number {
+    return this.moving.length;
+  }
+
+  update(dt: number): void {
+    const list = this.moving;
+    for (let n = list.length - 1; n >= 0; n--) {
+      const p = list[n];
+      if (p.state === DUE) {
+        p.t -= dt;
+        if (p.t > 0) {
+          // Giving: a little lower, a little off true, with a tremble in it
+          if (p.sag > 0 && p.t < 0.5) {
+            const k = 1 - p.t / 0.5;
+            _m.compose(_a.copy(p.p).setY(p.p.y - p.sag * k * k + (Math.random() - 0.5) * 0.012), _q.copy(p.q), p.s).toArray(p.m);
+            p.kind.dirty = true;
+          }
+          continue;
+        }
+        p.p.y -= p.sag;
+        p.state = FLY;
+        p.t = 0;
+        if (p.push) p.v.copy(p.push);
+        else p.v.set((Math.random() - 0.5) * 0.8, -0.4 - Math.random(), (Math.random() - 0.5) * 0.8);
+        p.w.set((Math.random() - 0.5) * 2.6, (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 2.6);
+        this.onGo?.(p);
+      }
+      if (p.state !== FLY) {
+        list[n] = list[list.length - 1];
+        list.pop();
+        continue;
+      }
+      p.t += dt;
+      p.v.y -= GRAV * dt;
+      // (sheets of things catch the air; lumps don't)
+      const drag = (p.kind.o.light ?? 1) > 1.2 ? 0.8 : 0.12;
+      p.v.multiplyScalar(Math.exp(-dt * drag));
+      // Turned about its own middle, not about where it stood
+      const c = this.middle(p, _a);
+      const w = p.w.length();
+      if (w > 1e-3) {
+        _q.setFromAxisAngle(_b.copy(p.w).divideScalar(w), w * dt);
+        p.q.premultiply(_q);
+      }
+      c.addScaledVector(p.v, dt);
+      const f = this.floorAt(c.x, c.z);
+      // Lying flat it's its thickness off the floor; still turning over, more
+      const flat = p.kind.thin * p.s.y + p.kind.reach * 0.12 * Math.min(1, w * 0.3);
+      if (f > -50 && c.y < f + flat && c.y > f - 1.2 && p.v.y < 0) {
+        const hit = -p.v.y;
+        c.y = f + flat;
+        if (hit > 1.8) {
+          this.onLand?.(p, hit);
+          p.v.set(p.v.x * 0.55, hit * 0.24, p.v.z * 0.55);
+          p.w.multiplyScalar(0.5);
+        } else {
+          // Down: settled on its flattest side
+          this.settle(p);
+          c.y = f + p.kind.thin * p.s.y;
+          p.v.set(0, 0, 0);
+          p.state = REST;
+          this.rested.push(p);
+        }
+      }
+      // (the far wall and the end of the building stop it; the glass doesn't)
+      if (c.x > 9.8 && c.y > -1 && p.v.x > 0) p.v.x *= -0.35;
+      p.p.copy(c).sub(_b.copy(p.kind.mid).multiply(p.s).applyQuaternion(p.q));
+      if (c.y < -95) p.state = GONE;
+      this.draw(p);
+      if (p.state !== FLY) {
+        list[n] = list[list.length - 1];
+        list.pop();
+      }
+    }
+    this.flush();
+  }
+
+  /** Its thinnest side to the floor, by the shortest turn. */
+  private settle(p: Part): void {
+    const box = new THREE.Box3();
+    for (const s of p.kind.surfaces) box.union(s.geo.boundingBox!);
+    const d = box.getSize(_b);
+    const ax = d.x <= d.y && d.x <= d.z ? V(1, 0, 0) : d.y <= d.z ? V(0, 1, 0) : V(0, 0, 1);
+    const w = ax.applyQuaternion(p.q);
+    const to = V(0, w.y >= 0 ? 1 : -1, 0);
+    p.q.premultiply(new THREE.Quaternion().setFromUnitVectors(w, to));
+  }
+
+  dispose(): void {
+    for (const k of this.kinds.values()) for (const m of k.meshes) m.dispose();
+  }
+}

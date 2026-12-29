@@ -123,6 +123,8 @@ export const Events = {
   RestartLevel16b: 'restart-level16b',
   /** {checkpoint: number} — the sinkhole (the test level) again: 0 the way in, then ledge by ledge. */
   RestartSinkhole: 'restart-sinkhole',
+  /** {checkpoint: number} — the top floor (the test level) again: 0 out of the lift; 1 the floor going; 2, 3 further along. */
+  RestartTopfloor: 'restart-topfloor',
   /** Through the receiver at the end of the cave: Level 17. */
   Level16Complete: 'level16-complete',
   /** {checkpoint: number} — Level 17 again: 0 the arrival, 1 the hallway, 2 the offices, 3 the boiler room, 4 the records. */
@@ -193,7 +195,8 @@ export const LEVELS = [
   { id: 'level20', n: '20', name: 'THE BOSS', blurb: 'On the beach, in the ring, with his bare hands' },
   { id: 'level21', n: '21', name: 'THE RIDE HOME', blurb: 'The van floats, the sun goes down, and nobody has to do anything' },
   // (not part of the running order: only ever started from here)
-  { id: 'sinkhole', n: 'TEST', name: 'THE SINKHOLE', blurb: 'Out of the cave and up the great hole by the grabber: grips, gulpers, and what lives behind the falls' }
+  { id: 'sinkhole', n: 'TEST', name: 'THE SINKHOLE', blurb: 'Out of the cave and up the great hole by the grabber: grips, gulpers, and what lives behind the falls' },
+  { id: 'topfloor', n: 'TEST', name: 'THE TOP FLOOR', blurb: 'One more floor before the roof: a corridor of glass, a helicopter alongside it, and the floor coming down behind' }
 ] as const;
 
 export type LevelId = (typeof LEVELS)[number]['id'];

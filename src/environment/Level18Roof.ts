@@ -64,7 +64,7 @@ export const SKY_GLSL = /* glsl */ `
   }
 `;
 
-function skyDome(): THREE.Mesh {
+export function skyDome(): THREE.Mesh {
   const m = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -181,7 +181,7 @@ function cityMaterial(): THREE.ShaderMaterial {
   });
 }
 
-function city(): { group: THREE.Group; aviation: THREE.InstancedMesh } {
+export function city(): { group: THREE.Group; aviation: THREE.InstancedMesh } {
   const group = new THREE.Group();
   group.name = 'city';
   const mat = cityMaterial();

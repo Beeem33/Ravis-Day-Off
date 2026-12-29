@@ -14,6 +14,7 @@ import { armWithAK } from '../entities/AkModel';
 import { AlienBlaster } from '../entities/AlienBlaster';
 import { GrabTongue } from '../entities/GrabTongue';
 import { FirstPersonArms, grip, mixShape, mixGrip, elbowToward, type Grip, type HandShape } from '../entities/RaviVisual';
+import { RUNG_SHAPE, REACH_SHAPE, rungGrip } from '../entities/ClimbHands';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { AlienReticle } from '../ui/AlienReticle';
@@ -89,19 +90,11 @@ const ARM_GRIP: Grip = grip([0.12, 0.02, -0.19], [-0.5, 0.87, 0], [-0.9, -0.45, 
   thumb: [0.62, 0.85, 0.6]
 });
 
-/**
- * A hand round one of the ladder's rungs, in the camera's frame (he's facing
- * up the ladder): over the top of it, palm forward, the wrist under it, the
- * forearm going down and back towards him. Mirrored for the left.
- */
-const RUNG_SHAPE: HandShape = { fingers: [[88, 98, 62], [90, 100, 62], [92, 100, 62], [94, 98, 60]], thumb: [0.62, 0.9, 0.62] };
-const REACH_SHAPE: HandShape = { fingers: [[18, 14, 8], [16, 12, 8], [18, 12, 8], [22, 14, 8]], thumb: [0.2, 0.25, 0.2] };
 /** His free hand loose in the wind: open, the fingers a little apart. */
 const LOOSE_SHAPE: HandShape = { fingers: [[14, 16, 8], [12, 14, 8], [14, 16, 9], [18, 18, 10]], thumb: [0.05, 0.12, 0.1], spread: 7 };
 /** His right shoulder, camera space (as the arms put it). */
 const SHOULDER_R = new THREE.Vector3(0.172, -0.22, 0.08);
-const rungGrip = (sx: number, shape: HandShape): Grip =>
-  grip([sx * 0.01, -0.055, 0.045], [0, 0.82, -0.57], [0, -0.25, -0.97], [sx * 0.25, -0.68, 0.69], shape);
+
 
 export class Level18RoofScene extends CombatScene<RoofData> {
   /** No quick attack up here: the grabber is the only thing in his hands. */

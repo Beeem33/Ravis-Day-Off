@@ -3,6 +3,7 @@ import * as CANNON from 'cannon-es';
 import type { GameScene } from '../core/GameEngine';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
+import { RIDE_SONG, RIDE_LEVEL } from '../core/RideSong';
 import { StreetBuilder, STREET_ATMOSPHERE } from '../environment/StreetBuilder';
 import type { StreetData, JetRig, RoadPos } from './StreetContracts';
 import type { CarRig, CivicRig } from './Level8Contracts';
@@ -378,6 +379,7 @@ export class RunwayScene implements GameScene {
     this.jetSound = audio.jetEngine();
     this.vanEngine = audio.engineLoop();
     this.vanEngine.setGain(0);
+    audio.readyTrackMusic(RIDE_SONG, 0, -1);
     this.setBeat('pinned');
   }
 
@@ -387,7 +389,7 @@ export class RunwayScene implements GameScene {
     document.removeEventListener('click', this.clickHandler);
     this.jetSound?.stop();
     this.vanEngine?.stop();
-    this.ctx.audio.stopBossMusic(1);
+    this.ctx.audio.passTrackMusic();
     this.dialogue.destroy();
     this.ui.remove();
     this.ctx.engine.renderer.toneMappingExposure = 1;
@@ -1285,6 +1287,8 @@ export class RunwayScene implements GameScene {
     this.objCard.style.opacity = '0';
     const t = this.beatT;
     if (t < 0.05 && !this.vanMoving) {
+      // The ride: the song comes in as the van pulls away, and goes with them to Camo Company's gate
+      this.ctx.audio.startTrackMusic(RIDE_SONG, 0, -1, RIDE_LEVEL);
       this.startVan(this.smoothApt(VAN_AWAY), 0, (s) => Math.min(26, 3 + s * 0.55), 3.2, 14, false);
       this.vanEngine?.setGain(1);
       this.ctx.audio.tyreSqueal(0.6, 14);
@@ -1322,7 +1326,7 @@ export class RunwayScene implements GameScene {
     this.sunsetOn = true;
     this.applySunset(0);
     this.van.headlights.emissiveIntensity = 2.2;
-    this.ctx.audio.startBossMusic();
+    this.ctx.audio.startTrackMusic(RIDE_SONG, 0, -1, RIDE_LEVEL);
     this.vanEngine?.setSpeed(26, 0.6);
     this.vanEngine?.setGain(0.7);
     this.fadeEl.style.opacity = '0';
@@ -1388,7 +1392,6 @@ export class RunwayScene implements GameScene {
     if (t > MONTAGE_LEN - 1.1) this.fadeEl.style.opacity = '1';
     if (t > MONTAGE_LEN) {
       this.setBeat('end');
-      this.ctx.audio.stopBossMusic(3);
       this.vanEngine?.setGain(0);
     }
   }

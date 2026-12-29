@@ -18,16 +18,21 @@ import { EnemyAI } from '../entities/EnemyAI';
 import { FPSHUD } from '../ui/FPSHUD';
 import { DialogueBox } from '../ui/DialogueBox';
 import { CloudWisps, CLOUD_WHITE } from '../fx/CloudWisps';
+import { HOLD, LADDER, NEST } from '../environment/Level19Hold';
+import { ClimbHands } from '../entities/ClimbHands';
 import { CabinSun } from '../fx/CabinSun';
 import { CigarSmoke } from '../fx/CigarSmoke';
 import { cabin } from '../environment/PlaneKit';
-import { smooth, clamp01, yawPitchTo, wrapAngle, alongPath, pathLength } from './cutscene';
+import { Controls, keyName } from '../core/Controls';
+import { smooth, clamp01, track, yawPitchTo, wrapAngle, alongPath, pathLength } from './cutscene';
 
 /**
  * Level19Scene — the boss's plane, at 41,000 feet.
  *
- *  1. Up out of the hold through a hatch in the aft galley floor. He's in
- *     the lounge, up front: get there, quietly. Eleven of his security on
+ *  1. He wakes in the hold, among the boss's luggage, where the ladder brought
+ *     him (Level 18): up, over to the ladder, up it (hold W), the hatch's lid
+ *     put up with one hand, and out on to the aft galley's floor. The boss is
+ *     in the lounge, up front: get there, quietly. Eleven of his security on
  *     board, walking the suite, the conference room and the lounge; the
  *     knife (F) from behind, or the guns — and everyone near hears the guns.
  *  2. The lounge: his chair's empty, the cigar still going in the ashtray.
@@ -47,7 +52,7 @@ import { smooth, clamp01, yawPitchTo, wrapAngle, alongPath, pathLength } from '.
  * conference room behind him cleared), 2 the cockpit door, the boss gone.
  */
 
-type Phase = 'intro' | 'play' | 'knock' | 'pilots' | 'slump' | 'dive' | 'reveal' | 'run' | 'gear' | 'out' | 'jump' | 'dead';
+type Phase = 'intro' | 'climb' | 'up' | 'play' | 'knock' | 'pilots' | 'slump' | 'dive' | 'reveal' | 'run' | 'gear' | 'out' | 'jump' | 'dead';
 
 /** The captain's ragdoll, part by part, for the replay of him going over onto the controls. */
 const RAG_PARTS = ['torso', 'pelvis', 'head', 'armL', 'armR', 'foreL', 'foreR', 'legL', 'legR', 'shinL', 'shinR'];
@@ -138,6 +143,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
   private letterbox!: HTMLElement;
   private subtitle!: HTMLElement;
   private subT = 0;
+  private lids: HTMLElement[] = [];
   private fadeEl!: HTMLElement;
   private mark!: HTMLElement;
   private unsubs: (() => void)[] = [];
@@ -327,6 +333,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
     for (const g of this.guards) g.ai.dispose();
     this.flashPool.dispose();
     this.ui.remove();
+    this.ctx.engine.renderer.domElement.style.filter = '';
     this.wisps?.dispose();
     this.hum?.stop();
     this.roar?.stop();
@@ -363,6 +370,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
         <div class="l19-arrow" style="font-size:26px;line-height:26px">▼</div>
         <div class="l19-label" style="margin-top:4px;white-space:nowrap"></div>
       </div>
+      <div class="l19-lids" style="position:absolute;inset:0;overflow:hidden;pointer-events:none;display:none"><i style="position:absolute;left:-15%;right:-15%;top:-6%;height:62%;background:#050203;border-radius:0 0 50% 50%/0 0 34% 34%;box-shadow:0 0 60px 34px #050203"></i><i style="position:absolute;left:-15%;right:-15%;bottom:-6%;height:62%;background:#050203;border-radius:50% 50% 0 0/34% 34% 0 0;box-shadow:0 0 60px 34px #050203"></i></div>
       <div class="l19-fade" style="position:absolute;inset:0;background:#000;opacity:0;pointer-events:none"></div>
     `;
     this.ctx.uiRoot.appendChild(el);
@@ -371,6 +379,7 @@ export class Level19Scene extends CombatScene<Level19Data> {
     this.objective = el.querySelector('.intro-objective')!;
     this.subtitle = el.querySelector('.l19-sub')!;
     this.fadeEl = el.querySelector('.l19-fade')!;
+    this.lids = [...el.querySelectorAll<HTMLElement>('.l19-lids i')];
     this.mark = el.querySelector('.l19-mark')!;
   }
 
@@ -671,35 +680,223 @@ export class Level19Scene extends CombatScene<Level19Data> {
 
   // ================================================================ beats
 
-  /** Up the ladder out of the hold: the camera comes up through the hatch. */
+  /** Out cold among the boss's bags, eleven hours of it: his eyes coming open, and what's looking back at him. */
   private startIntro(): void {
     this.phase = 'intro';
     this.t = 0;
     this.player.cinematic = true;
     this.cinema(true);
     this.setObjective('');
+    this.lidK = 0;
+    this.level.hold.setLid(0);
+    this.setEyes(0);
+    this.climbHands = new ClimbHands(this.player.camera);
+    this.arsenal.held.stow = 1;
+    this.hum?.setDistance(9);
+  }
+
+  private climbHands: ClimbHands | null = null;
+  private climbU = 0;
+  private climbIdle = 0;
+  private lidK = 1;
+  private lidGo = false;
+  /** Since she last hit a bump, and how hard it was. */
+  private bump = 0;
+  private upFrom = new THREE.Vector3();
+
+  /** His eyelids: 0 shut, 1 wide; and everything swimming till they've been open a while. */
+  private setEyes(k: number, blur = (1 - k) * 7): void {
+    const [a, b] = this.lids;
+    const y = Math.max(0, 1 - k) * 100;
+    a.style.transform = `translateY(${y - 100}%)`;
+    b.style.transform = `translateY(${100 - y}%)`;
+    a.parentElement!.style.display = k >= 1 ? 'none' : 'block';
+    this.ctx.engine.renderer.domElement.style.filter = blur > 0.05 ? `blur(${blur.toFixed(1)}px)` : '';
   }
 
   private updateIntro(dt: number): void {
+    this.t += dt;
+    const t = this.t;
+    const at = (x: number): boolean => t >= x && t - dt < x;
+    const audio = this.ctx.audio;
+    // Two goes at it, then open, then a blink
+    const eyes = track([[1.1, 0], [1.7, 0.32], [2.0, 0.3], [2.35, 0], [2.75, 0], [3.4, 0.72], [3.75, 0.68], [3.9, 0.05], [4.05, 0.75], [4.7, 1]], t);
+    this.setEyes(t < 1.1 ? 0 : eyes, track([[1.1, 9], [2.35, 7], [3.4, 4], [5.2, 0]], t));
+    if (at(0.9)) audio.groan();
+    if (at(4.95)) this.hitBump(1);
+    if (at(5.05)) audio.bodyThud(2);
+    if (at(5.5)) audio.effortGrunt(0.7);
+    if (at(5.6)) this.say('RAVI', 'Eleven hours in the hold, next to his golf clubs. My legs have gone to sleep.', 4.6);
+    if (at(9.2)) audio.effortGrunt(0.6);
+    for (const s of [10.0, 10.45, 10.9]) if (at(s)) audio.footstep(false, false);
+    this.stepHold(dt);
+
+    // Where his head is: on its side on the mailbags; up on one elbow and sat; stood; over to the ladder
+    const lie = NEST.clone().add(V(0, 0.14, 0));
+    const sat = V(NEST.x + 0.12, HOLD.y + 1.12, NEST.z + 0.1);
+    const stood = V(-0.35, HOLD.y + 1.6, 26.0);
+    const foot = V(LADDER.x, HOLD.y + 1.62, LADDER.z - 0.44);
+    const up = smooth((t - 5.2) / 1.5);
+    const stand = smooth((t - 8.9) / 1.0);
+    const walk = smooth((t - 9.7) / 1.5);
+    const eye = lie.lerp(sat, up).lerp(stood, stand).lerp(foot, walk);
+    eye.y += 0.045 * Math.sin(Math.PI * clamp01((t - 9.7) / 0.5)) + 0.04 * Math.sin(Math.PI * clamp01((t - 10.3) / 0.5)) - 0.12 * Math.sin(Math.PI * stand);
+    // The bust in its crate, looking at him. Round the hold; the lamp; the light round the edge of the hatch
+    const bust = V(0.28, HOLD.y + 0.62, 23.4);
+    const look = bust.clone();
+    look.lerp(V(1.3, HOLD.y + 0.9, 24.2), smooth((t - 6.4) / 0.8));
+    look.lerp(this.level.hold.light.getWorldPosition(V(0, 0, 0)).add(V(0.1, -0.5, 0.4)), smooth((t - 7.2) / 0.7));
+    look.lerp(V(1.2, -0.25, 28.35), smooth((t - 8.1) / 0.8));
+    look.lerp(V(LADDER.x, -0.95, LADDER.z), smooth((t - 10.1) / 0.9));
+    const want = yawPitchTo(eye, look);
+    const p = this.player;
+    p.position.set(eye.x, eye.y - 1.62, eye.z);
+    p.yaw = want.yaw;
+    p.pitch = want.pitch + 0.02 * Math.sin(t * 1.3) * (1 - walk);
+    this.roll = -1.15 * (1 - up) + 0.09 * Math.sin(t * 0.9) * (1 - stand);
+    if (t > 11.3) {
+      this.phase = 'climb';
+      this.climbU = 0;
+      this.climbIdle = 0;
+      this.setObjective(`HOLD ${keyName(Controls.key('forward'))} — CLIMB`);
+      this.ctx.audio.ladderRung();
+      this.cinema(false);
+      p.cinematic = true;
+    }
+  }
+
+  private roll = 0;
+  private shake = 0;
+  private bumpAt = 2;
+
+  /** She drops a few feet: the lamp thrown about, his clubs and the odds and ends across the floor. */
+  private hitBump(k: number): void {
+    this.bump = k;
+    this.ctx.audio.stomp(5);
+    this.ctx.audio.canClatter(2);
+    this.shake = Math.max(this.shake, 0.55 * k);
+  }
+
+  /** The hold, for as long as he's in it: the lamp on its flex, what's loose. */
+  private stepHold(dt: number): void {
+    const H = this.level.hold;
+    this.bump = Math.max(0, this.bump - dt * 0.45);
+    const T = (this.holdT += dt);
+    const big = 0.07 + 0.42 * this.bump;
+    H.lamp.rotation.set(Math.sin(T * 2.9) * big, 0, Math.cos(T * 2.35) * big * 0.8);
+    H.light.intensity = 4.2;
+    const s = 1 - this.bump;
+    if (this.bump > 0) {
+      H.slide[0].position.x = 0.3 + 0.55 * s + 0.05 * Math.sin(T * 5) * this.bump;
+      H.slide[0].rotation.x = 9 * s;
+      H.slide[1].position.z = 24.9 + 0.35 * s;
+      H.clubs.position.y = 0.16 * s;
+    }
+    if (this.phase === 'climb' || this.phase === 'intro') {
+      this.bumpAt -= dt;
+      if (this.bumpAt <= 0 && this.phase === 'climb') {
+        this.bumpAt = 3.5;
+        this.shake = Math.max(this.shake, 0.18);
+      }
+    }
+  }
+
+  private holdT = 0;
+
+  /** Up the ladder, W held, hand over hand; the lid shoved up as his head gets to it; and out. */
+  private updateClimb(dt: number): void {
+    const { input, audio } = this.ctx;
+    const p = this.player;
+    const H = this.level.hold;
+    this.t += dt;
+    this.stepHold(dt);
+    const down = input.isDown('KeyW');
+    this.climbIdle = down ? 0 : this.climbIdle + dt;
+    // His head's this many rungs over the bottom one when his feet are on the floor
+    const top = 2.6 / LADDER.gap;
+    const eyeY = (): number => HOLD.y + 1.62 + this.climbU * LADDER.gap;
+    // (stopped under the lid till it's up)
+    const stop = this.lidK < 0.8 ? (-0.52 - HOLD.y - 1.62) / LADDER.gap : top;
+    const was = Math.floor(this.climbU);
+    if (down || this.climbIdle > 12) this.climbU = Math.min(stop, this.climbU + dt * 1.9);
+    if (Math.floor(this.climbU) > was) audio.ladderRung();
+    if (!this.lidGo && this.lidK < 0.5 && this.climbU >= stop - 0.02) {
+      this.lidGo = true;
+      audio.effortGrunt(1);
+    }
+    if (this.lidGo) {
+      const k0 = this.lidK;
+      this.lidK = Math.min(1, this.lidK + dt * (this.lidK < 0.14 ? 0.35 : 1.9));
+      if (k0 < 0.14 && this.lidK >= 0.14) audio.gangwayBack();
+      if (k0 < 1 && this.lidK >= 1) {
+        audio.stairDoorBang();
+        this.shake = Math.max(this.shake, 0.35);
+        this.hum?.setDistance(55);
+      }
+      H.setLid(this.lidK);
+    }
+    p.position.set(LADDER.x, eyeY() - 1.62, LADDER.z - 0.44);
+    p.yaw = Math.PI;
+    const near = smooth((this.climbU - 0.4) / 1.2);
+    p.pitch = 0.05 + 0.62 * near * (1 - smooth((eyeY() + 0.35) / 0.5));
+    this.roll = 0.03 * Math.sin(this.climbU * Math.PI);
+    this.poseClimb();
+    if (eyeY() > 0.62) {
+      this.phase = 'up';
+      this.t = 0;
+      this.upFrom.copy(p.position);
+      this.setObjective('');
+      this.climbHands?.clear();
+      this.climbHands = null;
+      audio.effortGrunt(0.8);
+      p.pitch = 0.05;
+      this.upPitch = p.pitch;
+    }
+  }
+
+  private upPitch = 0;
+
+  /** His hands on the ladder (after the camera's been put where it is this frame). */
+  private poseClimb(): void {
+    if (this.phase !== 'climb' || !this.climbHands) return;
+    const p = this.player;
+    const h = this.climbHands;
+    p.camera.position.set(p.position.x, p.position.y + 1.62, p.position.z);
+    p.camera.rotation.set(p.pitch, p.yaw, this.roll, 'YXZ');
+    const E = (p.position.y + 1.62 - LADDER.y0) / LADDER.gap - 0.6;
+    h.push = this.lidGo ? smooth(Math.min(1, this.lidK * 5 + 0.3)) * (1 - smooth((this.lidK - 0.75) / 0.25)) : 0;
+    const a = 0.3 - (1 - this.lidK) * (Math.PI / 2 + 0.3);
+    // (on the underside of the lid, out towards its handle)
+    h.pushAt.set(1.08, 0.0 + Math.cos(a) * 0.5 - 0.02, 28.6 + Math.sin(a) * 0.5);
+    h.update(
+      E,
+      (j, s, o) => {
+        const y = LADDER.y0 + j * LADDER.gap;
+        // Past the top rung, the hatch's edge either side
+        return y > -0.12 ? o.set(LADDER.x - s * 0.41, 0.035, 28.3) : o.set(LADDER.x - s * 0.15, y, LADDER.z);
+      },
+      V(0, 0, -1)
+    );
+  }
+
+  /** At the top: round, and a step off on to the galley's floor. */
+  private updateUp(dt: number): void {
     const L = this.level;
     this.t += dt;
     const t = this.t;
-    // Up the ladder out of the hold, facing it, looking up at the light; at
-    // the top, round, and a step off onto the galley floor
-    const up = smooth((t - 0.3) / 3.0);
-    const step = smooth((t - 2.8) / 1.1);
-    const turn = smooth((t - 2.5) / 1.5);
     const p = this.player;
-    p.position.set(L.hatch.x + (1.15 - L.hatch.x) * step, -2.6 * (1 - up), L.hatch.z + (27.3 - L.hatch.z) * step);
-    p.yaw = Math.PI - 0.15 + wrapAngle(0.05 - (Math.PI - 0.15)) * turn;
-    p.pitch = 0.75 * (1 - smooth((t - 1.9) / 1.4)) - 0.04 * turn;
-    for (const r of [0.5, 1.15, 1.8, 2.4]) if (t > r && t - dt <= r) this.ctx.audio.ladderRung();
-    if (t > 4.0 && t - dt <= 4.0) {
+    const up = smooth(t / 0.8);
+    const step = smooth((t - 0.35) / 1.1);
+    const turn = smooth((t - 0.15) / 1.4);
+    p.position.set(this.upFrom.x + (1.15 - this.upFrom.x) * step, this.upFrom.y * (1 - up), this.upFrom.z + (27.3 - this.upFrom.z) * step);
+    p.yaw = Math.PI + wrapAngle(0.05 - Math.PI) * turn;
+    p.pitch = this.upPitch * (1 - turn) - 0.04 * turn - 0.12 * Math.sin(Math.PI * clamp01(t / 1.3));
+    this.roll = 0.05 * Math.sin(Math.PI * clamp01(t / 1.2));
+    if (t > 1.6 && t - dt <= 1.6) {
+      L.hold.light.intensity = 1.1;
+      L.hold.light.distance = 3;
       this.dialogue.play(
-        [
-          { speaker: 'RAVI', text: 'Eleven hours in the hold, next to his golf clubs. My legs have gone to sleep.', pitch: 1.0 },
-          { speaker: 'RAVI', text: 'He will be up front, in the lounge. And his security will be everywhere between here and there. Quietly, Ravi.', pitch: 1.0 }
-        ],
+        [{ speaker: 'RAVI', text: 'He will be up front, in the lounge. And his security will be everywhere between here and there. Quietly, Ravi.', pitch: 1.0 }],
         () => this.handOver()
       );
     }
@@ -707,6 +904,8 @@ export class Level19Scene extends CombatScene<Level19Data> {
 
   private handOver(): void {
     this.phase = 'play';
+    this.roll = 0;
+    this.setEyes(1, 0);
     this.player.cinematic = false;
     this.player.position.y = 0;
     this.cinema(false);
@@ -716,6 +915,8 @@ export class Level19Scene extends CombatScene<Level19Data> {
   /** Past the boss's exit: the door open, the gale, the alarms. Straight into the run. */
   private startFromCockpit(): void {
     this.knocked = true;
+    this.level.hold.setLid(0);
+    this.level.hold.group.visible = false;
     this.doorSwing = 1;
     this.level.cockpitDoor.collider.disabled = true;
     this.level.cockpitDoor.pivot.rotation.y = 1.45;
@@ -864,6 +1065,10 @@ export class Level19Scene extends CombatScene<Level19Data> {
 
   /** Nobody at the controls: she drops her nose. */
   private startDive(): void {
+    // The hatch's lid goes over with her nose: shut on the hold, which nobody'll see again
+    this.level.hold.setLid(0);
+    this.level.hold.group.visible = false;
+    this.ctx.audio.stairDoorBang();
     this.weightless();
     this.phase = 'dive';
     this.t = 0;
@@ -1261,9 +1466,9 @@ export class Level19Scene extends CombatScene<Level19Data> {
 
   // ================================================================ update
 
-  /** Skippable: up out of the hold, and the boss at the far door. */
+  /** Skippable: waking up in the hold (the climb's his own), and the boss at the far door. */
   get cutscene(): boolean {
-    return this.phase === 'intro' || this.phase === 'reveal';
+    return this.phase === 'intro' || this.phase === 'up' || this.phase === 'reveal';
   }
 
   update(dt: number, _time: number): void {
@@ -1275,6 +1480,12 @@ export class Level19Scene extends CombatScene<Level19Data> {
     switch (this.phase) {
       case 'intro':
         this.updateIntro(dt);
+        break;
+      case 'climb':
+        this.updateClimb(dt);
+        break;
+      case 'up':
+        this.updateUp(dt);
         break;
       case 'knock':
         this.updateKnock(dt);
@@ -1325,6 +1536,8 @@ export class Level19Scene extends CombatScene<Level19Data> {
       p.boost.z = to.z;
     }
     p.update(dt, this.level.colliders);
+    if (this.roll) p.camera.rotateZ(this.roll);
+    this.poseClimb();
     this.holdTakedown();
     this.trackNeck();
     this.applyShake();
@@ -1473,6 +1686,13 @@ export class Level19Scene extends CombatScene<Level19Data> {
   private applyShake(): void {
     if (this.phase === 'dead') return;
     const cam = this.player.camera;
+    if (this.shake > 0.002) {
+      const s = this.shake;
+      this.shake *= 0.9;
+      cam.position.x += (Math.random() - 0.5) * 0.09 * s;
+      cam.position.y += (Math.random() - 0.5) * 0.12 * s;
+      cam.rotation.z += (Math.random() - 0.5) * 0.06 * s;
+    }
     if (this.pitchTarget <= 0) {
       cam.position.x += (Math.random() - 0.5) * 0.0007;
       cam.position.y += (Math.random() - 0.5) * 0.0007;

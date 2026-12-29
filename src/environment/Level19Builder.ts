@@ -10,6 +10,7 @@ import * as P from './PlaneProps';
 import { A } from './PlaneProps';
 import { bakeCabin, cabinReflection, CabinLight, cutout, inCabin, pkit, plump, soft, type CabinLamp, type PK, type PlanePrint } from './PlaneKit';
 import { PlaneLoose } from './PlaneLoose';
+import { buildHold, type HoldData } from './Level19Hold';
 import type { SunWindow } from '../fx/CabinSun';
 
 /**
@@ -116,6 +117,8 @@ export interface Level19Data {
   loose: THREE.Object3D[];
   /** The trap in the galley floor he comes up through. */
   hatch: THREE.Vector3;
+  /** Under it: the hold he's stowed away in, and the lid. */
+  hold: HoldData;
   /** The cockpit's screens: the scene can set them flashing. */
   screenMat: THREE.MeshStandardMaterial;
   /** The LED strips and the ceiling's trough: they flicker with the lights. */
@@ -276,6 +279,7 @@ export class Level19Builder {
       sky: this.sky,
       loose: this.loose,
       hatch: new THREE.Vector3(1.2, 0, 28.2),
+      hold: this.hold,
       screenMat: this.M.screen,
       ledMat: this.M.warmLed,
       ball: this.ball,
@@ -374,6 +378,8 @@ export class Level19Builder {
    * turned `ry`. Bullets stop on it unless it's `fine`. `into` something of
    * its own if it's to move.
    */
+  private hold!: HoldData;
+
   private kit(x: number, y: number, z: number, ry: number, fn: (k: PK) => void, o: { fine?: boolean; rx?: number; rz?: number; s?: number; surface?: string; into?: THREE.Object3D } = {}): THREE.Group {
     const k = pkit();
     fn(k);
@@ -479,39 +485,9 @@ export class Level19Builder {
     this.block(-HW - 1, -1, HZ0, H0, 0, HZ1);
     this.block(H1, -1, HZ0, HW + 1, 0, HZ1);
     this.block(H0, -1, HZ0, H1, -0.05, HZ1);
-    // The hold under it: a dark box of a room, a ladder up to the hatch, a work lamp
-    this.in = 'aft';
-    const quad = (w: number, h: number, x: number, y: number, z: number, rx: number, ry: number): void => {
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(w, h), M.hold);
-      q.position.set(x, y, z);
-      q.rotation.set(rx, ry, 0);
-      this.parts.aft.fine.add(q);
-    };
-    // Its floor, four walls, and a ceiling with the hatch left open in it
-    const hx = 1.2, hz = 28.2, HB = -2.6, HT = -0.32, HR = 1.3;
-    quad(HR * 2, HR * 2, hx, HB, hz, -HP, 0);
-    quad(HR * 2, HT - HB, hx, (HB + HT) / 2, hz - HR, 0, 0);
-    quad(HR * 2, HT - HB, hx, (HB + HT) / 2, hz + HR, 0, 0);
-    quad(HR * 2, HT - HB, hx - HR, (HB + HT) / 2, hz, 0, HP);
-    quad(HR * 2, HT - HB, hx + HR, (HB + HT) / 2, hz, 0, HP);
-    quad(HR * 2, HR - 0.4, hx, HT, hz - (HR + 0.4) / 2, HP, 0);
-    quad(HR * 2, HR - 0.4, hx, HT, hz + (HR + 0.4) / 2, HP, 0);
-    quad(HR - 0.4, 0.8, hx - (HR + 0.4) / 2, HT, hz, HP, 0);
-    quad(HR - 0.4, 0.8, hx + (HR + 0.4) / 2, HT, hz, HP, 0);
-    // The hatch's own shaft, through the floor's thickness
-    for (const [dx, dz, ry] of [[0, -0.392, 0], [0, 0.392, 0], [-0.392, 0, HP], [0.392, 0, HP]] as const) quad(0.784, 0.33, hx + dx, -0.155, hz + dz, 0, ry);
-    this.kit(0, 0, 0, 0, (k) => {
-      for (const x of [0.95, 1.45]) k.rod('metal', A.steel, [x, -2.6, 28.55], [x, 0.1, 28.55], 0.02, 10);
-      for (let y = -2.3; y < 0.1; y += 0.3) k.rod('metal', A.steel, [0.95, y, 28.55], [1.45, y, 28.55], 0.014, 8);
-      // His way in: crates, a golf bag
-      k.box('satin', 0x6a4a2c, 0.8, 0.7, 0.6, 0.4, -2.25, 27.4);
-      for (const y of [-2.5, -2.25, -2.0]) k.box('satin', 0x8a6640, 0.82, 0.1, 0.62, 0.4, y, 27.4);
-      k.cyl('satin', A.navy, 0.14, 0.12, 1.0, 2.1, -2.12, 28.9, 0, 0, 0.3, 16);
-      for (let i = 0; i < 4; i++) k.rod('metal', A.steel, [1.94 + i * 0.03, -1.66, 28.88 + (i % 2) * 0.05], [1.88 + i * 0.03, -1.44, 28.88 + (i % 2) * 0.05], 0.006, 6);
-    }, { fine: true });
-    const lamp = new THREE.PointLight(0xffc070, 1.2, 3.5, 1.6);
-    lamp.position.set(1.8, -0.9, 27.6);
-    this.group.add(lamp);
+    // The hold under it, where he's been the whole way, its ladder up to the hatch, and the hatch's lid
+    this.hold = buildHold();
+    this.group.add(this.hold.group, this.hold.lid);
     this.in = 'shell';
 
     // ---- Ceiling, flat between the two shoulders
@@ -773,21 +749,13 @@ export class Level19Builder {
       this.kit(s * 1.52, 1.95, P_GALLEY + FACE, 0, (k) => P.framed(k, s < 0 ? 'emergency' : 'crewNotice', 0.4, 0.533, { c: A.dark, f: 'satin' }), { fine: true });
       this.shade(s * 1.52, P_GALLEY + 0.3, 1.0, 0.5, 0.45);
     }
-    // The hatch he comes up through: a steel coaming, its lid stood up open on its hinge, aft
+    // The hatch he comes up through: a steel coaming (its lid's the hold's: it opens)
     this.kit(1.2, 0, 28.2, 0, (k) => {
       for (const s of [-1, 1]) {
         k.box('metal', A.steel, 0.035, 0.014, 0.87, s * 0.418, 0.007, 0, 0, 0, 0, 0.004);
         k.box('metal', A.steel, 0.87, 0.014, 0.035, 0, 0.007, s * 0.418, 0, 0, 0, 0.004);
         k.cyl('metal', A.gun, 0.016, 0.016, 0.12, s * 0.26, 0.018, 0.43, 0, 0, HP, 12);
       }
-      k.in(0, 0.012, 0.445, 0.3, 0, 0, () => {
-        k.box('satin', A.alu, 0.8, 0.8, 0.03, 0, 0.4, 0.0, 0, 0, 0, 0.012);
-        k.box('satin', A.gun, 0.68, 0.68, 0.012, 0, 0.4, -0.018, 0, 0, 0, 0.006);
-        for (const s of [-1, 1]) k.box('satin', A.alu, 0.05, 0.66, 0.02, s * 0.17, 0.4, -0.028, 0, 0, 0, 0.005);
-        for (let i = 0; i < 10; i++) k.box('satin', i % 2 ? 0x15171b : 0xe2b21c, 0.078, 0.036, 0.003, -0.351 + i * 0.078, 0.775, -0.0165, 0, 0, 0, 0);
-        k.hose('metal', A.steel, [[-0.07, 0.62, -0.03], [-0.07, 0.62, -0.075], [0.07, 0.62, -0.075], [0.07, 0.62, -0.03]], 0.009, 18, 7);
-      });
-      k.rod('metal', A.steel, [0.36, 0.01, 0.2], [0.36, 0.5, 0.6], 0.007, 7);
     }, { surface: 'metal' });
     // Signs: over the doorway into the cabin, and by the door
     this.kit(0, 2.24, P_GALLEY + FACE, 0, (k) => P.plate(k, 'crewOnly', 0.86, 0.215), { fine: true });

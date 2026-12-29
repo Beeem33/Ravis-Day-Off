@@ -5385,13 +5385,19 @@ export class AudioManager {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource();
     src.buffer = t.buf;
-    src.loop = true;
+    // (loopEnd < 0: once through and done, down over its last couple of seconds)
+    src.loop = t.loopEnd >= 0;
     src.loopStart = t.loopStart;
     src.loopEnd = t.loopEnd > 0 ? t.loopEnd : t.buf!.duration;
     const gain = ctx.createGain();
     if (fade > 0) {
       gain.gain.setValueAtTime(0, ctx.currentTime);
       gain.gain.linearRampToValueAtTime(1, ctx.currentTime + fade);
+    }
+    if (t.loopEnd < 0) {
+      const end = ctx.currentTime + t.buf!.duration - at;
+      gain.gain.setValueAtTime(1, Math.max(ctx.currentTime + fade, end - 2.4));
+      gain.gain.linearRampToValueAtTime(0, end);
     }
     src.connect(gain).connect(t.out);
     src.start(0, at);

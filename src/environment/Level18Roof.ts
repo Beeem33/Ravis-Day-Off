@@ -580,6 +580,74 @@ export interface DressedJet {
 /** The ladder's rungs and how far apart. */
 const RUNGS = 7;
 const RUNG_GAP = 0.3;
+
+type Part = [THREE.BufferGeometry, THREE.Material];
+/**
+ * The ladder's parts, one length of it at a time (every length the same, so
+ * they share them): steel-wire ropes, laid in three strands you can see the
+ * twist of; round alloy rungs, ribbed rubber where the hands go, a clamp and
+ * its bolts gripping the rope at either end; hi-vis bands. At its head two
+ * hooks over a bar bolted across the hatch; at its foot a weighted bar in
+ * orange with a pair of tag lines.
+ */
+function ladderParts(): { link: Part[]; head: Part[]; foot: Part[] } {
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9da4aa, roughness: 0.5, metalness: 0.25, emissive: 0x9da4aa, emissiveIntensity: 0.05 });
+  const alloy = new THREE.MeshStandardMaterial({ color: 0xe4e7ea, roughness: 0.34, metalness: 0.3, emissive: 0xe4e7ea, emissiveIntensity: 0.06 });
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x191a1c, roughness: 0.92 });
+  const orange = new THREE.MeshStandardMaterial({ color: 0xff5a14, roughness: 0.55, emissive: 0xff4a08, emissiveIntensity: 0.22 });
+  const X = 0.25;
+  const HPI = Math.PI / 2;
+  const cylX = (r0: number, r1: number, len: number, x: number, y: number, seg = 14): THREE.BufferGeometry => new THREE.CylinderGeometry(r0, r1, len, seg).rotateZ(HPI).translate(x, y, 0);
+  const bx = (w: number, hh: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, hh, d).translate(x, y, z);
+  /** Three strands wound round each other, from y0 down to y1. */
+  const rope = (x: number, y0: number, y1: number, r = 0.0068): THREE.BufferGeometry[] =>
+    [0, 1, 2].map((s) => {
+      const n = 18;
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= n; i++) {
+        const y = y0 + ((y1 - y0) * i) / n;
+        const a = (s * Math.PI * 2) / 3 + (y * Math.PI * 2) / 0.075;
+        pts.push(new THREE.Vector3(x + Math.cos(a) * r, y, Math.sin(a) * r));
+      }
+      return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 26, r * 0.98, 5, false);
+    });
+  const merge = (gs: THREE.BufferGeometry[]): THREE.BufferGeometry => mergeGeometries(gs.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+  const Y = -RUNG_GAP;
+  const st: THREE.BufferGeometry[] = [];
+  const al: THREE.BufferGeometry[] = [];
+  const ru: THREE.BufferGeometry[] = [];
+  const or: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    st.push(...rope(s * X, 0, Y));
+    // The clamp: two halves round the rope and the rung's end, a bolt through each corner
+    al.push(bx(0.036, 0.052, 0.04, s * X, Y, 0), cylX(0.028, 0.028, 0.012, s * (X - 0.026), Y, 16));
+    st.push(cylX(0.012, 0.012, 0.012, s * (X + 0.022), Y, 6));
+    for (const dy of [-0.019, 0.019]) for (const z of [-1, 1]) st.push(new THREE.CylinderGeometry(0.0065, 0.0065, 0.008, 6).rotateX(HPI).translate(s * X, Y + dy * 0.8, z * 0.023));
+    or.push(new THREE.CylinderGeometry(0.0165, 0.0165, 0.034, 12).translate(s * X, Y * 0.5, 0));
+    for (let i = 0; i < 6; i++) ru.push(cylX(0.0262, 0.0262, 0.011, s * (0.115 + i * 0.0165), Y, 14));
+  }
+  al.push(cylX(0.0225, 0.0225, X * 2, 0, Y, 18));
+  const link: Part[] = [[merge(st), steel], [merge(al), alloy], [merge(ru), rubber], [merge(or), orange]];
+  // Its head: the bar across, its brackets, a hook over it on each rope
+  const h: THREE.BufferGeometry[] = [cylX(0.03, 0.03, 0.78, 0, 0.02, 18)];
+  const hooks: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    h.push(bx(0.03, 0.13, 0.12, s * 0.38, 0.03, 0), bx(0.09, 0.014, 0.16, s * 0.42, 0.09, 0));
+    for (const z of [-0.045, 0.045]) h.push(cylX(0.011, 0.011, 0.012, s * 0.36, 0.06, 6).translate(0, 0, z));
+    hooks.push(new THREE.TorusGeometry(0.043, 0.0115, 8, 18, Math.PI * 1.35).rotateZ(-0.5).rotateY(HPI).translate(s * X, 0.022, 0), new THREE.CylinderGeometry(0.0205, 0.0205, 0.07, 10).translate(s * X, -0.055, 0));
+  }
+  const head: Part[] = [[merge(h), steel], [merge(hooks), alloy]];
+  // Its foot: a heavy bar to keep it hanging, tag lines off it
+  const f = [cylX(0.036, 0.036, 0.66, 0, Y - 0.09, 18), cylX(0.042, 0.03, 0.03, 0.335, Y - 0.09), cylX(0.03, 0.042, 0.03, -0.335, Y - 0.09)];
+  const tails: THREE.BufferGeometry[] = [];
+  const st2: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    st2.push(...rope(s * X, Y, Y - 0.09));
+    tails.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(s * 0.3, Y - 0.1, 0), new THREE.Vector3(s * 0.31, Y - 0.25, 0.05), new THREE.Vector3(s * 0.29, Y - 0.42, 0.12), new THREE.Vector3(s * 0.32, Y - 0.55, 0.22)]), 14, 0.009, 5, false));
+  }
+  for (let i = -3; i <= 3; i++) tails.push(cylX(0.0372, 0.0372, 0.02, i * 0.09, Y - 0.09, 18));
+  return { link, head, foot: [[merge(f), orange], [merge(tails), rubber], [merge(st2), steel]] };
+}
 /** The hold's hatch, plane-local: aft of the wing, under the galley. */
 export const HATCH_Z = 15;
 
@@ -815,35 +883,22 @@ function dressJet(glow: THREE.Texture): DressedJet {
   flap.position.set(0, hatchY, HATCH_Z + 0.65);
   flap.rotation.x = 1.3;
   root.add(flap);
-  const rungMat = new THREE.MeshStandardMaterial({ color: 0xd2d6da, roughness: 0.3, metalness: 0.85 });
-  const ropeMat = new THREE.MeshStandardMaterial({ color: 0x3a3631, roughness: 0.9 });
   const links: THREE.Group[] = [];
   const top = new THREE.Group();
   top.position.set(0, hatchY, HATCH_Z);
   root.add(top);
-  // (the bar it hangs from, across the hatch)
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 8), metal);
-  bar.rotation.z = Math.PI / 2;
-  top.add(bar);
-  const ropeG = new THREE.CylinderGeometry(0.018, 0.018, RUNG_GAP, 6);
-  const rungG = new THREE.CylinderGeometry(0.024, 0.024, 0.54, 8);
-  rungG.rotateZ(Math.PI / 2);
+  const LP = ladderParts();
+  for (const [g, m] of LP.head) top.add(new THREE.Mesh(g, m));
   let parent: THREE.Object3D = top;
   for (let i = 0; i < RUNGS; i++) {
     const link = new THREE.Group();
     link.position.y = i === 0 ? 0 : -RUNG_GAP;
     parent.add(link);
-    for (const sx of [-1, 1]) {
-      const rope = new THREE.Mesh(ropeG, ropeMat);
-      rope.position.set(sx * 0.25, -RUNG_GAP / 2, 0);
-      link.add(rope);
-    }
-    const rung = new THREE.Mesh(rungG, rungMat);
-    rung.position.y = -RUNG_GAP;
-    link.add(rung);
+    for (const [g, m] of LP.link) link.add(new THREE.Mesh(g, m));
     links.push(link);
     parent = link;
   }
+  for (const [g, m] of LP.foot) links[RUNGS - 1].add(new THREE.Mesh(g, m));
   const bottom = new THREE.Object3D();
   bottom.position.y = -RUNG_GAP;
   parent.add(bottom);

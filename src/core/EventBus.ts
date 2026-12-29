@@ -196,7 +196,7 @@ export const LEVELS = [
   { id: 'level21', n: '21', name: 'THE RIDE HOME', blurb: 'The van floats, the sun goes down, and nobody has to do anything' },
   // (not part of the running order: only ever started from here)
   { id: 'sinkhole', n: 'TEST', name: 'THE SINKHOLE', blurb: 'Out of the cave and up the great hole by the grabber: grips, gulpers, and what lives behind the falls' },
-  { id: 'topfloor', n: 'TEST', name: 'THE TOP FLOOR', blurb: 'One more floor before the roof: a corridor of glass, a helicopter alongside it, and the floor coming down behind' }
+  { id: 'topfloor', n: 'TEST', name: 'THE GLASS FLOOR', blurb: 'One more floor before the roof: a corridor of glass, a helicopter alongside it, and the floor coming down behind' }
 ] as const;
 
 export type LevelId = (typeof LEVELS)[number]['id'];

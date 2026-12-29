@@ -147,7 +147,7 @@ const LEVEL_SCENES: Record<LevelId, { title: string; make: (cp: number, handed: 
   level21: { title: 'LEVEL 21 — THE RIDE HOME', make: () => new Level21Scene(ctx) },
   // Only from the menu's level select: nothing leads to them, and they lead back to the menu
   sinkhole: { title: 'TEST LEVEL — THE SINKHOLE', make: (cp) => new SinkholeScene(ctx, cp) },
-  topfloor: { title: 'TEST LEVEL — THE TOP FLOOR', make: (cp) => new TopFloorScene(ctx, cp) }
+  topfloor: { title: 'TEST LEVEL — THE GLASS FLOOR', make: (cp) => new TopFloorScene(ctx, cp) }
 };
 /** Into a level, and the run's slot saved there. */
 const play = (level: LevelId, cp = 0, handed = false): void => {

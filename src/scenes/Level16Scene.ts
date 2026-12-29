@@ -143,7 +143,7 @@ const ALIEN_BLOOD = 0x9ad02a;
 const BOSS_BLOOD = 0x9a2a6a;
 const ACID = KIND_GLOW.acid;
 /** Acid globs fall this hard. */
-const ACID_G = 11;
+export const ACID_G = 11;
 /** F presses to tear free of its grabber. */
 const BREAK_FREE = 10;
 /** A hound on the tongue hangs by its front end. */
@@ -1016,7 +1016,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
       input.consumeClick();
       this.updateArms(dt, canFire && !p.sprinting);
     } else if (this.tongue.state !== 'idle') this.retract(this.tongue);
-    this.lmbWas = input.mouseHeld;
+    // (pressed while the tongue's still on its way back in: it goes again the moment it's home, if he's still holding)
+    this.lmbWas = input.mouseHeld && (this.lmbWas || this.tongue.state !== 'back');
     this.knife.update(dt, p);
     if (this.phase !== 'harvest') {
       const out = this.tongue.state === 'out' || this.tongue.state === 'hold';
@@ -2440,6 +2441,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
    * on the end while he holds the button — swing it about with the mouse,
    * let go and it's thrown.
    */
+  /** A level's own say in where a glob of his goes. */
+  protected lobAt(_from: THREE.Vector3, _v: THREE.Vector3): void {}
+
   protected updateArms(dt: number, canFire: boolean): void {
     const { input } = this.ctx;
     const p = this.player;
@@ -2469,6 +2473,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       const from = this.acidArm.muzzleWorld();
       const dir = p.camera.getWorldDirection(new THREE.Vector3());
       const v = dir.multiplyScalar(25).add(V(0, 2.2, 0)).add(p.velocity.clone().multiplyScalar(0.5));
+      this.lobAt(from, v);
       this.acidShots.fire(from, v, 'player', 1.5);
       this.ctx.audio.gooShot();
       this.acidLight.position.copy(from);

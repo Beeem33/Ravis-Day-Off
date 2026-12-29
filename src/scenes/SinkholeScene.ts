@@ -15,7 +15,7 @@ import { Gush, Guts } from '../entities/Guts';
 import { AnkleCoil, Latcher } from '../entities/Latcher';
 import { RaviVisual, type RaviRig } from '../entities/RaviVisual';
 import { dressSuitLegs } from '../entities/SuitDress';
-import { Level16Scene, type Hit, type World16 } from './Level16Scene';
+import { ACID_G, Level16Scene, type Hit, type World16 } from './Level16Scene';
 
 /**
  * SinkholeScene — a level of its own to try out (the menu's level select
@@ -50,7 +50,7 @@ const HOUND_BLOOD = 0x9ad02a;
 const RED = 0x8a0a14;
 /** F presses: to cut through what's got his ankle; to be done with the thing on his face. */
 const CUTS = 9;
-const STABS = 8;
+const STABS = 12;
 
 const LIE: World16 = {
   groundY: sinkGround,
@@ -103,6 +103,10 @@ export class SinkholeScene extends Level16Scene {
   private aimed: GripFlesh | null = null;
   private hang: Hang | null = null;
   private refusedAt = -9;
+  /** Since he was last on the end of the tongue. */
+  private loosed = 99;
+  /** The one he's just let go of: out of the tongue's way for a moment, so it takes the next and not the same again. */
+  private left: { f: GripFlesh; ball: THREE.Object3D | null } | null = null;
   private hung = 0;
 
   private stock = { hound: [] as Hound[], crawler: [] as Crawler[], gulper: [] as Gulper[] };
@@ -193,7 +197,7 @@ export class SinkholeScene extends Level16Scene {
       case 5:
         return at(177.5, 26, 5, polar(160, 22));
       case 6:
-        return at(52, 24.4, 6, polar(20, 23));
+        return at(53, 25.4, 6, polar(20, 23));
       default:
         return this.level.start;
     }
@@ -316,7 +320,8 @@ export class SinkholeScene extends Level16Scene {
     if (!this.done.has('brawl2')) this.stageBrawl('eaten', 5, 160, 25.4, 2, 'crawler');
     if (this.checkpoint < 7) {
       this.put('gulper', 15.5, 27, HIGH[6], 3);
-      this.put('hound', 46, 28.6, HIGH[6]);
+      // (put back here, he's stood where one of them would have been)
+      this.put('hound', this.checkpoint === 6 ? 9 : 46, 28.6, HIGH[6]);
       this.put('hound', 23, 28.4, HIGH[6]);
     }
   }
@@ -341,6 +346,16 @@ export class SinkholeScene extends Level16Scene {
     return h;
   }
 
+  /** One of the crawlers, let go of the rock overhead. */
+  private dropIn(deg: number, r: number, ledge: number): void {
+    const h = this.put('crawler', deg, r, HIGH[ledge]) as Crawler;
+    h.group.position.y += 9;
+    h.mode = 'drop';
+    h.modeT = 0;
+    h.vy = -2;
+    h.roll = Math.PI;
+  }
+
   protected warmExtras(): THREE.Object3D[] {
     return [];
   }
@@ -360,7 +375,7 @@ export class SinkholeScene extends Level16Scene {
 
   protected updateCheckpoints(): void {
     const p = this.player;
-    if (!p.alive || this.phase !== 'play') return;
+    if (!p.alive || this.phase !== 'play' || this.busyWith) return;
     const pp = p.position;
     if (p.grounded) this.ledge = this.ledgeOf(pp);
     const l = this.ledge;
@@ -400,13 +415,41 @@ export class SinkholeScene extends Level16Scene {
     });
   }
 
+  /** How long he's been on this ledge with nothing at him, and when he's next told where to go. */
+  private idle = { ledge: -1, t: 0, next: 0 };
+  private updateIdle(dt: number): void {
+    const I = this.idle;
+    if (this.phase !== 'play' || this.busyWith || this.hang || !this.player.alive) return;
+    if (I.ledge !== this.ledge) {
+      I.ledge = this.ledge;
+      I.t = 0;
+      // (the fifth's way on isn't rock at all: he's told as soon as he's done there)
+      I.next = this.ledge === 5 ? 1.5 : 24;
+    }
+    const pp = this.player.position;
+    if (this.brawls.some((b) => !b.over && b.ledge === this.ledge) || this.hounds.some((h) => h.alive && h.group.position.distanceTo(pp) < 13)) return;
+    I.t += dt;
+    if (I.t < I.next) return;
+    I.next = I.t + 26;
+    const say = [
+      'LOOK UP — RED FLESH ON THE END OF A HORN OF ROCK. HOLD [LMB] ON IT WITH THE ALIEN ARMS [5]',
+      this.grips[1].sealed ? 'UP ACROSS THE DROP — BURN THE RESIN OFF IT [RMB], THEN HOLD [LMB] ON IT' : 'IT IS OPEN, UP ACROSS THE DROP — HOLD [LMB] ON IT',
+      'UP THE STEPS OF ROCK, AND ROUND BEHIND THE FALLS',
+      this.done.has('latch') ? 'UP PAST THE FALLS — HOLD [LMB] ON IT WHILE IT IS OPEN' : 'ON ROUND, BEHIND THE FALLS',
+      this.matFall < 0 ? 'SHOOT THE GLOWING KNOTS HANGING FROM THE ROOF' : 'IT HAS OPENED, ACROSS THE GAP — HOLD [LMB] ON IT',
+      'NOTHING TO HOLD UP HERE — BUT THE DRIFTER COMES ROUND, AND THERE IS FLESH UNDER ITS BELLY. HOLD [LMB]',
+      'TWO MORE, ONE ABOVE THE OTHER — AND OUT'
+    ][this.ledge];
+    if (say) this.hint(say, 8);
+  }
+
   private nextHint(l: number): void {
     if (l === 1) this.hint('THIS ONE IS SEALED IN ITS OWN RESIN — BURN IT OFF WITH THE ACID ARM [RMB]', 8);
     else if (l === 3) this.hint('THAT ONE OPENS AND SHUTS — GO WHEN IT OPENS', 6);
     else if (l === 4) {
       if (this.matFall < 0) {
         this.setObjective('LET THE LIGHT IN');
-        this.hint('THE ONE ACROSS THE GAP STAYS SHUT IN THE DARK — SOMETHING IS PLUGGING THE HOLE IN THE ROOF', 9);
+        this.hint('THE ONE ACROSS THE GAP STAYS SHUT IN THE DARK — SOMETHING THAT GLOWS IS STOPPING UP THE HOLE IN THE ROOF', 9);
       }
     } else if (l === 5) this.setObjective('CLIMB OUT');
   }
@@ -419,7 +462,7 @@ export class SinkholeScene extends Level16Scene {
     let score = 1;
     const v = new THREE.Vector3();
     for (const f of this.grips) {
-      if (this.hang?.f === f) continue;
+      if (this.hang?.f === f || this.left?.f === f) continue;
       v.subVectors(f.at, o);
       const along = v.dot(dir);
       if (along < 1.5 || along > this.reach || along > clear + 3) continue;
@@ -468,7 +511,9 @@ export class SinkholeScene extends Level16Scene {
     this.ctx.audio.squelchPop();
     this.shake = Math.max(this.shake, 0.35);
     this.drops.burst(f.at, V(0, -1, 0), 14, 2.4, 0xc04a6a);
-    if (this.hung++ < 2) this.hint('IT HAS HOLD — [SPACE] LEAP WHERE YOU LOOK · [W][A][S][D] SWING · LET GO OF [LMB] TO DROP', 6);
+    if (f === this.grips[4]) this.hint('THE LAST OF THEM IS RIGHT ABOVE — LOOK AT IT, LET GO, AND HOLD [LMB] AGAIN', 7);
+    else if (f === this.ride) this.hint('IT TAKES YOU ROUND — [SPACE] LEAP OFF WHEN THERE IS ROCK IN FRONT OF YOU', 7);
+    else if (this.hung++ < 2) this.hint('IT HAS HOLD — [SPACE] LEAP WHERE YOU LOOK · [W][A][S][D] SWING · LET GO OF [LMB] TO DROP', 6);
     return true;
   }
 
@@ -482,6 +527,14 @@ export class SinkholeScene extends Level16Scene {
     const p = this.player;
     this.hang = null;
     H.f.taken = false;
+    this.comeBack();
+    let ball: THREE.Object3D | null = null;
+    for (const [o, f] of this.gripHits) if (f === H.f) ball = o;
+    if (ball) {
+      ball.position.y = -500;
+      ball.updateMatrixWorld(true);
+    }
+    this.left = { f: H.f, ball };
     this.drifter.load = 0;
     if (this.tongue.state === 'hold') this.tongue.state = 'back';
     p.stunned = false;
@@ -499,6 +552,15 @@ export class SinkholeScene extends Level16Scene {
     p.boost.set(v.x, 0, v.z);
   }
 
+  private comeBack(): void {
+    const l = this.left;
+    if (!l) return;
+    this.left = null;
+    if (!l.ball) return;
+    l.ball.position.copy(l.f.at);
+    l.ball.updateMatrixWorld(true);
+  }
+
   /** On the end of it: hauled in, then hanging, swinging. */
   protected beforeMove(dt: number): void {
     const p = this.player;
@@ -508,8 +570,15 @@ export class SinkholeScene extends Level16Scene {
       p.stunned = true;
     }
     const H = this.hang;
-    if (!H) return;
     const { input } = this.ctx;
+    this.loosed += dt;
+    if (this.left && (this.loosed > 0.9 || p.grounded)) this.comeBack();
+    if (!H) {
+      // Off one and holding on for the next: it goes for whatever he's looking at as soon as it can
+      if (this.loosed < 2.6 && !p.grounded && input.mouseHeld && this.tongue.state === 'idle' && this.gripAimed(p.camera.position, p.camera.getWorldDirection(new THREE.Vector3()), this.reach + 4)) this.lmbWas = false;
+      return;
+    }
+    this.loosed = 0;
     if (!p.alive || this.tongue.state !== 'hold' || !input.mouseHeld || this.phase !== 'play') {
       this.letGo(false);
       return;
@@ -550,6 +619,8 @@ export class SinkholeScene extends Level16Scene {
       const vr = v.dot(r);
       if (vr < want) v.addScaledVector(r, want - vr);
     }
+    // Never up level with it: his head's kept out of the rock it grows on
+    v.y = Math.min(v.y, Math.max(pv.y, 0) + (H.f.at.y - 2.5 - pos.y) * 10);
     // Up against the rock on the way: he fends himself off it
     if (d > HANG + 1.5 && H.t > 0.4 && real.lengthSq() < 9) {
       H.stuck += dt;
@@ -596,6 +667,27 @@ export class SinkholeScene extends Level16Scene {
     return super.castBullet(o, dir, shooter);
   }
 
+  /** Looking right at a knot, or at flesh under resin: thrown so it gets there, however far up it is. */
+  protected lobAt(from: THREE.Vector3, v: THREE.Vector3): void {
+    const cam = this.player.camera;
+    const eye = cam.position;
+    const d = cam.getWorldDirection(new THREE.Vector3());
+    let best = 0.9975;
+    let at: THREE.Vector3 | null = null;
+    for (const q of [...this.knots.map((k) => k.at), ...this.grips.filter((f) => f.sealed).map((f) => f.at)]) {
+      const c = q.clone().sub(eye).normalize().dot(d);
+      if (c > best) {
+        best = c;
+        at = q;
+      }
+    }
+    if (!at) return;
+    const to = at.clone().sub(from);
+    const T = to.length() / 27;
+    v.copy(to).divideScalar(T);
+    v.y += 0.5 * ACID_G * T;
+  }
+
   protected acidHit(s: Parameters<Level16Scene['acidHit']>[0], h: Hit, dir: THREE.Vector3): void {
     for (const f of this.grips)
       if (f.sealed && f.at.distanceTo(h.point) < 2.6 && f.burn()) {
@@ -635,6 +727,8 @@ export class SinkholeScene extends Level16Scene {
     g.position.y -= 0.12;
     g.rotation.x += 0.05 * (this.knots.length - 1);
     this.particles.dust(k.at.clone(), 1.4, 1);
+    g.updateMatrixWorld(true);
+    for (const n of this.knots) n.mesh.getWorldPosition(n.at);
     if (!this.knots.length) this.letSunIn(false);
   }
 
@@ -659,15 +753,20 @@ export class SinkholeScene extends Level16Scene {
       this.hint('SUNLIGHT — AND IT IS OPENING', 5);
     });
     // Everything that likes the dark comes to see
-    this.later(3.0, () => {
-      this.put('crawler', 212, 26, HIGH[4]);
-      this.put('crawler', 219, 27, HIGH[4]);
-      this.ctx.audio.crawlerChitter(8);
-    });
-    this.later(5.5, () => this.checkpoint === 4 && this.put('crawler', 215, 26.5, HIGH[4]));
+    // (down off the roof of it, at the far end of the ledge)
+    this.later(3.0, () => this.ctx.audio.crawlerChitter(8));
+    this.later(3.6, () => this.dropIn(213, 25.5, 4));
+    this.later(4.3, () => this.dropIn(219, 26.5, 4));
+    this.later(7.5, () => this.checkpoint === 4 && this.dropIn(215, 26, 4));
   }
 
   private updateMat(dt: number): void {
+    this.knots.forEach((k, i) => {
+      const beat = 0.5 + 0.5 * Math.sin(this.t * 2.6 + i * 1.9);
+      (k.mesh.material as THREE.MeshPhysicalMaterial).emissiveIntensity = 1.1 + 1.5 * beat;
+      const halo = k.mesh.children[0] as THREE.Sprite;
+      (halo.material as THREE.SpriteMaterial).opacity = 0.3 + 0.4 * beat;
+    });
     if (this.matFall < 0 || this.matFall > 20) {
       this.sunIn += ((this.matFall > 20 ? 1 : 0) - this.sunIn) * Math.min(1, dt * 2);
       return;
@@ -719,10 +818,10 @@ export class SinkholeScene extends Level16Scene {
       this.updateGulper(h, dt);
       return true;
     }
-    if (this.flung.has(h)) return false;
+    if (this.flung.has(h) || (h instanceof Crawler && h.mode === 'drop')) return false;
     // On another level of it altogether, or he's his hands full: it waits
     const dy = Math.abs(this.player.position.y - g.y);
-    if (dy > 6 || this.busyWith || (h.state === 'lurk' && Math.hypot(this.player.position.x - g.x, this.player.position.z - g.z) > 21)) {
+    if (dy > 6 || this.busyWith || this.t < 2.6 || (h.state === 'lurk' && Math.hypot(this.player.position.x - g.x, this.player.position.z - g.z) > 21)) {
       h.speed *= Math.exp(-dt * 5);
       h.stateT = 0;
       g.y = sinkGround(g.x, g.z);
@@ -771,7 +870,7 @@ export class SinkholeScene extends Level16Scene {
     const dz = pp.z - g.z;
     const dist = Math.hypot(dx, dz);
     const want = Math.atan2(dx, dz);
-    const live = p.alive && this.phase === 'play' && !this.busyWith && Math.abs(pp.y - g.y) < 4.5;
+    const live = p.alive && this.phase === 'play' && !this.busyWith && this.t > 2.6 && Math.abs(pp.y - g.y) < 4.5;
     if (live && dist < 12) h.roused = true;
     const on = live && h.roused && dist < 30;
     const bite = 1.05 * S + 1.15;
@@ -1147,9 +1246,20 @@ export class SinkholeScene extends Level16Scene {
       } else {
         // Out of it: up on its feet, backing, barking at the thing
         A.state = 'recover';
+        const q = A.group.position;
+        const w0 = Math.atan2(b.aFrom.z - gp.z, b.aFrom.x - gp.x);
+        const w = w0 + 0.42 * Math.sin((t - 2.1) * 1.5);
+        const go = V(gp.x + Math.cos(w) * 4.3 - q.x, 0, gp.z + Math.sin(w) * 4.3 - q.z);
+        const far = Math.min(go.length(), 2.6 * dt);
+        go.normalize();
+        if (far > 1e-4 && !this.overEdge(q.x + go.x * 0.9, q.z + go.z * 0.9, q)) {
+          q.addScaledVector(go, far);
+          sinkConfine(q, 0.6);
+        }
+        REF.y = b.home.y + 0.5;
         ground(A);
-        face(A, gp);
-        A.speed = 0.6;
+        A.speed = far / Math.max(dt, 1e-3);
+        face(A, A.speed > 0.9 ? q.clone().add(go).lerp(gp, 0.12) : gp, 6);
         if (past(3.6) || past(5.6)) cry(A, 'growl');
       }
       // ---- B, straight at its face
@@ -1426,9 +1536,8 @@ export class SinkholeScene extends Level16Scene {
       const kick = H.stage === 'free' ? 1 : H.stage === 'drag' ? 0.75 : 0.3;
       R.clear();
       // (the other one going at the thing with his heel)
-      R.turn('thigh_l', [1, 0, 0], -34 - 16 * k * kick);
-      R.turn('calf_l', [1, 0, 0], 58 + 30 * k * kick);
-      R.turn('thigh_l', [1, 0, 0], -34 - 16 * k * kick);
+      R.turn('thigh_l', [1, 0, 0], -22 - 13 * k * kick);
+      R.turn('calf_l', [1, 0, 0], 46 + 30 * k * kick);
       R.turn('thigh_r', [1, 0, 0], H.stage === 'free' ? -30 * ease(H.t / 0.3) : -3);
       R.turn('calf_r', [1, 0, 0], H.stage === 'free' ? 52 * ease(H.t / 0.3) : 4);
       R.turn('foot_r', [1, 0, 0], 12 + 6 * Math.sin(H.all * 13));
@@ -1503,7 +1612,8 @@ export class SinkholeScene extends Level16Scene {
         this.hint('IT HAS YOUR LEG — HAMMER [F] TO CUT IT', 4);
       }
     } else if (H.stage === 'drag') {
-      if (this.ctx.input.wasPressed('KeyF')) {
+      // (past the last of them it's only waiting on the blade: hammering on mustn't hold it there)
+      if (H.cuts < CUTS && this.ctx.input.wasPressed('KeyF')) {
         H.cuts++;
         H.cutAt = this.t;
         this.later(0.08, () => {
@@ -1524,6 +1634,7 @@ export class SinkholeScene extends Level16Scene {
       if (H.cuts >= CUTS && this.t - H.cutAt > 0.16) {
         next('free');
         this.hud.setPrompt(null);
+        this.hintTimer = Math.min(this.hintTimer, 0.01);
         audio.squelchPop();
         audio.slowRoar(0.8, 0.5);
         const w = H.ankle.clone().addScaledVector(H.dir, 0.15);
@@ -1643,10 +1754,10 @@ export class SinkholeScene extends Level16Scene {
         audio.houndBite(0);
         audio.helmetKnock();
         this.shake = Math.max(this.shake, 0.6);
-        p.hit('THE THING ON YOUR FACE');
-        if (!p.alive) return;
+        if (p.health > 1) p.hit('THE THING ON YOUR FACE');
+        else this.visor.splash();
       }
-      if (this.ctx.input.wasPressed('KeyF') && this.t - S.stabAt > 0.11) {
+      if (S.n < STABS && this.ctx.input.wasPressed('KeyF') && this.t - S.stabAt > 0.07) {
         const k = S.n++;
         S.stabAt = this.t;
         this.later(0.07, () => {
@@ -1667,6 +1778,7 @@ export class SinkholeScene extends Level16Scene {
         S.stage = 'off';
         S.t = 0;
         this.hud.setPrompt(null);
+        this.hintTimer = Math.min(this.hintTimer, 0.01);
         audio.crawlerChitter(0);
         this.gush.spurt(V(0, 0, -0.22), V(0, 0.5, 0.9), 120, 1.3, 1.4);
         this.visor.bleed(9, 0.5, 0.45, 0.45);
@@ -1822,6 +1934,7 @@ export class SinkholeScene extends Level16Scene {
       return sinkGround(x, z);
     });
     this.updateMat(dt);
+    this.updateIdle(dt);
     this.updateHole(dt);
     this.updateLatch(dt);
     this.updateLoose(dt);

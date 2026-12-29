@@ -1,3 +1,4 @@
+import { glowSprite } from '../entities/AlienCreatures';
 import { mergeVertices } from '../core/mergeVertices';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -714,7 +715,8 @@ export class SinkholeBuilder {
       this.rockGeo(this.bareGeo(hard(g)));
       out.push({ at: SHY.clone(), n: V(0, -1, 0), kind: 'shy' });
     }
-    horn(16, 21.4, 60.8, 'plain', { r: 31.5, y: 60.5 }, 0.9);
+    // (well round from the last one: let go of it and there's nothing between him and that)
+    horn(33, 21.4, 60.8, 'plain', { r: 32.5, y: 60.5 }, 0.9);
     // Up on the surface, a great hook of it leaning out over the drop
     horn(12, 24.4, 74.6, 'plain', { r: 35, y: 66 }, 1.25);
     return out;
@@ -929,13 +931,16 @@ export class SinkholeBuilder {
     const mounds: typeof ferns = [];
     const bulbs: typeof ferns = [];
     const caps: typeof ferns = [];
+    const stood = [[14, 24.6, 10.2], [344, 23.6, 21], [261, 25.6, 23.3], [243, 24.6, 35], [177.5, 26, 46], [52, 24.4, 50]].map(([a, r, y]) => polar(a, r, y));
     const drop = (p: THREE.Vector3, k: number): void => {
       if (k < 0.34) ferns.push({ m: this.put(p, 0.55 + R() * 0.75), c: tint(R() < 0.6 ? 0.28 + R() * 0.12 : 0.86 + R() * 0.1, 0.5, 0.42) });
       else if (k < 0.72) tufts.push({ m: this.put(p, 0.6 + R() * 0.9), c: tint(0.2 + R() * 0.16, 0.45, 0.4) });
       else if (k < 0.93) mounds.push({ m: this.put(p.clone().add(V(0, -0.08, 0)), 0.3 + R() * 0.6), c: tint(R() < 0.6 ? 0.24 + R() * 0.12 : 0.9, 0.42, 0.34) });
       else {
         const hue = [0x4ae0d0, 0xffb060, 0xc080ff][Math.floor(R() * 3)];
-        bulbs.push({ m: this.put(p, 0.8 + R() * 0.8), c: new THREE.Color(hue) });
+        const it = { m: this.put(p, 0.6 + R() * 0.45), c: new THREE.Color(hue) };
+        if (stood.some((q) => Math.abs(q.y - p.y) < 3 && Math.hypot(q.x - p.x, q.z - p.z) < 3.2)) return;
+        bulbs.push(it);
         this.shine(p.clone().add(V(0, 0.7, 0)), hue, 4.5, 0.8);
       }
     };
@@ -1159,6 +1164,13 @@ export class SinkholeBuilder {
       const c = new THREE.CatmullRomCurve3([on(a, r, 0.7), on(a + 0.3, r * 0.5, -0.2 - R() * 0.5), on(b + 0.3, r * 0.4, -0.25 - R() * 0.5), on(b, r, 0.7)]);
       list.push(this.rooty(mergeSeam(tube(c, 20, 6, (u, q) => (0.09 + (k % 4) * 0.045) * (1 + 0.2 * Math.sin(q * 2 + u * 22)))), k));
     }
+    // The knots it hangs by: let down out of it on cords, where they can be seen from under it
+    const hangs = ([[0.4, 1.7, 3.3], [2.6, 1.5, 2.5], [4.6, 1.8, 4.0]] as const).map(([a, r, drop]) => {
+      const top = on(a, r, -0.2);
+      const end = top.clone().add(V(0, -drop, 0));
+      list.push(this.rooty(mergeSeam(tube(new THREE.CatmullRomCurve3([top, top.clone().add(V(0.12, -drop * 0.4, 0.08)), end.clone().add(V(-0.08, drop * 0.25, 0)), end.clone().add(V(0, 0.3, 0))]), 16, 7, (u, q) => 0.1 * (1 + 0.25 * Math.sin(q * 3 + u * 20)) + 0.16 * Math.pow(u, 6))), 3));
+      return end;
+    });
     const plug = new THREE.CircleGeometry(3.1, 28, 0, Math.PI * 2);
     const pp = plug.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < pp.count; i++) {
@@ -1185,9 +1197,9 @@ export class SinkholeBuilder {
     const m = new THREE.Mesh(g, this.loose);
     m.castShadow = m.receiveShadow = true;
     group.add(m);
-    // The knots it hangs by: swollen, lit from inside
-    const knots = [0.4, 2.6, 4.6].map((a, i) => {
-      const geo = new THREE.IcosahedronGeometry(0.46, 4);
+    // Swollen, lit from inside
+    const knots = hangs.map((end, i) => {
+      const geo = new THREE.IcosahedronGeometry(0.62, 4);
       const p = geo.getAttribute('position') as THREE.BufferAttribute;
       const v = V(0, 0, 0);
       for (let k = 0; k < p.count; k++) {
@@ -1197,7 +1209,8 @@ export class SinkholeBuilder {
       }
       geo.computeVertexNormals();
       const k = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ color: 0xa84a20, emissive: 0xff7a20, emissiveIntensity: 1.5, roughness: 0.25, clearcoat: 0.8 }));
-      k.position.copy(on(a, 1.75, -0.75));
+      k.position.copy(end);
+      k.add(glowSprite(0xff7a20, 3.4, 0.55));
       group.add(k);
       return { mesh: k, at: at.clone().add(k.position), hp: 3 };
     });

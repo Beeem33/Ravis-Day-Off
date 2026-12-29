@@ -855,7 +855,12 @@ export class TopFloorBuilder {
       k.hose('matte', 0x5a3524, [[-0.1, 0.3, 0.1], [-0.35, 0.5, 0.2], [-0.4, 0.72, 0.4]], 0.012, 6, 4);
     }), { fall: 'thing', light: 0.7 });
     K.kind('plant', this.plantUnit(), { fall: 'thing', light: 0.3 });
-    K.kind('liftleaf', model((k) => liftLeaf(k, 1.2, 2.5, 1)), { fall: 'wall' });
+    K.kind('liftleaf', model((k) => {
+      liftLeaf(k, 1.2, 2.5, 1);
+      // (the same on the back: he sees one leaf from each side)
+      for (let i = 1; i < 6; i++) k.box('metal', i % 2 ? 0x9aa1a7 : 0xb6bcc2, 0.196, 2.48, 0.003, i * 0.2, 1.25, -0.0158, 0, 0, 0, 0);
+      k.box('metal', 0x7f868c, 1.2, 0.2, 0.004, 0.6, 0.1, -0.0175, 0, 0, 0, 0);
+    }), { fall: 'wall' });
   }
 
   private planter(): THREE.Group {
@@ -1291,8 +1296,9 @@ export class TopFloorBuilder {
     this.wall(3.5, 3.76, 0, 3, 0, 2.7, false);
     this.wall(6.24, 6.5, 0, 3, 0, 2.7, false);
     this.wall(3.5, 6.5, 0, 3, 2.45, 2.7, false);
-    const l = K.put('liftleaf', 5 - 0.6, 0, 0.09, 0);
-    const rr = K.put('liftleaf', 5 + 0.6, 0, 0.09, Math.PI);
+    // (each from its own side of the doorway to the middle)
+    const l = K.put('liftleaf', 5 - 1.2, 0, 0.09, 0);
+    const rr = K.put('liftleaf', 5 + 1.2, 0, 0.09, Math.PI);
     // Rugs, somewhere to wait, a stand of green, the sign for the roof
     K.put('rug', 5, 0, -5);
     K.put('rug', 5, 0, -11.5);

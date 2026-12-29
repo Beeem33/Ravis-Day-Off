@@ -20,7 +20,7 @@ import { FPSPlayer } from '../entities/FPSPlayer';
 import { rocketLauncher } from '../entities/General';
 import { Gunship } from '../entities/Gunship';
 import { Rockets } from '../entities/Rockets';
-import { DialogueBox, type DialogueLine } from '../ui/DialogueBox';
+import { Caption } from '../ui/Caption';
 import { FPSHUD } from '../ui/FPSHUD';
 import { CombatScene } from './CombatScene';
 
@@ -114,7 +114,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private t = 0;
   private timers: { at: number; fn: () => void }[] = [];
   private hud!: FPSHUD;
-  private dialogue!: DialogueBox;
+  private caption!: Caption;
   private dead = false;
   private phase: 'lift' | 'calm' | 'run' | 'blown' | 'stairs' | 'roof' | 'done' = 'lift';
   private phaseT = 0;
@@ -347,7 +347,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.enemyAim = 0.45;
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, p.maxHealth);
     this.hud.setCounter(null);
-    this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
+    this.caption = new Caption(this.ctx.uiRoot);
     this.buildUI();
     document.body.dataset.gun = 'uzi';
     document.body.dataset.level = 'top';
@@ -362,6 +362,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         this.dead = true;
         this.uzis.shown = false;
         this.cueEl.style.opacity = '0';
+        this.caption.hush();
         this.setObjective('CLICK TO TRY AGAIN');
       }),
       bus.on<{ lethal: boolean }>(Events.HitMarker, (h) => {
@@ -391,7 +392,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     r.toneMappingExposure = this.exposure0;
     r.localClippingEnabled = this.clip0;
     Enemy.flashPool = null;
-    this.dialogue.destroy();
+    this.caption.destroy();
     this.hud.destroy();
     this.flashPool.dispose();
     this.level.kit.dispose();
@@ -502,8 +503,9 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     else this.hud.show();
   }
 
-  private say(lines: DialogueLine[], auto = 1.3): void {
-    this.dialogue.play(lines, () => {}, auto);
+  /** Said while he runs: small, and gone by itself. */
+  private say(who: string, text: string, hold = 1.3): void {
+    this.caption.say(who, text, Math.max(1.4, text.length * 0.05) + hold);
   }
 
   private fade(to: number, sec: number, colour = '#000'): void {
@@ -544,7 +546,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.populate(0);
       this.later(0.9, () => audio.elevatorDing());
       this.later(1.2, () => audio.elevatorDoors(1.3));
-      this.later(2.3, () => this.say([{ speaker: 'RAVI', text: 'Top floor. One set of stairs, then the roof.' }], 1.5));
+      this.later(2.3, () => this.say('RAVI', 'Top floor. One set of stairs, then the roof.', 1.5));
       this.later(2.9, () => {
         p.cinematic = false;
         this.cinema(false);
@@ -600,7 +602,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       if (s >= FROM[this.checkpoint] - 14 || this.checkpoint === 0) this.beats.push({ s, fn });
     };
     if (this.checkpoint === 0) {
-      at(7, () => this.say([{ speaker: 'STAFF', text: 'Morning! …Are those guns?', pitch: 1.2 }], 1.3));
+      at(7, () => this.say('STAFF', 'Morning! …Are those guns?', 1.3));
       at(21.5, () => this.shipRises());
       at(29, () => this.guardsOut());
     }
@@ -643,18 +645,18 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.ship.put(V(-14, -26, -(this.ps + 17)), 0);
     this.ship.hurry = 0.8;
     for (const m of this.staff) if (m.mode === 'walk') m.mode = 'stand';
-    this.later(1.7, () => this.say([{ speaker: 'RAVI', text: 'That\'s not the window cleaner.' }], 1.3));
+    this.later(1.7, () => this.say('RAVI', 'That\'s not the window cleaner.', 1.3));
   }
 
   private guardsOut(): void {
     const door = this.doorsFrom(this.ps + 7);
     if (door[0]) this.burst(door[0], 2, 'aim');
     if (door[1]) this.later(0.35, () => this.burst(door[1], 1, 'aim'));
-    this.later(0.5, () => this.say([{ speaker: 'GUARD', text: 'There he is! He\'s got nowhere to—', pitch: 0.8 }], 0.7));
+    this.later(0.5, () => this.say('GUARD', 'There he is! He\'s got nowhere to—', 0.7));
     this.later(1.7, () => {
       this.ship.firing = true;
       this.ship.aim.set(2, 1.2, -(this.ps + 20));
-      this.say([{ speaker: 'PILOT', text: 'Got him. Lighting him up.', pitch: 0.7 }], 0.9);
+      this.say('PILOT', 'Got him. Lighting him up.', 0.9);
       this.cue('GET DOWN — [C]', 1.9);
     });
     this.later(2.5, () => {
@@ -665,7 +667,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         done: () => {
           this.ship.firing = false;
           for (const m of this.staff) if ((m.mode === 'stand' || m.mode === 'walk') && m.e.alive) this.flee(m);
-          this.later(0.7, () => this.say([{ speaker: 'PILOT', text: 'He ducked. Use the rockets.', pitch: 0.7 }], 0.8));
+          this.later(0.7, () => this.say('PILOT', 'He ducked. Use the rockets.', 0.8));
           this.later(1.5, () => this.theBlast());
         }
       };
@@ -698,7 +700,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       audio.towerCollapse(26);
       this.shipMode = 'pace';
     });
-    this.later(2.4, () => this.say([{ speaker: 'RAVI', text: 'The floor! The FLOOR!' }], 0.9));
+    this.later(2.4, () => this.say('RAVI', 'The floor! The FLOOR!', 0.9));
   }
 
   // ---------------------------------------------------------------- 2. the ways on
@@ -851,7 +853,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.station.set(-12, 2.4, -(s0 + 8));
     this.ship.hurry = 2.4;
     this.ship.firing = true;
-    this.say([{ speaker: 'PILOT', text: 'Hold still!', pitch: 0.7 }], 0.8);
+    this.say('PILOT', 'Hold still!', 0.8);
     const back = (): void => {
       if (!this.player.alive || this.ps > s0 + 13.4 || !this.ship.firing) {
         this.ship.firing = false;
@@ -906,7 +908,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.ship.hurry = 3;
     this.ship.wild = 0;
     this.station.set(-3.4, -0.62, -(s0 + 3));
-    this.say([{ speaker: 'PILOT', text: 'Pull up, pull UP—', pitch: 0.7 }], 0.8);
+    this.say('PILOT', 'Pull up, pull UP—', 0.8);
     this.cue(this.lane === 'glass' ? 'THE BLADES — KEEP RIGHT' : 'THE BLADES', 1.6);
   }
 
@@ -918,7 +920,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const d = this.doorsFrom(s0);
     if (d[0]) this.burst(d[0], 2, 'aim');
     if (d[1]) this.later(0.3, () => this.burst(d[1], 1, 'aim'));
-    this.later(0.35, () => this.say([{ speaker: 'GUARD', text: 'Shoot him! He\'s right—', pitch: 0.85 }], 0.6));
+    this.later(0.35, () => this.say('GUARD', 'Shoot him! He\'s right—', 0.6));
     this.later(1.45, () => {
       const s = s0 + 7;
       this.fireRocket(V(4, 1.2, -s), (at, dir) => {
@@ -997,7 +999,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     m.speed = 3.4;
     m.then = 'rocket';
     m.t = 0;
-    this.later(0.3, () => this.say([{ speaker: 'GUARD', text: 'This one\'s mine!', pitch: 0.75 }], 0.7));
+    this.later(0.3, () => this.say('GUARD', 'This one\'s mine!', 0.7));
     const fire = (): void => {
       if (!m.e.alive || m.mode === 'off') {
         // (dropped first: his finger goes, all the same)
@@ -1011,7 +1013,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.shipHit(m.e.muzzleWorld(V()));
       m.e.flinch(0.8);
       this.later(0.5, () => {
-        this.say([{ speaker: 'GUARD', text: '…Oh.', pitch: 0.75 }], 0.7);
+        this.say('GUARD', '…Oh.', 0.7);
         if (m.e.alive) m.mode = 'stand';
       });
     };
@@ -1040,7 +1042,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         this.later(0.7, () => (this.ship.wild = 0));
         for (let i = -3; i < 4; i++) this.breakPane(Math.floor(-at.z / 1.5) + i, V(1, 0, 0));
         this.papers(V(1, 1.6, at.z), 24, V(5, 1.5, 0));
-        this.later(0.6, () => this.say([{ speaker: 'PILOT', text: 'WHO FIRED THAT?!', pitch: 0.7 }], 0.8));
+        this.later(0.6, () => this.say('PILOT', 'WHO FIRED THAT?!', 0.8));
       }
     });
     this.rockets.fire(from, dir, 30);
@@ -1053,7 +1055,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.shipMode = 'dive';
     this.diveT = 0;
     this.hold = CRASH - 12;
-    this.say([{ speaker: 'RAVI', text: 'No. No no no—' }], 0.9);
+    this.say('RAVI', 'No. No no no—', 0.9);
   }
 
   private stepDive(dt: number): void {
@@ -1176,7 +1178,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.cinema(false);
       this.uzis.shown = true;
       this.setObjective('GET UP TO THE ROOF');
-      this.later(0.4, () => this.say([{ speaker: 'RAVI', text: 'I am never… taking the lift… again.' }], 1.5));
+      this.later(0.4, () => this.say('RAVI', 'I am never… taking the lift… again.', 1.5));
     }
   }
 
@@ -1196,13 +1198,13 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.blownFrom.copy(p.position);
     this.blownYaw = p.yaw;
     this.air?.set(0.5);
-    this.later(1.5, () => this.say([{ speaker: 'RAVI', text: 'There you are.' }], 1.4));
+    this.later(1.5, () => this.say('RAVI', 'There you are.', 1.4));
     this.later(4.4, () => this.fade(1, 1.8, '#fff6e6'));
     this.later(6.4, () => {
       this.go('done');
       this.endEl.style.display = 'flex';
       this.endEl.style.zIndex = '3';
-      this.dialogue.play([], () => {});
+      this.caption.hush();
     });
     this.later(11, () => this.ctx.bus.emit(Events.ReturnToMenu));
   }
@@ -2325,8 +2327,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       const k = smooth((this.t - 1.25) / 1.3);
       if (k > 0 && this.liftK < 1) {
         this.liftK = k;
-        L.lift.l.p.x = 4.4 - 1.17 * k;
-        L.lift.r.p.x = 5.6 + 1.17 * k;
+        L.lift.l.p.x = 3.8 - 1.17 * k;
+        L.lift.r.p.x = 6.2 + 1.17 * k;
         L.kit.redraw(L.lift.l);
         L.kit.redraw(L.lift.r);
       }
@@ -2400,6 +2402,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.edgeEl.style.opacity = (close * close * 0.8).toFixed(3);
     this.flashK = Math.max(0, this.flashK - dt * 3.4);
     this.flashEl.style.opacity = this.flashK.toFixed(3);
+    this.caption.update(dt);
     if (this.cueT > 0 && (this.cueT -= dt) <= 0) this.cueEl.style.opacity = '0';
     const cam = p.camera;
     if (Math.abs(cam.fov - 74) > 0.01) {

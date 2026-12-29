@@ -831,7 +831,7 @@ export function mainBreaker(): {
   x.font = 'bold 38px Arial, Helvetica, sans-serif';
   x.fillText('MAIN BREAKER', 160, 64);
   x.font = 'bold 24px Arial, Helvetica, sans-serif';
-  x.fillText('BUILDING POWER — 480V', 160, 112);
+  x.fillText('BUILDING POWER — 480V', 160, 112, 276);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const label = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.34), new THREE.MeshLambertMaterial({ map: tex }));

@@ -733,7 +733,7 @@ export class TopFloorBuilder {
         }
       }
       k.box('matte', 0xc6c5bd, 0.12, 2.4, 0.9, 0.3, 1.2, 0.9, 0, 0, 0.05, 0);
-    }), { fall: 'stays', shadow: false, far: 46 });
+    }), { fall: 'stays', shadow: false, far: 30 });
     // What this one's stood on: the front of it going on down, and what's left of each floor, broken off along it
     for (let v = 0; v < 3; v++) K.kind(`pit${v}`, model((k) => {
       const r = dice(61 + v * 17);
@@ -763,7 +763,7 @@ export class TopFloorBuilder {
           k.hose('matte', [0x15171a, 0xb08a2a][i], [[0.5, y - 0.3, z], [0.75, y - 0.3 - l * 0.5, z + 0.05], [0.6, y - 0.3 - l, z]], 0.012, 6, 4);
         }
       }
-    }), { fall: 'stays', shadow: false, far: 58 });
+    }), { fall: 'stays', shadow: false, far: 34 });
     // ---- Pictures, and their lights
     const sheet = artSheet();
     const artMat = new THREE.MeshStandardMaterial({ map: sheet.t, roughness: 0.55 });

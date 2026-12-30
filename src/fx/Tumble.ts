@@ -166,6 +166,13 @@ export class Tumble {
         b.v.x *= k;
         b.v.z *= k;
         if (b.to) this.steer(b, h);
+        else {
+          // (and a little that's the same however slow: it rolls to a stop, and doesn't creep)
+          const g = Math.max(0, 1 - (0.14 * h) / Math.max(1e-4, Math.hypot(b.v.x, b.v.z)));
+          b.v.x *= g;
+          b.v.z *= g;
+          b.w.multiplyScalar(g);
+        }
       }
       b.calm = down && b.v.lengthSq() < 0.004 && b.w.lengthSq() < 0.5 ? b.calm + h : 0;
       if (b.calm > 0.4 && !b.to) {

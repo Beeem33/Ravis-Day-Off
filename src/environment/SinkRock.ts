@@ -200,9 +200,9 @@ export function sinkRock(u: RockUniforms, side: THREE.Side = THREE.FrontSide): T
           vec4 a = texture2D(uRock, vTuv);
           vec4 b = texture2D(uRock, vec2(vWP.x * 0.92 + vWP.z * 0.39, (vWP.z * 0.92 - vWP.x * 0.39) * 0.6) * ${(1 / TILE).toFixed(5)});
           skT = mix(a, b, top);
-          skM = texture2D(uN, mix(vTuv, vWP.xz * 0.16, top) * 0.125);
+          skM = mix(texture2D(uN, vTuv * 0.125), texture2D(uN, vWP.xz * 0.02), top);
           // (and the same again five times the size: great faces off it, for the eye to find from across the shaft)
-          vec4 far = texture2D(uRock, mix(vTuv, vWP.xz * 0.16, top) * 0.21875 + 0.37);
+          vec4 far = mix(texture2D(uRock, vTuv * 0.21875 + 0.37), texture2D(uRock, vWP.xz * 0.035 + 0.37), top);
           vec2 s = (skT.rg * 2.0 - 1.0) * 0.95 + (far.rg * 2.0 - 1.0) * 0.6;
           vec3 T = normalize(vec3(n.z, 0.0, -n.x) + vec3(1e-4, 0.0, 0.0));
           vec3 sideN = T * s.x + cross(n, T) * s.y;
@@ -242,7 +242,7 @@ export function sinkRock(u: RockUniforms, side: THREE.Side = THREE.FrontSide): T
         }`
       );
   };
-  m.customProgramCacheKey = () => 'sinkrock5';
+  m.customProgramCacheKey = () => 'sinkrock6';
   ownAir(m);
   return m;
 }

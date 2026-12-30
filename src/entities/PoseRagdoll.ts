@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { addLimbContacts } from './LimbContacts';
 import type { Enemy } from './Enemy';
+import type { HandGoal } from './HitmanVisual';
 
 /**
  * A ragdoll he gets back up out of. Enemy.die() takes a man's limbs off him for
@@ -59,11 +60,35 @@ export function captureLimbs(e: Enemy): LimbPose {
  * Put every rig group at a world place, and the model after it. `hands`: how much of
  * his own hand goals (the reach his update gave his arms) to keep, 0 for none.
  */
-export function applyLimbs(e: Enemy, pose: LimbPose, hands = 0, flat?: [number, number]): void {
+/** A hand put somewhere: the point it closes on, which way its palm looks and its thumb points, and where the elbow goes. */
+export interface Grip {
+  at: THREE.Vector3;
+  palm: THREE.Vector3;
+  thumb: THREE.Vector3;
+  pole: THREE.Vector3;
+  curl: number;
+  w: number;
+}
+
+export function applyLimbs(e: Enemy, pose: LimbPose, hands = 0, flat?: [number, number], grips?: { L?: Grip; R?: Grip }): void {
   const r = rigOf(e);
   const d = r.drive;
   d.kneel = 0;
   for (const g of [d.handL, d.handR] as { w: number }[]) g.w *= hands;
+  if (grips)
+    for (const s of ['L', 'R'] as const) {
+      const g = grips[s];
+      const h = d[`hand${s}`] as HandGoal;
+      if (!g) continue;
+      h.w = g.w;
+      h.at.copy(g.at);
+      h.thumb = g.thumb;
+      h.palm = g.palm;
+      h.pole = g.pole;
+      h.wrist = 1.15;
+      h.onHead = null;
+      h.curl = g.curl;
+    }
   if (flat) {
     d.plantL = flat[0];
     d.plantR = flat[1];
@@ -103,7 +128,7 @@ export type Layout = { hips: THREE.Vector3 } & Record<LimbName, { along: THREE.V
 const _x = new THREE.Vector3();
 const _y = new THREE.Vector3();
 const _z = new THREE.Vector3();
-function limbQ(up: THREE.Vector3, front: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
+export function limbQ(up: THREE.Vector3, front: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
   _y.copy(up).normalize();
   _z.copy(front).multiplyScalar(-1);
   _z.addScaledVector(_y, -_z.dot(_y));

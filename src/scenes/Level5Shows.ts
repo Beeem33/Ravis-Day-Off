@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Enemy } from '../entities/Enemy';
-import { BodyActor, onFace, posed, working, type Posture, type Work } from '../entities/BodyActor';
+import { ANKLE, BodyActor, acting, grip, onFace, onThigh, prone, working, type Posture } from '../entities/BodyActor';
 import type { SodaMachine } from '../environment/SodaMachine';
 import { SODA_FRONT } from '../environment/SodaMachine';
 import { CEIL, PLAN } from '../environment/Level5Halls';
@@ -209,7 +209,7 @@ export class VentMan {
         shinR: mix([0.05, -1, 0.3 + kick], rest.shinR!)
       };
       for (const l of ['legL', 'legR', 'shinL', 'shinR'] as const) p[l] = [p[l]![0], p[l]![1], p[l]![2] + over];
-      this.a.set(posed(p, this.hips, yaw, lie), dt);
+      this.a.set(prone(p, this.hips, yaw, lie, flat), dt);
       e.setMood(this.downT < 0 ? 1 : 0.2, this.downT < 0 ? 1.6 : 0.1, 0, 0.7);
       this.landed.copy(this.hips);
       return;
@@ -229,32 +229,38 @@ export class VentMan {
     }
     const o = this.landed;
     const br = 0.012 * Math.sin(this.downT * 5);
-    let w: Work;
+    const down = V(0, -1, 0);
     if (this.stage === 1) {
-      const hips = V(o.x, 0.44, o.z);
-      const body = f.clone().addScaledVector(UP, 0.28 + br).normalize();
-      w = {
-        hips, facing: f, pelvis: body, torso: body, head: f.clone().addScaledVector(UP, -0.35).normalize(), face: f.clone().multiplyScalar(0.5).addScaledVector(UP, -1).normalize(),
-        handL: hips.clone().addScaledVector(f, 0.62).addScaledVector(r, -0.24).setY(0.04), handR: hips.clone().addScaledVector(f, 0.56).addScaledVector(r, 0.25).setY(0.04),
-        footL: hips.clone().addScaledVector(f, -0.42).addScaledVector(r, -0.13).setY(0.06), footR: hips.clone().addScaledVector(f, -0.38).addScaledVector(r, 0.14).setY(0.06),
-        knee: f.clone().multiplyScalar(0.35).addScaledVector(UP, -1), elbow: 0.4
-      };
+      // On his hands and knees, head hanging
+      const hips = V(o.x, 0.46, o.z).addScaledVector(f, -0.12);
+      const body = f.clone().addScaledVector(UP, 0.2 + br).normalize();
+      const on = (k: number): THREE.Vector3 => hips.clone().addScaledVector(f, 0.55 + 0.03 * k).addScaledVector(r, 0.2 * k).setY(0.035);
+      this.a.act(
+        acting({ hips, facing: f, pelvis: body, torso: body, head: f.clone().addScaledVector(UP, -0.35).normalize(), face: f.clone().multiplyScalar(0.5).addScaledVector(UP, -1).normalize(), kneel: 0 }, [0, 0], () => ({
+          L: grip('L', on(-1), down, f.clone().addScaledVector(r, -0.2), r.clone().multiplyScalar(-1).addScaledVector(f, -0.6), 0.05),
+          R: grip('R', on(1), down, f.clone().addScaledVector(r, 0.25), r.clone().addScaledVector(f, -0.6), 0.05)
+        })),
+        dt
+      );
     } else {
-      const hips = V(o.x, 0.4, o.z);
-      const rub = Math.sin(this.downT * 6) * 0.03 * (Math.sin(this.downT * 0.9) > -0.2 ? 1 : 0);
-      const torso = f.clone().multiplyScalar(0.12 + br).addScaledVector(UP, 1).normalize();
+      // Sat back on his heels, one hand on the back of his head, where he landed on it
+      const hips = V(o.x, 0.385, o.z).addScaledVector(f, -0.14);
+      const rub = Math.sin(this.downT * 6) * 0.018 * (Math.sin(this.downT * 0.9) > -0.2 ? 1 : 0);
+      const torso = f.clone().multiplyScalar(0.14 + br).addScaledVector(UP, 1).normalize();
       const headAt = hips.clone().addScaledVector(torso, 0.66);
       const face = near ? eye.clone().sub(headAt).normalize() : f.clone().addScaledVector(UP, -0.4).normalize();
-      if (face.dot(f) < 0.15) face.addScaledVector(f, 0.8).normalize();
-      w = {
-        hips, facing: f, torso, head: torso.clone().addScaledVector(r, 0.12).normalize(), face,
-        // One hand on the top of his head, one on his thigh
-        handR: headAt.clone().addScaledVector(UP, 0.13).addScaledVector(r, 0.08 + rub).addScaledVector(f, -0.02), handL: hips.clone().addScaledVector(f, 0.34).addScaledVector(r, -0.16).setY(0.36),
-        footL: hips.clone().addScaledVector(f, -0.26).addScaledVector(r, -0.14).setY(0.05), footR: hips.clone().addScaledVector(f, -0.24).addScaledVector(r, 0.15).setY(0.05),
-        knee: f.clone().addScaledVector(UP, -0.6), elbow: 0.9
-      };
+      if (face.dot(f) < 0.55) face.addScaledVector(f, 1).normalize();
+      const act = acting({ hips, facing: f, torso, head: torso.clone().addScaledVector(f, 0.12).normalize(), face, kneel: 0 }, [0, 0], (J) => {
+          const q = (x: number, y: number, z: number): THREE.Vector3 => V(x, y, z).applyQuaternion(J.headQ);
+          const back = q(0.24, 0.02 + rub * 6, 0.97).normalize();
+          return {
+            R: grip('R', J.head.clone().add(q(0, 0.12, -0.005)).addScaledVector(back, 0.13), back.clone().negate(), q(-0.9, 0.4, 0.2), r.clone().addScaledVector(UP, 0.2).addScaledVector(f, 0.15), 0.3),
+            L: onThigh('L', J.hip(-1), f)
+          };
+        });
+      act.way = { R: f.clone().multiplyScalar(0.3).addScaledVector(r, 0.05) };
+      this.a.act(act, dt);
     }
-    this.a.set(working(w), dt);
     e.setMood(this.stage === 2 ? 0.25 : 0.35, this.stage === 2 ? 0.75 : 0.35, 0, 0.8);
   }
 
@@ -285,6 +291,8 @@ export class VentMan {
 // --------------------------------------------------------------- the machine
 
 const EAST = -0.12;
+/** How high his hips are, sat on the floor. */
+const SEAT = 0.13;
 /** The end of his kick: how far into its round it comes. */
 const HIT = 1.0;
 const ROUND = 1.6;
@@ -311,9 +319,6 @@ export class SodaMan {
   /** 0 not yet; 1 reaching; 2 has it; 3 opening; 4 drinking and not. */
   private can = 0;
   private canT = 0;
-  private readonly grip = new THREE.Object3D();
-  /** How far what he's holding is from his wrist, as he has it now. */
-  private readonly out = V(0, 0, 0);
   private readonly legs: Post[];
   private readonly feet: Post = { x: 0, z: 0, r: 0.2, top: 0.4, vx: 0, vz: 0 };
   private readonly was = V(0, 0, 0);
@@ -330,7 +335,6 @@ export class SodaMan {
     this.cup.add(can);
     this.cup.visible = false;
     h.halls.live.add(this.cup);
-    this.a.e.holdProp(this.grip, 0.03, 'R');
     // What a can can run up against: the walls, the bottles, and him, once he's sat there
     const T = m.tumble;
     T.boxes.push(
@@ -443,12 +447,12 @@ export class SodaMan {
     const breath = 0.012 * Math.sin(T * 6);
     const j = (k: number): number => live * 0.045 * jit(T, k);
     const front = PLAN.soda.z + SODA_FRONT;
-    const foot = V(S.x + 0.14, 0.03, S.z + 0.1);
-    foot.lerp(V(S.x + 0.15, 0.4, S.z + 0.5), wind);
-    foot.lerp(V(S.x + 0.12, 0.62, front + 0.09), out);
+    const foot = V(S.x + 0.14, ANKLE, S.z + 0.1);
+    foot.lerp(V(S.x + 0.15, 0.42, S.z + 0.46), wind);
+    foot.lerp(V(S.x + 0.12, 0.62, front + 0.115), out);
     const lean = -0.1 - 0.12 * wind + 0.42 * out + 0.12 * live;
     const f = this.f(0);
-    const hips = V(S.x - 0.04 * out + j(1), 0.87 - 0.05 * wind - 0.03 * out + j(2) * 0.3, S.z + 0.04 * wind - 0.1 * out);
+    const hips = V(S.x - 0.04 * out + j(1), 0.92 - 0.05 * wind - 0.03 * out + j(2) * 0.3, S.z + 0.04 * wind - 0.1 * out);
     const torso = V(-0.05 * out + j(3), 1, lean + breath).normalize();
     const chest = hips.clone().addScaledVector(torso, 0.44);
     const arm = (s: number, k: number): THREE.Vector3 => {
@@ -462,9 +466,11 @@ export class SodaMan {
       working({
         hips, facing: f, pelvis: V(0, 1, lean * 0.6).normalize(), torso, head: V(j(5) * 2, 1, lean * 0.3 + live * 0.5 + j(6) * 2).normalize(),
         face: V(0, -0.22, -1).lerp(V(0, 0.75, -0.7), live).normalize(),
-        handL: arm(-1, 7), handR: arm(1, 10), footL: V(S.x - 0.13, 0.03, S.z + 0.08), footR: foot, elbow: 0.7
+        handL: arm(-1, 7), handR: arm(1, 10), footL: V(S.x - 0.13, ANKLE, S.z + 0.08), footR: foot, elbow: 0.7, own: true
       }),
-      dt
+      dt,
+      0,
+      [1, 1 - Math.max(wind, out)]
     );
     if (!live) this.a.e.setMood(out > 0.3 || wind > 0.3 ? 0.55 : 0.18, 0.85, 0, 1);
   }
@@ -486,6 +492,7 @@ export class SodaMan {
 
   private bang(eye: THREE.Vector3): void {
     this.stage = 'fly';
+    this.a.ease(0.08);
     this.t = 0;
     const front = PLAN.soda.z + SODA_FRONT;
     const p = V(PLAN.soda.x, 1.1, front + 0.1);
@@ -522,7 +529,7 @@ export class SodaMan {
         torso: f.clone().multiplyScalar(lerp(0.75, -0.05, flat)).addScaledVector(UP, 1).normalize(),
         head: f.clone().multiplyScalar(lerp(0.9, -0.2, flat)).addScaledVector(UP, 1).normalize(), face: f.clone().addScaledVector(UP, 0.15).normalize(),
         handL: at(lerp(0.78, 0.06, flat), lerp(0.5, 0.75, flat) + wave, lerp(-0.22, -0.72, flat)), handR: at(lerp(0.72, 0.06, flat), lerp(0.34, 0.6, flat) - wave, lerp(0.26, 0.74, flat)),
-        footL: at(lerp(0.74, 0.12, flat), lerp(-0.16, -0.8, flat) - wave, -0.16), footR: at(lerp(0.66, 0.2, flat), lerp(-0.32, -0.74, flat) + wave, 0.2), elbow: 0.6
+        footL: at(lerp(0.74, 0.12, flat), lerp(-0.16, -0.8, flat) - wave, -0.16), footR: at(lerp(0.66, 0.2, flat), lerp(-0.32, -0.74, flat) + wave, 0.2), elbow: 0.6, own: true
       }),
       dt
     );
@@ -548,7 +555,7 @@ export class SodaMan {
     this.smoke -= dt;
     if (this.stage === 'wall' || this.stage === 'slide') {
       const down = this.stage === 'slide' ? clamp((this.t * this.t) / 0.42) : 0;
-      const hips = V(lerp(EAST - 0.16, S.x, down), lerp(1.02, 0.15, down), S.z);
+      const hips = V(lerp(EAST - 0.16, S.x, down), lerp(1.02, SEAT, down), S.z);
       const at = (a: number, y: number, s: number): THREE.Vector3 => V(hips.x, 0, hips.z).addScaledVector(f, a).addScaledVector(r, s).setY(y);
       e.root.position.copy(hips).setY(0);
       this.a.set(
@@ -556,9 +563,12 @@ export class SodaMan {
           hips, facing: f, pelvis: f.clone().multiplyScalar(-0.12 * down).addScaledVector(UP, 1).normalize(), torso: f.clone().multiplyScalar(0.05 * down).addScaledVector(UP, 1).normalize(),
           head: f.clone().multiplyScalar(lerp(-0.2, 0.75, down)).addScaledVector(UP, 1).addScaledVector(r, 0.25 * down).normalize(),
           handL: at(lerp(0.05, 0.28, down), lerp(1.75, 0.12, smooth(down)), lerp(-0.7, -0.44, down)), handR: at(lerp(0.05, 0.3, down), lerp(1.6, 0.1, smooth(down)), lerp(0.72, 0.42, down)),
-          footL: at(lerp(0.12, 0.84, down), lerp(0.24, 0.06, down), -0.16), footR: at(lerp(0.2, 0.62, down), lerp(0.3, 0.04, down), 0.2), knee: f.clone().addScaledVector(UP, 0.6 * down), elbow: 0.8
+          footL: at(lerp(0.12, 0.48, down), lerp(0.24, ANKLE, down), lerp(-0.16, -0.2, down)), footR: at(lerp(0.2, 0.74, down), lerp(0.3, 0.078, down), lerp(0.2, 0.14, down)),
+          kneeL: f.clone().addScaledVector(UP, 0.8 * down).addScaledVector(r, -0.3 * down), knee: f.clone().addScaledVector(UP, 0.8 * down), elbow: 0.8, own: true
         }),
-        dt
+        dt,
+        0,
+        [down, 0]
       );
       if (this.stage === 'wall' && this.t > 0.13) {
         this.stage = 'slide';
@@ -566,6 +576,7 @@ export class SodaMan {
       } else if (this.stage === 'slide' && down >= 1) {
         this.stage = 'sit';
         this.t = 0;
+        this.a.ease(0.3);
         this.h.audio.bodyThud(eye.distanceTo(S) + 6);
         this.m.tumble.posts.push(...this.legs);
         for (let i = 0; i < 2; i++) this.h.particles.dustPuff(V(S.x - 0.3, 0.05, S.z), V(-1, 0, i ? 1 : -1), 0.35, 0);
@@ -632,7 +643,7 @@ export class SodaMan {
     }
     const br = 0.012 * Math.sin(this.a.e.root.position.x + t * (wake < 1 ? 5 : 2.4));
     const twitch = t < 3.2 && Math.sin(t * 7.3) > 0.93 ? jit(t, 4) * 0.05 : 0;
-    const hips = V(S.x, 0.15, S.z);
+    const hips = V(S.x, SEAT, S.z);
     const torso = f.clone().multiplyScalar(lerp(0.16, 0.0, wake) + br + 0.12 * reach).addScaledVector(UP, 1).addScaledVector(r, 0.42 * reach + twitch).normalize();
     const chest = hips.clone().addScaledVector(UP, 0.14).addScaledVector(torso, 0.17);
     const loll = 1 - wake;
@@ -647,35 +658,46 @@ export class SodaMan {
       if (drink < 0.2 && eye.distanceTo(S) < 7) look.copy(eye).sub(headAt).normalize();
       if (look.dot(f) < 0.2) look.addScaledVector(f, 0.7);
     }
-    const mouth = headAt.clone().addScaledVector(f, 0.13).addScaledVector(UP, -0.035);
-    const lap = hips.clone().addScaledVector(f, 0.36).addScaledVector(r, 0.12).setY(0.42);
-    // (stood up in his lap; or its top at his mouth, and tipped)
-    const tip = f.clone().multiplyScalar(-1).addScaledVector(UP, 0.12).normalize();
-    const axis = UP.clone().lerp(tip, drink).normalize();
-    const sup = mouth.clone().addScaledVector(axis, -0.066);
-    const handR = V(S.x - 0.3, 0.09, S.z - 0.42).lerp(V(lying.p.x, 0.07, lying.p.z), reach).lerp(lap.clone().lerp(sup, drink).sub(this.out), up);
-    const handL = V(S.x - 0.28, 0.09, S.z + 0.44).lerp(lap.clone().addScaledVector(UP, 0.09).addScaledVector(r, -0.05), pull);
     e.root.position.copy(hips).setY(0);
     const foot = (a: number, y: number, s: number): THREE.Vector3 => V(hips.x, y, hips.z).addScaledVector(f, a).addScaledVector(r, s);
-    this.a.set(
-      working({
-        hips, facing: f, pelvis: f.clone().multiplyScalar(-0.12).addScaledVector(UP, 1).normalize(), torso, head, face: look.normalize(), handL, handR,
-        footL: foot(0.84, 0.06, -0.16 - twitch), footR: foot(0.62, 0.04, 0.2 + twitch * 2), knee: f.clone().addScaledVector(UP, 0.6), elbow: 0.75,
-        // (down and out in front of him, with a can at his mouth)
-        elbowR: r.clone().multiplyScalar(0.75).addScaledVector(f, -0.7).addScaledVector(UP, -0.35).lerp(UP.clone().multiplyScalar(-1).addScaledVector(f, 0.45).addScaledVector(r, 0.55), Math.max(up * 0.6, drink))
-      }),
+    // His can: off the floor, up in front of him to be opened; then stood on his leg, or at his mouth
+    const lap = foot(0.33, 0.45, 0.05);
+    const rest = foot(0.33, 0.345, 0.13);
+    const down = V(0, -1, 0);
+    const held = this.can === 4 ? smooth(c / 0.6) : 0;
+    this.a.act(
+      acting(
+        {
+          hips, facing: f, pelvis: f.clone().multiplyScalar(-0.12).addScaledVector(UP, 1).normalize(), torso, head, face: look.normalize(),
+          footL: foot(0.47, ANKLE + 0.006, -0.2), footR: foot(0.74, 0.094, 0.14 + twitch * 0.5), kneeL: UP.clone().addScaledVector(r, -0.35), knee: UP
+        },
+        [1, 0],
+        (J) => {
+          const mouth = J.head.clone().add(V(0, 0.035, -0.122).applyQuaternion(J.headQ));
+          // (its top at his lips, and tipped up past them)
+          const tip = V(0, 0.06, 1).applyQuaternion(J.headQ).normalize();
+          const axis = UP.clone().lerp(tip, drink).normalize();
+          const cup = V(lying.p.x, 0.045, lying.p.z).lerp(lap.lerp(rest, held).lerp(mouth.addScaledVector(axis, -0.062), drink), up);
+          this.cup.position.copy(cup);
+          this.cup.quaternion.copy(this.can >= 2 ? lying.q : this.cup.quaternion).slerp(new THREE.Quaternion().setFromUnitVectors(UP, axis), this.can >= 3 ? 1 : up);
+          const at = foot(0.3, 0.035, 0.42).lerp(V(lying.p.x, 0.05, lying.p.z), reach).lerp(cup, up);
+          const palm = down.clone().lerp(r.clone().multiplyScalar(-0.85).addScaledVector(f, -0.45 * (1 - held)), up);
+          const thumbUp = f.clone().addScaledVector(r, -0.35 * (1 - held));
+          const fingers = f.clone().addScaledVector(r, 0.5).lerp(thumbUp.lerp(UP.clone().addScaledVector(f, 0.35), drink), up);
+          const R = grip('R', at, palm, fingers, r.clone().addScaledVector(UP, -0.45).addScaledVector(f, -0.25 + 0.55 * drink), Math.max(0.1, 0.45 * reach, 0.72 * up));
+          // (round it, not across it)
+          if (up > 0) R.thumb = R.thumb.lerp(axis, up).normalize();
+          return {
+            R,
+            L: grip('L', foot(0.26, 0.035, -0.43).lerp(cup.clone().addScaledVector(axis, 0.095), pull), down, f.clone().addScaledVector(r, -0.3).lerp(r.clone().addScaledVector(f, 0.35), pull), r.clone().multiplyScalar(-1).addScaledVector(UP, -0.35), 0.1 + 0.6 * pull)
+          };
+        }
+      ),
       dt
     );
     if (this.can === 4) e.setMood(drink > 0.4 ? 0.1 : 0.12, drink > 0.4 ? 0.15 : 0.9, drink > 0.4 ? 0.2 : 0.9, 0);
     else e.setMood(0.3 * (1 - up), lerp(0.1, 0.9, wake), 0.5 * up, 0.4 * (1 - up));
-    if (this.can >= 2) {
-      // In his fist; stood up, or tipped up at his mouth
-      this.grip.getWorldPosition(this.cup.position);
-      const wrist = this.cup.position.clone().sub(handR);
-      this.out.lerp(wrist.length() > 0.22 ? wrist.setLength(0.22) : wrist, Math.min(1, dt * 9));
-      this.cup.quaternion.setFromUnitVectors(UP, axis);
-      this.cup.visible = true;
-    }
+    if (this.can >= 2) this.cup.visible = true;
   }
   private said = false;
 }

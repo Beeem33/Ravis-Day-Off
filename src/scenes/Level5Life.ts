@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { Enemy } from '../entities/Enemy';
-import { BodyActor, FACE_DOWN, ON_BACK, coverHead, hauled, hugKnees, laidOut, onFace, posed, working, type Posture } from '../entities/BodyActor';
+import { ANKLE, BodyActor, FACE_DOWN, ON_BACK, acting, grip, hauled, huddled, laidOut, onFace, onThigh, posed, prone, working, type Act } from '../entities/BodyActor';
 import type { LimbPose } from '../entities/PoseRagdoll';
 import type { ParticleManager } from '../fx/ParticleManager';
 import type { AudioManager } from '../core/AudioManager';
@@ -75,8 +75,7 @@ interface Falling {
 /**
  * Level5Life — the back corridors' people, and the ceiling. They've the dead
  * to get out of the way and nowhere to take them; the rest have found a wall
- * to sit against. Nobody's in his way and nobody can help him, except to say
- * the lift still works.
+ * to sit against. Nobody's in his way and nobody can help him.
  */
 export class Level5Life {
   readonly people: Enemy[] = [];
@@ -93,7 +92,6 @@ export class Level5Life {
   private readonly mouth: Mouth = { at: new THREE.Vector3(), dir: new THREE.Vector3(-1, 0, 0) };
   private peeker: { a: BodyActor; open: number; v: number; shut: boolean } | null = null;
   private mourners: { a: BodyActor; at: THREE.Vector3; face: THREE.Vector3; ph: number }[] = [];
-  private liftMan: { a: BodyActor; said: boolean; k: number } | null = null;
   private tubeT = 3;
   private tubeDip = 0;
   private said = new Set<string>();
@@ -117,8 +115,8 @@ export class Level5Life {
     this.mourn(V(-26.95, 0, 11.0), V(0.12, 0, -1), 31);
     this.mourn(V(-7.1, 0, 16.02), V(0.05, 0, 1), 34);
     // ---- The dead nobody's got to yet
-    this.lay(laidOut(1), ON_BACK, V(-1.75, 0, 10.0), 0.5, 40);
-    this.lay(onFace(0), FACE_DOWN, V(-14.9, 0, 12.9), 2.3, 43);
+    this.lay(posed({ ...laidOut(1), shinL: [0.3, -1, 0.5] }, V(-1.75, 0, 10.0), 0.5, ON_BACK), V(-1.75, 0, 10.0), 40);
+    this.lay(prone(onFace(0), V(-14.9, 0, 12.9), 2.3, FACE_DOWN), V(-14.9, 0, 12.9), 43);
     // ---- Behind the door
     {
       const e = this.person(V(8.72, 0, -2.3), Math.PI + 0.25, 47);
@@ -129,14 +127,6 @@ export class Level5Life {
     const make = (at: THREE.Vector3, yaw: number, seed: number): Enemy => this.person(at, yaw, seed);
     this.vent = new VentMan(h, make);
     this.soda = new SodaMan(h, H.soda, make);
-    // ---- By the lift
-    {
-      const e = this.person(V(16.7, 0, -1.36), Math.PI, 52);
-      const stain = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.26), new THREE.MeshStandardMaterial({ color: 0x6e0a0a }));
-      stain.position.set(0.04, -0.14, -0.16);
-      e.addChestPatch(stain);
-      this.liftMan = { a: new BodyActor(e), said: false, k: 0 };
-    }
     for (const t of H.tiles) this.falling.push({ t, state: 0, wait: t.delay, k: 0, v: 0, axis: new THREE.Vector3().crossVectors(UP, t.tip).normalize(), spin: 1.5 + Math.random() * 3, bits: null, sprung: 0 });
     // Broken ones, made now: none to be built on the frame one lands
     for (const f of this.falling) {
@@ -182,9 +172,8 @@ export class Level5Life {
     this.mourners.push({ a: new BodyActor(this.person(at, Math.atan2(-face.x, -face.z), seed)), at, face, ph: seed });
   }
 
-  private lay(p: Posture, lie: THREE.Quaternion, at: THREE.Vector3, yaw: number, seed: number): void {
+  private lay(pose: LimbPose, at: THREE.Vector3, seed: number): void {
     const a = this.corpse(at, seed);
-    const pose = posed(p, at, yaw, lie);
     for (let i = 0; i < 3; i++) a.set(pose, 1 / 60);
     this.still.push(a.e);
   }
@@ -197,13 +186,13 @@ export class Level5Life {
     const o: Haul = {
       who: new BodyActor(this.person(p, 0, seedA)), dead: this.corpse(p, seedB), curve, len, s: 0, stop: len - 0.25, speed,
       started: false, step: 0, done: -1, smear: path, sway: 0, rest,
-      feet: { L: V(0, 0.03, 0), R: V(0, 0.03, 0), swing: 'L', k: 1, from: V(0, 0.03, 0) }
+      feet: { L: V(0, ANKLE, 0), R: V(0, ANKLE, 0), swing: 'L', k: 1, from: V(0, ANKLE, 0) }
     };
     this.hauls.push(o);
     const { at, dir } = this.along(o, 1.55);
     const r = new THREE.Vector3().crossVectors(dir, UP);
-    o.feet.L.copy(at).addScaledVector(r, 0.13).setY(0.03);
-    o.feet.R.copy(at).addScaledVector(r, -0.13).addScaledVector(dir, 0.3).setY(0.03);
+    o.feet.L.copy(at).addScaledVector(r, 0.13).setY(ANKLE);
+    o.feet.R.copy(at).addScaledVector(r, -0.13).addScaledVector(dir, 0.3).setY(ANKLE);
     this.poseHaul(o, 1 / 60, 0);
   }
 
@@ -261,7 +250,6 @@ export class Level5Life {
     for (const h of this.hiders) if (this.living(h.a.e, dt) && shown(h.a.e)) this.updateHider(h, dt, eye);
     for (const m of this.mourners) if (this.living(m.a.e, dt) && shown(m.a.e)) this.updateMourner(m, dt);
     this.updatePeeker(dt, at, eye, shown);
-    this.updateLiftMan(dt, eye, shown);
   }
 
   /** Still with us? If not, only the ragdoll to look after. */
@@ -567,15 +555,12 @@ export class Level5Life {
       const f = dir.clone().negate();
       if (o.rest === 'kneel') {
         const breath = Math.sin(this.t * 3.4) * 0.02;
-        o.who.set(this.kneeling(by, f, breath, eye), dt);
-      } else {
-        const p = hugKnees(0.55, 0.03 * Math.sin(this.t * 1.6), 0.02 * Math.sin(this.t * 19));
-        o.who.set(posed(p, by, Math.atan2(-f.x, -f.z)), dt);
-      }
+        o.who.act(this.kneeling(by, f, breath, eye, 0.24, true), dt);
+      } else o.who.act(huddled(by.addScaledVector(dir, 0.2), Math.atan2(-f.x, -f.z), { up: 0.55, rock: 0.03 * Math.sin(this.t * 1.6), tremble: 0.02 * Math.sin(this.t * 19) }), dt);
       return;
     }
-    const grip = ahead.at.clone().addScaledVector(pull, 0.06).setY(0.66 + 0.05 * Math.sin(this.t * 6.2 + o.smear));
-    o.dead.set(hauled(grip, pull, 0, o.sway), dt);
+    const grab = ahead.at.clone().addScaledVector(pull, 0.06).setY(0.66 + 0.05 * Math.sin(this.t * 6.2 + o.smear));
+    o.dead.set(hauled(grab, pull, 0, o.sway), dt);
     o.dead.e.root.position.copy(hips);
     // Him: backwards, bent to it, one foot after the other
     const body = this.along(o, 1.5);
@@ -595,7 +580,7 @@ export class Level5Life {
       F.k = Math.min(1, F.k + dt / 0.3);
       const to = body.at.clone().addScaledVector(body.dir, 0.42).addScaledVector(r, F.swing === 'L' ? -0.14 : 0.14);
       const u = smooth(F.k);
-      F[F.swing].lerpVectors(F.from, to, u).setY(0.03 + Math.sin(u * Math.PI) * 0.09);
+      F[F.swing].lerpVectors(F.from, to, u).setY(ANKLE + Math.sin(u * Math.PI) * 0.09);
     }
     const heave = Math.sin(this.t * 3.1 + o.smear);
     const mid = F.L.clone().add(F.R).multiplyScalar(0.5);
@@ -609,29 +594,32 @@ export class Level5Life {
       working({
         hips: hip, facing: f, pelvis: f.clone().multiplyScalar(0.5).addScaledVector(UP, 1).normalize(), torso,
         head: torso.clone().addScaledVector(UP, 0.7).normalize(), face: look,
-        handL: grip.clone().addScaledVector(r, -0.12), handR: grip.clone().addScaledVector(r, 0.12),
-        footL: F.L, footR: F.R, elbow: 0.35
+        handL: grab.clone().addScaledVector(r, -0.12), handR: grab.clone().addScaledVector(r, 0.12),
+        footL: F.L, footR: F.R, elbow: 0.35, legs: true
       }),
-      dt
+      dt,
+      0,
+      [1, 1]
     );
   }
 
-  /** Down on both knees over somebody, hands on them; the back going. */
-  private kneeling(at: THREE.Vector3, f: THREE.Vector3, breath: number, look?: THREE.Vector3, bow = 0.55): LimbPose {
+  /** Down on both knees over somebody, sat back on their heels, hands on them; the back going. */
+  private kneeling(at: THREE.Vector3, f: THREE.Vector3, breath: number, look?: THREE.Vector3, bow = 0.55, lap = false): Act {
     const r = new THREE.Vector3().crossVectors(f, UP).normalize();
-    const hips = at.clone().setY(0.4);
+    // (their knees come to a third of a metre ahead of them)
+    const hips = at.clone().addScaledVector(f, -0.16).setY(0.4);
     const torso = f.clone().multiplyScalar(bow + breath).addScaledVector(UP, 1).normalize();
-    const foot = (k: number): THREE.Vector3 => hips.clone().addScaledVector(f, -0.24).addScaledVector(r, k * 0.13).setY(0.05);
     let face: THREE.Vector3 | undefined;
     if (look && look.distanceTo(hips) < 5) {
       face = look.clone().sub(hips.clone().setY(0.95)).normalize();
       if (face.dot(f) < 0.15) face.addScaledVector(f, 0.8).normalize();
     }
-    return working({
-      hips, facing: f, torso, head: torso.clone().addScaledVector(f, 0.3).normalize(), face,
-      handL: hips.clone().addScaledVector(f, 0.52).addScaledVector(r, -0.12).setY(0.3 + breath), handR: hips.clone().addScaledVector(f, 0.56).addScaledVector(r, 0.1).setY(0.31 + breath),
-      footL: foot(-1), footR: foot(1), knee: f.clone().addScaledVector(UP, -0.6), elbow: 0.5
-    });
+    const on = (k: number): THREE.Vector3 => hips.clone().addScaledVector(f, 0.68 + 0.03 * k).addScaledVector(r, 0.1 * k).setY(0.31 + breath);
+    const fingers = f.clone().addScaledVector(UP, -0.15);
+    return acting({ hips, facing: f, pelvis: f.clone().multiplyScalar(0.12).add(UP).normalize(), torso, head: torso.clone().addScaledVector(f, 0.3).normalize(), face, kneel: 0 }, [0, 0], (J) => lap ? { L: onThigh('L', J.hip(-1), f), R: onThigh('R', J.hip(1), f) } : ({
+      L: grip('L', on(-1), V(0, -1, 0), fingers.clone().addScaledVector(r, 0.35), r.clone().multiplyScalar(-1).addScaledVector(UP, 0.2), 0.12),
+      R: grip('R', on(1), V(0, -1, 0), fingers.clone().addScaledVector(r, -0.35), r.clone().addScaledVector(UP, 0.2), 0.12)
+    }));
   }
 
   private updateHider(h: Hider, dt: number, eye: THREE.Vector3): void {
@@ -644,12 +632,7 @@ export class Level5Life {
     h.up += (up - h.up) * Math.min(1, dt * 3);
     const shake = (0.012 + 0.018 * h.cover) * (Math.sin(this.t * 21 + h.ph) + 0.6 * Math.sin(this.t * 33 + h.ph * 2));
     const rock = 0.035 * Math.sin(this.t * 1.7 + h.ph);
-    const p = hugKnees(h.up, rock, shake);
-    const c = coverHead(rock, shake);
-    const mix = (a?: [number, number, number], b?: [number, number, number]): [number, number, number] => [0, 1, 2].map((i) => a![i] + (b![i] - a![i]) * h.cover) as [number, number, number];
-    const q: Posture = { ...p };
-    for (const k of ['torso', 'head', 'armL', 'foreL', 'armR', 'foreR'] as const) q[k] = mix(p[k], c[k]);
-    h.a.set(posed(q, h.at, h.yaw), dt);
+    h.a.act(huddled(h.at, h.yaw, { up: h.up * (1 - h.cover), rock, tremble: shake, cover: smooth(h.cover) }), dt);
     h.a.e.setMood(0.12 + 0.25 * h.cover, h.cover > 0.5 ? 0.1 : 1, 0, 0.9);
   }
 
@@ -657,7 +640,7 @@ export class Level5Life {
     // Crying's in the shoulders: it comes in runs
     const run = Math.max(0, Math.sin(this.t * 0.7 + m.ph));
     const b = 0.03 * Math.sin(this.t * 9 + m.ph) * run + 0.02 * Math.sin(this.t * 1.9);
-    m.a.set(this.kneeling(m.at, m.face, b, undefined, 0.75), dt);
+    m.a.act(this.kneeling(m.at, m.face, b, undefined, 0.75), dt);
     m.a.e.setMood(0.25 + 0.2 * run, 0.15, 0, 1);
   }
 
@@ -697,34 +680,12 @@ export class Level5Life {
     P.a.set(
       working({
         hips, facing: f, torso: V(-0.14 + lean * 0.3, 1, 0.2).normalize(), head: V(-0.3 + lean * 0.4, 1, 0.12).normalize(), face: eye.clone().sub(V(8.7, 1.55, -2.2)).normalize(),
-        handL: V(8.95, 0.95, -2.05), handR: edge.clone().add(V(0.03, 0, -0.05)), footL: V(8.9, 0.03, -2.28), footR: V(8.62, 0.03, -2.42), elbow: 0.4
+        handL: V(8.95, 0.95, -2.05), handR: edge.clone().add(V(0.03, 0, -0.05)), footL: V(8.9, ANKLE, -2.28), footR: V(8.62, ANKLE, -2.42), elbow: 0.4, legs: true
       }),
-      dt
+      dt,
+      0,
+      [1, 1]
     );
-  }
-
-  private updateLiftMan(dt: number, eye: THREE.Vector3, shown: (e: Enemy) => boolean): void {
-    const M = this.liftMan;
-    if (!M || !this.living(M.a.e, dt) || !shown(M.a.e)) return;
-    const d = Math.hypot(16.7 - eye.x, -1.36 - eye.z);
-    if (d < 5.5 && !M.said) {
-      M.said = true;
-      this.h.say('NADIA — FACILITIES', "The lift's on its own supply. Go on. Take it.", 4);
-    }
-    // An arm up at the doors, then back to what it was doing
-    M.k += ((d < 5.5 && d > 1.4 ? 1 : 0) - M.k) * Math.min(1, dt * 3);
-    const br = 0.02 * Math.sin(this.t * 2.6);
-    const k = M.k;
-    const l = (a: number, b: number): number => a + (b - a) * k;
-    const p: Posture = {
-      hips: 0.13, pelvis: [0, 1, 0.3], torso: [0.06, 1, 0.22 + br], head: [0.12, 1, 0.1 - 0.15 * k],
-      legL: [0.12, 0.03, -1], shinL: [0.08, -0.06, -1], legR: [0.25, 0.62, -0.75], shinR: [0.02, -1, -0.25],
-      armR: [0.25, -0.85, -0.35], foreR: [-0.85, -0.05, -0.5],
-      armL: [l(-0.4, -0.95), l(-0.9, 0.12), l(0.05, -0.25)], foreL: [l(-0.15, -0.95), l(-0.95, 0.3 + br), l(-0.15, -0.25)]
-    };
-    const pose = posed(p, V(16.7, 0, -1.3), Math.PI);
-    M.a.set(pose, dt);
-    M.a.e.setMood(0.3, 0.8, 0, 0.8);
   }
 
   /** Shot by Ravi: they go down as they are. */

@@ -174,6 +174,9 @@ export interface Work {
   footR?: THREE.Vector3;
   /** Where the elbows and knees go (defaults: out and back; ahead). */
   elbow?: number;
+  /** Which way an elbow goes, instead (a hand up at his own face, say). */
+  elbowL?: THREE.Vector3;
+  elbowR?: THREE.Vector3;
   knee?: THREE.Vector3;
   /** The same for one knee, over `knee`. */
   kneeL?: THREE.Vector3;
@@ -203,7 +206,7 @@ export function working(w: Work): LimbPose {
     const hand = w[`hand${s}`] ?? sh.clone().addScaledVector(UP, -0.54).addScaledVector(f, 0.06);
     const up = new THREE.Vector3();
     const low = new THREE.Vector3();
-    twoBone(sh, hand, ARM, right.clone().multiplyScalar(k * (w.elbow ?? 0.8)).addScaledVector(f, -0.7).addScaledVector(UP, -0.35), up, low);
+    twoBone(sh, hand, ARM, w[`elbow${s}`] ?? right.clone().multiplyScalar(k * (w.elbow ?? 0.8)).addScaledVector(f, -0.7).addScaledVector(UP, -0.35), up, low);
     const fr = new THREE.Vector3().crossVectors(_c.crossVectors(up, low).lengthSq() > 1e-5 ? _c.normalize() : right, up).normalize();
     L[`arm${s}`] = { along: up, front: fr.dot(f) < 0 && Math.abs(up.y) > 0.8 ? fr.negate() : fr };
     L[`fore${s}`] = { along: low, front: L[`arm${s}`].front };

@@ -4294,7 +4294,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.dust.update(dt, this.ps, this.front, going && this.phase !== 'stairs' && this.phase !== 'roof' && this.phase !== 'done', this.t < 0.6);
     kitLight.uDust.value.w = this.dust.thick;
     const eye = p.camera.position;
-    const deep = eye.x > -4 && this.dust.group.visible ? smooth((this.dust.top(eye.z) + 2.6 - eye.y) / 2.4) : 0;
+    const deep = eye.x > -4 && this.dust.group.visible ? smooth((this.dust.top(eye.z) + (this.fallT >= 0 ? 4.6 : 2.6) - eye.y) / 2.4) : 0;
     this.dust.within(deep, p.camera.aspect);
     if (this.fallT >= 0) L.kit.group.visible = this.dust.group.visible = L.sky.visible = deep < 1;
     burnsNear(p.position.z + 30, p.position.z - 60);

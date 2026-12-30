@@ -7,6 +7,7 @@ import type { ParticleManager } from '../fx/ParticleManager';
 import type { AudioManager } from '../core/AudioManager';
 import { CEIL, PLAN, SMEARS, type FallTile, type HallsData } from '../environment/Level5Halls';
 import { handPhone } from './StaffPoses';
+import { SodaMan, VENT, VentMan, type Mouth } from './Level5Shows';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -31,7 +32,6 @@ interface Hider {
   a: BodyActor;
   at: THREE.Vector3;
   yaw: number;
-  low: number;
   ph: number;
   /** 0 face hidden, 1 looking up at him; 0..1 arms over the head. */
   up: number;
@@ -88,6 +88,9 @@ export class Level5Life {
   private loud = 0;
   private dangle = { on: false, a: 0, v: 0, spark: 0, sparks: 0 };
   private ductT = -1;
+  private readonly vent: VentMan;
+  private readonly soda: SodaMan;
+  private readonly mouth: Mouth = { at: new THREE.Vector3(), dir: new THREE.Vector3(-1, 0, 0) };
   private peeker: { a: BodyActor; open: number; v: number; shut: boolean } | null = null;
   private mourners: { a: BodyActor; at: THREE.Vector3; face: THREE.Vector3; ph: number }[] = [];
   private liftMan: { a: BodyActor; said: boolean; k: number } | null = null;
@@ -105,11 +108,11 @@ export class Level5Life {
     // ---- Sat against the walls
     this.hide(V(-30.7, 0, 15.26), 0, 3);
     this.hide(V(-23.4, 0, 15.26), 0.15, 8);
-    this.hide(V(-12.55, 0, 16.62), 0.1, 14, 1);
-    const phone = this.hide(V(-10.75, 0, 16.6), 0.35, 17, 1);
+    this.hide(V(-12.25, 0, 9.86), Math.PI - 0.1, 14);
+    const phone = this.hide(V(-11.35, 0, 9.86), Math.PI + 0.25, 17);
     phone.a.e.holdProp(handPhone(), 0.03, 'R');
     this.hide(V(-0.34, 0, 10.55), Math.PI / 2, 22);
-    this.hide(V(-8.0, 0, 4.75), -Math.PI / 2 + 0.2, 25, 1);
+    this.hide(V(-9.14, 0, 6.2), -Math.PI / 2 - 0.35, 25);
     // ---- Over the ones under the sheets
     this.mourn(V(-26.95, 0, 11.0), V(0.12, 0, -1), 31);
     this.mourn(V(-7.1, 0, 16.02), V(0.05, 0, 1), 34);
@@ -122,6 +125,10 @@ export class Level5Life {
       this.peeker = { a: new BodyActor(e), open: 0.42, v: 0, shut: false };
       H.peek.hinge.rotation.y = 0.42;
     }
+    // ---- In the vents; and at the machine
+    const make = (at: THREE.Vector3, yaw: number, seed: number): Enemy => this.person(at, yaw, seed);
+    this.vent = new VentMan(h, make);
+    this.soda = new SodaMan(h, H.soda, make);
     // ---- By the lift
     {
       const e = this.person(V(16.7, 0, -1.36), Math.PI, 52);
@@ -147,7 +154,8 @@ export class Level5Life {
   private person(at: THREE.Vector3, yaw: number, seed: number): Enemy {
     const e = new Enemy(at.clone(), yaw, seed, { name: 'STAFF', civilian: true });
     e.setScared();
-    e.ragdollFromPose = true;
+    // (sat, crouched, bent over: he goes from there, not stood up first)
+    e.ragdollFromPose = e.ragdollKeepBends = true;
     this.h.scene.add(e.root);
     this.h.shootables.push(...e.parts);
     this.people.push(e);
@@ -164,8 +172,8 @@ export class Level5Life {
     return new BodyActor(e);
   }
 
-  private hide(at: THREE.Vector3, yaw: number, seed: number, low = 0): Hider {
-    const h: Hider = { a: new BodyActor(this.person(at, yaw, seed)), at, yaw, low, ph: seed * 1.7, up: 0, cover: 0, coverT: 0 };
+  private hide(at: THREE.Vector3, yaw: number, seed: number): Hider {
+    const h: Hider = { a: new BodyActor(this.person(at, yaw, seed)), at, yaw, ph: seed * 1.7, up: 0, cover: 0, coverT: 0 };
     this.hiders.push(h);
     return h;
   }
@@ -230,6 +238,15 @@ export class Level5Life {
     this.updateTube(dt);
     this.updateFalling(dt, eye);
     this.updateDangler(dt, eye);
+    if (this.ductT < 0) {
+      if (this.vent.before(dt, at.x, eye)) {
+        this.begun.add('duct');
+        this.ductT = 0;
+        this.loud = 2.6;
+      }
+      // (the tiles he's over)
+      for (const f of this.falling) if (f.t.group === 'duct' && f.state === 0) f.t.obj.position.y = CEIL + 0.036 + 0.02 * this.vent.weight(f.t.obj.position.x);
+    }
     this.updateDuct(dt, at, eye);
     const shown = (e: Enemy): boolean => {
       const p = e.root.position;
@@ -237,6 +254,8 @@ export class Level5Life {
       e.root.visible = on;
       return on;
     };
+    this.vent.update(dt, this.ductT, this.mouth, eye, shown);
+    this.soda.update(dt, at, eye, shown);
     for (const e of this.still) shown(e);
     for (const o of this.hauls) this.updateHaul(o, dt, at, eye, torch, shown);
     for (const h of this.hiders) if (this.living(h.a.e, dt) && shown(h.a.e)) this.updateHider(h, dt, eye);
@@ -263,13 +282,14 @@ export class Level5Life {
       if (on && !this.begun.has(k)) {
         this.begun.add(k);
         if (k === 'first') this.dangle.on = true;
-        if (k === 'duct') this.ductT = 0;
         this.loud = 2.6;
       }
     };
     go('first', at.x > -24.4);
-    go('duct', at.x > -13.4);
-    go('row', at.x > -3.7 && at.z < 11.6);
+    // (coming down as he comes round the corner; all of it by the time he's looking past it at what's at the far end)
+    go('row', at.x > -5.1);
+    // (seen from the top of that corridor, whichever way he came into it)
+    if (at.x > -3.9 && at.z < 12.9 && !this.soda.on) this.soda.ask(at.z);
     go('lift', at.x > 9.0);
     for (const o of this.hauls) if (!o.started && (o.smear === 0 ? this.t > 0.9 : at.x > -16.8)) o.started = true;
   }
@@ -433,10 +453,16 @@ export class Level5Life {
     }
   }
 
+  /** Up where it belongs (0); caught by its strap (1); down (2). */
   private poseDuct(k: number): void {
     const D = this.h.halls.duct;
-    D.obj.position.lerpVectors(D.up.pos, D.down.pos, k);
-    D.obj.quaternion.setFromEuler(D.up.rot).slerp(new THREE.Quaternion().setFromEuler(D.down.rot), k);
+    const [a, b] = k < 1 ? [D.up, D.hung] : [D.hung, D.down];
+    const u = k < 1 ? k : k - 1;
+    D.obj.position.lerpVectors(a.pos, b.pos, u);
+    D.obj.quaternion.setFromEuler(a.rot).slerp(new THREE.Quaternion().setFromEuler(b.rot), u);
+    D.obj.updateMatrixWorld(true);
+    D.mouth.getWorldPosition(this.mouth.at);
+    this.mouth.dir.set(-1, 0, 0).applyQuaternion(D.obj.quaternion);
   }
 
   private updateDuct(dt: number, at: THREE.Vector3, eye: THREE.Vector3): void {
@@ -444,14 +470,24 @@ export class Level5Life {
     const D = this.h.halls.duct;
     const was = this.ductT;
     this.ductT += dt;
-    const FALL = 0.16;
-    const LAND = 0.66;
+    const LAND = VENT.land;
     const t = this.ductT;
-    const u = Math.min(1, Math.max(0, (t - FALL) / (LAND - FALL)));
-    let k = u * u;
-    // It bounces on its end the once
-    if (t > LAND && t < LAND + 0.34) k = 1 - 0.07 * Math.sin(((t - LAND) / 0.34) * Math.PI);
-    if (t < LAND + 0.5) this.poseDuct(k);
+    if (t < LAND + 0.5) {
+      let k: number;
+      if (t < VENT.hang) k = Math.max(0, (t - VENT.give) / (VENT.hang - VENT.give)) ** 2;
+      // Swinging on it, with somebody going down the inside
+      else if (t < VENT.snap) k = 1 + 0.09 * Math.exp(-(t - VENT.hang) * 3.2) * Math.sin((t - VENT.hang) * 15);
+      else if (t < LAND) k = 1 + ((t - VENT.snap) / (LAND - VENT.snap)) ** 2;
+      // It bounces on its end the once
+      else k = 2 - (t < LAND + 0.34 ? 0.09 * Math.sin(((t - LAND) / 0.34) * Math.PI) : 0);
+      this.poseDuct(k);
+    }
+    if (was < VENT.hang && t >= VENT.hang) {
+      const d = eye.distanceTo(this.mouth.at);
+      this.h.audio.ventRattle(d);
+      this.h.shake(0.35);
+      this.h.particles.dust(V(PLAN.duct.x, CEIL - 0.1, PLAN.duct.z), 0.8, 0.4);
+    }
     if (was < LAND && t >= LAND) {
       const p = V(PLAN.duct.x - 0.75, 0.06, PLAN.duct.z);
       this.h.particles.dust(p, 1.4, 0.55);
@@ -609,16 +645,7 @@ export class Level5Life {
     const shake = (0.012 + 0.018 * h.cover) * (Math.sin(this.t * 21 + h.ph) + 0.6 * Math.sin(this.t * 33 + h.ph * 2));
     const rock = 0.035 * Math.sin(this.t * 1.7 + h.ph);
     const p = hugKnees(h.up, rock, shake);
-    if (h.low) {
-      // Nothing over the height of the desk
-      p.torso = [shake, 0.62, -0.86 + rock];
-      p.head = [shake, 0.75 + h.up * 0.2, -0.9 + h.up * 0.6];
-    }
     const c = coverHead(rock, shake);
-    if (h.low) {
-      c.torso = p.torso;
-      c.head = [0, 0.5, -1];
-    }
     const mix = (a?: [number, number, number], b?: [number, number, number]): [number, number, number] => [0, 1, 2].map((i) => a![i] + (b![i] - a![i]) * h.cover) as [number, number, number];
     const q: Posture = { ...p };
     for (const k of ['torso', 'head', 'armL', 'foreL', 'armR', 'foreR'] as const) q[k] = mix(p[k], c[k]);

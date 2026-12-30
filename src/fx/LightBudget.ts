@@ -70,6 +70,8 @@ export class LightBudget {
     // The lamps that should be lit: nearest first, those already lit given a little grace
     const cand: { l: Lamp; s: number }[] = [];
     for (const l of this.lamps) {
+      // (one that's carried about: its own object says where it's got to)
+      if (l.src.userData.carried) l.pos.copy(l.src.position);
       if (!ok(l)) continue;
       // A lamp turned off (a blackout, a region the scene has switched off)
       // is no light at all; one that only flickers off keeps its place

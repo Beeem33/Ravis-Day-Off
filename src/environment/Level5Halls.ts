@@ -7,6 +7,7 @@ import { airDiffuser, smokeDetector, sprinklerHead, trimWalls } from './Trim';
 import { fileCabinet, flowerPot, paperStack, roomSign, scatteredPaper, vendingMachine } from './OfficeProps';
 import { fireExtinguisher } from './Dressing';
 import { gasBottles, mopBucket, staffLockers } from './BasementClutter';
+import { SodaMachine } from './SodaMachine';
 
 /**
  * Level5Halls — the back corridors of Ravi's floor, between the door he comes
@@ -54,7 +55,10 @@ export interface HallsData {
   /** The light fitting that comes down at one end (turned about its Z), and where it sparks. */
   dangler: { pivot: THREE.Group; tip: THREE.Object3D };
   /** The duct that comes through the ceiling: how it's held, how it ends up, and what it blocks once it's down. */
-  duct: { obj: THREE.Group; up: { pos: THREE.Vector3; rot: THREE.Euler }; down: { pos: THREE.Vector3; rot: THREE.Euler }; block: Collider };
+  duct: { obj: THREE.Group; up: { pos: THREE.Vector3; rot: THREE.Euler }; hung: { pos: THREE.Vector3; rot: THREE.Euler }; down: { pos: THREE.Vector3; rot: THREE.Euler }; block: Collider; mouth: THREE.Object3D };
+  /** The cover on the open end of it, and what else comes off it. */
+  vent: { grille: THREE.Object3D; panels: THREE.Object3D[]; torch: THREE.PointLight };
+  soda: SodaMachine;
   /** The door somebody is looking round: swings about its Y; 0 shut. */
   peek: { hinge: THREE.Group; block: Collider };
   /** The tube that's on its way out, and its light. */
@@ -92,7 +96,9 @@ export const PLAN = {
   duct: V(-9.2, 0, 13.1),
   rowZ: [9.6, 4.0] as const,
   officeDoor: V(-4, 0, 4.5),
-  peekDoor: V(8.2, 0, -1.7)
+  peekDoor: V(8.2, 0, -1.7),
+  /** Against the wall at the far end of the cross corridor, facing up it. */
+  soda: V(-2.45, 0, -1.18)
 };
 
 interface Opening {
@@ -695,7 +701,7 @@ export function buildHalls(h: HallsHost): HallsData {
     // (each gives how long after it starts that tile lets go; −1 not one of its)
     { group: 'first', has: (x, z) => (Math.abs(x + 21.8) < 0.95 && Math.abs(z - 13.3) < 0.65 ? 0.05 + (x + 22.8) * 0.16 : -1) },
     { group: 'duct', has: (x, z) => (Math.abs(x - PLAN.duct.x) < 1.35 && Math.abs(z - PLAN.duct.z) < 0.65 ? Math.abs(x - PLAN.duct.x) * 0.08 : -1) },
-    { group: 'row', has: (x, z) => (x > -3.6 && x < -0.3 && z < PLAN.rowZ[0] && z > PLAN.rowZ[1] && (Math.floor((x + 4) * 1.7) + Math.floor(z * 1.7)) % 3 !== 0 ? (PLAN.rowZ[0] - z) * 0.2 + ((x * 7) % 1) * 0.06 + 0.1 : -1) },
+    { group: 'row', has: (x, z) => (x > -3.6 && x < -0.3 && z < PLAN.rowZ[0] && z > PLAN.rowZ[1] && (Math.floor((x + 4) * 1.7) + Math.floor(z * 1.7)) % 3 !== 0 ? (PLAN.rowZ[0] - z) * 0.1 + Math.abs((x * 7) % 1) * 0.06 + 0.04 : -1) },
     { group: 'lift', has: (x, z) => (Math.abs(x - 11.6) < 0.62 && z > 0.1 && z < 1.4 ? (z - 0.1) * 0.25 : -1) }
   ];
   const TH = 0.02;
@@ -833,6 +839,29 @@ export function buildHalls(h: HallsHost): HallsData {
     s.rotation.z = (i % 2 ? 1 : -1) * (0.3 + rand() * 0.6);
     dg.add(s);
   }
+  const lip = new THREE.Object3D();
+  lip.position.x = -1.56;
+  dg.add(lip);
+  // The cover over the end of it, and the sheets of its sides
+  const gk = new Kit();
+  const tin = std(0x9aa1a7, 0.4, 0.55);
+  for (const s of [-1, 1]) {
+    gk.box(0.66, 0.035, 0.018, tin, 0, s * 0.19, 0);
+    gk.box(0.035, 0.4, 0.018, tin, s * 0.315, 0, 0);
+  }
+  for (let i = 0; i < 7; i++) gk.box(0.6, 0.034, 0.006, tin, 0, -0.145 + i * 0.048, 0, 0.6);
+  const grille = gk.build();
+  grille.userData.size = [0.66, 0.41, 0.02];
+  grille.position.set(-1.59, 0, 0);
+  grille.rotation.y = -Math.PI / 2;
+  dg.add(grille);
+  const panels = [-1, 1].map((s) => {
+    const p = new Kit().box(0.7, 0.36, 0.008, std(0x868d94, 0.42, 0.55)).box(0.7, 0.02, 0.016, tin, 0, 0.17, 0).box(0.7, 0.02, 0.016, tin, 0, -0.17, 0).build();
+    p.userData.size = [0.7, 0.36, 0.012];
+    p.position.set(-1.1, 0, s * 0.318);
+    dg.add(p);
+    return p;
+  });
   const strap = cable([V(1.2, 0.2, 0.28), V(1.28, 0.5, 0.33), V(1.22, 0.78, 0.3)], 0.008);
   dg.add(strap);
   live.add(dg);
@@ -968,7 +997,7 @@ export function buildHalls(h: HallsHost): HallsData {
   };
   toppled(workDesk(1.7, 0.8), -13.2, 12.0, 0.5, Math.PI / 2, 0, 0.42);
   h.colliders.push({ box: new THREE.Box3(V(-13.95, 0, 11.65), V(-12.45, 0.85, 12.4)) });
-  toppled(taskChair(0x33424d), -11.4, 12.4, 0.8, 0, Math.PI / 2, 0.3);
+  toppled(taskChair(0x33424d), -10.6, 11.5, 0.8, 0, Math.PI / 2, 0.3);
   toppled(taskChair(0x33424d), -14.4, 14.9, 2.4, Math.PI / 2, 0, 0.36);
   toppled(taskChair(0x4a3a34), -9.0, 16.9, 1.1, 0, -Math.PI / 2, 0.3);
   h.put(taskChair(0x4a3a34), -12.4, 15.7, 0.5);
@@ -993,8 +1022,8 @@ export function buildHalls(h: HallsHost): HallsData {
   // The row by the wall: people who were at those desks an hour ago
   h.put(sheeted(3), -6.9, 16.9, Math.PI / 2 + 0.05);
   h.put(sheeted(4), -4.8, 16.3, 0.06);
-  // Two phones' light under the desk
-  lamp(0xcfe2ff, 1.5, 3.4, -11.7, 0.42, 16.35);
+  // A phone's light, between the two of them sat against the wall
+  lamp(0xcfe2ff, 1.5, 3.4, -11.75, 0.75, 10.35);
 
   // ---- The cross corridor: something heavy's been pulled over for cover and it hasn't helped
   toppled(fileCabinet(0.5, 1.35, 0.62), -3.45, 11.0, 0.1, Math.PI / 2, 0, 0.32);
@@ -1002,7 +1031,12 @@ export function buildHalls(h: HallsHost): HallsData {
   h.put(gasBottles(), -3.55, 0.2, Math.PI / 2);
   h.colliders.push({ box: new THREE.Box3(V(-3.88, 0, -0.35), V(-3.2, 1.5, 0.75)) });
   h.put(fireExtinguisher(), -0.25, 14.6, -Math.PI / 2, 0);
-  label('LIFT →', -2.9, -1.7 + face + 0.02, 0);
+  label('LIFT →', -0.9, -1.7 + face + 0.02, 0);
+  // The one thing down here that's still lit up: a drinks machine, at the end of it
+  const soda = new SodaMachine(PLAN.soda);
+  live.add(soda.group, soda.cans);
+  h.group.add(soda.light);
+  h.colliders.push({ box: new THREE.Box3(V(PLAN.soda.x - 0.54, 0, -1.6), V(PLAN.soda.x + 0.54, 1.96, PLAN.soda.z + 0.4)) });
   label('STORES', -0.14, 7.45, -Math.PI / 2);
   label('DUTY OFFICE', -4 + face + 0.02, 5.4, Math.PI / 2);
   // The office: a desk with somebody under it, its screen still up on the battery
@@ -1099,6 +1133,9 @@ export function buildHalls(h: HallsHost): HallsData {
     return { mesh: m, segments: n };
   });
 
+  const phone = lamp(0xe6efff, 0, 7.5, -4.4, CEIL, 13.1, 1.4);
+  phone.userData.carried = true;
+  phone.userData.priority = 6;
   return {
     live,
     tiles,
@@ -1106,10 +1143,15 @@ export function buildHalls(h: HallsHost): HallsData {
     duct: {
       obj: dg,
       up: { pos: V(D.x, CEIL + 0.3, D.z), rot: new THREE.Euler(0, 0, 0) },
-      // One end on the floor, the other still up in the hole on its strap
+      // Caught by the strap the first time, its open end down at about the height of his chest
+      hung: { pos: V(D.x - 0.07, 2.29, D.z + 0.01), rot: new THREE.Euler(0.03, 0.02, 0.55) },
+      // And then one end on the floor, the other still up in the hole
       down: { pos: V(D.x - 0.05, 1.55, D.z + 0.02), rot: new THREE.Euler(0.06, 0.05, 1.08) },
-      block: ductBlock
+      block: ductBlock,
+      mouth: lip
     },
+    vent: { grille, panels, torch: phone },
+    soda,
     peek: { hinge, block: peekBlock },
     tube: { mat: tubeMat, light: tube },
     vending: { light: vendLight },

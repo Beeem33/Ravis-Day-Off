@@ -4,7 +4,8 @@ import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { CameraFX } from '../core/CameraFX';
 import type { Collider } from '../environment/OfficeLevelBuilder';
-import { DUE, FLY, GONE, REST, STILL, kitLight, sagAt, scorch, type Part } from '../environment/BreakKit';
+import { DUE, FLY, GONE, REST, STILL, bake, burnsNear, kitLight, sagAt, scorch, type Part } from '../environment/BreakKit';
+import { CollapseDust } from '../fx/CollapseDust';
 import { BAY, BAYS, CEIL, DEEP, END_Z, INNER, ROOF_UNDER, SECTIONS, STAIR, SUN2, TOP_DOOR_Z, TopFloorBuilder, WALL_X, WIDE, backAt, innerAt, type Gate, type HallDoor, type Lane, type Section, type TopFloorData } from '../environment/TopFloorBuilder';
 import { DAWN_HAZE } from '../environment/Level18Roof';
 import { Beams, Embers, Haze, Motes, Scraps, Sprinklers, pageMaterial } from '../fx/GalleryBits';
@@ -68,6 +69,16 @@ const LANE: Record<Lane, { x0: number; x1: number; mid: number }> = {
 /** Which strip of the floor a lump of it's from: the corridor's, the offices', further in. */
 const zoneOf = (p: Part): 0 | 1 | 2 => (p.kind.name.charCodeAt(5) - 48) as 0 | 1 | 2;
 const _v = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+/** (a layer no camera looks at) */
+const FAR_OFF = 30;
+/** Nothing worked out about where any of it is while it can't be seen: fifty people with a skeleton each, and nine of them about. */
+function restful(o: THREE.Object3D): void {
+  const f = o.updateMatrixWorld;
+  o.updateMatrixWorld = function (this: THREE.Object3D, force?: boolean): void {
+    if (this.visible) f.call(this, force);
+  };
+}
 const HEAVY = /^(stack|heap|slab|girder|plant)/;
 const sec = (i: number): number => SECTIONS[i].at * BAY;
 /** The sections, by what happens in them. */
@@ -197,7 +208,16 @@ interface Fall {
   fx: number;
   fz: number;
   land: (() => void) | null;
-  w: number;
+  /** It comes down on one edge, `a` round from +x and `arm` from its middle: how far over it is, and how fast that's closing. */
+  a: number;
+  arm: number;
+  lean: number;
+  vl: number;
+  down: boolean;
+  hops: number;
+  /** How far it's still to slide, and how much it turns doing it. */
+  off: number;
+  spin: number;
 }
 interface Fire {
   at: THREE.Vector3;
@@ -408,8 +428,20 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       for (const p of k.parts) {
         if (p.state === GONE) continue;
         const s = -p.p.z;
-        this.bays[clamp(Math.floor(s / BAY), 0, BAYS - 1)].push(p);
         const f = k.o.fall;
+        if (f === 'frame') {
+          // What holds it up: left stood on the edge a moment with nothing round it, and then over, back into the hole.
+          // And the roof after it: from the glass in, a slab at a time, and what's hung off it with it
+          const n = k.name;
+          const post = n.startsWith('column');
+          const lag = post ? 1.1 + ((Math.floor(s / BAY) * 0.37) % 1) * 1.3 + (n === 'column1' ? 0.25 : 0) : n === 'beam' ? 3.4 : n === 'wires' ? 3 : 3.7 + ((p.i * 0.617) % 1) * 1.5 + (n.startsWith('slab') ? Number(n.slice(-1)) * 0.35 : 0);
+          if (post) p.turn = V(1.1 + R() * 0.9, (R() - 0.5) * 0.8, (R() - 0.5) * 1.1).multiplyScalar(n === 'column1' ? 0.8 : 1.15);
+          else if (n === 'beam') p.turn = V(0.3 - R() * 0.6, 0, (R() < 0.5 ? -1 : 1) * (0.12 + R() * 0.2));
+          else if (n.startsWith('slab')) p.turn = V(0.35 + R() * 0.9, (R() - 0.5) * 0.4, (R() - 0.5) * 0.9);
+          this.queue.push({ p, at: s + lag });
+          continue;
+        }
+        this.bays[clamp(Math.floor(s / BAY), 0, BAYS - 1)].push(p);
         const lead = f === 'floor' ? 2.4 + R() * 1.7 : f === 'ceiling' ? 2 + R() * R() * 7 : f === 'glass' ? 2.5 + R() * 4 : 1.6 + R() * 1.4;
         this.queue.push({ p, at: s - lead });
       }
@@ -417,6 +449,10 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.queue.sort((a, b) => a.at - b.at);
     L.floors.forEach((l, b) => l.forEach((p) => this.bayOf.set(p, b)));
     L.kit.roof = ROOF_UNDER - 0.1;
+    this.dust = new CollapseDust(SUN2);
+    this.scene.add(this.dust.group);
+    kitLight.uDust.value.set(this.dust.shade.r, this.dust.shade.g, this.dust.shade.b, 0);
+    L.kit.under = (z) => this.dust.top(z) - 0.4;
     L.kit.solidAt = (z) => this.boxesAt(-z);
     L.kit.onGo = (p) => {
       this.bullets?.gone(p);
@@ -452,6 +488,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     cam.far = 12000;
     cam.updateProjectionMatrix();
     this.scene.add(cam);
+    cam.add(this.dust.veil);
     this.particles = new ParticleManager(this.scene, { lit: true, smoke: 900 });
     Object.assign(this.particles.dustTint, { r: 0.62, g: 0.55, b: 0.5 });
     this.flashPool = new MuzzleFlashPool(this.scene, 3);
@@ -606,24 +643,72 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       e.hideWeapon();
       e.restyleCrew(who.look);
       e.wearCrewKit();
-      gun = rackAK();
+      // (all of them the one model, and each of them one thing to draw)
+      gun = new THREE.Group();
+      for (const s of (this.rifle ??= bake(rackAK()))) {
+        const q = new THREE.Mesh(s.geo, s.mat);
+        q.castShadow = q.receiveShadow = !s.mat.transparent;
+        gun.add(q);
+      }
+      const much = this.rifle.map((s) => s.geo.attributes.position.count);
+      this.rifleMost = much.indexOf(Math.max(...much));
       gun.visible = false;
-      gun.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
-      });
+      restful(gun);
       this.scene.add(gun);
     }
     e.root.visible = false;
+    const fine: THREE.Object3D[] = [];
+    const big: THREE.Object3D[] = [];
     e.root.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+      const q = o as THREE.Mesh;
+      if (!q.isMesh) return;
+      q.castShadow = q.receiveShadow = true;
+      const n = (q.geometry.index?.count ?? q.geometry.attributes.position?.count ?? 0) / 3;
+      // What throws his shadow: his coat, his legs, his head. The buttons and the rest of it wouldn't show
+      if ((q as THREE.SkinnedMesh).isSkinnedMesh && n > 3000) big.push(q);
+      else {
+        q.castShadow = false;
+        if (n < 1000) fine.push(q);
+      }
     });
+    restful(e.root);
     this.scene.add(e.root);
+    this.kitOf.set(e, { fine, big, near: true, cast: true });
     const m: Man = {
       e, guard, name: guard ? 'GUARD' : who.name, mode: 'off', t: 0, path: [], speed: 1.2, fireT: 1, hp: 2, yaw: 0, actor: new BodyActor(e), seed: i * 1.7, pooled: false, stuck: 0, clear: V(),
       act: 'stand', next: 'duck', o: {}, last: null, from: null, now: { L: null, R: null, gun: null }, k: 1, len: 0.4, gun, armed: !guard, prop: {}, tube: null, pace: 0, v: 0, trip: 0, talk: false, eyes: null, eyesK: 0, at: V(), hauls: null, by: null, tends: null, slide: V(), then: null, near: null, hurt: false, shots: 0
     };
     this.manOf.set(e, m);
     return m;
+  }
+
+  private rifle: ReturnType<typeof bake> | null = null;
+  /** The most of it: what its shadow's made of. */
+  private rifleMost = 0;
+  private readonly kitOf = new Map<Enemy, { fine: THREE.Object3D[]; big: THREE.Object3D[]; near: boolean; cast: boolean }>();
+  private tidyT = 0;
+
+  /** What nobody could see the want of, left out: the buttons on somebody thirty metres off; shadows that far away; what's left of whoever's gone down with the floor behind. */
+  private tidy(dt: number): void {
+    if ((this.tidyT -= dt) > 0) return;
+    this.tidyT = 0.25;
+    const ps = this.ps;
+    for (const [e, k] of this.kitOf) {
+      const m = this.manOf.get(e)!;
+      if (m.mode === 'off') continue;
+      const s = -(m.mode === 'dead' ? e.corpseBase().z : e.position.z);
+      const near = Math.abs(s - ps) < 15;
+      if (near !== k.near) {
+        k.near = near;
+        for (const o of k.fine) o.layers.set(near ? 0 : FAR_OFF);
+      }
+      const cast = s > ps - 9 && s < ps + 26;
+      if (cast === k.cast) continue;
+      k.cast = cast;
+      for (const o of k.big) o.castShadow = cast;
+      if (m.gun) m.gun.children.forEach((o, i) => (o.castShadow = cast && i === this.rifleMost));
+    }
+    this.levelGore?.dropWhere((at) => -at.z < ps - 14 || (at.x > -0.5 && at.y < -4) || at.y < -40);
   }
 
   private later(sec: number, fn: () => void): void {
@@ -2057,7 +2142,11 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   /** One of the things kept for it, down on to (x, s) after `wait` (from `fx` to the side, if it's been thrown there). */
   private fall(p: Part | undefined, x: number, s: number, wait: number, from: number, to: number, o: { rx?: number; ry?: number; rz?: number; v?: number; fx?: number; land?: () => void } = {}): void {
     if (!p) return;
-    this.falls.push({ p, x, z: -s, wait, vy: o.v ?? 3, from, to, r: new THREE.Euler(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0, 'YXZ'), fx: o.fx ?? 0, fz: 0, land: o.land ?? null, w: (R() - 0.5) * 1.2 });
+    // (which edge of it hits first, and how far over it is when that does)
+    const long = p.kind.half.x > p.kind.half.z * 2.2;
+    const a = long ? (R() < 0.5 ? 0 : Math.PI) + (R() - 0.5) * 0.3 : R() * 6.283;
+    const arm = Math.abs(Math.cos(a)) * p.kind.half.x + Math.abs(Math.sin(a)) * p.kind.half.z;
+    this.falls.push({ p, x, z: -s, wait, vy: o.v ?? 3, from, to, r: new THREE.Euler(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0, 'YXZ'), fx: o.fx ?? 0, fz: 0, land: o.land ?? null, lean: Math.min(0.5, (0.2 + R() * 0.16) / Math.max(0.55, arm) + 0.03), vl: 0, a, arm, down: false, hops: 0, off: 0.1 + R() * 0.22, spin: (R() - 0.5) * 0.5 });
   }
 
   private chunk(x: number, s: number, wait: number): void {
@@ -2109,33 +2198,63 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         kit.place(p, f.x + f.fx, f.from, f.z);
         f.fz = 0;
       }
-      let over = 0;
-      if (f.fx) {
-        // Thrown across: up off the floor and over, and in against whatever stops it
-        f.fz = Math.min(1, f.fz + dt / 0.46);
-        const k = f.fz;
-        p.p.x = f.x + f.fx * (1 - k) ** 1.5;
-        p.p.y = f.to + Math.sin(k * Math.PI) * 0.3 + (f.from - f.to) * (1 - k);
-        over = Math.sin(k * Math.PI) * 0.4;
-        if (k >= 1) p.p.y = f.to - 1e-4;
+      const over = q.setFromEuler(f.r);
+      if (!f.down) {
+        if (f.fx) {
+          // Thrown across: up off the floor and over, and in against whatever stops it
+          f.fz = Math.min(1, f.fz + dt / 0.46);
+          const k = f.fz;
+          p.p.x = f.x + f.fx * (1 - k) ** 1.5;
+          p.p.y = f.to + Math.sin(k * Math.PI) * 0.3 + (f.from - f.to) * (1 - k);
+          f.vy = 2;
+          if (k >= 1) p.p.y = f.to - 1e-4;
+        } else {
+          f.vy += 22 * dt;
+          p.p.y -= f.vy * dt;
+        }
+        if (f.fx ? f.fz >= 1 : p.p.y <= f.to + Math.sin(f.lean) * f.arm) {
+          // One edge of it's down
+          f.down = true;
+          if (f.fx) f.off = 0;
+          f.vl = f.vy / Math.max(0.6, f.arm) * 0.5;
+          f.land?.();
+          for (let j = 0; j < 3; j++) this.particles.dustPuff(V(f.x + Math.cos(f.a + (j - 1) * 1.3) * f.arm * 0.8, 0.08, f.z + Math.sin(f.a + (j - 1) * 1.3) * f.arm * 0.8), V(Math.cos(f.a + (j - 1) * 1.3), 0.25, Math.sin(f.a + (j - 1) * 1.3)), 0.6, 0);
+          // (it goes when the floor under it does)
+          const at = -f.z;
+          let k = this.queued;
+          while (k < this.queue.length && this.queue[k].at < at - 1.4) k++;
+          this.queue.splice(k, 0, { p, at: at - 1.4 });
+          this.bays[clamp(Math.floor(at / BAY), 0, BAYS - 1)].push(p);
+        }
       } else {
-        f.vy += 22 * dt;
-        p.p.y -= f.vy * dt;
-        over = clamp(p.p.y - f.to, 0, 1.4) * 0.55;
+        // And the rest of it after that, hard; up off that side a bit, and down; and it's lying there
+        f.vl += (15 / Math.max(0.6, f.arm)) * dt;
+        f.lean -= f.vl * dt;
+        f.off *= Math.exp(-dt * 9);
+        if (f.lean <= 0) {
+          f.lean = 0;
+          f.vl *= f.hops ? -0.22 : -0.3;
+          if (!f.hops++) {
+            this.shake = Math.max(this.shake, 0.4 - Math.hypot(this.player.position.x - f.x, this.player.position.z - f.z) * 0.03);
+            this.particles.dust(V(f.x, 0.05, f.z), 0.9 + f.arm * 0.4, 0.8);
+          }
+          if (f.hops > 3 || Math.abs(f.vl) < 0.12) {
+            f.vl = f.off = 0;
+            this.falls.splice(i, 1);
+          }
+        }
+        p.p.y = f.to + Math.sin(f.lean) * f.arm;
       }
-      p.q.setFromEuler(f.r).premultiply(q.setFromAxisAngle(_v.set(f.w > 0 ? 0.7 : -0.7, 0, 0.7), Math.abs(f.w) * over));
-      if (p.p.y <= f.to) {
-        p.p.y = f.to;
-        p.q.setFromEuler(f.r);
-        this.falls.splice(i, 1);
-        f.land?.();
-        // (it goes when the floor under it does)
-        const at = -f.z;
-        let k = this.queued;
-        while (k < this.queue.length && this.queue[k].at < at - 1.4) k++;
-        this.queue.splice(k, 0, { p, at: at - 1.4 });
-        this.bays[clamp(Math.floor(at / BAY), 0, BAYS - 1)].push(p);
+      if (p.state !== STILL) {
+        // (the floor's gone from under it before it had done)
+        this.falls = this.falls.filter((g) => g !== f);
+        continue;
       }
+      if (!f.fx || f.down) {
+        p.p.x = f.x + Math.cos(f.a) * f.off;
+        p.p.z = f.z + Math.sin(f.a) * f.off;
+      }
+      p.q.copy(over).premultiply(_q.setFromAxisAngle(_v.set(0, 1, 0), f.spin * f.off * 4)).premultiply(_q.setFromAxisAngle(_v.set(-Math.sin(f.a), 0, Math.cos(f.a)), -f.lean));
       kit.redraw(p);
     }
   }
@@ -2362,6 +2481,10 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       while (this.queued < this.queue.length && this.queue[this.queued].at <= this.front) {
         const p = this.queue[this.queued++].p;
         const floor = p.kind.o.fall === 'floor';
+        if (p.kind.o.fall === 'frame') {
+          this.frameGoes(p);
+          continue;
+        }
         // (while he's watching it: tipping, a row of them at a time, back into the hole)
         if (this.back && floor) kit.due(p, 0.16 + R() * 0.22, V((R() - 0.5) * 0.6, 0.5 - R() * 0.8, 1.2 + R() * 1.4), 0.1 + R() * 0.12);
         else kit.due(p, floor ? 0.35 + R() * 0.25 : R() * 0.35, null, floor ? 0.05 + R() * 0.08 : 0);
@@ -2373,7 +2496,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         this.dustAcc--;
         const x = this.chase !== null ? clamp(this.player.position.x + (R() - 0.5) * 9, 4.3, 21.8) : R() * 10;
         // (not in the way of what he's meant to be seeing)
-        if (this.back) this.particles.dust(V(x, -1.4 - R(), -(this.front - 1.5)), 1.6 + R(), 0.7);
+        if (this.back) this.particles.dust(V(x, -1.2 - R(), -(this.front - 1.5)), 1.6 + R(), 0.7);
         else this.particles.dust(V(x, 0.05 + R() * 0.6, -(this.front + 0.4)), 1.5 + R(), 0.7);
       }
       if (R() < dt * 1.2) this.ctx.audio.towerCollapse(clamp(gap, 6, 40) + 14);
@@ -2386,7 +2509,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       if (p.state !== REST) {
         rest[i] = rest[rest.length - 1];
         rest.pop();
-      } else if (this.level.ground(p.p.x, p.p.z) < -50) {
+      } else if (p.base?.disabled || (kit.middle(p, _v) && this.level.ground(_v.x, _v.z) < -50)) {
+        p.base = null;
         kit.due(p, 0);
         rest[i] = rest[rest.length - 1];
         rest.pop();
@@ -2395,6 +2519,28 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   }
   private dustAcc = 0;
   private surge = 0;
+
+  /** A column, a beam, a piece of the roof: the last of it there. */
+  private frameGoes(p: Part): void {
+    const { kit } = this.level;
+    const n = p.kind.name;
+    if (n === 'screed') {
+      kit.drop(p);
+      return;
+    }
+    const post = n.startsWith('column');
+    kit.due(p, post ? 0.02 : R() * 0.2, post ? V((R() - 0.5) * 0.5, n === 'column1' ? -0.6 : 0.1, 0.7 + R() * 0.6) : V(0, -0.4 - R() * 0.8, 0.3 + R() * 0.5));
+    if (Math.abs(-p.p.z - this.ps) > 26 || !this.running) return;
+    const at = kit.middle(p);
+    if (post) {
+      if (n !== 'column0') return;
+      // (out of the break, and off the top of it)
+      this.particles.concreteChips(at.clone().setY(1.6), V(0, 0.4, 0.6));
+      this.particles.dustPuff(at.clone().setY(1.6), V(0, 0.1, 0.5), 0.8, -60);
+      this.particles.dustPuff(at.clone().setY(3.5), V(0, -0.6, 0.2), 0.9, -60);
+      this.ctx.audio.wallCollapse();
+    } else if (n.startsWith('slab') && R() < 0.4) this.particles.dustPuff(at, V(0, -0.8, 0.3), 1.3, -60);
+  }
 
   /** The near end of the room he's in goes: down to so many metres behind him, and its ceiling after it. */
   private catchUp(gap: number): void {
@@ -2706,12 +2852,16 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         const hole = to.clone().setX(WALL_X + 0.075);
         const part = this.wallPart(hole.z);
         if (part && part.state === STILL && hole.y > 0.15 && !(part.kind.name === 'gate' && Math.abs(part.p.z - hole.z) < 0.86)) {
-          this.bullets.through(hole, part);
+          this.bullets.through(hole, part, dir);
           this.particles.bulletDust(hole, V(1, 0, 0), 0xd8d0c0);
           this.particles.dustPuff(hole, V(1, 0.05, (R() - 0.5) * 0.4), 0.5, 0);
           if (R() < 0.5) this.particles.sparks(hole, V(1, 0.2, 0), 5);
         }
-        if (!up && end.x > DEEP - 0.3) this.bullets.into(end.clone().setX(DEEP - 0.075));
+        if (!up && end.x > DEEP - 0.3) {
+          const at = end.clone().setX(DEEP - 0.125);
+          const back = (this.bays[clamp(Math.floor(-at.z / BAY), 0, BAYS - 1)] ?? []).find((q) => q.kind.o.fall === 'wall' && q.state === STILL && Math.abs(q.p.x - DEEP) < 0.3 && Math.abs(q.p.z - at.z) < 0.76);
+          if (back) this.bullets.into(at, back);
+        }
         if (R() < 0.3) this.papers(end, 2, V(-2, 1.5, 0));
       }
       if (R() < (g.through ? 0.16 : 0.3)) this.level.kit.blast(end, 0.95, 5.5, (q) => q.kind.o.fall === 'thing' || (!g.through && !g.heavy && q.kind.o.fall === 'wall' && !['fin', 'rails', 'jag'].includes(q.kind.name) && R() < 0.4), V(3, 1, 0));
@@ -3493,7 +3643,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       m.t += dt;
       if (m.mode === 'dead') {
         const c = e.corpseBase();
-        if (c.y < -45 || -c.z < this.ps - 40) {
+        if (c.y < (c.x > -0.5 && this.dust.thick > 0.9 ? this.dust.top(c.z) - 1.5 : -45) || -c.z < this.ps - 32) {
           this.away(m);
           continue;
         }
@@ -3534,7 +3684,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
           e.root.rotation.z += dt * (0.5 - (m.seed % 1));
           e.update(dt);
         } else this.perform(m, dt);
-        if (e.position.y < -40) {
+        if (e.position.y < (this.dust.thick > 0.9 ? this.dust.top(e.position.z) - 3 : -40)) {
           e.setHandsUp(false);
           this.away(m);
         }
@@ -3882,8 +4032,14 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
           if (!h.visible || Math.abs(-H.z - this.ps) > 60) continue;
           this.beams.add(V(H.x, 3.8, H.z), V(H.x + 1.0, 0.05, H.z + 1.9), 1.2, 1.7, 0xffdcb4, 0.85);
         }
-        // In at every other hole there is through that wall
-        for (const h of this.bullets.list) if (h?.shaft && Math.abs(-h.at.z - this.ps) < 26) this.beams.add(h.at.clone(), h.at.clone().addScaledVector(s, -Math.min(5.4, (h.at.y - 0.05) / s.y)), 0.05, 0.12, 0xffd6a0, 0.95);
+        // In at a hole through that wall, the way the round that made it came: on to where it went
+        for (const h of this.bullets.list) {
+          if (!h?.shaft || Math.abs(-h.at.z - this.ps) > 26) continue;
+          const d = h.dir;
+          const far = Math.min((DEEP - 0.1 - h.at.x) / Math.max(0.05, d.x), d.y < -0.01 ? (h.at.y - 0.03) / -d.y : 99, 7);
+          const sink = -sagAt(h.at.z);
+          this.beams.add(h.at.clone().setY(h.at.y + sink), h.at.clone().addScaledVector(d, far).setY(h.at.y + d.y * far + sink), 0.045, 0.11, 0xffd6a0, 0.95);
+        }
         for (const g of this.glows) for (const x of [1.4, 3.8, 6.2, 8.6]) this.beams.add(V(x, -0.7, -g.s), V(x + 0.1, 2.1, -g.s), 1.3, 1.6, 0xff7a2a, 0.5 * clamp(g.t, 0, 1));
       }
     }
@@ -3891,6 +4047,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     L.sky.position.set(0, 0, 0);
   }
   private readonly beamK = { t: 0 };
+  /** What's under it all, and where it's been. */
+  private dust!: CollapseDust;
 
   // ================================================================ his guns
 
@@ -4102,6 +4260,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.stepFalls(dt);
     this.stepBits();
     this.stepMen(dt);
+    this.tidy(dt);
     this.stepFires(dt);
     this.stepPlace(dt);
     for (const b of this.blades) {
@@ -4131,7 +4290,17 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.shards.update(dt, this.wind);
     this.embers.update(dt, this.wind);
     L.kit.update(dt);
-    L.kit.look(p.position.z, this.running || this.checkpoint > 1 ? -this.front : 1e9, p.camera.position);
+    const going = this.running || this.checkpoint > 1;
+    this.dust.update(dt, this.ps, this.front, going && this.phase !== 'stairs' && this.phase !== 'roof' && this.phase !== 'done', this.t < 0.6);
+    kitLight.uDust.value.w = this.dust.thick;
+    const eye = p.camera.position;
+    const deep = eye.x > -4 && this.dust.group.visible ? smooth((this.dust.top(eye.z) + 2.6 - eye.y) / 2.4) : 0;
+    this.dust.within(deep, p.camera.aspect);
+    if (this.fallT >= 0) L.kit.group.visible = this.dust.group.visible = L.sky.visible = deep < 1;
+    burnsNear(p.position.z + 30, p.position.z - 60);
+    L.kit.look(p.position.z, going ? -this.front : 1e9, p.camera, this.dust.thick >= 1 ? -this.front + 27 : 1e9);
+    // (now, not next time round: he can turn right about between one frame and the next)
+    L.kit.flush();
     this.stepLight(dt);
     const close = this.running && this.phase === 'run' ? clamp(1 - (this.ps - this.front - 3) / 14, 0, 1) : 0;
     this.rumble?.set(this.phase === 'run' && this.running ? 0.5 + close * 0.7 : this.phase === 'blown' ? 1 : 0);
@@ -4178,13 +4347,13 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         this.stepLight(0.3);
         this.warmUp(renderer, this.player.camera);
       } else {
-        kit.look(this.player.position.z, -this.front);
+        kit.look(this.player.position.z, -this.front, this.player.camera);
         kit.flush();
         renderer.render(this.scene, this.player.camera);
       }
       if (!this.warmLeft) {
         this.uzis.reloadT = -1;
-        this.uzis.shown = this.phase !== 'lift';
+        this.uzis.shown = this.phase !== 'lift' && !this.back;
         if (!this.uzis.shown) this.uzis.raise = 0;
         this.uzis.update(0, { dx: 0, dy: 0 }, 0, 0);
       }

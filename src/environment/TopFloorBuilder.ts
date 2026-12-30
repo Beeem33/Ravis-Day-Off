@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Collider } from './OfficeLevelBuilder';
 import type { BreakableGlass } from './BreakableGlass';
-import { BreakKit, DUE, GONE, STILL, insideLight, kitLight, sagAt, type Part } from './BreakKit';
+import { BreakKit, DUE, GONE, STILL, insideLight, kitLight, sagAt, unscorch, type Part } from './BreakKit';
 import { gkit, carpetCanvas, stoneCanvas, tex, type GK, type GPrint } from './GalleryKit';
 import {
   G, bench, board, cooler, dice, exitBlade, extinguisher, floorLamp, liftLeaf, lowTable, noticeBoard, officeLeaf, pictureLight, sofa, speaker, sprinkler, troffer, wallClock
@@ -35,6 +35,9 @@ export const DEEP = 10;
 export const CEIL = 3.1;
 export const ROOF_UNDER = 3.9;
 export const ROOF_TOP = 4.5;
+/** Where the roof'll come apart, across: over what there is of the building all along, and over the middle of it. */
+const ROOF_AT = [-1, 3.3, 7.4, 11.6, 16.4];
+const ROOF_IN = [15.8, 20, 24.2, 28.2];
 /** The sun, up over the city ahead and to the left. */
 export const SUN2 = V(-0.5, 0.155, -0.86).normalize();
 
@@ -772,29 +775,29 @@ export class TopFloorBuilder {
       k.box('matte', 0x14110f, 1.48, 0.03, 1.72, 0, 0.03, 0, 0, 0, 0, 0);
       for (let i = 0; i < 12; i++) k.box('satin', [0x8a6540, 0x7c5937, 0x93704a][i % 3], 1.48, 0.05, 0.07, 0, 0, -0.79 + i * 0.1436, 0, 0, 0, 0);
       for (const s of [-1, 1]) k.box('metal', G.gun, 0.03, 0.02, 1.7, s * 0.5, 0.055, 0, 0, 0, 0, 0);
-    }), { fall: 'ceiling', light: 1.1 });
+    }), { fall: 'ceiling', shadow: false, light: 1.1 });
     K.kind('strip', model((k) => {
       k.box('satin', 0x26221e, 2.96, 0.09, 0.3, 0, 0.045, 0, 0, 0, 0, 0.006);
       k.box('glow', 0xffe2b4, 2.9, 0.012, 0.2, 0, -0.002, 0, 0, 0, 0, 0);
       for (const s of [-1, 1]) k.box('metal', 0xb08d4c, 2.96, 0.03, 0.02, 0, -0.004, s * 0.13, 0, 0, 0, 0);
       for (const x of [-1.2, 1.2]) k.rod('metal', G.gun, [x, 0.09, 0], [x, 0.75, 0], 0.008, 5);
-    }), { fall: 'ceiling' });
+    }), { fall: 'ceiling', shadow: false });
     K.kind('tile', model((k) => {
       k.box('matte', 0xcfcdc4, 1.47, 0.025, 1.43, 0, 0.012, 0, 0, 0, 0, 0);
       k.box('satin', 0xe6e4dc, 0.03, 0.03, 1.45, -0.735, -0.002, 0, 0, 0, 0, 0);
       k.box('satin', 0xe6e4dc, 1.47, 0.03, 0.03, 0, -0.002, -0.71, 0, 0, 0, 0);
-    }), { fall: 'ceiling', light: 1.35 });
+    }), { fall: 'ceiling', shadow: false, light: 1.35 });
     K.kind('lamp', model((k) => {
       k.box('matte', 0xcfcdc4, 1.47, 0.02, 1.43, 0, 0.022, 0, 0, 0, 0, 0);
       troffer(k, 1.2, 0.6);
       k.in(0.5, 0, 0.52, 0, 0, 0, () => sprinkler(k));
-    }), { fall: 'ceiling' });
+    }), { fall: 'ceiling', shadow: false });
     K.kind('duct', model((k) => {
       k.box('metal', 0x8d9498, 0.62, 0.36, 2.94, 0, 0, 0, 0, 0, 0, 0.01);
       for (const z of [-1.47, -0.5, 0.5, 1.47]) k.box('metal', 0x747b80, 0.68, 0.42, 0.03, 0, 0, z, 0, 0, 0, 0);
       for (const z of [-1, 1]) for (const s of [-1, 1]) k.rod('metal', G.gun, [s * 0.35, -0.2, z], [s * 0.35, 0.42, z], 0.006, 5);
       k.box('metal', 0x7d8488, 0.3, 0.2, 0.3, 0.42, 0, 0.2, 0, 0, 0, 0.006);
-    }), { fall: 'ceiling' });
+    }), { fall: 'ceiling', shadow: false });
     K.kind('pipes', model((k) => {
       k.cyl('satin', 0x8f2a20, 0.04, 0.04, 3, 0, 0, 0, HP, 0, 0, 9, true);
       k.cyl('metal', 0x9aa2a8, 0.022, 0.022, 3, 0.16, 0.05, 0, HP, 0, 0, 7, true);
@@ -802,7 +805,7 @@ export class TopFloorBuilder {
       k.cyl('satin', 0x8f2a20, 0.055, 0.055, 0.1, 0, 0, 0.9, HP, 0, 0, 10);
       k.box('metal', G.gun, 0.46, 0.03, 0.04, 0.1, 0.1, -0.7, 0, 0, 0, 0);
       for (const s of [-0.1, 0.3]) k.rod('metal', G.gun, [s, 0.1, -0.7], [s, 0.45, -0.7], 0.005, 4);
-    }), { fall: 'ceiling' });
+    }), { fall: 'ceiling', shadow: false });
     // Cables, tucked up over the ceiling till there isn't one
     K.kind('wires', model((k) => {
       const r = dice(9);
@@ -812,18 +815,32 @@ export class TopFloorBuilder {
         const l = 0.5 + r() * 1.5;
         k.hose('satin', [0x2a5ca6, 0xc8a02a, 0x24272b, 0xd8d4c8, 0x8a2a24, 0x24272b][i % 6], [[x, 0, z], [x + 0.05, -l * 0.35, z + 0.04], [x - 0.04, -l * 0.75, z], [x + (r() - 0.5) * 0.3, -l, z + (r() - 0.5) * 0.3]], 0.006, 10, 4);
       }
-    }), { fall: 'stays', shadow: false });
-    // ---- The frame: this stays up when the rest goes
-    K.kind('slab', model((k) => {
-      k.box('matte', 0x6f6c66, 17.4, 0.3, BAY, 7.7, ROOF_UNDER + 0.15, 0, 0, 0, 0, 0);
-      for (let x = 0.4; x < 16; x += 1.2) k.box('matte', 0x5f5d58, 0.5, 0.05, BAY, x, ROOF_UNDER - 0.02, 0, 0, 0, 0, 0);
-      k.box('matte', 0x8b8881, 0.5, 0.5, BAY, -0.95, ROOF_UNDER + 0.2, 0, 0, 0, 0, 0);
-    }), { fall: 'stays' });
+    }), { fall: 'frame', shadow: false, far: 70 });
+    // ---- The frame: it stands when everything else is on its way down. Then the floor goes from under that, and it goes too
+    // (the roof's in four across, broken where they'll part; each fits the next)
+    const roof = (name: string, xs: number[], y: number, seed: number): void => {
+      const r = dice(seed);
+      const N = 5;
+      const cut = xs.map((_, i) => Array.from({ length: N }, () => (i && i < xs.length - 1 ? (r() - 0.5) * 0.7 : 0)));
+      for (let i = 0; i < xs.length - 1; i++) {
+        const mid = (xs[i] + xs[i + 1]) / 2;
+        K.kind(`${name}${i}`, model((k) => {
+          for (let j = 0; j < N; j++) {
+            const a = xs[i] + cut[i][j] - mid;
+            const b = xs[i + 1] + cut[i + 1][j] - mid;
+            const z = (j + 0.5 - N / 2) * (BAY / N);
+            k.box('matte', 0x6f6c66, b - a, 0.3, BAY / N, (a + b) / 2, y, z, 0, 0, 0, 0);
+            // (bars out of the end of it, into the next one)
+            if (i < xs.length - 2 && j % 2 === 0) k.hose('matte', 0x5a3524, [[b - 0.05, y, z], [b + 0.2, y + 0.02, z + 0.02], [b + 0.42, y - 0.05, z + 0.05]], 0.012, 4, 4);
+          }
+          for (let x = 0.4; x < 29; x += 1.2) if (x > xs[i] + 0.3 && x < xs[i + 1] - 0.2) k.box('matte', 0x5f5d58, 0.5, 0.05, BAY, x - mid, ROOF_UNDER - 0.02, 0, 0, 0, 0, 0);
+          if (xs[i] < 0) k.box('matte', 0x8b8881, 0.5, 0.5, BAY, -0.95 - mid, ROOF_UNDER + 0.2, 0, 0, 0, 0, 0);
+        }), { fall: 'frame', shadow: xs[i] < 9 });
+      }
+    };
+    roof('slab', ROOF_AT, ROOF_UNDER + 0.15, 71);
     // (and further in, where it goes on)
-    K.kind('slabIn', model((k) => {
-      k.box('matte', 0x6f6c66, 12.4, 0.3, BAY, 22, ROOF_UNDER + 0.16, 0, 0, 0, 0, 0);
-      for (let x = 16.8; x < 28; x += 1.2) k.box('matte', 0x5f5d58, 0.5, 0.05, BAY, x, ROOF_UNDER - 0.02, 0, 0, 0, 0, 0);
-    }), { fall: 'stays' });
+    roof('slabIn', ROOF_IN, ROOF_UNDER + 0.16, 73);
     {
       // What's in the thickness of it: seen where something's gone through it
       const m = new THREE.Mesh(new THREE.PlaneGeometry(17, BAY), new THREE.MeshBasicMaterial({ color: 0x1b1613 }));
@@ -832,54 +849,24 @@ export class TopFloorBuilder {
       m.position.set(7.6, ROOF_UNDER + 0.14, 0);
       const g = new THREE.Group();
       g.add(m);
-      K.kind('screed', g, { fall: 'stays', shadow: false });
+      K.kind('screed', g, { fall: 'frame', shadow: false });
     }
     K.kind('beam', model((k) => {
       for (const y of [0, 0.46]) k.box('satin', 0x4e3a30, DEEP + 0.4, 0.03, 0.26, DEEP / 2, ROOF_UNDER - 0.5 + y, 0, 0, 0, 0, 0);
       k.box('satin', 0x4e3a30, DEEP + 0.4, 0.46, 0.022, DEEP / 2, ROOF_UNDER - 0.27, 0, 0, 0, 0, 0);
       for (let x = 1; x < DEEP; x += 1.8) k.box('satin', 0x4e3a30, 0.02, 0.44, 0.24, x, ROOF_UNDER - 0.27, 0, 0, 0, 0, 0);
-    }), { fall: 'stays' });
-    K.kind('column', model((k) => {
-      k.cyl('satin', 0x34302c, 0.2, 0.2, 60, 0, ROOF_UNDER - 30, 0, 0, 0, 0, 16, true);
-      k.cyl('satin', 0x2b2724, 0.235, 0.235, CEIL, 0, CEIL / 2, 0, 0, 0, 0, 24, true);
-      for (const y of [0.05, 1.05, 3.02]) k.cyl('metal', 0xb08d4c, 0.245, 0.245, 0.035, 0, y, 0, 0, 0, 0, 24, true);
-    }), { fall: 'stays' });
+    }), { fall: 'frame', shadow: false });
+    // A column, in the two halves it'll be in: snapped across a bit below the middle, its concrete rough and its steel drawn out of it
+    for (const up of [0, 1]) K.kind(`column${up}`, this.half(up === 1), { fall: 'frame' });
+    // (where the blades take one out, this is all that's left of it)
     K.kind('stump', model((k) => {
-      k.cyl('satin', 0x34302c, 0.2, 0.2, 57, 0, -29, 0, 0, 0, 0, 16, true);
-      k.cyl('satin', 0x34302c, 0.2, 0.2, 0.9, 0, ROOF_UNDER - 0.45, 0, 0, 0, 0, 16, true);
-    }), { fall: 'stays' });
+      k.cyl('satin', 0x34302c, 0.2, 0.2, 0.9, 0, ROOF_UNDER - 0.45, 0, 0, 0, 0, 16);
+    }), { fall: 'frame', shadow: false });
     K.kind('post', model((k) => {
       k.cyl('satin', 0x2b2724, 0.235, 0.235, CEIL, 0, CEIL / 2, 0, 0, 0, 0, 24, true);
       k.cyl('matte', 0x8d8981, 0.2, 0.2, CEIL - 0.02, 0, CEIL / 2, 0, 0, 0, 0, 16);
       for (const y of [0.05, 1.05, 3.02]) k.cyl('metal', 0xb08d4c, 0.245, 0.245, 0.035, 0, y, 0, 0, 0, 0, 24, true);
     }), { fall: 'wall', light: 0.6 });
-    // The rest of the tower, where this strip of it's come away: storey under storey, cut through
-    K.kind('cut', model((k) => {
-      const r = dice(41);
-      for (let f = 0; f < 7; f++) {
-        const y = -0.3 - f * 4.2;
-        const reach = 0.3 + r() * 1.1;
-        // The storey's floor, broken off short, bars out of it
-        for (let i = 0; i < 6; i++) {
-          const w = 0.4 + r() * reach;
-          k.box('matte', [0x7d7972, 0x6b6862, 0x86827a][i % 3], w, 0.22 + r() * 0.1, 0.56 + r() * 0.1, -w / 2, y - 0.14, -1.25 + i * 0.5, 0, (r() - 0.5) * 0.3, (r() - 0.5) * 0.1, 0);
-          if (r() < 0.75) k.hose('matte', 0x5a3524, [[-w + 0.1, y - 0.12, -1.25 + i * 0.5], [-w - 0.2, y - 0.16, -1.25 + i * 0.5], [-w - 0.3 - r() * 0.4, y - 0.4 - r() * 0.3, -1.25 + i * 0.5 + (r() - 0.5) * 0.2]], 0.011, 5, 4);
-        }
-        // The room behind it: its back wall, its ceiling light, the shape of a desk
-        k.box('matte', [0x4a4c50, 0x554f46, 0x3f474a][f % 3], 0.05, 3.7, 3, 4, y + 1.9, 0, 0, 0, 0, 0);
-        k.box('matte', 0x3a3d42, 4, 0.05, 3, 2, y, 0, 0, 0, 0, 0);
-        k.box('matte', 0x8a8780, 4, 0.05, 3, 2, y + 3.2, 0, 0, 0, 0, 0);
-        k.box('glow', f % 2 ? 0x7a5a34 : 0x9fb4c8, 0.6, 0.02, 1.2, 1.9, y + 3.16, 0, 0, 0, 0, 0);
-        k.box('matte', 0x6d5a42, 0.8, 0.05, 1.6, 2.6, y + 0.75, (r() - 0.5) * 0.8, 0, r() * 0.4, 0, 0);
-        k.box('matte', 0x22262b, 0.5, 0.7, 1.4, 2.7, y + 0.36, 0, 0, 0, 0, 0);
-        if (f % 2) k.box('matte', 0xb5b2a8, 3.2 + r(), 3.2, 0.1, 2.2, y + 1.6, 1.45, 0, 0, 0, 0);
-        for (let i = 0; i < 3; i++) {
-          const z = (r() - 0.5) * 2.6;
-          const l = 0.6 + r() * 1.6;
-          k.hose('matte', [0x15171a, 0x7d2418, 0xb08a2a][i], [[0.1, y - 0.3, z], [-0.1 - r() * 0.2, y - 0.3 - l * 0.5, z + 0.05], [-0.05, y - 0.3 - l, z]], 0.012, 6, 4);
-        }
-      }
-    }), { fall: 'stays', shadow: false, far: 62 });
     // And on this one: the rooms the other side of the offices' back wall, still stood there when it isn't
     for (let v = 0; v < 3; v++) K.kind(`beyond${v}`, model((k) => {
       const r = dice(131 + v * 23);
@@ -904,36 +891,6 @@ export class TopFloorBuilder {
       // (a lamp on the battery over its door)
       k.box('glow', 0xffc58a, 0.5, 0.02, 1.0, 2.4, CEIL - 0.02, -0.2, 0, 0, 0, 0);
     }), { fall: 'stays', shadow: false, far: 62 });
-    // What this one's stood on: the front of it going on down, and what's left of each floor, broken off along it
-    for (let v = 0; v < 3; v++) K.kind(`pit${v}`, model((k) => {
-      const r = dice(61 + v * 17);
-      for (let f = 0; f < 6; f++) {
-        const y = -0.3 - f * 4.2;
-        k.box('matte', 0x77736b, 0.3, 1.0, BAY, -0.17, y - 0.62, 0, 0, 0, 0, 0);
-        k.box('satin', 0x3a3530, 0.36, 0.08, BAY, -0.17, y - 1.14, 0, 0, 0, 0, 0);
-        for (const z of [-0.75, 0.75]) k.box('satin', 0x2b2724, 0.22, 3.2, 0.12, -0.17, y - 2.7, z, 0, 0, 0, 0);
-        k.box('satin', 0x2b2724, 0.08, 0.06, BAY, -0.17, y - 2.3, 0, 0, 0, 0, 0);
-        // A blind still down here and there
-        if (r() < 0.5) k.box('matte', 0xa39d8e, 0.02, 0.8 + r() * 1.6, 1.36, -0.1, y - 1.6 - r() * 0.3, 0, (r() - 0.5) * 0.3, 0, 0, 0);
-        if (!f) continue;
-        const reach = 0.5 + r() * 0.9 + f * 0.12;
-        for (let i = 0; i < 5; i++) {
-          const w = 0.35 + r() * reach;
-          const z = -1.2 + i * 0.6;
-          k.box('matte', [0x7d7972, 0x6b6862, 0x86827a][(i + f) % 3], w, 0.24 + r() * 0.1, 0.6 + r() * 0.08, w / 2, y - 0.14, z, 0, (r() - 0.5) * 0.3, (r() - 0.6) * 0.16, 0);
-          if (r() < 0.7) k.hose('matte', 0x5a3524, [[w - 0.1, y - 0.12, z], [w + 0.2, y - 0.18, z], [w + 0.3 + r() * 0.5, y - 0.45 - r() * 0.5, z + (r() - 0.5) * 0.3]], 0.012, 5, 4);
-        }
-        // A length of it hung off its steel; whatever had been stood on it; the pipes from over the ceiling
-        if (r() < 0.55) k.box('matte', 0x736f68, 1.5 + r(), 0.22, 1.1, reach + 0.55, y - 0.95, (r() - 0.5) * 1.6, 0, r() * 0.5, -0.8 - r() * 0.5, 0);
-        if (r() < 0.6) k.box('matte', [0x7a6448, 0x454c55, 0x8a2f26][f % 3], 0.7, 0.72, 1.3, 0.62, y + 0.36, (r() - 0.5) * 1.2, 0, r() * 0.7, r() < 0.4 ? -0.35 : 0, 0);
-        if (r() < 0.5) k.cyl('satin', 0x8f2a20, 0.045, 0.045, 1.7 + r(), reach * 0.7, y - 1.1, (r() - 0.5) * 2, r() * 0.8, 0, 0.5 + r() * 0.5, 7);
-        for (let i = 0; i < 2; i++) {
-          const z = (r() - 0.5) * 2.6;
-          const l = 0.8 + r() * 1.8;
-          k.hose('matte', [0x15171a, 0xb08a2a][i], [[0.5, y - 0.3, z], [0.75, y - 0.3 - l * 0.5, z + 0.05], [0.6, y - 0.3 - l, z]], 0.012, 6, 4);
-        }
-      }
-    }), { fall: 'stays', shadow: false, far: 34 });
     // ---- Pictures, and their lights
     const sheet = artSheet();
     const artMat = new THREE.MeshStandardMaterial({ map: sheet.t, roughness: 0.55 });
@@ -1601,7 +1558,7 @@ export class TopFloorBuilder {
       if (s.ev === 'rotor') {
         K.put('stump', 0.5, 0, z0);
         this.walls.set(K.put('post', 0.5, 0, z0), c);
-      } else K.put('column', 0.5, 0, z0);
+      } else this.column(0.5, z0);
       this.proxy(0.44, CEIL, 0.44, 0.5, CEIL / 2, z0, 'stone');
     }
     // ---- The back wall of the offices
@@ -1618,19 +1575,17 @@ export class TopFloorBuilder {
     // (rolled up out of sight till what's under them goes)
     this.wires.push(K.put('wires', 1.2 + r() * 2.2, 3.86, z0 - r() * 3, r() * 6, { s: [1, 0.12, 1] }));
     if (r() < 0.6) this.wires.push(K.put('wires', 5 + r() * 4, 3.86, z0 - r() * 3, r() * 6, { s: [1, 0.12, 1] }));
-    K.put('slab', 0, 0, zc);
+    for (let k = 0; k < ROOF_AT.length - 1; k++) K.put(`slab${k}`, (ROOF_AT[k] + ROOF_AT[k + 1]) / 2, 0, zc);
     if (s.ev === 'rotor') K.put('screed', 0, 0, zc);
     if (b % 2 === 0) K.put('beam', 0, 0, z0);
     if (inner) {
-      K.put('slabIn', 0, 0, zc);
+      for (let k = 0; k < ROOF_IN.length - 1; k++) K.put(`slabIn${k}`, (ROOF_IN[k] + ROOF_IN[k + 1]) / 2, 0, zc);
       K.put('beam', DEEP + 0.4, 0, z0);
       for (const x of [12.6, 18.6]) K.put('pipes', x, 3.55, zc);
       K.put('duct', 15.4, 3.5, zc);
       if (r() < 0.7) this.wires.push(K.put('wires', 12 + r() * 9, 3.86, z0 - r() * 3, r() * 6, { s: [1, 0.12, 1] }));
     }
-    K.put('cut', back + 0.25, 0, zc);
     K.put(`beyond${(b * 2 + (b >> 2)) % 3}`, back + 0.12, 0, zc);
-    K.put(`pit${b % 3}`, 0, 0, zc);
     // ---- For bullets
     this.proxy(back + 0.4, 0.2, BAY, back / 2, -0.1, zc, 'carpet');
     this.proxy(back + 0.4, 0.2, BAY, back / 2, CEIL + 0.12, zc, 'wall');
@@ -1964,45 +1919,11 @@ export class TopFloorBuilder {
 
   // -------------------------------------------------------------- the frame
 
-  /** Under it all: the fires at the bottom, and the dust hung in layers over them. */
+  /** Down behind the lift, for as far as there's anything to see before the dust. */
   private depths(): void {
-    const noise = `
-      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
-      float fbm(vec2 p) { float a = 0.0, k = 0.5; for (int i = 0; i < 5; i++) { a += k * n2(p); p = p * 2.03 + 7.1; k *= 0.5; } return a; }`;
-    for (const [y, solid] of [[-23.5, 1], [-14.5, 0], [-7.6, 0]] as const) {
-      const mat = new THREE.ShaderMaterial({
-        uniforms: { uTime: kitLight.uTime },
-        transparent: !solid,
-        depthWrite: !!solid,
-        side: THREE.DoubleSide,
-        vertexShader: 'varying vec3 vP; void main() { vP = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }',
-        fragmentShader: `varying vec3 vP; uniform float uTime; ${noise}
-          void main() {
-            vec2 p = vP.xz * 0.32;
-            float a = fbm(p + vec2(uTime * 0.12, uTime * 0.05) + fbm(p * 1.7 - uTime * 0.09));
-            ${solid
-              ? `float b = fbm(vP.xz * 0.11 + 3.0);
-              float g = smoothstep(0.46, 1.05, a * 0.75 + b * 0.4 + 0.14 * n2(vP.xz * 2.6 + vec2(uTime * 1.4, -uTime * 2.1)));
-              vec3 c = mix(vec3(0.09, 0.055, 0.042), vec3(0.62, 0.17, 0.045), smoothstep(0.0, 0.55, g)) + vec3(1.5, 0.75, 0.2) * smoothstep(0.55, 1.0, g);
-              c = mix(vec3(0.36, 0.2, 0.13), c, exp(-0.017 * distance(vP, cameraPosition)));
-              gl_FragColor = vec4(c, 1.0);`
-              : `float g = smoothstep(0.4, 0.8, a) * ${y < -10 ? '0.6' : '0.42'}; gl_FragColor = vec4(${y < -10 ? 'vec3(0.42, 0.2, 0.11)' : 'vec3(0.36, 0.26, 0.21)'}, g);`}
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }`
-      });
-      for (const [x0, x1, z0, z1] of [[-0.1, 16.3, 3, END_Z], [16.3, 28.4, -INNER.at * BAY + 0.2, -(INNER.at + INNER.n) * BAY - 0.2]]) {
-        const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z0 - z1), mat);
-        m.rotation.x = -HP;
-        m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
-        m.renderOrder = solid ? 0 : 1 + y * 0.01;
-        this.group.add(m);
-      }
-    }
     const back = model((k) => {
-      k.box('matte', 0x77736b, DEEP + 4.4, 26, 0.3, DEEP / 2 + 2, -13.4, 2.9, 0, 0, 0, 0);
-      k.box('matte', 0x5f5b55, 7, 46, 0.3, 13.6, -8, 2.92, 0, 0, 0, 0);
+      k.box('matte', 0x77736b, DEEP + 4.4, 9, 0.3, DEEP / 2 + 2, -4.9, 2.9, 0, 0, 0, 0);
+      k.box('matte', 0x5f5b55, 7, 24, 0.3, 13.6, 3, 2.92, 0, 0, 0, 0);
     });
     this.group.add(back);
   }
@@ -2047,8 +1968,9 @@ export class TopFloorBuilder {
     const t = tex(c);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     const mat = insideLight(new THREE.MeshStandardMaterial({ map: t, roughness: 0.95, side: THREE.DoubleSide }));
-    const y0 = -0.3 - 4.2 * 7.5;
-    const y1 = 14;
+    // (down to the dust; and up well over what's left of the roof, once there isn't any)
+    const y0 = -0.3 - 4.2 * 2;
+    const y1 = -0.3 + 4.2 * 5;
     const sheet = (x0: number, z0: number, x1: number, z1: number): void => {
       const w = Math.hypot(x1 - x0, z1 - z0);
       const g = new THREE.PlaneGeometry(w, y1 - y0);
@@ -2069,8 +1991,69 @@ export class TopFloorBuilder {
   }
 
   private frame(): void {
-    for (let b = 0; b <= BAYS; b += 4) if (!innerAt(b)) this.kit.put('column', DEEP - 0.1, 0, -b * BAY - 0.3);
-    for (const x of [10, 18.6]) for (const u of [0.24, 29.76]) this.kit.put('column', x, 0, -INNER.at * BAY - u);
+    for (let b = 0; b <= BAYS; b += 4) if (!innerAt(b)) this.column(DEEP - 0.1, -b * BAY - 0.3);
+    for (const x of [10, 18.6]) for (const u of [0.24, 29.76]) this.column(x, -INNER.at * BAY - u);
+  }
+
+  /** A column stood there: both halves of it, turned some way of its own. */
+  private column(x: number, z: number): void {
+    const ry = this.columns++ * 1.7;
+    for (const k of [0, 1]) this.kit.put(`column${k}`, x, 0, z, ry);
+  }
+  private columns = 0;
+
+  /** The bottom of a column, or the rest of it (`up`), about where it stands: they meet along one crooked break. */
+  private half(up: boolean): THREE.Group {
+    const r = dice(97);
+    const N = 18;
+    const R = 0.235;
+    const at = Array.from({ length: N }, (_, i) => 1.62 + 0.2 * Math.sin((i / N) * 6.283 + 0.6) + (r() - 0.5) * 0.17);
+    const pos: number[] = [];
+    const col: number[] = [];
+    const tri = (a: number[], b: number[], c: number[], g: [number, number, number]): void => {
+      pos.push(...a, ...b, ...c);
+      for (let i = 0; i < 3; i++) col.push(...g);
+    };
+    const p = (i: number, y: number, k = 1): number[] => [Math.cos((i / N) * 6.283) * R * k, y, Math.sin((i / N) * 6.283) * R * k];
+    const skin: [number, number, number] = [0.024, 0.02, 0.018];
+    const far = up ? ROOF_UNDER : 0;
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      const a = p(i, at[i]);
+      const b = p(j, at[j]);
+      const c = p(i, far);
+      const d = p(j, far);
+      if (up) {
+        tri(a, c, b, skin);
+        tri(b, c, d, skin);
+      } else {
+        tri(a, b, c, skin);
+        tri(b, d, c, skin);
+      }
+      // The broken end: concrete, up to a rough point inside the other half (or down into a hollow that fits it)
+      const g = 0.2 + r() * 0.16;
+      const m = [Math.cos(i * 2.1) * 0.05, 1.62 + (up ? 0.06 : 0.02), Math.sin(i * 2.1) * 0.05];
+      if (up) tri(a, b, m, [g, g * 0.97, g * 0.92]);
+      else tri(b, a, m, [g, g * 0.97, g * 0.92]);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    const out = model((k) => {
+      for (const y of [0.05, 1.05, 3.02]) if (y > 1.6 === up) k.cyl('metal', 0xb08d4c, 0.245, 0.245, 0.035, 0, y, 0, 0, 0, 0, 24, true);
+      // (its bars, inside the other half till they part)
+      for (let i = 0; i < 6; i++) {
+        const a = i * 1.05 + (up ? 0.5 : 0);
+        const s = up ? -1 : 1;
+        const l = 0.24 + r() * 0.3;
+        const x = Math.cos(a) * 0.13;
+        const z = Math.sin(a) * 0.13;
+        k.hose('matte', 0x5a3524, [[x, 1.62 - s * 0.2, z], [x * 0.95, 1.62 + s * l * 0.5, z * 0.95], [x * 0.8 + (r() - 0.5) * 0.08, 1.62 + s * l, z * 0.8 + (r() - 0.5) * 0.08]], 0.013, 5, 5);
+      }
+    });
+    out.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 })));
+    return out;
   }
 
   // -------------------------------------------------- the end of it, the stairs, the roof
@@ -2384,7 +2367,7 @@ export class TopFloorBuilder {
     kitLight.uSky.value = 1;
     kitLight.uFlash.value = 0;
     kitLight.uAlarm.value = 0;
-    for (const v of kitLight.uBurn.value) v.set(0, -999, 0, 0);
+    unscorch();
     kitLight.uCut.value.set(0, -999, 0, 0);
     return { sun, hemi };
   }

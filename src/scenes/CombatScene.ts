@@ -644,7 +644,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     }
     return this.bleeders;
   }
-  private levelGore: RangeGore | null = null;
+  protected levelGore: RangeGore | null = null;
   private readonly deferBound = (e: Enemy, point: THREE.Vector3, dir: THREE.Vector3, _part: string, impulse: number, opts: { wound?: boolean }): boolean =>
     opts.wound !== false && impulse <= 1.5 && !e.ragdollFromPose && this.staggerDeaths().start(e, point, dir, this.deferPart, true);
   private readonly holdBound = (e: Enemy, _point: THREE.Vector3, _dir: THREE.Vector3, _part: string, _impulse: number, opts: { wound?: boolean; keepWeapon?: boolean }): boolean => {

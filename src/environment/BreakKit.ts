@@ -37,7 +37,11 @@ export const kitLight = {
   uCutUp: { value: new THREE.Vector3(0, 1, 0) },
   uCutIn: { value: new THREE.Vector3(0, 0, 0) },
   /** The end of the building, sinking before it goes: how far along the edge of it is, how far ahead of that it starts, and how far down it's got by the time it's there. */
-  uSag: { value: new THREE.Vector3(-1e4, 1, 0) }
+  uSag: { value: new THREE.Vector3(-1e4, 1, 0) },
+  /** The dust under it all: what colour it is, and how thick (0: there isn't any yet). */
+  uDust: { value: new THREE.Vector4(0.3, 0.2, 0.14, 0) },
+  /** How many of those burns there are near enough to look at. */
+  uBurns: { value: 0 }
 };
 /** How far down that is, there. */
 export function sagAt(z: number): number {
@@ -51,19 +55,48 @@ const sinks = (at: string): string => `
     mvPosition += viewMatrix * vec4(0.0, -uSag.z * sk * sk, 0.0, 0.0);
     gl_Position = projectionMatrix * mvPosition;
   }`;
-let burnt = 0;
+/** For what's put on a wall that isn't one of the parts: down with it, as the end of the building sinks. */
+export function sinking(m: THREE.Material): void {
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uSag = kitLight.uSag;
+    s.vertexShader = 'uniform vec3 uSag;\n' + s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+  vec4 sW = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    sW = instanceMatrix * sW;
+  #endif
+  sW = modelMatrix * sW;${sinks('sW')}`);
+  };
+  m.customProgramCacheKey = () => 'sinks';
+}
+const burns: THREE.Vector4[] = [];
 /** Everything within `r` of there, scorched: walls, floor, ceiling, what's stood in it. */
 export function scorch(at: THREE.Vector3, r: number): void {
-  kitLight.uBurn.value[burnt++ % 12].set(at.x, at.y, at.z, r);
+  burns.push(new THREE.Vector4(at.x, at.y, at.z, r));
+  if (burns.length > 40) burns.shift();
+}
+export function unscorch(): void {
+  burns.length = 0;
+  kitLight.uBurns.value = 0;
+  for (const v of kitLight.uBurn.value) v.set(0, -999, 0, 0);
+}
+/** The burns there are from `z1` up to `z0`: only those are looked for, on each spot that's drawn. */
+export function burnsNear(z0: number, z1: number): void {
+  let n = 0;
+  for (let i = burns.length - 1; i >= 0 && n < 12; i--) {
+    const b = burns[i];
+    if (b.z - b.w < z0 && b.z + b.w > z1) kitLight.uBurn.value[n++].copy(b);
+  }
+  kitLight.uBurns.value = n;
 }
 
 /** The sky's light falling off into the building, and the ceiling lights' over it while there's power. */
-export function insideLight<T extends THREE.Material>(m: T): T {
+export function insideLight<T extends THREE.Material>(m: T, fins = false): T {
   m.userData.inside = true;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, kitLight);
     s.vertexShader =
       'varying vec3 vIn;\nvarying float vUp;\nuniform vec3 uSag;\n' +
+      (fins ? 'attribute vec4 aFin;\nvarying vec4 vFin;\n' : '') +
       s.vertexShader.replace(
         '#include <project_vertex>',
         `#include <project_vertex>
@@ -74,10 +107,10 @@ export function insideLight<T extends THREE.Material>(m: T): T {
     inN = mat3(instanceMatrix) * inN;
   #endif
   vIn = (modelMatrix * inW).xyz;
-  vUp = normalize(mat3(modelMatrix) * inN + vec3(0.0, 1e-5, 0.0)).y;${sinks('vIn')}`
+  vUp = normalize(mat3(modelMatrix) * inN + vec3(0.0, 1e-5, 0.0)).y;${fins ? '\n  vFin = aFin;' : ''}${sinks('vIn')}`
       );
     s.fragmentShader =
-      'varying vec3 vIn;\nvarying float vUp;\nuniform float uPower;\nuniform float uSky;\nuniform float uFlash;\nuniform float uTime;\nuniform float uAlarm;\nuniform vec4 uBurn[12];\nuniform vec4 uCut;\nuniform vec3 uCutUp;\nuniform vec3 uCutIn;\nfloat cutN(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = p - i;\n  f = f * f * (3.0 - 2.0 * f);\n  vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7)), dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7)), dot(i + 1.0, vec2(127.1, 311.7)))) * 43758.5453);\n  return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5;\n}\n' +
+      'varying vec3 vIn;\nvarying float vUp;\nuniform float uPower;\nuniform float uSky;\nuniform float uFlash;\nuniform float uTime;\nuniform float uAlarm;\nuniform vec4 uDust;\nuniform int uBurns;\nuniform vec4 uBurn[12];\nuniform vec4 uCut;\nuniform vec3 uCutUp;\nuniform vec3 uCutIn;\nfloat cutN(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = p - i;\n  f = f * f * (3.0 - 2.0 * f);\n  vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7)), dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7)), dot(i + 1.0, vec2(127.1, 311.7)))) * 43758.5453);\n  return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5;\n}\n' +
       s.fragmentShader.replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
@@ -101,8 +134,8 @@ export function insideLight<T extends THREE.Material>(m: T): T {
     // (outside, or down in the broken side of the tower, it has the whole sky)
     float open = max(smoothstep(0.1, -0.6, vIn.x), smoothstep(-0.6, -2.5, vIn.y) * 0.75);
     float sky = mix(mix(1.0, mix(0.4, 0.2, uPower), pow(deep, 0.62)), 1.15, open) * uSky * 0.62;
-    // Down between the storeys: no sun, less and less sky, and what's burning at the bottom
-    float pit = step(0.03, vIn.x) * step(vIn.x, 28.0) * smoothstep(-0.6, -3.2, vIn.y);
+    // Down through the floor: no sun, less and less sky, and the dust round it lit by what's burning in it
+    float pit = step(0.03, vIn.x) * step(vIn.x, 28.0) * smoothstep(-0.4, -2.6, vIn.y);
     reflectedLight.directDiffuse *= 1.0 - 0.9 * pit;
     reflectedLight.directSpecular *= 1.0 - 0.9 * pit;
     sky *= mix(1.0, 0.75 * exp(vIn.y * 0.055), pit);
@@ -116,10 +149,10 @@ export function insideLight<T extends THREE.Material>(m: T): T {
     float swing = pow(0.5 + 0.5 * sin(uTime * 5.2 + vIn.z * 0.42), 3.0);
     reflectedLight.indirectDiffuse += vec3(1.0, 0.07, 0.03) * uAlarm * swing * (1.0 - open) * (0.35 + 0.65 * smoothstep(0.0, 2.6, vIn.y)) * diffuseColor.rgb;
     float lick = 0.75 + 0.25 * sin(uTime * 7.0 + vIn.z * 0.7) * sin(uTime * 4.3 + vIn.z * 0.31 + vIn.x);
-    reflectedLight.indirectDiffuse += vec3(1.0, 0.34, 0.08) * pit * smoothstep(-1.5, -20.0, vIn.y) * (0.75 - 0.5 * vUp) * lick * 1.9 * diffuseColor.rgb;
+    reflectedLight.indirectDiffuse += vec3(1.0, 0.34, 0.08) * pit * smoothstep(-0.5, -4.0, vIn.y) * (0.75 - 0.5 * vUp) * lick * 0.5 * diffuseColor.rgb;
     float soot = 0.0;
     float ragged = 0.45 * sin(vIn.x * 5.1 + vIn.z * 3.3) * sin(vIn.z * 4.7 - vIn.y * 6.1) + 0.25 * sin(vIn.x * 13.0 - vIn.z * 9.0 + vIn.y * 11.0);
-    for (int i = 0; i < 12; i++) if (uBurn[i].w > 0.0) soot = max(soot, 1.0 - smoothstep(uBurn[i].w * 0.25, uBurn[i].w, distance(vIn, uBurn[i].xyz) + ragged));
+    for (int i = 0; i < uBurns; i++) soot = max(soot, 1.0 - smoothstep(uBurn[i].w * 0.25, uBurn[i].w, distance(vIn, uBurn[i].xyz) + ragged));
     if (uCut.w > 0.0) {
       vec3 cq = vIn - uCut.xyz;
       float cl = dot(cq, uCutUp);
@@ -133,40 +166,38 @@ export function insideLight<T extends THREE.Material>(m: T): T {
     reflectedLight.indirectSpecular *= soot * soot;
     totalEmissiveRadiance += vec3(3.0, 0.62, 0.07) * hotCut * hotCut * (0.8 + 0.2 * sin(uTime * 31.0 + vIn.x * 7.0));
   }`
+      ).replace(
+        '#include <opaque_fragment>',
+        `// Into the dust as it goes down
+  outgoingLight = mix(outgoingLight, uDust.rgb, uDust.a * step(-0.6, vIn.x) * smoothstep(-0.7, -3.6, vIn.y));
+  #include <opaque_fragment>`
       );
+    if (!fins) return;
+    s.fragmentShader = 'varying vec4 vFin;\n' + s.fragmentShader
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFin.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vFin.y;')
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+  #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+    iblIrradiance *= vFin.z;
+    radiance *= vFin.z;
+  #endif`)
+      // (what's lit's lit off the mains, and as bright as it says)
+      .replace('#include <tonemapping_fragment>', '#include <tonemapping_fragment>\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, vColor * (0.045 + 0.955 * uPower), vFin.w);');
   };
-  m.customProgramCacheKey = () => 'inside';
+  m.customProgramCacheKey = () => (fins ? 'insideFin2' : 'inside2');
   return m;
 }
 
 export type Fin = 'matte' | 'satin' | 'metal' | 'glow' | 'glass';
-let fins: Record<Fin, THREE.Material> | null = null;
-export function kitMats(): Record<Fin, THREE.Material> {
+let fins: { kit: THREE.Material; glass: THREE.Material } | null = null;
+/** What each of them is: how rough, how metal, how much of the room's in it, and whether it's a light. */
+const FINS: Record<Exclude<Fin, 'glass'>, [number, number, number, number]> = { matte: [0.86, 0, 0, 0], satin: [0.36, 0, 0.22, 0], metal: [0.28, 0.85, 0.6, 0], glow: [1, 0, 0, 1] };
+/** The one material everything plain is drawn in (however many finishes a thing has, it's one draw), and glass. */
+export function kitMats(): { kit: THREE.Material; glass: THREE.Material } {
   if (fins) return fins;
   const e = atriumReflection();
-  const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  // (what's lit is lit off the mains)
-  glow.onBeforeCompile = (s) => {
-    s.uniforms.uPower = kitLight.uPower;
-    s.uniforms.uSag = kitLight.uSag;
-    s.vertexShader =
-      'uniform vec3 uSag;\n' +
-      s.vertexShader.replace(
-        '#include <project_vertex>',
-        `#include <project_vertex>
-  vec4 inW = vec4(transformed, 1.0);
-  #ifdef USE_INSTANCING
-    inW = instanceMatrix * inW;
-  #endif
-  inW = modelMatrix * inW;${sinks('inW')}`
-      );
-    s.fragmentShader = 'uniform float uPower;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= 0.045 + 0.955 * uPower;');
-  };
   return (fins = {
-    matte: insideLight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 })),
-    satin: insideLight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, envMap: e, envMapIntensity: 0.22 })),
-    metal: insideLight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.85, envMap: e, envMapIntensity: 0.6 })),
-    glow,
+    kit: insideLight(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, envMap: e, envMapIntensity: 1 }), true),
     glass: new THREE.MeshStandardMaterial({ color: 0xcfe2ea, roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.14, depthWrite: false, envMap: e, envMapIntensity: 0.7 })
   });
 }
@@ -191,6 +222,13 @@ export function bake(root: THREE.Object3D): Surface[] {
     const l = by.get(mat);
     if (l) l.push(g);
     else by.set(mat, [g]);
+  };
+  const plain = (f: Exclude<Fin, 'glass'>, g: THREE.BufferGeometry): void => {
+    const n = g.attributes.position.count;
+    const d = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) d.set(FINS[f], i * 4);
+    g.setAttribute('aFin', new THREE.BufferAttribute(d, 4));
+    put(M.kit, g);
   };
   const looks = new Map<string, THREE.Material>();
   const c = new THREE.Color();
@@ -247,15 +285,15 @@ export function bake(root: THREE.Object3D): Surface[] {
         put(M.glass, g);
       } else if (kit && kit !== 'label' && kit !== 'lit') {
         paint(c.setRGB(1, 1, 1));
-        put(M[(kit === 'fluid' ? 'satin' : kit) as Fin], g);
+        plain((kit === 'fluid' ? 'satin' : kit) as Exclude<Fin, 'glass'>, g);
       } else if (!s.map && !mat.transparent && !(mat as THREE.ShaderMaterial).isShaderMaterial) {
         const lit = s.emissive && s.emissive.getHex() !== 0 && s.emissiveIntensity > 0.2;
         if (lit || (mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
           paint(lit ? c.copy(s.emissive).multiplyScalar(Math.min(1.2, s.emissiveIntensity)) : c.copy(s.color));
-          put(M.glow, g);
+          plain('glow', g);
         } else {
           paint(c.copy(s.color));
-          put((s.metalness ?? 0) > 0.45 ? M.metal : (s.roughness ?? 0.8) < 0.55 || (mat as THREE.MeshPhongMaterial).shininess > 40 ? M.satin : M.matte, g);
+          plain((s.metalness ?? 0) > 0.45 ? 'metal' : (s.roughness ?? 0.8) < 0.55 || (mat as THREE.MeshPhongMaterial).shininess > 40 ? 'satin' : 'matte', g);
         }
       } else {
         // One with a picture on it: its own material, the same one for every copy that looks the same
@@ -309,11 +347,19 @@ export interface Part {
   push: THREE.Vector3 | null;
   /** Down a little, and tipping, before it goes: how far (m). */
   sag: number;
+  /** How it's turning as it goes, if it's a certain way (or whichever way it likes). */
+  turn: THREE.Vector3 | null;
+  /** How long it's been touching something, and how long it's hardly moved. */
+  on: number;
+  calm: number;
+  /** What it's come down on top of, if that's not the floor. */
+  base: { disabled?: boolean } | null;
   /** Where that leaves it, to be drawn. */
   m: Float32Array;
 }
 
-export type Fall = 'floor' | 'ceiling' | 'wall' | 'thing' | 'glass' | 'stays';
+/** ('frame': what holds the roof up, and the roof. Nothing shifts it but the floor going from under it.) */
+export type Fall = 'floor' | 'ceiling' | 'wall' | 'thing' | 'glass' | 'frame' | 'stays';
 
 export interface KindOpts {
   /** How it behaves when what it's on goes. */
@@ -335,8 +381,11 @@ export class Kind {
   /** Middle of it above its origin, and how far it reaches from there. */
   readonly mid = V();
   reach = 0.5;
-  /** Half of its smallest side: how high its middle is off the floor, lying flat. */
+  /** Half of its smallest side; and half of each. */
   thin = 0.05;
+  readonly half = V();
+  /** One over how hard it is to turn, about each of its own axes (a kilo of it). */
+  readonly ease = V();
   constructor(readonly name: string, readonly surfaces: Surface[], readonly o: KindOpts) {
     const box = new THREE.Box3();
     for (const s of surfaces) {
@@ -347,6 +396,10 @@ export class Kind {
     const d = box.getSize(V());
     this.reach = d.length() / 2;
     this.thin = Math.max(0.02, Math.min(d.x, d.y, d.z) / 2);
+    this.half.copy(d).multiplyScalar(0.5);
+    // (a sheet of nothing would spin like a coin: thicker than it is, for this)
+    const h = this.half.clone().max(V(0.07, 0.07, 0.07));
+    this.ease.set(3 / (h.y * h.y + h.z * h.z), 3 / (h.x * h.x + h.z * h.z), 3 / (h.x * h.x + h.y * h.y));
   }
 }
 
@@ -354,6 +407,7 @@ const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _a = V();
 const _b = V();
+const _t = V();
 const GRAV = 15;
 
 export class BreakKit {
@@ -371,6 +425,8 @@ export class BreakKit {
   /** What's stood up near there that a thing thrown at it comes back off; and how high it can go before it's in the roof. */
   solidAt: ((z: number) => readonly { box: THREE.Box3; disabled?: boolean }[]) | null = null;
   roof = Infinity;
+  /** Where the dust under it all closes over a thing. */
+  under: (z: number) => number = () => -30;
   /** The far wall, there: as far across as anything thrown gets. */
   backAt: (z: number) => number = () => 9.8;
   /** Something heavy's come down (or hit something): where, how fast, what. */
@@ -401,6 +457,10 @@ export class BreakKit {
       t: 0,
       push: null,
       sag: 0,
+      turn: null,
+      on: 0,
+      calm: 0,
+      base: null,
       m: new Float32Array(16)
     };
     k.parts.push(p);
@@ -416,9 +476,12 @@ export class BreakKit {
         const m = new THREE.InstancedMesh(s.geo, s.mat, n);
         m.frustumCulled = false;
         const clear = s.mat.transparent;
-        m.castShadow = (k.o.shadow ?? true) && !clear && s.mat !== kitMats().glow;
+        // (only what's near enough to throw one that's seen: see flush)
+        m.castShadow = m.userData.casts = (k.o.shadow ?? true) && !clear;
         m.receiveShadow = !clear;
-        m.renderOrder = k.o.order ?? (clear ? 3 : 0);
+        m.onBeforeShadow = () => void (m.count = m.userData.near as number);
+        m.onAfterShadow = () => void (m.count = m.userData.all as number);
+        m.renderOrder = k.o.order ?? (clear ? 3 : k.o.fall === 'wall' ? -3 : k.o.fall === 'floor' ? -2 : k.o.fall === 'thing' ? -1.5 : -1);
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         m.name = k.name;
         k.meshes.push(m);
@@ -435,41 +498,76 @@ export class BreakKit {
     _m.compose(p.p, p.q, p.s).toArray(p.m);
   }
 
-  /** What's worth drawing: he's at `z` (going −z); it's all gone behind `front`. */
-  look(z: number, front = 1e9, cam: THREE.Vector3 | null = null): void {
+  /** What's worth drawing: he's at `z` (going −z), looking out of `cam`; it's all gone behind `front`, and behind `dust` there's nothing to see but dust. */
+  look(z: number, front = 1e9, cam: THREE.PerspectiveCamera | null = null, dust = 1e9): void {
     this.eye = z;
-    this.cam = cam;
+    this.cam = cam?.position ?? null;
     this.front = front;
-    if (Math.abs(z - this.shownAt) > 2) {
+    this.dust = dust;
+    // On, back, or across (then there's some of both to be seen)
+    let way: -1 | 0 | 1 = 0;
+    if (cam) {
+      const on = -cam.getWorldDirection(this.tmp).z;
+      const t = Math.tan((cam.fov * Math.PI) / 360);
+      const wide = Math.sin(Math.atan(t * Math.hypot(1, cam.aspect)));
+      const over = this.way ? 0.01 : 0.05;
+      way = on > wide + over ? 1 : on < -wide - over ? -1 : 0;
+    }
+    if (Math.abs(z - this.shownAt) > 2 || way !== this.way) {
       this.shownAt = z;
+      this.way = way;
       for (const k of this.kinds.values()) k.dirty = true;
     }
   }
+  private way: -1 | 0 | 1 = 0;
+  private dust = 1e9;
 
   private cam: THREE.Vector3 | null = null;
   private readonly tmp = V();
+  private readonly rest: Part[] = [];
 
-  /** Everything within sight, packed to the front of what's drawn. (`all`: the lot, to have it all sent to the card.) */
+  /** Everything within sight, packed to the front of what's drawn, whatever throws a shadow he can see first. (`all`: the lot, to have it all sent to the card.) */
   flush(all = false): void {
+    const { eye, way } = this;
+    // How far on and back a shadow's looked for: the sun's low, ahead of him, so what's behind him only throws one behind him
+    const s0 = eye - (way < 0 ? 12 : 32);
+    const s1 = eye + (way > 0 ? 4 : 24);
     for (const k of this.kinds.values()) {
       if (!k.dirty && !all) continue;
       k.dirty = false;
       if (!k.meshes.length) continue;
-      const lo = this.eye - (k.o.far ?? (k.o.fall === 'thing' ? 62 : 112));
-      const hi = this.eye + (k.o.fall === 'stays' ? 66 : 34);
+      const far = k.o.far ?? (k.o.fall === 'thing' ? 62 : 112);
+      const lo = way < 0 ? eye - 2 - k.reach : eye - far;
+      const hi = Math.min(way > 0 ? eye + 1 + k.reach : eye + Math.min(far, 66), this.dust + k.reach);
+      const casts = k.meshes.some((m) => m.userData.casts);
+      const c0 = Math.max(s0, eye - far);
+      const c1 = Math.min(s1, this.dust);
       const first = k.meshes[0].instanceMatrix.array as Float32Array;
+      const rest = this.rest;
+      rest.length = 0;
       let n = 0;
       for (const p of k.parts) {
         if (p.state === GONE) continue;
-        if (!all && (p.p.z < lo || p.p.z > hi || (k.o.behind && p.p.z < this.front - 5))) continue;
+        const z = p.p.z;
+        const near = casts && z > c0 && z < c1;
+        if (!all && !near && (z < lo || z > hi)) continue;
+        if (!all && k.o.behind && z < this.front - 5) continue;
         // (nothing in the air right across his eyes)
         if (p.state === FLY && this.cam && this.middle(p, this.tmp).distanceTo(this.cam) < k.reach * 0.6 + 0.35) continue;
+        if (!near && !all) {
+          rest.push(p);
+          continue;
+        }
         first.set(p.m, n * 16);
         n++;
       }
+      const cast = n;
+      for (const p of rest) first.set(p.m, n++ * 16);
       k.meshes.forEach((im, i) => {
         if (i) (im.instanceMatrix.array as Float32Array).set(first.subarray(0, n * 16));
-        im.count = n;
+        im.count = im.userData.all = n;
+        im.userData.near = cast;
+        im.castShadow = im.userData.casts && cast > 0;
         im.visible = n > 0;
         im.instanceMatrix.clearUpdateRanges();
         im.instanceMatrix.addUpdateRange(0, n * 16);
@@ -523,6 +621,7 @@ export class BreakKit {
     if (p.state === STILL || p.state === REST) this.moving.push(p);
     p.state = FLY;
     p.t = 0;
+    p.on = p.calm = 0;
     p.v.copy(v);
     p.w.set((Math.random() - 0.5) * 2 * spin, (Math.random() - 0.5) * 1.4 * spin, (Math.random() - 0.5) * 2 * spin);
     this.onGo?.(p);
@@ -536,7 +635,7 @@ export class BreakKit {
   blast(at: THREE.Vector3, r: number, power: number, which: (p: Part) => boolean = () => true, bias: THREE.Vector3 | null = null): number {
     let n = 0;
     for (const k of this.kinds.values()) {
-      if (k.o.fall === 'stays') continue;
+      if (k.o.fall === 'stays' || k.o.fall === 'frame') continue;
       const light = k.o.light ?? 1;
       for (const p of k.parts) {
         if (p.state === GONE) continue;
@@ -589,10 +688,13 @@ export class BreakKit {
         }
         p.p.y -= p.sag;
         p.state = FLY;
-        p.t = 0;
+        // (what had been lying there just drops)
+        const was = p.on > 0 ? 0.3 : 1;
+        p.t = p.on = p.calm = 0;
         if (p.push) p.v.copy(p.push);
         else p.v.set((Math.random() - 0.5) * 0.8, -0.4 - Math.random(), (Math.random() - 0.5) * 0.8);
-        p.w.set((Math.random() - 0.5) * 2.6, (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 2.6);
+        if (p.turn) p.w.copy(p.turn);
+        else p.w.set((Math.random() - 0.5) * 2.6 * was, (Math.random() - 0.5) * 1.2 * was, (Math.random() - 0.5) * 2.6 * was);
         this.onGo?.(p);
       }
       if (p.state !== FLY) {
@@ -600,50 +702,9 @@ export class BreakKit {
         list.pop();
         continue;
       }
-      p.t += dt;
-      p.v.y -= GRAV * dt;
-      // (sheets of things catch the air; lumps don't)
-      const drag = (p.kind.o.light ?? 1) > 1.2 ? 0.8 : 0.12;
-      p.v.multiplyScalar(Math.exp(-dt * drag));
-      // Turned about its own middle, not about where it stood
-      const c = this.middle(p, _a);
-      const w = p.w.length();
-      if (w > 1e-3) {
-        _q.setFromAxisAngle(_b.copy(p.w).divideScalar(w), w * dt);
-        p.q.premultiply(_q);
-      }
-      const x0 = c.x;
-      const y0 = c.y;
-      const z0 = c.z;
-      c.addScaledVector(p.v, dt);
-      if (this.solidAt && c.y > -0.4 && p.kind.reach > 0.14) this.bounce(p, c, x0, y0, z0);
-      if (c.y > this.roof && y0 <= this.roof && p.v.y > 0 && c.x > -0.3) {
-        c.y = this.roof;
-        p.v.y *= -0.25;
-      }
-      const f = this.floorAt(c.x, c.z);
-      // Lying flat it's its thickness off the floor; still turning over, more
-      const flat = p.kind.thin * p.s.y + p.kind.reach * 0.12 * Math.min(1, w * 0.3);
-      if (f > -50 && c.y < f + flat && c.y > f - 1.2 && p.v.y < 0) {
-        const hit = -p.v.y;
-        c.y = f + flat;
-        if (hit > 1.8) {
-          this.onLand?.(p, hit);
-          p.v.set(p.v.x * 0.55, hit * 0.24, p.v.z * 0.55);
-          p.w.multiplyScalar(0.5);
-        } else {
-          // Down: settled on its flattest side
-          this.settle(p);
-          c.y = f + p.kind.thin * p.s.y;
-          p.v.set(0, 0, 0);
-          p.state = REST;
-          this.rested.push(p);
-        }
-      }
-      // (the far wall and the end of the building stop it; the glass doesn't)
-      if (c.x > this.backAt(c.z) && c.y > -1 && p.v.x > 0) p.v.x *= -0.35;
-      p.p.copy(c).sub(_b.copy(p.kind.mid).multiply(p.s).applyQuaternion(p.q));
-      if (c.y < -95) p.state = GONE;
+      // (in as many goes as it takes: what a corner does on the floor can't be told in jumps of a thirtieth of a second)
+      const goes = p.p.y > -1.5 && p.p.y < 5 ? Math.min(5, Math.ceil(dt * 118 - 0.01)) : 1;
+      for (let i = 0; i < goes && p.state === FLY; i++) this.fly(p, dt / goes);
       this.draw(p);
       if (p.state !== FLY) {
         list[n] = list[list.length - 1];
@@ -651,6 +712,36 @@ export class BreakKit {
       }
     }
     this.flush();
+  }
+
+  private fly(p: Part, dt: number): void {
+    p.t += dt;
+    p.v.y -= GRAV * dt;
+    // (sheets of things catch the air; lumps don't)
+    p.v.multiplyScalar(Math.exp(-dt * ((p.kind.o.light ?? 1) > 1.2 ? 0.8 : 0.12)));
+    // Turned about its own middle, not about where it stood
+    const c = this.middle(p, _a);
+    const w = p.w.length();
+    if (w > 1e-3) {
+      _q.setFromAxisAngle(_b.copy(p.w).divideScalar(w), w * dt);
+      p.q.premultiply(_q);
+    }
+    const x0 = c.x;
+    const y0 = c.y;
+    const z0 = c.z;
+    c.addScaledVector(p.v, dt);
+    if (this.solidAt && c.y > -0.4 && p.kind.reach > 0.14) this.bounce(p, c, x0, y0, z0);
+    if (c.y > this.roof && y0 <= this.roof && p.v.y > 0 && c.x > -0.3) {
+      c.y = this.roof;
+      p.v.y *= -0.25;
+    }
+    // As low as it'll touch, whichever way up it is
+    if (p.v.y < 1 && c.y < p.kind.reach * p.s.y + 4 && c.y > -1.4) this.touch(p, c, dt);
+    // (the far wall and the end of the building stop it; the glass doesn't)
+    if (c.x > this.backAt(c.z) && c.y > -1 && p.v.x > 0) p.v.x *= -0.35;
+    p.p.copy(c).sub(_b.copy(p.kind.mid).multiply(p.s).applyQuaternion(p.q));
+    // (in the dust it's gone; out past the glass there's a long way to see it go)
+    if (c.y + p.kind.reach < (c.x > -0.8 ? this.under(c.z) : -60)) p.state = GONE;
   }
 
   /** Into something solid: back off it, or down on top of it. (One that started inside it, a picture on its wall, comes out as it likes.) */
@@ -666,6 +757,8 @@ export class BreakKit {
       const inZ = z0 > lo.z - m && z0 < hi.z + m;
       if (inX && inY && inZ) continue;
       if (!inY && inX && inZ) {
+        // (down on top of it: that's for its corners to say)
+        if (y0 >= hi.y) continue;
         c.y = y0;
         p.v.y *= -0.24;
         p.v.x *= 0.7;
@@ -682,15 +775,127 @@ export class BreakKit {
     }
   }
 
-  /** Its thinnest side to the floor, by the shortest turn. */
-  private settle(p: Part): void {
-    const box = new THREE.Box3();
-    for (const s of p.kind.surfaces) box.union(s.geo.boundingBox!);
-    const d = box.getSize(_b);
-    const ax = d.x <= d.y && d.x <= d.z ? V(1, 0, 0) : d.y <= d.z ? V(0, 1, 0) : V(0, 0, 1);
-    const w = ax.applyQuaternion(p.q);
-    const to = V(0, w.y >= 0 ? 1 : -1, 0);
-    p.q.premultiply(new THREE.Quaternion().setFromUnitVectors(w, to));
+  /**
+   * On to the floor: whichever of its corners are in it are pushed out of it,
+   * each by itself, and that's what tips it, rocks it, slides it along and lays
+   * it down in the end: nothing's put where it's meant to finish up. Off an
+   * edge, there's nothing under those corners, and it goes on over. (`c`: its
+   * middle.)
+   */
+  private touch(p: Part, c: THREE.Vector3, dt: number): void {
+    const { half, ease } = p.kind;
+    const hx = half.x * p.s.x;
+    const hy = half.y * p.s.y;
+    const hz = half.z * p.s.z;
+    const { x, y, z, w } = p.q;
+    // Its own three axes, in the world
+    const ax = 1 - 2 * (y * y + z * z), ay = 2 * (x * y + z * w), az = 2 * (x * z - y * w);
+    const bx = 2 * (x * y - z * w), by = 1 - 2 * (x * x + z * z), bz = 2 * (y * z + x * w);
+    const cx = 2 * (x * z + y * w), cy = 2 * (y * z - x * w), cz = 1 - 2 * (x * x + y * y);
+    const drop = Math.abs(ay) * hx + Math.abs(by) * hy + Math.abs(cy) * hz;
+    if (c.y - drop > 4) return;
+    let mid = this.floorAt(c.x, c.z);
+    let high = mid < -50 ? 0 : mid;
+    // Anything it's over the top of: a desk, a cabinet
+    const under = this.unders;
+    under.length = 0;
+    if (this.solidAt && c.y > 0.2) {
+      const ex = Math.abs(ax) * hx + Math.abs(bx) * hy + Math.abs(cx) * hz;
+      const ez = Math.abs(az) * hx + Math.abs(bz) * hy + Math.abs(cz) * hz;
+      for (const b of this.solidAt(c.z)) {
+        const lo = b.box.min;
+        const hi = b.box.max;
+        if (b.disabled || hi.y > c.y || hi.y > 1.8 || c.x + ex < lo.x || c.x - ex > hi.x || c.z + ez < lo.z || c.z - ez > hi.z) continue;
+        under.push(b);
+        high = Math.max(high, hi.y);
+        if (c.x > lo.x && c.x < hi.x && c.z > lo.z && c.z < hi.z) mid = Math.max(mid, hi.y);
+      }
+    }
+    if (c.y - drop > high + 0.004 + this.lie(p)) return;
+    const far = 0.1 + (Math.abs(p.v.y) + p.w.length() * drop) * dt * 1.3;
+    let deep = 0;
+    let hit = 0;
+    let n = 0;
+    const v = p.v;
+    const W = p.w;
+    // (one over how hard it is to turn, about a line through the world: d)
+    const turn = (dx: number, dy: number, dz: number, out: THREE.Vector3): THREE.Vector3 => {
+      const a = (dx * ax + dy * ay + dz * az) * ease.x;
+      const b = (dx * bx + dy * by + dz * bz) * ease.y;
+      const e = (dx * cx + dy * cy + dz * cz) * ease.z;
+      return out.set(a * ax + b * bx + e * cx, a * ay + b * by + e * cy, a * az + b * bz + e * cz);
+    };
+    let base: Part['base'] = null;
+    // (and halfway in from its corners, over a desk: it can hang off both ends of one)
+    for (let i = 0; i < (under.length ? 16 : 8); i++) {
+      const o = i < 8 ? 1 : 0.42;
+      const sx = i & 1 ? hx * o : -hx * o;
+      const sy = i & 2 ? hy : -hy;
+      const sz = i & 4 ? hz * o : -hz * o;
+      const rx = sx * ax + sy * bx + sz * cx;
+      const ry = sx * ay + sy * by + sz * cy;
+      const rz = sx * az + sy * bz + sz * cz;
+      let f = this.floorAt(c.x + rx, c.z + rz);
+      let on: Part['base'] = null;
+      for (const b of under) {
+        const lo = b.box.min;
+        const hi = b.box.max;
+        if (hi.y <= f || c.x + rx < lo.x || c.x + rx > hi.x || c.z + rz < lo.z || c.z + rz > hi.z || hi.y - c.y - ry > far) continue;
+        f = hi.y;
+        on = b;
+      }
+      if (f < -50) continue;
+      const in_ = f + this.lie(p) - (c.y + ry);
+      // (further in than it could have come since the last look: that corner's down past the edge of it, not on it)
+      if (in_ < -0.012 || in_ > far) continue;
+      n++;
+      base ??= on;
+      deep = Math.max(deep, in_);
+      const vy = v.y + W.z * rx - W.x * rz;
+      if (vy >= 0) continue;
+      hit = Math.max(hit, -vy);
+      // Up at that corner: a little of it back if it came down hard
+      const T = turn(-rz, 0, rx, _t);
+      const k = 1 + T.z * rx - T.x * rz;
+      const j = (-vy * (vy < -2.2 ? 1.2 : 1)) / k;
+      v.y += j;
+      W.addScaledVector(T, j);
+      // And dragging along it
+      const vx = v.x + W.y * rz - W.z * ry;
+      const vz = v.z + W.x * ry - W.y * rx;
+      const slip = Math.hypot(vx, vz);
+      if (slip < 1e-3) continue;
+      const tx = -vx / slip;
+      const tz = -vz / slip;
+      const D = turn(ry * tz, rz * tx - rx * tz, -ry * tx, _t);
+      const q = 1 + (D.y * rz - D.z * ry) * tx + (D.x * ry - D.y * rx) * tz;
+      const g = Math.min(j * 0.6, slip / q);
+      v.x += tx * g;
+      v.z += tz * g;
+      W.addScaledVector(D, g);
+    }
+    if (!n) return;
+    c.y += deep;
+    if (hit > (p.on === 0 ? 1.8 : 3)) this.onLand?.(p, hit);
+    p.on += dt;
+    const slow = Math.exp(-dt * (1.6 + p.on * 1.8));
+    W.multiplyScalar(slow);
+    v.x *= slow;
+    v.z *= slow;
+    // Hardly moving, and for long enough: that's where it lies
+    p.calm = v.lengthSq() < 0.09 && W.lengthSq() < 0.3 && mid > -50 ? p.calm + dt : 0;
+    if (p.calm < 0.22 && p.on < 4) return;
+    p.base = base;
+    v.set(0, 0, 0);
+    p.state = REST;
+    this.rested.push(p);
+  }
+
+  private readonly unders: { box: THREE.Box3; disabled?: boolean }[] = [];
+
+  /** (No two of them lie at quite the same height, or they'd fight over which is on top.) */
+  private lie(p: Part): number {
+    return 0.004 + (p.i % 7) * 0.0045;
   }
 
   dispose(): void {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { glow, noiseTex } from './GalleryBits';
 import { glowTexture } from '../environment/Level18Roof';
 import { tex } from '../environment/GalleryKit';
-import type { Part } from '../environment/BreakKit';
+import { sinking, type Part } from '../environment/BreakKit';
 
 /**
  * What the helicopter leaves behind it on the top floor: the smoke down the
@@ -204,7 +204,9 @@ function holeSheet(through: boolean): THREE.CanvasTexture {
 interface Hole {
   at: THREE.Vector3;
   part: Part | null;
+  /** Whether there's light to be seen coming in at it; and which way: the way the round came. */
   shaft: boolean;
+  dir: THREE.Vector3;
 }
 
 /** The holes: bright ones, in a wall with the day behind it (the light comes in at them); and dark ones, where the same rounds ended up. */
@@ -218,7 +220,8 @@ export class WallHoles {
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
 
-  constructor(readonly max = 260) {
+  /** (more of them than its gun has time to make: one never goes so another can come) */
+  constructor(readonly max = 900) {
     this.list = Array.from({ length: max }, () => null);
     const plane = new THREE.PlaneGeometry(1, 1);
     const make = (through: boolean): THREE.InstancedMesh => {
@@ -236,6 +239,9 @@ export class WallHoles {
     };
     this.thru = make(true);
     this.pock = make(false);
+    this.thru.count = this.pock.count = 0;
+    // (they go down with the wall they're in)
+    for (const im of [this.thru, this.pock]) sinking(im.material as THREE.Material);
   }
 
   private set(im: THREE.InstancedMesh, i: number, at: THREE.Vector3, ry: number, s: number): void {
@@ -246,19 +252,27 @@ export class WallHoles {
   }
 
   /** Right through, there: seen from the room (+X). `part`: the bit of wall it's in. */
-  through(at: THREE.Vector3, part: Part | null): void {
+  through(at: THREE.Vector3, part: Part | null, dir: THREE.Vector3): void {
     const i = this.n++ % this.max;
-    this.list[i] = { at: at.clone(), part, shaft: Math.random() < 0.32 };
+    // (light in at one in three, and not two of them side by side)
+    const shaft = !this.list.some((h) => h?.shaft && h.at.distanceToSquared(at) < 0.12) && Math.random() < 0.4;
+    this.list[i] = { at: at.clone(), part, shaft, dir: dir.clone().normalize() };
     this.set(this.thru, i, at, Math.PI / 2, 0.13 + Math.random() * 0.13);
+    this.thru.count = Math.min(this.n, this.max);
   }
   /** And into the wall behind that. */
-  into(at: THREE.Vector3): void {
-    this.set(this.pock, this.k++ % this.max, at, -Math.PI / 2, 0.14 + Math.random() * 0.16);
+  into(at: THREE.Vector3, part: Part | null): void {
+    const i = this.k++ % this.max;
+    this.behindIt[i] = part;
+    this.set(this.pock, i, at, -Math.PI / 2, 0.14 + Math.random() * 0.16);
+    this.pock.count = Math.min(this.k, this.max);
   }
+  /** What each of those is in. */
+  private readonly behindIt: (Part | null)[] = [];
   /** Everything this side of there's gone: `s` along the building. */
   behind(s: number): void {
     const m = this.m.makeScale(0, 0, 0).setPosition(0, -300, 0);
-    for (let i = 0; i < this.max; i++) {
+    for (let i = 0; i < Math.max(this.thru.count, this.pock.count); i++) {
       const h = this.list[i];
       if (h && -h.at.z < s) {
         this.list[i] = null;
@@ -274,6 +288,14 @@ export class WallHoles {
   }
   /** That bit of the wall's gone, and the holes in it. */
   gone(p: Part): void {
+    if (p.kind.o.fall !== 'wall') return;
+    this.behindIt.forEach((q, i) => {
+      if (q !== p) return;
+      this.behindIt[i] = null;
+      this.m.makeScale(0, 0, 0).setPosition(0, -300, 0);
+      this.pock.setMatrixAt(i, this.m);
+      this.pock.instanceMatrix.needsUpdate = true;
+    });
     this.list.forEach((h, i) => {
       if (!h || h.part !== p) return;
       this.list[i] = null;

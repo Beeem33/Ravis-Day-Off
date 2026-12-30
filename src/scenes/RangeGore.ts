@@ -635,6 +635,11 @@ export class RangeGore {
     if (i >= 0) this.pieces.splice(i, 1);
   }
 
+  /** Every piece `gone` says there's no seeing any more. */
+  dropWhere(gone: (at: THREE.Vector3) => boolean): void {
+    for (const p of [...this.pieces]) if (gone(this.v.set(p.first.position.x, p.first.position.y, p.first.position.z))) this.drop(p);
+  }
+
   /** A body taken off the floor: its pieces go with it. */
   dropFor(e: Enemy): void {
     for (const p of [...this.pieces]) if (p.enemy === e) this.drop(p);

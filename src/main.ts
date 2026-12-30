@@ -140,15 +140,16 @@ const LEVEL_SCENES: Record<LevelId, { title: string; make: (cp: number, handed: 
   level16b: { title: 'LEVEL 16 PART 2 — THE CAVE', make: (cp) => new Level16Scene(ctx, cp, 2) },
   level17: { title: 'LEVEL 17 — THE B WING', make: (cp) => new Level17Scene(ctx, cp) },
   level18: { title: 'LEVEL 18 — THE LIFT LOBBY', make: (cp) => new Level18Scene(ctx, cp) },
+  // (between the lifts and the roof, whatever it's numbered)
+  topfloor: { title: 'LEVEL 18 PART 3 — THE GLASS FLOOR', make: (cp) => new TopFloorScene(ctx, cp) },
   level18b: { title: 'LEVEL 18 PART 2 — THE ROOF', make: (cp) => new Level18RoofScene(ctx, cp) },
   level19: { title: 'LEVEL 19 — THE FLYING LOUNGE', make: (cp) => new Level19Scene(ctx, cp) },
   // Straight on from the plane's door: down into a cloud, then the fall coming up out of the same cloud
   level19b: { title: 'LEVEL 19 PART 2 — FREEFALL', make: (cp, handed) => new Level19SkyScene(ctx, cp, handed) },
   level20: { title: 'LEVEL 20 — THE BOSS', make: (cp) => new Level20Scene(ctx, cp) },
   level21: { title: 'LEVEL 21 — THE RIDE HOME', make: () => new Level21Scene(ctx) },
-  // Only from the menu's level select: nothing leads to them, and they lead back to the menu
-  sinkhole: { title: 'TEST LEVEL — THE SINKHOLE', make: (cp) => new SinkholeScene(ctx, cp) },
-  topfloor: { title: 'TEST LEVEL — THE GLASS FLOOR', make: (cp) => new TopFloorScene(ctx, cp) }
+  // Only from the menu's level select: nothing leads to it, and it leads back to the menu
+  sinkhole: { title: 'TEST LEVEL — THE SINKHOLE', make: (cp) => new SinkholeScene(ctx, cp) }
 };
 /** Into a level, and the run's slot saved there. */
 const play = (level: LevelId, cp = 0, handed = false): void => {
@@ -182,6 +183,7 @@ const NEXT: [string, LevelId][] = [
   [Events.Level16Cave, 'level16b'],
   [Events.Level16Complete, 'level17'],
   [Events.Level17Complete, 'level18'],
+  [Events.Level18Top, 'topfloor'],
   [Events.Level18Roof, 'level18b'],
   [Events.Level18Complete, 'level19'],
   [Events.Level19Jump, 'level19b'],
@@ -208,9 +210,9 @@ const RESTART: [string, LevelId, number][] = [
   [Events.RestartLevel16, 'level16', 0],
   [Events.RestartLevel16b, 'level16b', 0],
   [Events.RestartSinkhole, 'sinkhole', 0],
-  [Events.RestartTopfloor, 'topfloor', 0],
   [Events.RestartLevel17, 'level17', 0],
   [Events.RestartLevel18, 'level18', 0],
+  [Events.RestartTopfloor, 'topfloor', 0],
   [Events.RestartLevel18b, 'level18b', 0],
   [Events.RestartLevel19, 'level19', 0],
   [Events.RestartLevel19b, 'level19b', 0],

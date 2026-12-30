@@ -1031,7 +1031,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       }
     }
     this.updateBridge(dt);
-    // ---- 10. The top: the cab's his to look round; the hatch over the ladder's the way out
+    // ---- 10. The top: the cab's his to look round; the door's the way out
     if (this.step !== 'top' && this.step !== 'end' && this.onLift === S.C && S.C.L.y > ROOM_Y - 0.05 && p.alive) this.reachTop();
   }
   private stopT = 0;
@@ -1444,7 +1444,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       else if (this.beats.has('tried') && !this.beats.has('grilleA')) at = N.grilleA.at.clone().add(V(-0.25, 0.95, 0));
       else if (this.beats.has('grilleA') && !this.beats.has('ducts')) at = N.grilleA.at.clone().add(V(-0.25, 0.95, 0));
       else if (this.beats.has('grilleB') && !this.beats.has('eastDoor')) at = N.eastDoor.clone().add(V(0.4, 0.9, 0));
-      else if (this.step === 'top') at = this.level.hatch.clone().add(V(0, 2.2, 0.3));
+      else if (this.step === 'top') at = this.level.wayOut.clone().add(V(0, 1.45, 0.5));
       else {
         let bd = 9.5;
         for (const s of this.liftList) {
@@ -2098,7 +2098,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.shake = Math.max(this.shake, THREE.MathUtils.clamp(1 - from.distanceTo(this.player.position) / 12, 0, 0.5));
   }
 
-  /** The cab: his. No one left to shoot at him; the hatch is the way out. */
+  /** The cab: his. No one left to shoot at him; the door's the way out. */
   private reachTop(): void {
     this.step = 'top';
     this.setObjective('');
@@ -2108,18 +2108,41 @@ export class Level18Scene extends CombatScene<Level18Data> {
     }
   }
 
-  /** Up the ladder and out through the hatch: the end of the shaft. */
-  private climbOut(): void {
+  /** His shoulder to the door and on through it: the end of the shaft, and the top floor's next. */
+  private walkOut(): void {
     if (this.step === 'end') return;
     this.step = 'end';
     const p = this.player;
     p.cinematic = true;
     this.setPrompt(null);
-    this.ctx.audio.clink();
-    this.fadeEl.style.transition = 'opacity 1.2s';
+    this.level.cabShut.disabled = true;
+    this.outFrom = { at: p.position.clone(), yaw: p.yaw, pitch: p.pitch, t: 0 };
+    this.ctx.audio.doorOpen();
+    for (const at of [0.35, 0.8, 1.25, 1.7]) this.later(at, () => this.ctx.audio.footstep(false, false));
     this.fadeEl.style.background = '#000';
-    this.fadeEl.style.opacity = '1';
-    window.setTimeout(() => this.ctx.bus.emit(Events.Level18Roof), 1700);
+    this.later(1.05, () => {
+      this.fadeEl.style.transition = 'opacity 0.85s';
+      this.fadeEl.style.opacity = '1';
+    });
+    this.later(2.1, () => this.ctx.bus.emit(Events.Level18Top));
+  }
+  private outFrom: { at: THREE.Vector3; yaw: number; pitch: number; t: number } | null = null;
+
+  /** That: the door swinging away in front of him, and him through it. */
+  private stepOut(dt: number): void {
+    const o = this.outFrom!;
+    const p = this.player;
+    const ease = (x: number): number => THREE.MathUtils.smoothstep(x, 0, 1);
+    o.t += dt;
+    this.level.cabDoor.rotation.y = -1.66 * ease(o.t / 0.6);
+    const to = this.level.wayOut;
+    // (in line with it first, then through)
+    const k = ease(o.t / 0.55);
+    p.position.x = THREE.MathUtils.lerp(o.at.x, to.x + 0.08, k);
+    p.position.z = THREE.MathUtils.lerp(o.at.z, Math.min(o.at.z, to.z - 0.1), k) + 3.4 * Math.max(0, o.t - 0.3) * ease((o.t - 0.3) / 0.6) * 0.62;
+    p.position.y = to.y;
+    p.yaw = o.yaw + Math.atan2(Math.sin(Math.PI - o.yaw), Math.cos(Math.PI - o.yaw)) * k;
+    p.pitch = o.pitch * (1 - k);
   }
 
   /** The two in the site office, waiting for whoever comes down for the code. */
@@ -2721,7 +2744,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
   /**
    * E at a lift's green or red button, or its keypad. A lift only goes where
    * the way is: up, or down for something he needs and then back up. At the
-   * top, the cab's hatch.
+   * top, the cab's door.
    */
   private updateButtons(free: boolean): void {
     const p = this.player;
@@ -2790,12 +2813,12 @@ export class Level18Scene extends CombatScene<Level18Data> {
       } else if (!p.crouching && p.grounded && this.step === 'store' && this.beats.has('grilleA') && p.position.distanceTo(V(2.6, Y20, -13)) < 1.6) text = '[ C ]  CROUCH';
       else if (!p.crouching && p.grounded && this.beats.has('ducts') && !this.beats.has('grilleB') && p.position.y > Y21 - 0.3 && p.position.z > -6.9) text = '[ C ]  CROUCH';
     }
-    // The cab's hatch, up the ladder
+    // The cab's door
     if (!text && free && this.step === 'top') {
-      const h = this.level.hatch;
+      const h = this.level.wayOut;
       if (Math.hypot(p.position.x - h.x, p.position.z - h.z) < 1.1 && Math.abs(p.position.y - h.y) < 0.5) {
-        text = '[ E ]  CLIMB OUT';
-        act = () => this.climbOut();
+        text = '[ E ]  OPEN DOOR';
+        act = () => this.walkOut();
       }
     }
     if (act && this.ctx.input.wasPressed('KeyE') && this.t > this.kp.closeT + 0.25) act();
@@ -3333,6 +3356,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.updateLook(dt);
     this.updateAir(dt);
     const wasGrounded = p.grounded;
+    if (this.outFrom) this.stepOut(dt);
     p.update(dt, this.level.colliders);
     this.holdTakedown();
     this.onLift = p.alive && p.grounded ? this.standingOn(p.position) : null;

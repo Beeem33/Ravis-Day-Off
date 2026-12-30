@@ -361,7 +361,7 @@ export class Level21Scene implements GameScene {
         .l21-roll h1 { font-family: Impact, 'Arial Black', sans-serif; font-weight:normal; font-size:clamp(28px, 4.6vw, 78px); letter-spacing:.07em; margin:0 0 .4em; line-height:1.05; }
         .l21-roll h2 { font-size:clamp(9px, .85vw, 14px); letter-spacing:.42em; font-weight:500; margin:4.2em 0 1.1em; color:#ffd9b0; }
         .l21-roll p { font-size:clamp(13px, 1.5vw, 25px); letter-spacing:.14em; margin:.42em 0; font-weight:600; }
-        .l21-roll p i { display:block; font-weight:400; font-style:normal; font-size:.62em; letter-spacing:.1em; color:#f0d3c4; margin-top:.25em; }
+        .l21-roll p i { display:block; font-weight:400; font-style:normal; font-size:.62em; letter-spacing:.1em; color:#f0d3c4; margin-top:.25em; overflow-wrap:anywhere; }
         .l21-last { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; opacity:0; font-family: Impact, 'Arial Black', sans-serif; font-size:clamp(26px, 4vw, 66px); letter-spacing:.12em; }
       </style>
       <div class="l21-credits"><div class="l21-roll">
@@ -378,6 +378,7 @@ export class Level21Scene implements GameScene {
         <p>IT FLOATS NOW<i>do not ask about the van</i></p>
         <h2>MUSIC</h2><p>FUZZEKE</p><p>ALEXANDER ZHELANOV</p>
         <p>"TREEHOUSE"<i>Alex G, Whocreatedus remix</i></p>
+        <p>"RUN"<i>Run by Riyhsal</i><i>Free Download / Stream:</i><i>https://pixabay.com/music/rock-riyhsal-run-484944/</i><i>Licensed under Creative Commons Attribution 4.0 (CC BY 4.0)</i><i>https://creativecommons.org/licenses/by/4.0</i><i>This track has been edited for length.</i></p>
         <h2>&nbsp;</h2>
         <p><i>No coworkers were harmed in the making of this game.</i></p>
         <p><i>The boss was.</i></p>

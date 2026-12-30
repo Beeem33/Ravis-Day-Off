@@ -99,8 +99,10 @@ export interface Level18Data {
    * over the door it's tied off to till then.
    */
   swing: { floorY: number; door: THREE.Mesh; ropes: { anchor: THREE.Vector3; grab: THREE.Vector3; back: THREE.Vector3; hook: THREE.Vector3 }[] };
-  /** The hatch in the cab's roof: stand at the ladder's foot. */
-  hatch: THREE.Vector3;
+  /** The door out of the cab: where to stand to open it; the leaf of it, hung on its hinge (0: shut); and what's in the way while it is. */
+  wayOut: THREE.Vector3;
+  cabDoor: THREE.Group;
+  cabShut: Collider;
   /** The bridge across the shaft, and the way round it. */
   annex: Annex;
   /** Where steam comes off the pipes, and which way. */
@@ -307,7 +309,9 @@ export class Level18Builder {
       barrelLedge,
       codeRoom,
       swing,
-      hatch: V(0, ROOM_Y, 2.35),
+      wayOut: V(0, ROOM_Y, 2.35),
+      cabDoor: this.cabDoor,
+      cabShut: this.cabShut,
       annex,
       steam,
       cull: [...cull, ...this.annexParts]
@@ -827,7 +831,9 @@ export class Level18Builder {
     return L;
   }
 
-  /** The control cab over the middle shaft at the top: a steel box, a ring of floor round the lift, consoles, slit windows. */
+  private readonly cabDoor = new THREE.Group();
+
+  /** The control cab over the middle shaft at the top: a steel box, a ring of floor round the lift, consoles, slit windows; and a door out of it, on to the top floor. */
   private buildCab(): void {
     const M = this.M;
     const y = ROOM_Y;
@@ -840,11 +846,14 @@ export class Level18Builder {
     this.add(M.hazard, span(-h - 0.12, y + 0.002, -h - 0.12, h + 0.12, y + 0.006, -h));
     this.add(M.hazard, span(-h - 0.12, y + 0.002, h, h + 0.12, y + 0.006, h + 0.12));
     const top = y + 3.0;
-    for (const side of ['n', 's', 'e', 'w'] as Side[]) {
-      this.sideBox(side, -R, R, y, y + 1.3, R - 0.1, R, M.steel, true);
-      this.sideBox(side, -R, R, y + 1.3, y + 1.9, R - 0.04, R, M.wired, true);
-      this.sideBox(side, -R, R, y + 1.9, top, R - 0.1, R, M.steel, true);
+    // (the way out's in the middle of the south one)
+    const D = 0.56;
+    for (const [side, u0, u1] of [['n', -R, R], ['e', -R, R], ['w', -R, R], ['s', -R, -D], ['s', D, R]] as [Side, number, number][]) {
+      this.sideBox(side, u0, u1, y, y + 1.3, R - 0.1, R, M.steel, true);
+      this.sideBox(side, u0, u1, y + 1.3, y + 1.9, R - 0.04, R, M.wired, true);
+      this.sideBox(side, u0, u1, y + 1.9, top, R - 0.1, R, M.steel, true);
     }
+    this.sideBox('s', -D, D, y + 2.16, top, R - 0.1, R, M.steel, true);
     this.solid(M.rust, -R - 0.1, top, -R - 0.1, R + 0.1, top + 0.25, R + 0.1);
     this.add(M.lamp, span(-1.2, top - 0.06, -R + 0.4, 1.2, top, -R + 0.7));
     this.add(M.lamp, span(-1.2, top - 0.06, R - 0.7, 1.2, top, R - 0.4));
@@ -853,12 +862,54 @@ export class Level18Builder {
       c.scale.setScalar(0.8);
       this.place(c, x, y, z, yaw);
     }
-    // the hatch overhead, and the ladder up to it: the roof, and him
-    this.add(M.yellow, span(-0.6, top - 0.02, 1.9, 0.6, top, 2.9));
-    this.add(M.black, span(-0.5, top - 0.03, 2.0, 0.5, top - 0.02, 2.8));
-    for (let i = 0; i < 6; i++) this.add(M.yellow, span(-0.3, y + 0.4 + i * 0.42, R - 0.16, 0.3, y + 0.44 + i * 0.42, R - 0.12));
-    for (const s of [-1, 1]) this.add(M.yellow, span(s * 0.33 - 0.035, y, R - 0.18, s * 0.33 + 0.035, top, R - 0.1));
+    // ---- The door: its frame, a lamp over it, the leaf hung on it
+    for (const s of [-1, 1]) this.add(M.yellow, span(s * (D + 0.05) - 0.05, y, R - 0.17, s * (D + 0.05) + 0.05, y + 2.26, R + 0.05));
+    this.add(M.yellow, span(-D, y + 2.16, R - 0.17, D, y + 2.26, R + 0.05));
+    this.add(M.hazard, span(-D, y + 0.002, R - 0.5, D, y + 0.007, R - 0.1));
+    this.add(M.black, span(-0.3, y + 2.4, R - 0.24, 0.3, y + 2.56, R - 0.1));
+    this.add(M.lamp, span(-0.26, y + 2.42, R - 0.26, 0.26, y + 2.54, R - 0.24));
+    const g = this.cabDoor;
+    const part = (m: THREE.Material, w: number, h: number, d: number, x: number, yy: number, z: number): void => {
+      const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+      o.position.set(x, yy, z);
+      o.userData.surface = 'metal';
+      g.add(o);
+    };
+    // (from its hinge, along +x; a slot of wired glass in it, a bar to shove across it, a plate along the foot)
+    const paint = new THREE.MeshStandardMaterial({ color: 0x5b6670, roughness: 0.5, metalness: 0.4 });
+    const w = D * 2 - 0.02;
+    part(paint, w, 1.16, 0.05, w / 2, 0.59, 0);
+    part(paint, w, 0.24, 0.05, w / 2, 2.03, 0);
+    part(paint, w - 0.34, 0.74, 0.05, (w - 0.34) / 2, 1.54, 0);
+    part(paint, 0.14, 0.74, 0.05, w - 0.07, 1.54, 0);
+    part(M.wired, 0.2, 0.74, 0.012, w - 0.24, 1.54, 0);
+    part(M.rail, w - 0.2, 0.036, 0.036, w / 2, 1.02, -0.09);
+    for (const x of [0.12, w - 0.12]) part(M.black, 0.07, 0.14, 0.08, x, 1.02, -0.06);
+    part(M.rail, w - 0.06, 0.24, 0.056, w / 2, 0.15, 0);
+    g.position.set(-w / 2, y + 0.01, R - 0.06);
+    this.group.add(g);
+    this.shootables.push(...g.children);
+    this.cabShut = this.block(-D, y, R - 0.1, D, y + 2.2, R);
+    // ---- And a bit of the top floor's back passage, for the look through it: blockwork, painted to the shoulder
+    const P = R + 5.2;
+    const block = new THREE.MeshStandardMaterial({ color: 0x9a9c94, roughness: 0.9 });
+    const dado = new THREE.MeshStandardMaterial({ color: 0x4f6157, roughness: 0.5 });
+    const Q = 0.95;
+    this.solid(new THREE.MeshStandardMaterial({ color: 0x6b6c67, roughness: 0.6 }), -Q - 0.1, y - 0.2, R, Q + 0.1, y, P);
+    for (const s of [-1, 1]) {
+      const [x0, x1] = s < 0 ? [-Q - 0.12, -Q] : [Q, Q + 0.12];
+      this.solid(block, x0, y, R, x1, y + 2.5, P, true);
+      this.add(dado, span(s * Q - 0.004, y, R, s * Q + 0.004, y + 1.3, P));
+      this.add(M.yellow, span(s * Q - 0.007, y + 1.3, R, s * Q + 0.007, y + 1.36, P));
+    }
+    this.solid(block, -Q - 0.12, y, P, Q + 0.12, y + 2.5, P + 0.12, true);
+    this.add(dado, span(-Q, y, P - 0.004, Q, y + 1.3, P + 0.004));
+    this.add(M.yellow, span(-Q, y + 1.3, P - 0.007, Q, y + 1.36, P + 0.007));
+    this.solid(new THREE.MeshStandardMaterial({ color: 0x55574f, roughness: 0.95 }), -Q - 0.12, y + 2.5, R, Q + 0.12, y + 2.62, P + 0.12);
+    this.add(M.lamp, span(-0.08, y + 2.46, R + 0.8, 0.08, y + 2.5, R + 2.1));
+    this.add(M.lamp, span(-0.08, y + 2.46, R + 3.3, 0.08, y + 2.5, R + 4.6));
   }
+  private cabShut!: Collider;
 
   // ---------------------------------------------------------------- detail
 
@@ -1224,5 +1275,8 @@ export class Level18Builder {
     const room = new THREE.PointLight(0xdfeeff, 7, 9, 1.4);
     room.position.set(0, ROOM_Y + 2.6, 0);
     this.group.add(room);
+    const past = new THREE.PointLight(0xf2f4ea, 5, 7, 1.4);
+    past.position.set(0, ROOM_Y + 2.2, 5.6);
+    this.group.add(past);
   }
 }

@@ -4,7 +4,7 @@ import type { BreakableGlass } from './BreakableGlass';
 import { BreakKit, DUE, GONE, STILL, insideLight, kitLight, sagAt, unscorch, type Part } from './BreakKit';
 import { gkit, carpetCanvas, stoneCanvas, tex, type GK, type GPrint } from './GalleryKit';
 import {
-  G, bench, board, cooler, dice, exitBlade, extinguisher, floorLamp, liftLeaf, lowTable, noticeBoard, officeLeaf, pictureLight, sofa, speaker, sprinkler, troffer, wallClock
+  G, bench, board, cooler, dice, exitBlade, extinguisher, floorLamp, lowTable, noticeBoard, officeLeaf, pictureLight, sofa, speaker, sprinkler, troffer, wallClock
 } from './GalleryProps';
 import { flatMonitor, mfp, sideboard, taskChair, workDesk } from './WorkstationProps';
 import { atriumReflection } from './GalleryKit';
@@ -18,6 +18,10 @@ import { rackAK } from '../entities/AkModel';
  * the way along it, the sun coming up over the city through it; and behind
  * the corridor's wall, the offices. In places the wall stops and there are
  * two ways on: along the glass, or through the desks.
+ *
+ * He comes to it the back way: out of the lifts' control room by a steel door,
+ * along a service passage, into a panelled hall with daylight at the end of
+ * it, along the south side's glass, and round the corner (`halls`).
  *
  * World: he runs along −z. The glass is at x 0 (the drop beyond it, −x), the
  * corridor's wall at x 4, the back wall of the offices at x 10; the floor at
@@ -94,6 +98,11 @@ export const END_Z = -BAYS * BAY;
 export const STAIR = { x0: 0.7, x1: 3.0, foot: END_Z - 1.9, run: 7.28, rise: ROOF_TOP, steps: 26, land: 1.9 };
 /** The door out on to the roof. */
 export const TOP_DOOR_Z = STAIR.foot - STAIR.run - STAIR.land;
+/** The way in: the steel door's at `far`, the passage from it runs back to the hall between x0 and x1, and that comes out along the south glass (z1). */
+export const HALL = { x0: 12, x1: 15, far: 25, z0: -15, z1: 3, mid: -13.5 };
+/** Whether there's floor there, in one of those. */
+const inHalls = (x: number, z: number): boolean =>
+  z > 0 ? x > 0 && x < HALL.x1 && z < HALL.z1 : z > HALL.z0 && ((x > HALL.x0 && x < HALL.x1) || (x >= HALL.x1 && x < HALL.far + 2.4 && Math.abs(z - HALL.mid) < 1.3));
 export const bayZ = (i: number): number => -(i + 0.5) * BAY;
 export const sectionAt = (z: number): Section => {
   const b = Math.max(0, Math.min(BAYS - 1, Math.floor(-z / BAY)));
@@ -120,6 +129,19 @@ export interface Gate {
   shut: Collider;
 }
 
+export interface Halls {
+  /** All of it: none of this goes when the floor does. */
+  parts: Set<Part>;
+  /** What there is to see from the first of it, behind the gate: these, and whatever's right the other side of the wall. */
+  first(): Set<Part>;
+  /** The door he comes in by, hung on its hinge; and what's in the way once it's shut behind him. */
+  door: Part;
+  shut: Collider;
+  /** What there is of the tower back there once the walls are down: not till then, it'd be stood in the halls. */
+  tower: THREE.Group;
+  /** The floor's going: what can't be seen of it from the corridor's taken away, and the tower behind it's there. */
+  close(): void;
+}
 export interface TopFloorData {
   group: THREE.Group;
   kit: BreakKit;
@@ -154,10 +176,8 @@ export interface TopFloorData {
   /** The colliders along each bay, off once it's gone. */
   byBay: Collider[][];
   walls: Map<Part, Collider>;
-  lift: { l: Part; r: Part; car: THREE.Group };
+  halls: Halls;
   stairDoor: THREE.Group;
-  topDoor: THREE.Group;
-  roof: THREE.Group;
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
   sky: THREE.Group;
@@ -499,7 +519,8 @@ export class TopFloorBuilder {
     const floor = this.floors();
     for (const s of SECTIONS) for (let i = 0; i < s.n; i++) this.bay(s, i);
     this.frame();
-    const lift = this.liftLobby();
+    this.lobby();
+    const halls = this.halls();
     const spare = { girder: this.spare('girder', 10), chunk: this.spare('chunk', 46), plant: this.spare('plant', 1), heap: this.spare('heap', 7), slabA: this.spare('slabA', 9), slabB: this.spare('slabB', 12), stackA: this.spare('stackA', 1), stackT: this.spare('stackT', 1), rain: this.spare('slabB', 9) };
     const skyHoles = [83, 41, 19].map((n) => this.holeAbove(n));
     this.group.add(this.kit.finish());
@@ -507,17 +528,18 @@ export class TopFloorBuilder {
     const sky = this.outside();
     const { sun, hemi } = this.light();
     // The ends of it, and the glass line's rail: nobody walks out of the front of the building
-    const front = this.wall(-0.6, 0.16, 0, 3.9, END_Z - 0.2, 0.4, false);
+    const front = this.wall(-0.6, 0.16, 0, 3.9, END_Z - 0.2, HALL.z1, false);
     const in0 = -INNER.at * BAY;
     const in1 = -(INNER.at + INNER.n) * BAY;
-    this.wall(DEEP, DEEP + 0.4, 0, 3.9, in0, 0.4, false);
+    this.wall(DEEP, DEEP + 0.4, 0, 3.9, in0, 0.1, false);
     this.wall(DEEP, DEEP + 0.4, 0, 3.9, END_Z - 0.2, in1, false);
     this.wall(WIDE, WIDE + 0.4, 0, 3.9, in1, in0, false);
     for (const z of [in0, in1]) this.wall(DEEP, WIDE + 0.4, 0, 3.9, z - 0.1, z + 0.1, false);
     this.depths();
     this.tower();
     const ground = (x: number, z: number): number => {
-      if (z > 0.05) return x > 0.4 && x < 9 && z < 2.6 ? 0 : -1000;
+      if ((z > 0 || x > DEEP + 0.4) && inHalls(x, z) && (this.hallsOpen || x < DEEP)) return 0;
+      if (z > 0) return -1000;
       if (z >= END_Z) {
         const p = floor(x, z);
         if (!p) return -1000;
@@ -557,7 +579,7 @@ export class TopFloorBuilder {
       ground,
       byBay: this.byBay,
       walls: this.walls,
-      lift,
+      halls,
       ...end,
       sun,
       hemi,
@@ -1067,12 +1089,6 @@ export class TopFloorBuilder {
       g.add(m);
       K.kind('beacon', g, { fall: 'thing', shadow: false });
     }
-    K.kind('liftleaf', model((k) => {
-      liftLeaf(k, 1.2, 2.5, 1);
-      // (the same on the back: he sees one leaf from each side)
-      for (let i = 1; i < 6; i++) k.box('metal', i % 2 ? 0x9aa1a7 : 0xb6bcc2, 0.196, 2.48, 0.003, i * 0.2, 1.25, -0.0158, 0, 0, 0, 0);
-      k.box('metal', 0x7f868c, 1.2, 0.2, 0.004, 0.6, 0.1, -0.0175, 0, 0, 0, 0);
-    }), { fall: 'wall' });
   }
 
   /** What's come down through the ceiling, as a mound of it: the roof's concrete, the timber and the duct that were under it. */
@@ -1435,6 +1451,10 @@ export class TopFloorBuilder {
 
   // -------------------------------------------------------------- the floor
 
+  /** The corridor's floor, for the halls. */
+  private runner!: THREE.Material;
+  private hallsOpen = true;
+
   private floors(): (x: number, z: number) => Part | null {
     const K = this.kit;
     const gf = galleryFloor();
@@ -1443,6 +1463,7 @@ export class TopFloorBuilder {
       insideLight(new THREE.MeshStandardMaterial({ map: gf.map, roughnessMap: gf.rough, roughness: 1, envMap: e, envMapIntensity: 0.25 })),
       insideLight(new THREE.MeshStandardMaterial({ map: officeFloor(), roughness: 0.95 }))
     ];
+    this.runner = mats[0];
     const more = officeFloor();
     more.repeat.set(2, 1);
     mats.push(insideLight(new THREE.MeshStandardMaterial({ map: more, roughness: 0.95 })));
@@ -1476,7 +1497,10 @@ export class TopFloorBuilder {
       }
       return { nx, grid };
     });
-    // (one bay over either end, so the edges are whole)
+    // (and the first of the bay before it, so that edge is whole: those stay where they are)
+    for (const zi of [0, 1]) zones[zi].set.forEach((s, i) => {
+      if (s.at.y < BAY / 2) this.edge.add(K.put(`floor${zi}_${i}`, s.at.x, 0, s.at.y));
+    });
     const at: Part[][][] = zones.map(() => []);
     for (let b = 0; b < BAYS; b++) {
       const z = -(b + 1) * BAY;
@@ -1501,6 +1525,8 @@ export class TopFloorBuilder {
       return at[zi][zi === 2 ? Math.max(INNER.at, Math.min(INNER.at + INNER.n - 1, bb)) : Math.max(0, Math.min(BAYS - 1, bb))][Math.floor(c / 3)];
     };
   }
+
+  private readonly edge = new Set<Part>();
 
   // ------------------------------------------------------------ a bay of it
 
@@ -1847,53 +1873,21 @@ export class TopFloorBuilder {
 
   // -------------------------------------------------------------- the lobby
 
-  private liftLobby(): { l: Part; r: Part; car: THREE.Group } {
+  private lobby(): void {
     const K = this.kit;
-    // The wall behind him: stone, and the lift let into it
-    const wall = model((k) => {
+    // The wall at the near end of it: stone, from the corner to the back
+    K.kind('stonewall', model((k) => {
       const col = [0x4b443d, 0x443e38, 0x514a42];
-      for (let i = 0; i < 9; i++) for (let j = 0; j < 4; j++) {
-        const x = 0.62 + i * 1.12;
-        const y = 0.39 + j * 0.78;
-        if (x > 3.6 && x < 6.4 && j < 3) continue;
-        k.box('satin', col[(i * 5 + j * 3) % 3], 1.11, 0.77, 0.12, x, y, 0.06, 0, 0, 0, 0.006);
-      }
-      for (const s of [-1, 1]) k.box('metal', 0xb08d4c, 0.09, 2.62, 0.2, 5 + s * 1.26, 1.31, 0.05, 0, 0, 0, 0.008);
-      k.box('metal', 0xb08d4c, 2.62, 0.12, 0.2, 5, 2.62, 0.05, 0, 0, 0, 0.008);
-      k.box('metal', 0x2a2521, 2.44, 0.02, 0.22, 5, 0.008, 0.08, 0, 0, 0, 0);
-      k.print('liftNo' as GPrint, 0.3, 0.375, 6.75, 1.8, -0.002, 0, Math.PI, 0);
-      k.box('metal', G.steel, 0.12, 0.26, 0.02, 6.75, 1.15, -0.01, 0, 0, 0, 0.004);
-      for (const y of [1.2, 1.1]) k.cyl('glow', y > 1.15 ? 0xffc46a : 0x6a5a40, 0.022, 0.022, 0.01, 6.75, y, -0.024, HP, 0, 0, 14);
-    });
-    wall.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) m.castShadow = m.receiveShadow = !(m.material as THREE.Material).transparent;
-    });
-    this.group.add(wall);
-    this.wall(-0.6, 3.76, 0, 3.9, 0, 0.3, false);
-    this.wall(6.24, DEEP, 0, 3.9, 0, 0.3, false);
-    // The car he's stood in
-    const car = model((k) => {
-      k.box('satin', 0x2a2521, 2.5, 0.04, 2.3, 5, -0.02, 1.35, 0, 0, 0, 0);
-      k.box('matte', 0x5c2b22, 2.2, 0.01, 2.0, 5, 0.004, 1.35, 0, 0, 0, 0);
-      for (const s of [-1, 1]) {
-        k.box('metal', 0x8b8478, 0.04, 2.5, 2.3, 5 + s * 1.25, 1.25, 1.35, 0, 0, 0, 0);
-        for (let i = 0; i < 3; i++) board(k, 'walnut', 0.7, 2.0, 0.02, 0, 0, 0);
-        k.cyl('metal', 0xb08d4c, 0.02, 0.02, 1.9, 5 + s * 1.17, 0.95, 1.35, HP, 0, 0, 10);
-      }
-      k.box('metal', 0x9a9388, 2.5, 2.5, 0.04, 5, 1.25, 2.48, 0, 0, 0, 0);
-      k.box('satin', 0x1d1a17, 2.5, 0.05, 2.3, 5, 2.52, 1.35, 0, 0, 0, 0);
-      for (const x of [-0.6, 0.6]) for (const z of [0.8, 1.9]) k.cyl('glow', 0xffe2b4, 0.09, 0.09, 0.012, 5 + x, 2.49, z, 0, 0, 0, 18);
-      k.box('metal', G.steel, 0.02, 0.9, 0.24, 6.2, 1.25, 0.45, 0, 0, 0, 0.004);
-      for (let i = 0; i < 12; i++) k.cyl('glow', i === 11 ? 0xffc46a : 0x54493a, 0.02, 0.02, 0.01, 6.186, 0.95 + Math.floor(i / 2) * 0.11, 0.4 + (i % 2) * 0.1, 0, 0, HP, 12);
-    });
-    this.group.add(car);
-    this.wall(3.5, 3.76, 0, 3, 0, 2.7, false);
-    this.wall(6.24, 6.5, 0, 3, 0, 2.7, false);
-    this.wall(3.5, 6.5, 0, 3, 2.45, 2.7, false);
-    // (each from its own side of the doorway to the middle)
-    const l = K.put('liftleaf', 5 - 1.2, 0, 0.09, 0);
-    const rr = K.put('liftleaf', 5 + 1.2, 0, 0.09, Math.PI);
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) k.box('satin', col[(i * 5 + j * 3) % 3], 1.19, 0.77, 0.12, -2.4 + i * 1.2, 0.39 + j * 0.78, 0.06, 0, 0, 0, 0.006);
+      // Its end, squared off, at the corner
+      for (let j = 0; j < 4; j++) k.box('satin', col[(j + 1) % 3], 0.5, 0.77, 0.4, -2.76, 0.39 + j * 0.78, 0.13, 0, 0, 0, 0.012);
+      for (const y of [0.05, 3.03]) k.box('metal', 0xb08d4c, 0.53, 0.05, 0.43, -2.76, y, 0.13, 0, 0, 0, 0.006);
+    }), { fall: 'stays' });
+    const stone = K.put('stonewall', 7, 0, 0);
+    this.edge.add(stone);
+    this.wall(WALL_X - 0.02, HALL.x0, 0, 3.9, 0, 0.32, false);
+    this.proxy(6, CEIL, 0.3, 7, CEIL / 2, 0.15, 'stone');
+    K.put('art4', 7, 1.75, -0.045, Math.PI);
     // Rugs, somewhere to wait, a stand of green, the sign for the roof
     K.put('rug', 5, 0, -5);
     K.put('rug', 5, 0, -11.5);
@@ -1909,23 +1903,254 @@ export class TopFloorBuilder {
     this.stand('crate', 9.3, -15.9, HP, 0.6, 0.95, 0.5);
     K.put('banner', DEEP - 0.08, 2.1, -15.4, -HP);
     this.stand('plinth', 9.4, -10.6, -HP, 0.46, 0.46, 1.6);
-    for (const [x, z] of [[1.0, -1.2], [9.4, -1.2], [1.1, -9.2], [9.4, -17]]) this.stand('planter', x, z, z, 0.56, 0.56, 1);
+    for (const [x, z] of [[4.5, -0.5], [9.4, -1.2], [1.1, -9.2], [9.4, -17]]) this.stand('planter', x, z, z, 0.56, 0.56, 1);
     K.put('art0', DEEP - 0.08, 1.75, -4.6, -HP);
     K.put('art2', DEEP - 0.08, 1.75, -8.2, -HP);
     K.put('art3', DEEP - 0.08, 1.75, -12.6, -HP);
     K.put('roofsign', WALL_X - 0.05, 2.42, -19.6, -HP);
-    return { l, r: rr, car };
   }
+
+  // -------------------------------------------------------------- the way in
+
+  /** A length of the corridor's floor laid somewhere else: `w` across it, `l` along it, along X or along Z. */
+  private laid(w: number, l: number, alongX: boolean): THREE.Mesh {
+    const g = new THREE.PlaneGeometry(alongX ? l : w, alongX ? w : l).rotateX(-HP);
+    const p = g.attributes.position;
+    const u = g.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) u.setXY(i, (alongX ? p.getZ(i) : p.getX(i)) / w + 0.5, (alongX ? p.getX(i) : -p.getZ(i)) / BAY);
+    return new THREE.Mesh(g, this.runner);
+  }
+
+  /**
+   * From the lifts to the corridor: the passage, the hall, the south glass and
+   * the corner. It's all parts, like the rest (the same light, the same few
+   * draws), but it stays put.
+   */
+  private halls(): Halls {
+    const K = this.kit;
+    const H = HALL;
+    const had = new Map([...K.kinds.values()].map((k) => [k, k.parts.length]));
+    // ---- The passage: blockwork painted to the shoulder, the same as the stairs at the other end; pipes and cable overhead
+    const L = H.far - H.x1;
+    K.kind('passage', model((k) => {
+      const W = 1.3;
+      const T = 2.75;
+      k.box('satin', 0x6b6c67, L + 0.1, 0.1, W * 2, 0, -0.05, 0, 0, 0, 0, 0);
+      for (let i = 0; i < 5; i++) k.box('matte', 0x484945, 0.012, 0.002, W * 2, -4 + i * 2, 0.001, 0, 0, 0, 0, 0);
+      k.box('matte', 0x55574f, L, 0.12, W * 2 + 0.4, 0, T + 0.06, 0, 0, 0, 0, 0);
+      const r = dice(41);
+      for (const s of [-1, 1]) {
+        k.box('matte', 0x9a9c94, L, T, 0.2, 0, T / 2, s * (W + 0.1), 0, 0, 0, 0);
+        k.box('satin', 0x4f6157, L, 1.3, 0.006, 0, 0.65, s * (W - 0.002), 0, 0, 0, 0);
+        k.box('satin', 0xd8a02a, L, 0.06, 0.008, 0, 1.33, s * (W - 0.003), 0, 0, 0, 0);
+        k.box('satin', 0x2c2f2d, L, 0.1, 0.012, 0, 0.05, s * (W - 0.004), 0, 0, 0, 0);
+        k.box('satin', 0xc89a2c, L, 0.003, 0.06, 0, 0.0015, s * 1.08, 0, 0, 0, 0);
+        for (let j = 0; j < 7; j++) {
+          k.box('matte', 0x7d8078, L, 0.008, 0.004, 0, 1.5 + j * 0.2, s * (W - 0.0015), 0, 0, 0, 0);
+          for (let x = -L / 2 + (j % 2 ? 0.2 : 0.4); x < L / 2; x += 0.4) k.box('matte', 0x7d8078, 0.008, 0.2, 0.004, x, 1.4 + j * 0.2, s * (W - 0.0015), 0, 0, 0, 0);
+        }
+        // (scuffed where the trolleys catch it)
+        for (let i = 0; i < 9; i++) k.box('matte', 0x39463f, 0.3 + r() * 0.8, 0.012, 0.003, (r() - 0.5) * (L - 1), 0.5 + r() * 0.3, s * (W - 0.006), 0, 0, (r() - 0.5) * 0.08, 0);
+      }
+      // A tray of cable, a red main and two of steel, all the way along
+      k.box('metal', 0x7f868c, L, 0.012, 0.34, 0, T - 0.24, -0.86, 0, 0, 0, 0);
+      for (const s of [-1, 1]) k.box('metal', 0x8d9498, L, 0.06, 0.012, 0, T - 0.21, -0.86 + s * 0.17, 0, 0, 0, 0);
+      for (let i = 0; i < 6; i++) k.cyl('satin', [0x24272b, 0x2a5ca6, 0x24272b, 0xc8a02a, 0x8a2a24, 0x24272b][i], 0.014, 0.014, L, 0, T - 0.218, -0.98 + i * 0.045, 0, 0, HP, 6, true);
+      k.cyl('satin', 0x8f2a20, 0.055, 0.055, L, 0, T - 0.17, 1.02, 0, 0, HP, 12, true);
+      for (const z of [0.86, 0.78]) k.cyl('metal', 0x9aa2a8, 0.022, 0.022, L, 0, T - 0.14, z, 0, 0, HP, 8, true);
+      for (let x = -4.2; x < 5; x += 2.1) {
+        k.box('metal', G.gun, 0.04, 0.03, 0.42, x, T - 0.24, 0.92, 0, 0, 0, 0);
+        k.rod('metal', G.gun, [x, T, -0.86], [x, T - 0.24, -0.86], 0.006, 5);
+        k.cyl('satin', 0x8f2a20, 0.075, 0.075, 0.09, x + 0.6, T - 0.17, 1.02, 0, 0, HP, 12);
+      }
+      // Tubes, in battens; a board of breakers, its conduit up to the tray
+      for (const x of [-3.3, 0, 3.3]) {
+        k.box('satin', G.white, 1.36, 0.05, 0.15, x, T - 0.025, 0, 0, 0, 0, 0.006);
+        for (const z of [-0.035, 0.035]) k.cyl('glow', 0xeaf2ff, 0.014, 0.014, 1.26, x, T - 0.066, z, 0, 0, HP, 8);
+      }
+      k.box('satin', 0x6f7a80, 0.62, 0.8, 0.14, 1.5, 1.72, -W + 0.07, 0, 0, 0, 0.01);
+      k.box('satin', 0x7c878d, 0.54, 0.72, 0.012, 1.5, 1.72, -W + 0.146, 0, 0, 0, 0.004);
+      k.box('metal', G.steel, 0.02, 0.09, 0.02, 1.72, 1.7, -W + 0.16, 0, 0, 0, 0.003);
+      for (const x of [1.34, 1.5, 1.66]) k.cyl('metal', 0x9aa2a8, 0.013, 0.013, 0.42, x, 2.32, -W + 0.05, 0, 0, 0, 7);
+      // The end of it, a door's width out of it; and a bit of what's the other side of that
+      const x = L / 2 + 0.1;
+      for (const s of [-1, 1]) {
+        k.box('matte', 0x8b8d85, 0.2, T, W - 0.55, x, T / 2, s * (W + 0.55) / 2, 0, 0, 0, 0);
+        k.box('satin', 0x3a4046, 0.26, 2.16, 0.07, x, 1.08, s * 0.585, 0, 0, 0, 0.006);
+      }
+      k.box('matte', 0x8b8d85, 0.2, T - 2.14, 1.1, x, (T + 2.14) / 2, 0, 0, 0, 0, 0);
+      k.box('satin', 0x3a4046, 0.26, 0.07, 1.24, x, 2.165, 0, 0, 0, 0, 0.006);
+      k.box('metal', 0x8d9498, 0.3, 0.012, 1.1, x, 0.005, 0, 0, 0, 0, 0);
+      k.box('matte', 0x4c5055, 2.2, 0.1, 1.9, x + 1.2, -0.05, 0, 0, 0, 0, 0);
+      k.box('matte', 0x33373c, 2.2, 0.1, 1.9, x + 1.2, 2.5, 0, 0, 0, 0, 0);
+      for (const s of [-1, 1]) k.box('satin', 0x3f454c, 2.2, 2.5, 0.1, x + 1.2, 1.25, s * 0.9, 0, 0, 0, 0);
+      k.box('satin', 0x3f454c, 0.1, 2.5, 1.9, x + 2.3, 1.25, 0, 0, 0, 0, 0);
+    }), { fall: 'stays' });
+    K.put('passage', (H.x1 + H.far) / 2, 0, H.mid);
+    // The door: steel, a bar across the inside of it, a slot of wired glass
+    K.kind('steeldoor', model((k) => {
+      const c = 0x5b6670;
+      const w = 1.08;
+      k.box('satin', c, w, 2.12, 0.05, w / 2, 1.07, 0, 0, 0, 0, 0.008);
+      for (const s of [-1, 1]) {
+        k.box('metal', G.steel, w - 0.06, 0.24, 0.004, w / 2, 0.15, s * 0.027, 0, 0, 0, 0);
+        k.box('satin', 0x3a4046, 0.2, 0.7, 0.008, w - 0.26, 1.5, s * 0.027, 0, 0, 0, 0);
+        k.box('satin', 0x9fb0ac, 0.15, 0.64, 0.004, w - 0.26, 1.5, s * 0.031, 0, 0, 0, 0);
+        for (let i = 1; i < 5; i++) k.box('matte', 0x2a2f33, 0.15, 0.004, 0.002, w - 0.26, 1.18 + i * 0.128, s * 0.034, 0, 0, 0, 0);
+        for (const x of [-0.025, 0.025]) k.box('matte', 0x2a2f33, 0.004, 0.64, 0.002, w - 0.26 + x, 1.5, s * 0.034, 0, 0, 0, 0);
+      }
+      k.cyl('metal', G.steel, 0.018, 0.018, w - 0.2, w / 2, 1.02, -0.09, 0, 0, HP, 12);
+      for (const x of [0.12, w - 0.12]) k.box('satin', 0x2a2d31, 0.07, 0.14, 0.08, x, 1.02, -0.06, 0, 0, 0, 0.01);
+      k.box('metal', G.steel, 0.03, 0.14, 0.03, w - 0.1, 1.04, 0.05, 0, 0, 0, 0.006);
+      for (const y of [0.3, 1.05, 1.8]) k.cyl('metal', G.steel, 0.014, 0.014, 0.12, 0, y, 0.03, 0, 0, 0, 8);
+    }), { fall: 'stays' });
+    const door = K.put('steeldoor', H.far + 0.02, 0.008, H.mid - 0.54, -HP);
+    // ---- The hall, and the south side: the corridor's own walnut and slats, its floor, its timber over
+    const lid = (k: GK, w: number, d: number): void => void k.box('matte', 0x14110f, w, 0.1, d, 0, 3.36, 0, 0, 0, 0, 0);
+    const cut = (m: THREE.Group, ...more: THREE.Mesh[]): THREE.Group => {
+      m.add(...more);
+      return m;
+    };
+    const w = H.x1 - H.x0;
+    const len = -H.z0;
+    K.kind('hallfloor', cut(model((k) => {
+      lid(k, w + 0.5, len + 0.4);
+      k.box('metal', 0xb08d4c, w, 0.008, 0.05, 0, 0.007, len / 2 + 0.05, 0, 0, 0, 0);
+    }), this.laid(w, len + 0.1, false)), { fall: 'stays' });
+    K.put('hallfloor', H.x0 + w / 2, 0, -len / 2);
+    {
+      const m = this.laid(H.z1 - 0.12, H.x1 - WALL_X, true);
+      m.position.set(0, 0.006, 0);
+      K.kind('southfloor', cut(model((k) => {
+        lid(k, H.x1 - WALL_X + 0.3, H.z1 + 0.4);
+        k.box('matte', 0x8b8880, H.x1 - WALL_X, 0.28, H.z1 - 0.15, 0, -0.16, 0, 0, 0, 0, 0);
+        k.box('metal', 0xb08d4c, 0.05, 0.008, H.z1 - 0.12, -(H.x1 - WALL_X) / 2, 0.007, 0, 0, 0, 0, 0);
+        // (where the hall's wall turns the corner into this one's)
+        k.box('satin', 0x2a1d15, 0.2, CEIL, 0.3, H.x0 - (H.x1 + WALL_X) / 2 - 0.05, CEIL / 2, 0.11 - 0.06 - H.z1 / 2, 0, 0, 0, 0.008);
+      }), m), { fall: 'stays' });
+      K.put('southfloor', (H.x1 + WALL_X) / 2, 0, 0.06 + H.z1 / 2);
+    }
+    {
+      // The corner: its floor runs on in from the corridor's (under the first few lumps of that), and a post where the two glasses meet
+      const m = this.laid(WALL_X + 0.1, H.z1 - 0.1, false);
+      m.position.set(-0.05, -0.004, 0.05);
+      const ps = m.geometry.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < ps.count; i++) ps.setY(i, ps.getY(i) - (H.z1 / 2 + 0.05) / BAY);
+      K.kind('corner', cut(model((k) => {
+        lid(k, WALL_X + 0.6, H.z1 + 0.4);
+        k.box('matte', 0x8b8880, WALL_X, 0.28, H.z1 - 0.15, 0, -0.17, 0.07, 0, 0, 0, 0);
+        k.box('metal', 0x5b5249, 0.2, CEIL, 0.2, -WALL_X / 2, CEIL / 2, H.z1 / 2, 0, 0, 0, 0.012);
+        k.box('metal', 0x8b7350, 0.05, CEIL, 0.05, -WALL_X / 2 + 0.1, CEIL / 2, H.z1 / 2 - 0.1, 0, Math.PI / 4, 0, 0);
+        // What it opens through, on to the corridor: a beam across over his head, a line of brass along the foot of it
+        k.box('satin', 0x2a1d15, WALL_X + 0.1, 0.2, 0.26, 0, CEIL - 0.1, -H.z1 / 2 + 0.1, 0, 0, 0, 0.01);
+        for (const s of [-1, 1]) k.box('metal', 0xb08d4c, WALL_X + 0.1, 0.02, 0.008, 0, CEIL - 0.185, -H.z1 / 2 + 0.1 + s * 0.131, 0, 0, 0, 0);
+      }), m), { fall: 'stays' });
+      K.put('corner', WALL_X / 2, 0, H.z1 / 2);
+    }
+    const skin = (i: number): string => (Math.floor(i / 2) % 2 ? 'slats' : 'walnut');
+    for (let i = 0; i < 10; i++) this.panel(skin(i), H.x0, H.z0 + 0.75 + i * 1.5, HP);
+    for (let i = 2; i < 12; i++) this.panel(skin(i + 1), H.x1, H.z0 + 0.75 + i * 1.5, -HP);
+    for (const i of [0, 1]) this.panel('slats', H.x0 + 0.75 + i * 1.5, H.z0, 0);
+    for (let i = 0; i < 5; i++) this.panel(skin(i + 1), 5.25 + i * 1.5, 0.22, 0);
+    K.put('gate', H.x1 - 0.02, 0, H.mid, -HP);
+    for (const s of [-1, 1]) this.wall(H.x1 - 0.12, H.x1 + 0.14, 0, CEIL, H.mid + s * 0.86, H.mid + s * 1.5, false);
+    for (let i = 0; i < 10; i++) for (const x of [0.76, 2.24]) K.put('timber', H.x0 + x, CEIL, H.z0 + 0.75 + i * 1.5, 0);
+    for (let i = 0; i < 5; i++) K.put('strip', H.x0 + 1.5, CEIL - 0.03, H.z0 + 1.5 + i * 3, HP);
+    for (let i = 0; i < 7; i++) for (const z of [0.86, 2.26]) K.put('timber', WALL_X + 0.786 + i * 1.571, CEIL, z, HP);
+    for (const x of [5.5, 8.6, 11.7]) K.put('strip', x, CEIL - 0.03, 1.56, 0);
+    for (const x of [0.98, 2.94]) for (const z of [0.75, 2.25]) K.put('timber', x, CEIL, z, Math.PI);
+    K.put('strip', 1.96, CEIL - 0.03, 1.5, HP);
+    // The glass: the last of the corridor's side, and along the south
+    K.put('rails', 0, 0, 1.5, HP);
+    K.put('fin', 0, 0, 1.5, HP);
+    for (const z of [0.75, 2.25]) K.put('pane', 0, 0, z, HP);
+    for (let i = 0; i < 5; i++) K.put('rails', 1.5 + i * 3, 0, H.z1, Math.PI);
+    for (let i = 0; i < 10; i++) {
+      if (i) K.put('fin', i * 1.5, 0, H.z1, Math.PI);
+      K.put('pane', 0.75 + i * 1.5, 0, H.z1, Math.PI);
+    }
+    this.wall(-0.6, H.x1 + 0.4, 0, 3.9, H.z1 - 0.16, H.z1 + 0.4, false);
+    this.wall(H.x1, H.far + 2.4, 0, 3, H.mid - 1.6, H.mid - 1.3, false);
+    this.wall(H.x1, H.far + 2.4, 0, 3, H.mid + 1.3, H.mid + 1.6, false);
+    const shut = this.wall(H.far - 0.03, H.far + 0.3, 0, 3, H.mid - 1.3, H.mid + 1.3, false);
+    // ---- What's in it: the company's pictures, and what the new tenants have left about
+    K.put('art2', H.x0 + 0.045, 1.72, H.mid, HP);
+    K.put('art0', H.x0 + 0.045, 1.72, -6.0, HP);
+    K.put('art3', H.x1 - 0.045, 1.72, -7.5, -HP);
+    K.put('art4', 9.75, 1.72, 0.265, 0);
+    this.stand('sideboard', H.x0 + 0.36, -6.0, HP, 0.44, 1.4, 0.84);
+    this.stand('bench', 9.75, 0.66, 0, 1.7, 0.7, 0.7);
+    this.stand('plinth', 5.3, 0.56, 0, 0.46, 0.46, 1.6);
+    this.stand('planter', H.x1 - 0.5, 2.4, 1, 0.56, 0.56, 1);
+    this.stand('rack', H.x1 - 0.28, -4.4, -HP, 0.34, 1.5, 1.2);
+    this.stand('crate', H.x1 - 0.42, -10.6, HP, 0.6, 0.95, 0.5);
+    this.stand('locker', 17.4, H.mid - 1.03, 0, 1.2, 0.5, 1.95);
+    this.stand('crate', 23.2, H.mid + 0.98, 0, 0.95, 0.6, 0.5);
+    this.stand('crate', 22.1, H.mid + 1.0, 0.06, 0.95, 0.6, 0.5);
+    K.put('exting', 24.4, 0, H.mid - 1.28, 0);
+    K.put('notice', 20.6, 1.62, H.mid - 1.27, 0);
+    // For bullets
+    const at = (x0: number, x1: number, z0: number, z1: number, s = 'wood'): void => this.proxy(x1 - x0, CEIL, z1 - z0, (x0 + x1) / 2, CEIL / 2, (z0 + z1) / 2, s);
+    at(H.x0 - 0.1, H.x0 + 0.02, H.z0, 0.2);
+    at(H.x1 - 0.02, H.x1 + 0.1, H.mid + 0.86, H.z1);
+    at(H.x1 - 0.02, H.x1 + 0.1, H.z0, H.mid - 0.86);
+    at(H.x0, H.x1, H.z0 - 0.1, H.z0 + 0.02);
+    at(4.5, H.x0, 0.14, 0.24);
+    for (const s of [-1, 1]) at(H.x1, H.far, H.mid + s * 1.36 - 0.05, H.mid + s * 1.36 + 0.05, 'concrete');
+    at(H.far, H.far + 0.1, H.mid - 1.3, H.mid + 1.3, 'metal');
+    this.proxy(H.x1, 0.2, H.z1, H.x1 / 2, -0.1, H.z1 / 2, 'carpet');
+    this.proxy(H.x1, 0.2, H.z1, H.x1 / 2, CEIL + 0.12, H.z1 / 2);
+    this.proxy(w, 0.2, len, H.x0 + w / 2, -0.1, -len / 2, 'carpet');
+    this.proxy(w, 0.2, len, H.x0 + w / 2, CEIL + 0.12, -len / 2);
+    this.proxy(L, 0.2, 2.6, H.x1 + L / 2, -0.1, H.mid, 'concrete');
+    this.proxy(L, 0.2, 2.6, H.x1 + L / 2, 2.85, H.mid, 'concrete');
+
+    const parts = new Set<Part>(this.edge);
+    for (const k of K.kinds.values()) for (let i = had.get(k) ?? 0; i < k.parts.length; i++) parts.add(k.parts[i]);
+    // (the rooms behind the lobby's back wall are stood right where the hall is: not there till it isn't)
+    const rooms = [0, 1, 2].flatMap((v) => K.kinds.get(`beyond${v}`)!.parts).filter((p) => p.p.z > H.z0);
+    for (const p of rooms) p.state = GONE;
+    const tower = new THREE.Group();
+    tower.visible = false;
+    this.group.add(tower);
+    this.behind = tower;
+    return {
+      parts,
+      first: () => {
+        const some = new Set(parts);
+        // (and the slabs and columns, a good way on: it's them keeping the sun off the walls)
+        for (const [n, k] of K.kinds) for (const p of k.parts) if (p.p.z > H.mid - 10 ? p.p.x > DEEP - 1.5 || /^(slab|column)/.test(n) : p.p.z > H.mid - 50 && /^(slab|column)/.test(n)) some.add(p);
+        return some;
+      },
+      door,
+      shut,
+      tower,
+      close: () => {
+        if (!this.hallsOpen) return;
+        this.hallsOpen = false;
+        tower.visible = true;
+        for (const p of parts) if (p.p.x > DEEP + 0.2) {
+          p.state = GONE;
+          p.kind.dirty = true;
+        }
+        for (const p of rooms) {
+          p.state = STILL;
+          p.kind.dirty = true;
+        }
+      }
+    };
+  }
+  /** What's the other side of all that, for when it's not there. */
+  private behind!: THREE.Group;
 
   // -------------------------------------------------------------- the frame
 
-  /** Down behind the lift, for as far as there's anything to see before the dust. */
+  /** Down behind the corner, for as far as there's anything to see before the dust. */
   private depths(): void {
-    const back = model((k) => {
+    this.behind.add(model((k) => {
       k.box('matte', 0x77736b, DEEP + 4.4, 9, 0.3, DEEP / 2 + 2, -4.9, 2.9, 0, 0, 0, 0);
       k.box('matte', 0x5f5b55, 7, 24, 0.3, 13.6, 3, 2.92, 0, 0, 0, 0);
-    });
-    this.group.add(back);
+    }));
   }
 
   /** The rest of the tower, past the last of the rooms there are: storey over storey of it, however much of this side of it's gone. There's no daylight that way. */
@@ -1979,7 +2204,7 @@ export class TopFloorBuilder {
       const p = new THREE.Mesh(g, mat);
       p.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
       p.rotation.y = Math.atan2(-(z1 - z0), x1 - x0);
-      this.group.add(p);
+      this.behind.add(p);
     };
     const a = -INNER.at * BAY + 0.09;
     const b = -(INNER.at + INNER.n) * BAY - 0.09;
@@ -2058,7 +2283,7 @@ export class TopFloorBuilder {
 
   // -------------------------------------------------- the end of it, the stairs, the roof
 
-  private stairs(): { stairDoor: THREE.Group; topDoor: THREE.Group; roof: THREE.Group; exitGlow: THREE.Mesh } {
+  private stairs(): { stairDoor: THREE.Group; exitGlow: THREE.Mesh } {
     const S = STAIR;
     const zTop = TOP_DOOR_Z;
     const shell = model((k) => {
@@ -2245,77 +2470,7 @@ export class TopFloorBuilder {
     exitGlow.position.set(1.85, S.rise + 1.06, zTop + 0.09);
     this.group.add(exitGlow);
 
-    // The roof: enough of it for the look he gets
-    const roof = model((k) => {
-      k.box('matte', 0x77736c, 100, 0.3, 90, 40, S.rise - 0.16, zTop - 45, 0, 0, 0, 0);
-      k.box('matte', 0x77736c, 100, 0.3, Math.abs(zTop) + 24, 51.2, S.rise - 0.16, zTop / 2 + 12, 0, 0, 0, 0);
-      for (const [x, z, w, d] of [[-9.6, zTop - 45, 0.4, 90]] as const) k.box('matte', 0x8b8881, w, 0.7, d, x, S.rise + 0.2, z, 0, 0, 0, 0);
-      // Joints in it, a yellow line to the runway, lamps along that
-      for (let i = 0; i < 18; i++) k.box('matte', 0x4e4b46, 60, 0.004, 0.05, 20, S.rise, zTop - 4 - i * 5, 0, 0, 0, 0);
-      for (let i = 0; i < 12; i++) k.box('matte', 0x4e4b46, 0.05, 0.004, 90, -5 + i * 5, S.rise, zTop - 45, 0, 0, 0, 0);
-      for (let i = 0; i < 22; i++) k.box('matte', 0xd8a02a, 0.2, 0.006, 2.2, 6.5, S.rise + 0.002, zTop - 2 - i * 4, 0, 0, 0, 0);
-      for (let i = 0; i < 12; i++) {
-        k.cyl('metal', 0x5b636b, 0.09, 0.12, 0.2, 14, S.rise + 0.1, zTop - 6 - i * 7, 0, 0, 0, 12);
-        k.ball('glow', 0xffd48a, 0.09, 14, S.rise + 0.24, zTop - 6 - i * 7);
-      }
-      const r = dice(29);
-      const y0 = S.rise;
-      // Patched and repatched; standing water in the low places, with the morning in it
-      for (let i = 0; i < 26; i++) k.box('matte', [0x6b6761, 0x827e76, 0x5f5b55][i % 3], 1.5 + r() * 5, 0.004, 1.5 + r() * 5, -7 + r() * 34, y0 + 0.001 + i * 0.0004, zTop - 3 - r() * 60, 0, r() * 0.3, 0, 0);
-      for (const [x, z, w, d] of [[-2.4, -13, 2.6, 5], [1.4, -22, 3.4, 4], [-3.6, -31, 2.4, 7], [4.6, -34, 4, 3.4], [9, -16, 3, 2.2]] as const) {
-        for (let i = 0; i < 6; i++) k.cyl('metal', 0x8d8078, 1, 1, 0.004, x + (r() - 0.5) * w * 0.6, y0 + 0.013 + i * 0.0006, zTop + z + (r() - 0.5) * d * 0.6, 0, r() * 3, 0, 22, false);
-      }
-      // The parapet's cap and its rail
-      k.box('metal', 0x9aa0a4, 0.56, 0.05, 90, -9.6, y0 + 0.57, zTop - 45, 0, 0, 0, 0);
-      for (const y of [0.85, 1.15]) k.cyl('metal', 0x8a9096, 0.022, 0.022, 90, -9.6, y0 + y, zTop - 45, HP, 0, 0, 8);
-      for (let i = 0; i < 46; i++) k.cyl('metal', 0x8a9096, 0.02, 0.02, 0.62, -9.6, y0 + 0.87, zTop - 1 - i * 2, 0, 0, 0, 7);
-      // Ducts along to the units, on their feet, with the bends in them
-      const duct = (x: number, z0: number, z1: number, h: number): void => {
-        const L = z0 - z1;
-        k.box('metal', 0xa2a9ae, 0.8, 0.62, L, x, y0 + h, zTop + (z0 + z1) / 2, 0, 0, 0, 0.01);
-        for (let i = 0; i <= L / 1.5; i++) {
-          k.box('metal', 0x7f878c, 0.86, 0.68, 0.04, x, y0 + h, zTop + z0 - i * 1.5, 0, 0, 0, 0);
-          if (i % 2) for (const q of [-1, 1]) k.box('satin', 0x3a4046, 0.05, h, 0.05, x + q * 0.38, y0 + h / 2, zTop + z0 - i * 1.5, 0, 0, 0, 0);
-        }
-      };
-      duct(-6.2, -11.5, -26, 0.75);
-      duct(-6.2, -31, -44, 0.75);
-      k.box('metal', 0xa2a9ae, 3.4, 0.62, 0.8, -7.6, y0 + 0.75, zTop - 26.2, 0, 0, 0, 0.01);
-      for (const x of [-3.9, -3.62, -3.4]) k.cyl('satin', x < -3.8 ? 0x8f2a20 : 0xb0b6ba, 0.05, 0.05, 44, x, y0 + 0.2, zTop - 30, HP, 0, 0, 9);
-      for (let i = 0; i < 15; i++) k.box('satin', 0x3a4046, 0.9, 0.06, 0.1, -3.64, y0 + 0.12, zTop - 9 - i * 3, 0, 0, 0, 0);
-      // Vents, hatches, a run of cowls
-      for (const [x, z] of [[3.6, -8.6], [-1.2, -18.5], [8.8, -24], [2.2, -29], [11.5, -10]] as const) {
-        k.cyl('metal', 0x9aa2a8, 0.2, 0.2, 0.8, x, y0 + 0.4, zTop + z, 0, 0, 0, 16);
-        k.cyl('metal', 0x8a9298, 0.02, 0.36, 0.22, x, y0 + 0.98, zTop + z, 0, 0, 0, 18);
-        k.cyl('satin', 0x2f3337, 0.31, 0.31, 0.04, x, y0 + 0.86, zTop + z, 0, 0, 0, 18);
-      }
-      // The mast: lattice, its guys, a red lamp at the head and dishes part way up
-      const mx = -7.4;
-      const mz = zTop - 37;
-      for (const [ax, az] of [[-0.3, -0.3], [0.3, -0.3], [0.3, 0.3], [-0.3, 0.3]]) k.rod('metal', 0xb04a3a, [mx + ax, y0, mz + az], [mx + ax * 0.3, y0 + 17, mz + az * 0.3], 0.035, 6);
-      for (let i = 0; i < 17; i++) {
-        const w0 = 0.3 * (1 - 0.7 * (i / 17));
-        const w1 = 0.3 * (1 - 0.7 * ((i + 1) / 17));
-        const c = Math.floor(i / 3) % 2 ? 0xd8d4c8 : 0xb04a3a;
-        for (const [ax, az, bx, bz] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]]) k.rod('metal', c, [mx + ax * w0, y0 + i, mz + az * w0], [mx + bx * w1, y0 + i + 1, mz + bz * w1], 0.014, 5);
-      }
-      for (const [gx, gz] of [[5, 4], [5, -5], [-1.8, 7]]) k.rod('satin', 0x22262b, [mx, y0 + 13, mz], [mx + gx, y0, mz + gz], 0.012, 4);
-      k.ball('glow', 0xff4030, 0.16, mx, y0 + 17.2, mz);
-      for (const [y, a] of [[7.5, 0.4], [9.6, 2.2]]) {
-        k.cyl('satin', 0xe4e2da, 0.62, 0.62, 0.2, mx + Math.cos(a) * 0.5, y0 + y, mz + Math.sin(a) * 0.5, HP, 0, a + HP, 24);
-      }
-      for (let i = 0; i < 6; i++) k.box('satin', 0xe4e2da, 0.24, 1.5, 0.12, mx + Math.cos(i) * 0.42, y0 + 14.4, mz + Math.sin(i) * 0.42, 0, -i, 0, 0.02);
-    });
-    for (const [x, z, a] of [[-6.3, -9.4, HP], [-6.4, -28.6, HP], [6.8, -13, 0.1], [22, -20, 0.2], [13.5, -30, HP]] as const) {
-      const u = this.plantUnit();
-      u.position.set(x, S.rise, zTop + z);
-      u.rotation.y = a;
-      roof.add(u);
-    }
-    kitIn(roof);
-    roof.visible = false;
-    this.group.add(roof);
-    return { stairDoor, topDoor, roof, exitGlow };
+    return { stairDoor, exitGlow };
   }
 
   // --------------------------------------------------------------- outside

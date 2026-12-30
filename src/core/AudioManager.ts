@@ -195,6 +195,8 @@ interface Track {
   /** Kept to one stretch of itself (holdTrackMusic). */
   hold: { from: number; to: number; back: number } | null;
   holding: { src: AudioBufferSourceNode; gain: GainNode; at: number } | null;
+  /** Where in the song it was set going from, and when (the audio clock). */
+  from: { at: number; when: number } | null;
 }
 
 export class AudioManager {
@@ -5342,9 +5344,11 @@ export class AudioManager {
    * `loopEnd` fade into the ones just before `loopStart`, so what plays
    * into the jump is what played into that point the first time. Calling
    * it while the same song's going does nothing. `startAt` skips into the
-   * song that far (seconds) the first time through.
+   * song that far (seconds) the first time through. `cue`: it's timed to
+   * something, so if it's late in loading it comes in where it would have
+   * got to by then.
    */
-  startTrackMusic(url: string, loopStart: number, loopEnd: number, level = 0.6, fadeIn = 0, startAt = 0): void {
+  startTrackMusic(url: string, loopStart: number, loopEnd: number, level = 0.6, fadeIn = 0, startAt = 0, cue = false): void {
     if (!this.ctx) return;
     const ctx = this.ctx;
     if (ctx.state === 'suspended') void ctx.resume();
@@ -5356,8 +5360,9 @@ export class AudioManager {
     const out = ctx.createGain();
     out.gain.value = level;
     out.connect(this.musicBus);
-    const t: Track = { src: null, out, url, buf: null, gain: null, loopStart, loopEnd, hold: null, holding: null };
+    const t: Track = { src: null, out, url, buf: null, gain: null, loopStart, loopEnd, hold: null, holding: null, from: null };
     this.track = t;
+    const asked = ctx.currentTime;
     const load = this.loadTrack(url, loopStart, loopEnd);
     load
       .then((buf) => {
@@ -5371,7 +5376,7 @@ export class AudioManager {
           out.gain.linearRampToValueAtTime(level, now + fadeIn);
         }
         if (t.hold) this.playHold(t, 0.05);
-        else this.playTrack(t, Math.min(startAt, Math.max(0, buf.duration - 0.05)), 0);
+        else this.playTrack(t, Math.min(startAt + (cue ? ctx.currentTime - asked : 0), Math.max(0, buf.duration - 0.05)), 0);
       })
       .catch((err) => {
         // Forget the failed load, so the next time the song's wanted it's fetched again
@@ -5403,6 +5408,16 @@ export class AudioManager {
     src.start(0, at);
     t.src = src;
     t.gain = gain;
+    t.from = { at, when: ctx.currentTime };
+  }
+
+  /** How far into the song that's playing it's got, as it's heard (seconds); −1 with none, or none started yet. */
+  trackTime(): number {
+    const t = this.track;
+    if (!t?.from || !t.src || !this.ctx || this.ctx.state !== 'running') return -1;
+    const at = t.from.at + this.ctx.currentTime - t.from.when - (this.ctx.outputLatency || 0);
+    const end = t.src.loopEnd;
+    return t.src.loop && at > end ? t.src.loopStart + ((at - end) % (end - t.src.loopStart)) : at;
   }
 
   /** Lets one of a song's players go, down over `fade` seconds. */
@@ -5499,6 +5514,33 @@ export class AudioManager {
     });
   }
 
+  private cuts = new Map<string, [from: number, to: number]>();
+
+  /** A stretch of a song left out of it, `from` to `to` (seconds into the file), the same beat of the bar either end: said before it's first wanted. Where it starts and loops are counted in what's left. */
+  cutTrack(url: string, from: number, to: number): void {
+    this.cuts.set(url, [from, to]);
+  }
+
+  /** The song without that in it: the last of what's before run into the last of what led up to what's after. */
+  private without(buf: AudioBuffer, from: number, to: number): AudioBuffer {
+    const sr = buf.sampleRate;
+    const a = Math.round(from * sr);
+    const gap = Math.round(to * sr) - a;
+    const out = this.ctx!.createBuffer(buf.numberOfChannels, buf.length - gap, sr);
+    const F = Math.round(0.02 * sr);
+    for (let c = 0; c < out.numberOfChannels; c++) {
+      const s = buf.getChannelData(c);
+      const d = out.getChannelData(c);
+      d.set(s.subarray(0, a));
+      d.set(s.subarray(a + gap), a);
+      for (let i = 0; i < F; i++) {
+        const w = ((i + 0.5) / F) * (Math.PI / 2);
+        d[a - F + i] = s[a - F + i] * Math.cos(w) + s[a + gap - F + i] * Math.sin(w);
+      }
+    }
+    return out;
+  }
+
   private loadTrack(url: string, loopStart: number, loopEnd: number): Promise<AudioBuffer> {
     const ctx = this.ctx!;
     let load = this.tracks.get(url);
@@ -5510,7 +5552,9 @@ export class AudioManager {
           return r.arrayBuffer();
         })
         .then((b) => ctx.decodeAudioData(b))
-        .then((buf) => {
+        .then((whole) => {
+          const cut = this.cuts.get(url);
+          const buf = cut ? this.without(whole, ...cut) : whole;
           // The seam: the tail into the loop's end crossfaded with what led into its start
           const sr = buf.sampleRate;
           const ls = Math.round(loopStart * sr);

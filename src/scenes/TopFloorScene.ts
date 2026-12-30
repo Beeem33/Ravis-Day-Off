@@ -3,10 +3,11 @@ import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
 import { CameraFX } from '../core/CameraFX';
+import { RUN_DROP, RUN_FROM, RunSong } from '../core/RunSong';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import { DUE, FLY, GONE, REST, STILL, bake, burnsNear, kitLight, sagAt, scorch, type Part } from '../environment/BreakKit';
 import { CollapseDust } from '../fx/CollapseDust';
-import { BAY, BAYS, CEIL, DEEP, END_Z, INNER, ROOF_UNDER, SECTIONS, STAIR, SUN2, TOP_DOOR_Z, TopFloorBuilder, WALL_X, WIDE, backAt, innerAt, type Gate, type HallDoor, type Lane, type Section, type TopFloorData } from '../environment/TopFloorBuilder';
+import { BAY, BAYS, CEIL, DEEP, END_Z, HALL, INNER, ROOF_UNDER, SECTIONS, STAIR, SUN2, TOP_DOOR_Z, TopFloorBuilder, WALL_X, WIDE, backAt, innerAt, type Gate, type HallDoor, type Lane, type Section, type TopFloorData } from '../environment/TopFloorBuilder';
 import { DAWN_HAZE } from '../environment/Level18Roof';
 import { Beams, Embers, Haze, Motes, Scraps, Sprinklers, pageMaterial } from '../fx/GalleryBits';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
@@ -29,24 +30,27 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { CombatScene } from './CombatScene';
 
 /**
- * TopFloorScene — a level of its own to try out (the menu's level select
- * only): out of Level 18's lifts there's one more floor before the roof, a
- * corridor of glass down the whole side of the tower with the sun coming up
- * through it. Ravi's coworkers have it already: they've taken Camo Company's
- * building off them, and they're sat about in their kit, pleased with it.
+ * TopFloorScene — Level 18 part three, though it comes before part two: out
+ * of the lifts' control room there's one more floor before the roof. A
+ * passage, a hall, along the south side's glass and round the corner; and
+ * there's a corridor of glass down the whole side of the tower with the sun
+ * coming up through it. Ravi's coworkers have it already: they've taken Camo
+ * Company's building off them, and they're sat about in their kit, pleased
+ * with it.
  *
  * Then the helicopter comes up alongside. It shoots the place to pieces, its
  * own men with it; its rockets take the floor out behind him, and the end of
  * the building starts coming after him along the corridor. From there he
  * runs: whichever way is still there, over what's fallen, under what
- * hasn't yet, to the stairs at the far end.
+ * hasn't yet, to the stairs at the far end, and up them to the roof
+ * (Level18RoofScene). Its music's cued to that: RunSong.
  *
  * Nothing's written up on the screen to tell him what to do. What happens
  * does that: it happens well ahead of him, where he can see it and see what
  * it's left him (a way that's shut, a hole, the one opening with light in
  * it), with the time to do something about it.
  *
- * Everything's measured along the corridor in metres from the lifts (`s`,
+ * Everything's measured along the corridor in metres from the corner (`s`,
  * which is −z). `front` is how far the floor's gone.
  */
 
@@ -247,7 +251,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private hud!: FPSHUD;
   private caption!: Caption;
   private dead = false;
-  private phase: 'lift' | 'calm' | 'run' | 'blown' | 'stairs' | 'roof' | 'done' = 'lift';
+  private phase: 'door' | 'calm' | 'run' | 'blown' | 'stairs' | 'top' = 'door';
   private phaseT = 0;
   private shake = 0;
   private warmLeft = 4;
@@ -366,13 +370,15 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private objectiveEl!: HTMLElement;
   private reticle!: HTMLElement;
   private ring!: HTMLElement;
-  private endEl!: HTMLElement;
   private unsubs: (() => void)[] = [];
   private exposure0 = 1.05;
   private clip0 = false;
   private clickHandler = (): void => this.again();
   private keyHandler = (e: KeyboardEvent): void => this.onKey(e);
-  private readonly doorNow = { stair: 0, top: 0, stairTo: 0, topTo: 0 };
+  /** The doors: how far open they are, and how far they're meant to be: the one to the stairs, and the one he comes in by. */
+  private readonly doorNow = { stair: 0, stairTo: 0, in: 0, inTo: 0 };
+  /** He's been round the corner. */
+  private seen = false;
 
   constructor(ctx: GameContext, checkpoint = 0) {
     super(ctx);
@@ -418,7 +424,9 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.world.addBody(b);
       return b;
     };
-    slab(0, DEEP, 0, 0, 3);
+    slab(0, HALL.x1, 0, 0, HALL.z1);
+    slab(HALL.x0, HALL.x1, 0, HALL.z0, 0);
+    slab(HALL.x1, HALL.far + 2, 0, HALL.mid - 1.3, HALL.mid + 1.3);
     slab(STAIR.x0, STAIR.x1, 0, END_Z, STAIR.foot);
 
     // ---- Every loose part, in the order the end of the building gets to it
@@ -426,7 +434,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     for (const k of L.kit.kinds.values()) {
       if (k.o.fall === 'stays') continue;
       for (const p of k.parts) {
-        if (p.state === GONE) continue;
+        // (the way in stays put)
+        if (p.state === GONE || L.halls.parts.has(p)) continue;
         const s = -p.p.z;
         const f = k.o.fall;
         if (f === 'frame') {
@@ -478,7 +487,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
     // ---- Him
     const from = FROM[this.checkpoint];
-    this.player = new FPSPlayer(this.checkpoint ? V(2.1, 0, -from) : V(5, 0, 1.45), 0, input, audio, bus);
+    this.player = new FPSPlayer(this.checkpoint ? V(2.1, 0, -from) : V(HALL.far + 1.35, 0, HALL.mid), this.checkpoint ? 0 : HP, input, audio, bus);
     const p = this.player;
     p.ground = L.ground;
     p.noLift = 0.6;
@@ -582,6 +591,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       }),
       bus.on(Events.PlayerDied, () => {
         this.dead = true;
+        audio.stopTrackMusic(0.8);
         this.uzis.shown = false;
         this.caption.hush();
         this.setObjective('CLICK TO TRY AGAIN');
@@ -596,6 +606,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.air = audio.windLoop(0.4);
     this.air.set(0);
     input.requestPointerLock();
+    RunSong.ready(audio);
     this.script();
     this.start();
   }
@@ -604,6 +615,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     for (const u of this.unsubs) u();
     document.removeEventListener('click', this.clickHandler);
     document.removeEventListener('keydown', this.keyHandler);
+    this.ctx.audio.stopTrackMusic(0.4);
     this.heli?.stop();
     this.rumble?.stop();
     this.air?.stop();
@@ -687,12 +699,31 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private rifleMost = 0;
   private readonly kitOf = new Map<Enemy, { fine: THREE.Object3D[]; big: THREE.Object3D[]; near: boolean; cast: boolean }>();
   private tidyT = 0;
+  private inPassage: Set<Part> | null = null;
+  private apart = false;
+  private left: Man[] = [];
+
+  /** Not drawn, or drawn: him, and whatever he's got. */
+  private unseen(m: Man, on: boolean): void {
+    const near = this.kitOf.get(m.e)!;
+    const fine = new Set(near.fine);
+    for (const g of [m.e.root, m.gun, m.tube, ...Object.values(m.prop)]) g?.traverse((o) => o.layers.set(on || (fine.has(o) && !near.near) ? FAR_OFF : 0));
+  }
 
   /** What nobody could see the want of, left out: the buttons on somebody thirty metres off; shadows that far away; what's left of whoever's gone down with the floor behind. */
   private tidy(dt: number): void {
     if ((this.tidyT -= dt) > 0) return;
     this.tidyT = 0.25;
     const ps = this.ps;
+    // (whoever's along the glass, while he's still in the halls behind it: they'll be there when he's round the corner)
+    const me = this.player.position;
+    const apart = this.phase === 'door' || (this.phase === 'calm' && me.x > HALL.x0 - 0.2 && me.z < -4);
+    if (apart !== this.apart) {
+      this.apart = apart;
+      if (apart) this.left = [...this.manOf.values()].filter((m) => m.e.position.x < HALL.x0 - 0.4 && m.e.position.z < 0);
+      for (const m of this.left) this.unseen(m, apart);
+      if (!apart) this.left = [];
+    }
     for (const [e, k] of this.kitOf) {
       const m = this.manOf.get(e)!;
       if (m.mode === 'off') continue;
@@ -700,7 +731,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       const near = Math.abs(s - ps) < 15;
       if (near !== k.near) {
         k.near = near;
-        for (const o of k.fine) o.layers.set(near ? 0 : FAR_OFF);
+        if (!this.left.includes(m)) for (const o of k.fine) o.layers.set(near ? 0 : FAR_OFF);
       }
       const cast = s > ps - 9 && s < ps + 26;
       if (cast === k.cast) continue;
@@ -725,10 +756,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       <div class="tf-flash" style="position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 50%, rgba(255,232,196,0.95), rgba(255,176,96,0.4) 60%, rgba(255,140,60,0.12) 100%)"></div>
       <div class="intro-letterbox"><span class="lb-top"></span><span class="lb-bot"></span></div>
       <div class="intro-objective"></div>
-      <div class="tf-end" style="position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:'Segoe UI',Arial,sans-serif;color:#2a1d12;text-align:center">
-        <div style="font-size:52px;font-weight:800;letter-spacing:.14em">THE ROOF</div>
-        <div style="font-size:16px;letter-spacing:.2em;opacity:.75">WHAT WAS THE TOP FLOOR IS NOW THE GROUND FLOOR</div>
-      </div>
       <div class="intro-fade" style="opacity:1"></div>`;
     this.ctx.uiRoot.appendChild(el);
     this.ui = el;
@@ -736,7 +763,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.flashEl = el.querySelector('.tf-flash')!;
     this.letterbox = el.querySelector('.intro-letterbox')!;
     this.objectiveEl = el.querySelector('.intro-objective')!;
-    this.endEl = el.querySelector('.tf-end')!;
     this.fadeEl = el.querySelector('.intro-fade')!;
     if (!document.getElementById('tf-css')) {
       const s = document.createElement('style');
@@ -792,12 +818,11 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   private again(): void {
     if (this.dead) this.ctx.bus.emit(Events.RestartTopfloor, { checkpoint: this.checkpoint });
-    else if (this.phase === 'done' && this.phaseT > 2.5) this.ctx.bus.emit(Events.ReturnToMenu);
   }
 
   private onKey(e: KeyboardEvent): void {
     if (this.dead && e.code === 'Escape') this.ctx.bus.emit(Events.ReturnToMenu);
-    else if ((this.dead || this.phase === 'done') && (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR')) this.again();
+    else if (this.dead && (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR')) this.again();
   }
 
   private go(phase: TopFloorScene['phase']): void {
@@ -813,16 +838,22 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.fade(0, 0.9);
     const cp = this.checkpoint;
     if (cp === 0) {
-      this.go('lift');
+      this.go('door');
       p.cinematic = true;
       this.cinema(true);
       this.room = audio.officeRoom();
       this.room.set(0.5);
       this.populate(0);
-      this.later(0.9, () => audio.elevatorDing());
-      this.later(1.2, () => audio.elevatorDoors(1.3));
-      this.later(2.3, () => this.say('RAVI', 'Top floor. One set of stairs, then the roof.', 1.5));
-      this.later(2.9, () => {
+      this.level.halls.shut.disabled = true;
+      this.later(0.45, () => {
+        this.doorNow.inTo = 1;
+        audio.doorOpen();
+      });
+      for (const at of [0.75, 1.2, 1.65]) this.later(at, () => audio.footstep(false, false));
+      this.later(1.9, () => (this.doorNow.inTo = 0));
+      this.later(1.7, () => this.say('RAVI', 'Top floor. One set of stairs, then the roof.', 1.5));
+      this.later(2.2, () => {
+        this.level.halls.shut.disabled = false;
         p.cinematic = false;
         this.cinema(false);
         this.go('calm');
@@ -831,8 +862,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       return;
     }
     // Already going: everything behind him's gone, the lights with it
-    this.level.lift.l.p.x -= 1.15;
-    this.level.lift.r.p.x += 1.15;
+    this.level.halls.close();
     this.cinema(false);
     this.uzis.shown = true;
     this.uzis.raise = 1;
@@ -848,6 +878,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.alarm = 1;
     if (cp === 1) this.theBlast(true);
     else {
+      this.later(0.05, () => RunSong.start(audio, 0.45));
       this.later(0.5, () => {
         this.boom(V(3, 1.2, -(this.ps - 9)), 4, V(0, 0, -1));
         this.running = true;
@@ -1013,6 +1044,9 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.uzis.shown = false;
     const B = { t: 0, s, yaw: again ? BACK : Math.atan2(Math.sin(p.yaw), Math.cos(p.yaw)), pitch: again ? -0.1 : p.pitch, out: again ? 0.01 : 0.7, hold: again ? 2.5 : 3.8, home: 0.55, on: 0 };
     this.back = B;
+    // (the song's from half a minute in: that much of it, and it drops as he's let go)
+    const all = B.out + B.hold + B.home;
+    this.later(Math.max(0.05, all - (RUN_DROP - RUN_FROM)), () => RunSong.start(audio, all - B.t));
     this.shipMode = 'behind';
     this.ship.hurry = 3.4;
     if (again) this.ship.put(V(-9.4, 3.2, -(s - 12.5)), -HP - 0.35);
@@ -1043,6 +1077,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.room?.stop();
       this.room = null;
       this.go('run');
+      this.level.halls.close();
       this.running = true;
       this.front = Math.max(this.front, s - 20);
       audio.towerCollapse(12);
@@ -1073,8 +1108,11 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const B = this.back!;
     const p = this.player;
     B.t += dt;
-    const t = B.t;
     const away = B.out + B.hold;
+    // (it's the song that says when, if a frame or two's been dropped on the way)
+    const song = this.ctx.audio.trackTime();
+    if (song >= 0) B.t += clamp(song - RUN_DROP + away + B.home - B.t, -dt * 0.3, dt * 0.5);
+    const t = B.t;
     // At the helicopter first; and then, once it's hit, straight down the corridor at what's coming up it
     const onIt = this.running ? (B.on = Math.min(1, B.on + dt / 0.55)) : 0;
     const at = THREE.MathUtils.lerp(BACK, Math.PI - 0.07, smooth(onIt));
@@ -1906,8 +1944,11 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.later(1.9, () => (this.doorNow.stairTo = 0));
     this.later(2.25, () => {
       this.ctx.audio.stairDoorBang();
+      this.ctx.audio.stopTrackMusic(1.1);
       this.shake = 0.9;
     });
+    // (flat on his back, getting his breath: he can be up those stairs in a second and a half)
+    this.later(3.1, () => this.say('RAVI', 'I am never… taking the lift… again.', 1.3));
   }
   private readonly blownFrom = V();
   private blownYaw = 0;
@@ -1945,50 +1986,30 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       p.pitch = 0;
       this.cinema(false);
       this.uzis.shown = true;
-      this.later(0.4, () => this.say('RAVI', 'I am never… taking the lift… again.', 1.5));
     }
   }
 
-  /** The door at the top: his shoulder to it, and the morning. */
-  private outOnTheRoof(): void {
+  /** The door at the top: the last couple of steps to it in the dark, and the next thing's the roof. */
+  private toTheRoof(): void {
     const p = this.player;
-    this.go('roof');
-    this.level.roof.visible = true;
-    this.power = 1;
-    this.doorNow.topTo = 1;
+    this.go('top');
     p.cinematic = true;
     this.cinema(true);
     this.uzis.shown = false;
-    this.ctx.audio.stairDoorBang();
-    this.shake = 0.5;
     this.blownFrom.copy(p.position);
     this.blownYaw = p.yaw;
-    this.air?.set(0.5);
-    this.later(1.5, () => this.say('RAVI', 'There you are.', 1.4));
-    this.later(4.4, () => this.fade(1, 1.8, '#fff6e6'));
-    this.later(6.4, () => {
-      this.go('done');
-      this.endEl.style.display = 'flex';
-      this.endEl.style.zIndex = '3';
-      this.caption.hush();
-    });
-    this.later(11, () => this.ctx.bus.emit(Events.ReturnToMenu));
+    this.fade(1, 0.75);
+    this.later(1, () => this.ctx.bus.emit(Events.Level18Roof));
   }
 
-  private stepRoof(dt: number): void {
+  private stepTop(dt: number): void {
     const p = this.player;
-    const t = this.phaseT;
-    const k = smooth((t - 0.25) / 3.2);
-    p.position.lerpVectors(this.blownFrom, V(1.85, STAIR.rise, TOP_DOOR_Z - 4.4), k);
+    const k = smooth(this.phaseT / 0.9);
+    p.position.lerpVectors(this.blownFrom, V(1.85, STAIR.rise, TOP_DOOR_Z + 0.55), k);
     p.position.y = STAIR.rise;
-    const to = 0.42 * smooth((t - 0.8) / 2.6);
-    p.yaw += (Math.atan2(Math.sin(to - p.yaw), Math.cos(to - p.yaw))) * Math.min(1, dt * 3.5);
-    p.pitch += (0.02 - p.pitch) * Math.min(1, dt * 3);
+    p.yaw = this.blownYaw + Math.atan2(Math.sin(-this.blownYaw), Math.cos(-this.blownYaw)) * k;
+    p.pitch += (0 - p.pitch) * Math.min(1, dt * 6);
     p.update(dt, []);
-    p.camera.position.y += Math.sin(t * 8.5) * 0.02 * (k > 0 && k < 1 ? 1 : 0);
-    // What's left of the floor below, going up past the edge of the roof
-    if (R() < dt * 9) this.particles.smokeColumn(V(-11.5 - R() * 2, STAIR.rise - 2, TOP_DOOR_Z - 1 - R() * 9), 1.5 + R() * 1.4, 3);
-    if (R() < dt * 5) this.embers.spawn(-10.5, STAIR.rise - 1, TOP_DOOR_Z - 6 - R() * 18, 1.6, 3);
   }
 
   // ================================================================ things going off
@@ -2451,7 +2472,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private stepFront(dt: number): void {
     const kit = this.level.kit;
     const sag = kitLight.uSag.value;
-    if (this.running && this.phase !== 'roof') {
+    if (this.running) {
       // It goes down under its own weight, for a way ahead of where it's gone: more of it while he's stood watching
       sag.x = this.front;
       sag.y += ((this.back ? 6.5 : 5) - sag.y) * Math.min(1, dt * 2);
@@ -2647,7 +2668,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       this.particles.smokeColumn(at, 1.1, 2.2);
     }
     const d = sh.pos.distanceTo(p.camera.position);
-    this.heli?.setDistance(this.shipMode === 'wreck' ? 400 : this.phase === 'stairs' || this.phase === 'roof' ? 400 : d * 1.6);
+    this.heli?.setDistance(this.shipMode === 'wreck' ? 400 : this.phase === 'stairs' || this.phase === 'top' ? 400 : d * 1.6);
     // The wind off its blades, in through whatever glass there isn't
     const wash = clamp(1.2 - Math.abs(sh.pos.y - 2.4) / 16, 0, 1) * (this.shipMode === 'wreck' ? 0 : 1);
     this.wash += (wash - this.wash) * Math.min(1, dt);
@@ -3292,7 +3313,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     }
     // (on the floor as it is: it's going down)
     e.position.y = -sagAt(e.position.z);
-    if (m.near && near < m.near.d) {
+    // (not through the wall, while he's still on his way round to them)
+    if (m.near && near < m.near.d && (this.phase !== 'calm' || (p.position.x < DEEP && p.position.z < 0.4))) {
       const fn = m.near.fn;
       m.near = null;
       fn();
@@ -3479,6 +3501,14 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       const pair = (a: Man | null, b: Man | null, say: ActName, hear: ActName, len: number, off: number): void => {
         if (a && b) this.pairs.push({ a, b, say, hear, len, off });
       };
+      // In the passage: one with his back to the wall and his breakfast, one holding the other wall up; and by the crates in the hall, one asleep
+      add(20.6, -(HALL.mid + 1.04), 0, 'floor');
+      add(18.9, -(HALL.mid - 0.96), Math.PI, 'wall');
+      add(HALL.x1 - 0.26, 8.9, HP, 'doze');
+      // Two of them talking in the light at the end of it; two more at the south side's glass
+      pair(add(12.95, 2.9, -0.35, 'chat'), add(13.5, 4.35, Math.PI - 0.35, 'chatBack'), 'chat', 'chatBack', 4.6, 2);
+      add(7.7, 0.66 - HALL.z1, Math.PI * 0.97, 'rail');
+      add(6.55, 0.66 - HALL.z1, Math.PI * 1.08, 'point');
       // On the sofas: one of them well back in it, the other telling him all about it
       const boss = add(9.16, 5.02, HP, 'lounge', { seat: 0.5 }, 'MARCUS');
       pair(add(9.12, 4.16, HP, 'tell', { seat: 0.48 }, 'OWEN'), add(7.75, 7.55, -2.5, 'listen', { seat: 0.42 }, 'NIKHIL'), 'tell', 'listen', 5.2, 1);
@@ -3931,7 +3961,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       if (R() < dt * 1.6) this.particles.smokeColumn(f.at.clone().setY(1.7), f.size * 0.8, 1.2);
       if (R() < dt * 9 * f.size) this.embers.spawn(f.at.x + (R() - 0.5) * f.size, 0.4, f.at.z + (R() - 0.5) * f.size, 1.8, 0.8);
     }
-    if (this.phase === 'stairs' || this.phase === 'roof' || (this.phase === 'blown' && this.phaseT > 1)) {
+    if (this.phase === 'stairs' || this.phase === 'top' || (this.phase === 'blown' && this.phaseT > 1)) {
       const [a, b] = this.fireLights;
       a.color.setHex(0xffdcae);
       a.position.set(STAIR.x0 + 0.5, 2.5, STAIR.foot - 0.6);
@@ -3983,8 +4013,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const L = this.level;
     kitLight.uPower.value += (this.power - kitLight.uPower.value) * Math.min(1, dt * (this.power ? 3 : 14));
     // (coming on and off once or twice as it dies, no more)
-    const indoors = this.phase === 'stairs' || this.phase === 'blown';
-    const sky = this.phase === 'roof' || this.phase === 'done' ? 1 : indoors && this.ps > END ? 0.34 : 1;
+    const indoors = this.phase === 'stairs' || this.phase === 'blown' || this.phase === 'top';
+    const sky = indoors && this.ps > END ? 0.34 : 1;
     kitLight.uSky.value += (sky - kitLight.uSky.value) * Math.min(1, dt * 2.4);
     L.hemi.intensity = 2.3 * (0.5 + 0.5 * kitLight.uSky.value);
     this.flashV *= Math.exp(-dt * 9);
@@ -3994,7 +4024,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const dir = SUN2;
     const right = V(0, 1, 0).cross(dir).normalize();
     const up = dir.clone().cross(right);
-    const c = V(3.4 + clamp(p.position.x - 9, 0, 9), this.phase === 'roof' ? 5 : 1.9, p.position.z - 13);
+    const c = V(3.4 + clamp(p.position.x - 9, 0, 9), 1.9, p.position.z - 13);
     const px = 34 / 2048;
     const cx = Math.round(c.dot(right) / px) * px;
     const cy = Math.round(c.dot(up) / (18 / 1024)) * (18 / 1024);
@@ -4134,7 +4164,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const u = -eye.x / Math.min(-1e-4, dir.x);
     if (dir.x < 0 && u < eye.distanceTo(end) + 0.4) {
       const y = eye.y + dir.y * u;
-      if (y > 0.1 && y < 2.8) this.breakPane(Math.floor(-(eye.z + dir.z * u) / 1.5), dir);
+      const z = eye.z + dir.z * u;
+      if (y > 0.1 && y < 2.8 && z < 0) this.breakPane(Math.floor(-z / 1.5), dir);
     }
     const muzzle = this.uzis.muzzleWorld(s);
     if (this.ammo[s] % 2 === 0) this.particles.tracer(muzzle, end, 0xffd9a0);
@@ -4192,22 +4223,19 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       if (this.timers[i].at > this.t) continue;
       const fn = this.timers[i].fn;
       this.timers.splice(i, 1);
-      if (!this.dead || this.phase === 'done') fn();
+      if (!this.dead) fn();
     }
     const playable = p.alive && !this.dead && !p.cinematic;
     if (playable && !input.pointerLocked && input.mouseHeld) input.requestPointerLock();
     while (this.beats.length && this.beats[0].s <= this.ps && p.alive && this.fallT < 0) this.beats.shift()!.fn();
 
-    // ---- The doors he came up in, and the others
-    if (this.checkpoint === 0 || this.phase === 'lift' || this.phase === 'calm') {
-      const k = smooth((this.t - 1.25) / 1.3);
-      if (k > 0 && this.liftK < 1) {
-        this.liftK = k;
-        L.lift.l.p.x = 3.8 - 1.17 * k;
-        L.lift.r.p.x = 6.2 + 1.17 * k;
-        L.kit.redraw(L.lift.l);
-        L.kit.redraw(L.lift.r);
-      }
+    // ---- The door he came in by, and the others
+    const D = this.doorNow;
+    if (D.in !== D.inTo) {
+      // (shoved, and back on its closer)
+      D.in += clamp(D.inTo - D.in, -dt * 1.1, dt * 3.2);
+      L.halls.door.q.setFromEuler(new THREE.Euler(0, -HP - 1.62 * smooth(D.in), 0));
+      L.kit.redraw(L.halls.door);
     }
     for (const d of L.doors) {
       if (d.open >= d.want || d.leaf.state !== STILL) continue;
@@ -4225,25 +4253,26 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
         L.kit.redraw(l);
       });
     }
-    const D = this.doorNow;
     D.stair += clamp(D.stairTo - D.stair, -dt * 3.4, dt * 9);
-    D.top += clamp(D.topTo - D.top, -dt * 4, dt * 4);
     L.stairDoor.rotation.y = -1.75 * smooth(D.stair);
-    L.topDoor.rotation.y = 1.9 * smooth(D.top);
 
     // ---- Him
     if (this.phase === 'blown') this.stepBlown(dt);
-    else if (this.phase === 'roof' || this.phase === 'done') this.stepRoof(dt);
+    else if (this.phase === 'top') this.stepTop(dt);
     else if (this.fallT >= 0 && p.alive) this.stepDrop(dt);
     else {
       if (this.back && p.alive) this.stepBack(dt);
-      if (this.phase === 'lift') {
-        // Two steps out, as they open
-        p.position.z = THREE.MathUtils.lerp(1.45, -0.7, smooth((this.t - 1.9) / 1.1));
-      }
+      // Three steps in, his shoulder to it
+      if (this.phase === 'door') p.position.x = HALL.far + 1.35 - 3.3 * smooth((this.t - 0.5) / 1.7);
       p.update(dt, this.around());
+      if (this.phase === 'calm' && !this.seen && p.position.x < WALL_X - 0.4) {
+        this.seen = true;
+        this.later(0.7, () => {
+          if (this.phase === 'calm' && !this.begun) this.say('RAVI', 'Now that\'s a view.', 1.2);
+        });
+      }
       if (p.alive && p.position.y < -1.1 && this.ps < END) this.goesDown();
-      if (this.phase === 'stairs' && p.alive && p.position.z < TOP_DOOR_Z + 0.95) this.outOnTheRoof();
+      if (this.phase === 'stairs' && p.alive && p.position.z < TOP_DOOR_Z + 0.95) this.toTheRoof();
     }
 
     // ---- It
@@ -4291,20 +4320,21 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.embers.update(dt, this.wind);
     L.kit.update(dt);
     const going = this.running || this.checkpoint > 1;
-    this.dust.update(dt, this.ps, this.front, going && this.phase !== 'stairs' && this.phase !== 'roof' && this.phase !== 'done', this.t < 0.6);
+    this.dust.update(dt, this.ps, this.front, going && this.phase !== 'stairs' && this.phase !== 'top', this.t < 0.6);
     kitLight.uDust.value.w = this.dust.thick;
     const eye = p.camera.position;
     const deep = eye.x > -4 && this.dust.group.visible ? smooth((this.dust.top(eye.z) + (this.fallT >= 0 ? 4.6 : 2.6) - eye.y) / 2.4) : 0;
     this.dust.within(deep, p.camera.aspect);
     if (this.fallT >= 0) L.kit.group.visible = this.dust.group.visible = L.sky.visible = deep < 1;
     burnsNear(p.position.z + 30, p.position.z - 60);
+    L.kit.only(this.phase === 'door' || (this.phase === 'calm' && p.position.x > HALL.x1 + 0.4) ? (this.inPassage ??= L.halls.first()) : null);
     L.kit.look(p.position.z, going ? -this.front : 1e9, p.camera, this.dust.thick >= 1 ? -this.front + 27 : 1e9);
     // (now, not next time round: he can turn right about between one frame and the next)
     L.kit.flush();
     this.stepLight(dt);
     const close = this.running && this.phase === 'run' ? clamp(1 - (this.ps - this.front - 3) / 14, 0, 1) : 0;
     this.rumble?.set(this.phase === 'run' && this.running ? 0.5 + close * 0.7 : this.phase === 'blown' ? 1 : 0);
-    this.air?.set(this.fallT >= 0 ? 1 : this.phase === 'roof' || this.phase === 'done' ? 0.4 : this.running && this.phase === 'run' ? 0.35 : this.wash * 0.15);
+    this.air?.set(this.fallT >= 0 ? 1 : this.running && this.phase === 'run' ? 0.35 : this.wash * 0.15);
     this.shake = Math.max(this.shake - dt * 2.6, close * 0.35);
     this.edgeEl.style.opacity = (close * close * 0.8).toFixed(3);
     this.flashK = Math.max(0, this.flashK - dt * 3.4);
@@ -4331,7 +4361,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.world.step(1 / 60, dt, 3);
     input.endFrame();
   }
-  private liftK = 0;
 
   render(renderer: THREE.WebGLRenderer): void {
     if (this.warmLeft > 0) {
@@ -4345,7 +4374,11 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       if (step === 0) {
         kit.flush(true);
         this.stepLight(0.3);
+        const { tower } = this.level.halls;
+        const was = tower.visible;
+        tower.visible = true;
         this.warmUp(renderer, this.player.camera);
+        tower.visible = was;
       } else {
         kit.look(this.player.position.z, -this.front, this.player.camera);
         kit.flush();
@@ -4353,7 +4386,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       }
       if (!this.warmLeft) {
         this.uzis.reloadT = -1;
-        this.uzis.shown = this.phase !== 'lift' && !this.back;
+        this.uzis.shown = this.phase !== 'door' && !this.back;
         if (!this.uzis.shown) this.uzis.raise = 0;
         this.uzis.update(0, { dx: 0, dy: 0 }, 0, 0);
       }

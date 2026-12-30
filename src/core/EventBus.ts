@@ -123,8 +123,6 @@ export const Events = {
   RestartLevel16b: 'restart-level16b',
   /** {checkpoint: number} — the sinkhole (the test level) again: 0 the way in, then ledge by ledge. */
   RestartSinkhole: 'restart-sinkhole',
-  /** {checkpoint: number} — the top floor (the test level) again: 0 out of the lift; 1 the floor going; 2, 3 further along. */
-  RestartTopfloor: 'restart-topfloor',
   /** Through the receiver at the end of the cave: Level 17. */
   Level16Complete: 'level16-complete',
   /** {checkpoint: number} — Level 17 again: 0 the arrival, 1 the hallway, 2 the offices, 3 the boiler room, 4 the records. */
@@ -133,7 +131,11 @@ export const Events = {
   Level17Complete: 'level17-complete',
   /** {checkpoint: number} — Level 18 again: 0 the courtyard, 1 floor 3 (the stalled lift), 2 the north-west lift, 3 the north lift, 4 over the laser, 5 the middle lift, 6 the store under the bridge, 7 the fan room. */
   RestartLevel18: 'restart-level18',
-  /** Out of the lift's control cab, up through the roof door: part two, the roof. */
+  /** Out of the lift's control cab, through the door: part three, the top floor and its glass. */
+  Level18Top: 'level18-top',
+  /** {checkpoint: number} — the glass floor again: 0 in at the door; 1 the floor going; 2 to 4 further along. */
+  RestartTopfloor: 'restart-topfloor',
+  /** Up the stairs at the end of the glass floor: part two, the roof. */
   Level18Roof: 'level18-roof',
   /** {checkpoint: number} — the roof again: 0 out of the door, 1 the run (the boss already aboard). */
   RestartLevel18b: 'restart-level18b',
@@ -189,14 +191,14 @@ export const LEVELS = [
   { id: 'level16b', n: '16 PT 2', name: 'THE CAVE', blurb: 'Eggs on the walls, things in the holes, and the way out' },
   { id: 'level17', n: '17', name: 'THE B WING', blurb: 'Home through the receiver, the floor stormed, two Uzis and room B-7' },
   { id: 'level18', n: '18', name: 'THE LIFT LOBBY', blurb: 'Nine open lifts up the tower: the barrel, the laser, the crew disco, the control room' },
+  { id: 'topfloor', n: '18 PT 3', name: 'THE GLASS FLOOR', blurb: 'One more floor before the roof: a corridor of glass, a helicopter alongside it, and the floor coming down behind' },
   { id: 'level18b', n: '18 PT 2', name: 'THE ROOF', blurb: 'Sunrise on the tower runway: his jet rolling, the run, and the grabber on its ladder' },
   { id: 'level19', n: '19', name: 'THE FLYING LOUNGE', blurb: 'Stowed away on the boss\'s plane: the security, the cockpit, the back door' },
   { id: 'level19b', n: '19 PT 2', name: 'FREEFALL', blurb: 'After him, down through the birds, the planes and the FBI' },
   { id: 'level20', n: '20', name: 'THE BOSS', blurb: 'On the beach, in the ring, with his bare hands' },
   { id: 'level21', n: '21', name: 'THE RIDE HOME', blurb: 'The van floats, the sun goes down, and nobody has to do anything' },
   // (not part of the running order: only ever started from here)
-  { id: 'sinkhole', n: 'TEST', name: 'THE SINKHOLE', blurb: 'Out of the cave and up the great hole by the grabber: grips, gulpers, and what lives behind the falls' },
-  { id: 'topfloor', n: 'TEST', name: 'THE GLASS FLOOR', blurb: 'One more floor before the roof: a corridor of glass, a helicopter alongside it, and the floor coming down behind' }
+  { id: 'sinkhole', n: 'TEST', name: 'THE SINKHOLE', blurb: 'Out of the cave and up the great hole by the grabber: grips, gulpers, and what lives behind the falls' }
 ] as const;
 
 export type LevelId = (typeof LEVELS)[number]['id'];

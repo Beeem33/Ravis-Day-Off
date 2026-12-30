@@ -131,8 +131,10 @@ export function insideLight<T extends THREE.Material>(m: T, fins = false): T {
         `#include <lights_fragment_end>
   {
     float deep = clamp(vIn.x / 10.0, 0.0, 1.0);
+    // (the hall he comes in by has the south side's glass at the end of it)
+    if (vIn.z > 0.14 || (vIn.x > 11.9 && vIn.z > -15.2)) deep = clamp(min(vIn.x, 3.0 - vIn.z) / 10.0, 0.0, 1.0);
     // (outside, or down in the broken side of the tower, it has the whole sky)
-    float open = max(smoothstep(0.1, -0.6, vIn.x), smoothstep(-0.6, -2.5, vIn.y) * 0.75);
+    float open = max(max(smoothstep(0.1, -0.6, vIn.x), smoothstep(3.0, 3.6, vIn.z)), smoothstep(-0.6, -2.5, vIn.y) * 0.75);
     float sky = mix(mix(1.0, mix(0.4, 0.2, uPower), pow(deep, 0.62)), 1.15, open) * uSky * 0.62;
     // Down through the floor: no sun, less and less sky, and the dust round it lit by what's burning in it
     float pit = step(0.03, vIn.x) * step(vIn.x, 28.0) * smoothstep(-0.4, -2.6, vIn.y);
@@ -184,7 +186,7 @@ export function insideLight<T extends THREE.Material>(m: T, fins = false): T {
       // (what's lit's lit off the mains, and as bright as it says)
       .replace('#include <tonemapping_fragment>', '#include <tonemapping_fragment>\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, vColor * (0.045 + 0.955 * uPower), vFin.w);');
   };
-  m.customProgramCacheKey = () => (fins ? 'insideFin2' : 'inside2');
+  m.customProgramCacheKey = () => (fins ? 'insideFin3' : 'inside3');
   return m;
 }
 
@@ -521,6 +523,14 @@ export class BreakKit {
   }
   private way: -1 | 0 | 1 = 0;
   private dust = 1e9;
+  private just: ReadonlySet<Part> | null = null;
+
+  /** Only these, while he's somewhere there's no seeing the rest from (null: all of it). */
+  only(parts: ReadonlySet<Part> | null): void {
+    if (parts === this.just) return;
+    this.just = parts;
+    for (const k of this.kinds.values()) k.dirty = true;
+  }
 
   private cam: THREE.Vector3 | null = null;
   private readonly tmp = V();
@@ -547,7 +557,7 @@ export class BreakKit {
       rest.length = 0;
       let n = 0;
       for (const p of k.parts) {
-        if (p.state === GONE) continue;
+        if (p.state === GONE || (this.just && !all && !this.just.has(p))) continue;
         const z = p.p.z;
         const near = casts && z > c0 && z < c1;
         if (!all && !near && (z < lo || z > hi)) continue;

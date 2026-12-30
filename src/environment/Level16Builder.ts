@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { furnishStation, airlock, RECEIVER, type StationAnim, stationHull } from './Level16Station';
+import { furnishStation, airlock, RECEIVER, roomShell, type StationAnim, stationHull } from './Level16Station';
+import { pack } from './PackProps';
+import { quickRay } from './QuickRay';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeVertices } from '../core/mergeVertices';
 import type { Collider } from './OfficeLevelBuilder';
@@ -712,6 +714,7 @@ export class Level16Builder {
   private specimens: THREE.Object3D[] = [];
   private stationAnim: StationAnim = { update: () => {} };
   private stationRoom?: THREE.Group;
+  private stationIn?: THREE.Group;
   private rockMat!: THREE.MeshStandardMaterial;
   /** The rock of the big faces: the same, each corner its own colour (beds of it, dark in the cracks). */
   private faceMat!: THREE.MeshStandardMaterial;
@@ -803,6 +806,7 @@ export class Level16Builder {
       station: this.stationAnim,
       stationRoom: this.stationRoom,
       stationBox: { x0: BUILDING.x0, x1: BUILDING.x1, z0: BUILDING.z0, z1: BUILDING.z1 },
+      roomFar: { obj: this.stationIn!, at: new THREE.Vector3(0, this.stationRoom!.position.y + 1.5, 134.5), r: 62 },
       chunks: this.chunks,
       far: this.far,
       lod: this.lod,
@@ -1911,10 +1915,14 @@ export class Level16Builder {
   private buildStation(): Level16Data['door'] {
     const { x0, x1, z0, z1, h } = BUILDING;
     const fy = groundY(0, 134.5);
+    const room = new THREE.Group();
+    room.position.y = fy;
+    this.group.add(room);
+    this.stationRoom = room;
+    // (what's in it, apart from its outside: not drawn once he's well off down the canyon)
     const g = new THREE.Group();
-    g.position.y = fy;
-    this.group.add(g);
-    this.stationRoom = g;
+    room.add(g);
+    this.stationIn = g;
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xc8ccc8, roughness: 0.6, metalness: 0.2 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x2e3338, roughness: 0.5, metalness: 0.6 });
     const steel = new THREE.MeshStandardMaterial({ color: 0x8e979e, roughness: 0.35, metalness: 0.8 });
@@ -1947,15 +1955,15 @@ export class Level16Builder {
       gt.wrapS = gt.wrapT = THREE.RepeatWrapping;
       gt.repeat.set(4, 3.5);
       gt.colorSpace = THREE.SRGBColorSpace;
-      box(x1 - x0, 0.1, z1 - z0, 0, -0.03, (z0 + z1) / 2, new THREE.MeshStandardMaterial({ map: gt, roughness: 0.55, metalness: 0.6 }));
+      roomShell(g, BUILDING, wallMat, new THREE.MeshStandardMaterial({ map: gt, roughness: 0.55, metalness: 0.6 }));
     }
-    box(x1 - x0 + 0.4, 0.15, z1 - z0 + 0.4, 0, h + 0.075, (z0 + z1) / 2, wallMat);
-    box(0.2, h, z1 - z0, x0 - 0.1, h / 2, (z0 + z1) / 2, wallMat, true);
-    box(0.2, h, z1 - z0, x1 + 0.1, h / 2, (z0 + z1) / 2, wallMat, true);
-    box(x1 - x0 + 0.4, h, 0.2, 0, h / 2, z1 + 0.1, wallMat, true);
-    box(3.0, h, 0.2, x0 + 1.5, h / 2, z0 - 0.1, wallMat, true);
-    box(3.0, h, 0.2, x1 - 1.5, h / 2, z0 - 0.1, wallMat, true);
-    box(2.0, h - 2.5, 0.2, 0, 2.5 + (h - 2.5) / 2, z0 - 0.1, wallMat, true);
+    const wall = (ax: number, ay: number, az: number, bx: number, by: number, bz: number): void => void this.collide(ax, fy + ay, az, bx, fy + by, bz);
+    wall(x0 - 0.2, 0, z0, x0, h, z1);
+    wall(x1, 0, z0, x1 + 0.2, h, z1);
+    wall(x0 - 0.2, 0, z1, x1 + 0.2, h, z1 + 0.2);
+    wall(x0, 0, z0 - 0.2, x0 + 3, h, z0);
+    wall(x1 - 3, 0, z0 - 0.2, x1, h, z0);
+    wall(-1, 2.5, z0 - 0.2, 1, h, z0);
     // Panel seams and ribs inside
     for (let x = x0 + 1; x < x1; x += 2) {
       box(0.06, h, 0.04, x, h / 2, z1 - 0.02, dark);
@@ -2003,9 +2011,13 @@ export class Level16Builder {
     this.specimens.push(...furn.specimens);
     this.stationAnim = furn.anim;
     // (its hundreds of pieces that never move, drawn as a few dozen)
+    const still = [...furn.moving, ...door.leaves, btn];
+    const solid = pack(g, still);
+    for (const o of still) pack(o);
     oneOfEach(g);
-    fold(g, [...furn.moving, ...door.leaves, btn]);
+    fold(g, still);
     foldNodes(g, new Set([...furn.moving, btn]));
+    if (solid) quickRay(solid);
     // The pad he stands on, a step up
     this.collide(RECEIVER.x - 1.05, fy - 0.1, RECEIVER.z - 1.05, RECEIVER.x + 1.05, fy + 0.122, RECEIVER.z + 1.05);
     // ---- Outside: a roof unit, an antenna mast, a beacon
@@ -2014,7 +2026,7 @@ export class Level16Builder {
     fold(hull.group, [hull.dish, hull.fan]);
     fold(hull.dish);
     fold(hull.fan);
-    g.add(hull.group);
+    room.add(hull.group);
     const inside = this.stationAnim;
     this.stationAnim = {
       update: (t, dt, ...rest) => {
@@ -2026,11 +2038,11 @@ export class Level16Builder {
     for (const l of hull.lamps) this.glows.push({ x: l.x, z: l.z - 0.6, r: 3.6, color: 0xffb060, k: 0.75 });
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 3, 8), steel);
     mast.position.set(-3.6, h + 1.6, 132.1);
-    g.add(mast);
+    room.add(mast);
     const bea = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshStandardMaterial({ color: 0x300000, emissive: 0xff2010, emissiveIntensity: 2.5 }));
     bea.position.set(-3.6, h + 3.15, 132.1);
-    g.add(bea);
-    g.traverse((o) => {
+    room.add(bea);
+    room.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) this.shootables.push(o);
     });
     return { slab, collider, button: new THREE.Vector3(2.55, fy + 1.34, z0 + 0.13), buttonMat, light, open: door.open };

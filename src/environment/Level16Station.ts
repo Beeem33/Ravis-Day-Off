@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
 import { makeCanvas } from './Level8Builder';
+import { ball, cone, cyl, disc, hoop, pipe } from './PackProps';
 
 /**
  * The inside of the survey station, where he comes out: the receiver (a
@@ -45,7 +46,7 @@ function noise3(x: number, y: number, z: number): number {
   return Math.sin(x * 1.7 + Math.sin(y * 2.3 + z * 0.7)) * 0.5 + Math.sin(y * 2.9 + Math.sin(z * 1.9 + x * 1.1)) * 0.3 + Math.sin(z * 3.7 + x * 2.2) * 0.2;
 }
 
-function rbox(w: number, h: number, d: number, r = 0.015, seg = 3): THREE.BufferGeometry {
+function rbox(w: number, h: number, d: number, r = 0.015, seg = r >= 0.025 && Math.max(w, h, d) > 0.4 ? 2 : 1): THREE.BufferGeometry {
   return new RoundedBoxGeometry(w, h, d, seg, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4));
 }
 
@@ -387,11 +388,11 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
   });
   padGlowMat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
   // The base: a low stepped disc, a ribbed collar, the pad set into it
-  mesh(new THREE.CylinderGeometry(R.r + 0.22, R.r + 0.3, 0.06, 72), M.dark, 0, 0.03, 0, rec);
-  mesh(new THREE.CylinderGeometry(R.r - 0.05, R.r + 0.05, 0.1, 72), M.brushed, 0, 0.07, 0, rec);
-  const collar = mesh(new THREE.TorusGeometry(R.r - 0.02, 0.03, 12, 96), M.yellow, 0, 0.12, 0, rec);
+  mesh(cyl(R.r + 0.22, R.r + 0.3, 0.06, 72), M.dark, 0, 0.03, 0, rec);
+  mesh(cyl(R.r - 0.05, R.r + 0.05, 0.1, 72), M.brushed, 0, 0.07, 0, rec);
+  const collar = mesh(hoop(R.r - 0.02, 0.03, 12, 96), M.yellow, 0, 0.12, 0, rec);
   collar.rotation.x = Math.PI / 2;
-  const pad = mesh(new THREE.CircleGeometry(R.r - 0.1, 72), padGlowMat, 0, 0.122, 0, rec);
+  const pad = mesh(disc(R.r - 0.1, 72), padGlowMat, 0, 0.128, 0, rec);
   pad.rotation.x = -Math.PI / 2;
   pad.rotation.z = Math.PI;
   // Hazard ring at its foot
@@ -409,7 +410,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     }
   });
   hz.wrapS = THREE.RepeatWrapping;
-  const hzRing = mesh(new THREE.RingGeometry(R.r + 0.31, R.r + 0.45, 96, 1), std({ map: hz, roughness: 0.7 }), 0, 0.003, 0, rec);
+  const hzRing = mesh(new THREE.RingGeometry(R.r + 0.31, R.r + 0.45, 96, 1), std({ map: hz, roughness: 0.7 }), 0, 0.027, 0, rec);
   hzRing.rotation.x = -Math.PI / 2;
   // The coil pylons: six, a gap toward the door (−z)
   const N = 6;
@@ -421,10 +422,10 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     const p = add(new THREE.Group(), px, 0, pz, rec);
     p.rotation.y = a;
     mesh(rbox(0.3, 0.22, 0.3, 0.03), M.dark, 0, 0.11, 0, p);
-    for (const s of [-1, 1]) for (const t of [-1, 1]) mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.02, 8), M.steel, s * 0.11, 0.225, t * 0.11, p);
-    mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.3, 24), M.brushed, 0, 0.37, 0, p);
+    for (const s of [-1, 1]) for (const t of [-1, 1]) mesh(cyl(0.012, 0.012, 0.02, 8), M.steel, s * 0.11, 0.225, t * 0.11, p);
+    mesh(cyl(0.07, 0.085, 0.3, 24), M.brushed, 0, 0.37, 0, p);
     // The core and its winding: a tight helix of copper
-    mesh(new THREE.CylinderGeometry(0.05, 0.05, pylonTop - 0.75, 20), M.darker, 0, 0.52 + (pylonTop - 0.75) / 2, 0, p);
+    mesh(cyl(0.05, 0.05, pylonTop - 0.75, 20), M.darker, 0, 0.52 + (pylonTop - 0.75) / 2, 0, p);
     const helix: THREE.Vector3[] = [];
     const turns = 34;
     for (let i = 0; i <= turns * 8; i++) {
@@ -432,21 +433,21 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       const aa = u * turns * Math.PI * 2;
       helix.push(new THREE.Vector3(Math.cos(aa) * 0.066, 0.62 + u * (pylonTop - 1.05), Math.sin(aa) * 0.066));
     }
-    mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(helix), turns * 8, 0.009, 4), M.copper, 0, 0, 0, p);
+    mesh(pipe(new THREE.CatmullRomCurve3(helix), turns * 8, 0.009, 4), M.copper, 0, 0, 0, p);
     // Glowing insulator rings up it
     for (let i = 0; i < 4; i++) {
-      const ring = mesh(new THREE.TorusGeometry(0.08, 0.016, 10, 32), coilGlow, 0, 0.6 + i * ((pylonTop - 1.0) / 3), 0, p);
+      const ring = mesh(hoop(0.08, 0.016, 10, 32), coilGlow, 0, 0.6 + i * ((pylonTop - 1.0) / 3), 0, p);
       ring.rotation.x = Math.PI / 2;
     }
-    mesh(new THREE.CylinderGeometry(0.085, 0.07, 0.16, 24), M.brushed, 0, pylonTop - 0.33, 0, p);
-    mesh(new THREE.SphereGeometry(0.075, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.steel, 0, pylonTop - 0.25, 0, p);
+    mesh(cyl(0.085, 0.07, 0.16, 24), M.brushed, 0, pylonTop - 0.33, 0, p);
+    mesh(ball(0.075, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.steel, 0, pylonTop - 0.25, 0, p);
     // A cable from its foot, down and out along the floor (the console's side gets them gathered)
     solid(R.x + px - 0.15, 0, R.z + pz - 0.15, R.x + px + 0.15, pylonTop, R.z + pz + 0.15);
   }
   // The hoop over them, and the brackets holding it
-  const hoop = mesh(new THREE.TorusGeometry(R.r, 0.05, 16, 128), M.brushed, 0, pylonTop - 0.12, 0, rec);
-  hoop.rotation.x = Math.PI / 2;
-  const hoopGlow = mesh(new THREE.TorusGeometry(R.r - 0.06, 0.014, 8, 128), coilGlow, 0, pylonTop - 0.17, 0, rec);
+  const crown = mesh(hoop(R.r, 0.05, 16, 128), M.brushed, 0, pylonTop - 0.12, 0, rec);
+  crown.rotation.x = Math.PI / 2;
+  const hoopGlow = mesh(hoop(R.r - 0.06, 0.014, 8, 128), coilGlow, 0, pylonTop - 0.17, 0, rec);
   hoopGlow.rotation.x = Math.PI / 2;
   // The arrival: a column of light that was full a moment ago, fading
   const colMat = new THREE.ShaderMaterial({
@@ -464,10 +465,10 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide
   });
-  const column = mesh(new THREE.CylinderGeometry(R.r - 0.15, R.r - 0.12, pylonTop - 0.2, 64, 1, true), colMat, 0, 0.12 + (pylonTop - 0.2) / 2, 0, rec);
+  const column = mesh(cyl(R.r - 0.15, R.r - 0.12, pylonTop - 0.2, 64, 1, true), colMat, 0, 0.12 + (pylonTop - 0.2) / 2, 0, rec);
   column.renderOrder = 5;
   const flashMat = new THREE.MeshBasicMaterial({ color: 0xcff4ff, transparent: true, opacity: 0, depthWrite: false, depthTest: false, side: THREE.BackSide, toneMapped: false });
-  const flash = mesh(new THREE.SphereGeometry(0.6, 24, 16), flashMat, 0, 1.6, 0, rec);
+  const flash = mesh(ball(0.6, 24, 16), flashMat, 0, 1.6, 0, rec);
   flash.renderOrder = 10;
   const recLight = new THREE.PointLight(0x7ad8ff, 3, 5, 1.6);
   add(recLight, 0, 1.4, 0, rec);
@@ -486,7 +487,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
   const kb = add(new THREE.Group(), 0, 0.81, 0.13, con);
   kb.rotation.x = 0.22;
   mesh(rbox(0.5, 0.022, 0.17, 0.008), M.darker, 0, 0, 0, kb);
-  const keyGeo = rbox(0.026, 0.012, 0.026, 0.004, 2);
+  const keyGeo = new THREE.BoxGeometry(0.026, 0.012, 0.026);
   const keys = new THREE.InstancedMesh(keyGeo, std({ color: 0x3a4048, roughness: 0.6 }), 15 * 5);
   const m4 = new THREE.Matrix4();
   let ki = 0;
@@ -499,25 +500,31 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
   // A row of lit buttons and a big red one, a trackball
   const btnCols = [0x40ff80, 0xffc040, 0x40c0ff, 0x40ff80, 0xff5040, 0x40c0ff];
   btnCols.forEach((col, i) => {
-    const b = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 16), glow(col, col, 1.1), 0.33 + (i % 3) * 0.045, 0.82, 0.04 + Math.floor(i / 3) * 0.05, con);
+    const b = mesh(cyl(0.014, 0.014, 0.012, 16), glow(col, col, 1.1), 0.33 + (i % 3) * 0.045, 0.82, 0.04 + Math.floor(i / 3) * 0.05, con);
     b.rotation.x = 0.22;
   });
-  mesh(new THREE.SphereGeometry(0.028, 24, 16), std({ color: 0x8a1010, roughness: 0.25 }), -0.36, 0.83, 0.12, con);
+  mesh(ball(0.028, 24, 16), std({ color: 0x8a1010, roughness: 0.25 }), -0.36, 0.83, 0.12, con);
   // The screen: a slim frame on an arm, the face drawn live
   const monitor = add(new THREE.Group(), 0, 1.38, -0.12, con);
   monitor.rotation.x = -0.08;
   mesh(rbox(1.02, 0.66, 0.06, 0.02), M.darker, 0, 0, 0, monitor);
   mesh(rbox(0.3, 0.22, 0.06, 0.02), M.dark, 0, 0, -0.06, monitor);
-  mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.5, 16), M.steel, 0, -0.42, -0.06, monitor);
+  mesh(cyl(0.03, 0.035, 0.5, 16), M.steel, 0, -0.42, -0.06, monitor);
   const sc = makeCanvas(512, 320);
-  const sctx = sc.getContext('2d')!;
+  // (kept in ordinary memory, and handed over as plain bytes the frame after it's drawn: letting the browser turn a
+  // canvas into a picture for the graphics card held up the frame each time)
+  const sctx = sc.getContext('2d', { willReadFrequently: true })!;
   sctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
   drawScreen(sctx, 0);
-  const stex = new THREE.CanvasTexture(sc);
+  const bytes = (): Uint8Array<ArrayBuffer> => new Uint8Array(sctx.getImageData(0, 0, sc.width, sc.height).data.buffer as ArrayBuffer);
+  const stex = new THREE.DataTexture(bytes(), sc.width, sc.height);
   stex.colorSpace = THREE.SRGBColorSpace;
-  stex.anisotropy = 8;
+  stex.minFilter = stex.magFilter = THREE.LinearFilter;
+  stex.needsUpdate = true;
   const face = mesh(new THREE.PlaneGeometry(0.96, 0.6), new THREE.MeshBasicMaterial({ map: stex, toneMapped: false }), 0, 0, 0.031, monitor);
-  void face;
+  // (bytes run from the top down; a picture's read from the bottom up)
+  const fuv = face.geometry.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < fuv.count; i++) fuv.setY(i, 1 - fuv.getY(i));
 
   // A tower beside it, LEDs down its face
   const tower = add(new THREE.Group(), 0.72, 0, -0.05, con);
@@ -541,12 +548,12 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     const start = back.clone().add(new THREE.Vector3((k - 1) * 0.08, 0, 0));
     const pts = [start, start.clone().lerp(foot, 0.35).add(new THREE.Vector3(0.12 * (k - 1), 0, 0.1)), start.clone().lerp(foot, 0.7).add(new THREE.Vector3(-0.1, 0, 0.08 * k)), foot];
     pts.forEach((p) => (p.y = 0.025 + k * 0.001));
-    mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.018, 8), cableMats[k]);
+    mesh(pipe(new THREE.CatmullRomCurve3(pts), 48, 0.018, 8), cableMats[k]);
   }
   // A cable tray from it up the wall to the ceiling's trays
   for (let k = 0; k < 3; k++) {
     const pts = [back.clone().setY(0.02), new THREE.Vector3(x1 - 0.15, 0.03, back.z + 0.2 * k - 0.2), new THREE.Vector3(x1 - 0.06, 0.5, back.z + 0.2 * k - 0.2), new THREE.Vector3(x1 - 0.06, h - 0.25, back.z + 0.2 * k - 0.2)];
-    mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.012, 6), cableMats[k]);
+    mesh(pipe(new THREE.CatmullRomCurve3(pts), 40, 0.012, 6), cableMats[k]);
   }
 
   // =============================================================== specimen jars (east wall)
@@ -568,26 +575,26 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     for (let k = 0; k < 4; k++) {
       const z = cz - 1.6 + k * 1.07;
       const jar = add(new THREE.Group(), cx, 0.92, z);
-      mesh(new THREE.CylinderGeometry(0.235, 0.25, 0.07, 48), M.dark, 0, 0.035, 0, jar);
+      mesh(cyl(0.235, 0.25, 0.07, 48), M.dark, 0, 0.035, 0, jar);
       for (let b = 0; b < 8; b++) {
         const a = (b / 8) * Math.PI * 2;
-        mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.015, 8), M.steel, Math.cos(a) * 0.215, 0.075, Math.sin(a) * 0.215, jar);
+        mesh(cyl(0.01, 0.01, 0.015, 8), M.steel, Math.cos(a) * 0.215, 0.075, Math.sin(a) * 0.215, jar);
       }
-      const gl = mesh(new THREE.CylinderGeometry(0.205, 0.205, 0.64, 48, 1, true), M.glass, 0, 0.39, 0, jar);
+      const gl = mesh(cyl(0.205, 0.205, 0.64, 48, 1, true), M.glass, 0, 0.39, 0, jar);
       gl.renderOrder = 3;
       for (const yy of [0.075, 0.71]) {
-        const rim = mesh(new THREE.TorusGeometry(0.207, 0.012, 10, 64), M.steel, 0, yy, 0, jar);
+        const rim = mesh(hoop(0.207, 0.012, 10, 64), M.steel, 0, yy, 0, jar);
         rim.rotation.x = Math.PI / 2;
       }
-      const fl = mesh(new THREE.CylinderGeometry(0.196, 0.196, 0.56, 48), fluid, 0, 0.35, 0, jar);
+      const fl = mesh(cyl(0.196, 0.196, 0.56, 48), fluid, 0, 0.35, 0, jar);
       fl.renderOrder = 2;
-      mesh(new THREE.CylinderGeometry(0.235, 0.235, 0.06, 48), M.dark, 0, 0.74, 0, jar);
-      mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.06, 16), M.brushed, 0, 0.8, 0, jar);
-      const valve = mesh(new THREE.TorusGeometry(0.035, 0.008, 8, 24), std({ color: 0xaa2020, roughness: 0.4 }), 0, 0.84, 0, jar);
+      mesh(cyl(0.235, 0.235, 0.06, 48), M.dark, 0, 0.74, 0, jar);
+      mesh(cyl(0.035, 0.04, 0.06, 16), M.brushed, 0, 0.8, 0, jar);
+      const valve = mesh(hoop(0.035, 0.008, 8, 24), std({ color: 0xaa2020, roughness: 0.4 }), 0, 0.84, 0, jar);
       valve.rotation.x = Math.PI / 2;
       // A hose from the lid to the wall
       mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.82, 0), new THREE.Vector3(0.12, 0.95, 0), new THREE.Vector3(0.3, 0.9, 0.05), new THREE.Vector3(0.36, 0.6, 0.05)]), 24, 0.012, 8),
+        pipe(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.82, 0), new THREE.Vector3(0.12, 0.95, 0), new THREE.Vector3(0.3, 0.9, 0.05), new THREE.Vector3(0.36, 0.6, 0.05)]), 24, 0.012, 8),
         std({ color: 0xc8d4d8, roughness: 0.3, transparent: true, opacity: 0.7 }),
         0,
         0,
@@ -601,13 +608,13 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
           const a = s * 0.24;
           pts.push(new THREE.Vector3(Math.cos(a) * (0.12 - s * 0.0016), -0.22 + s * 0.0075, Math.sin(a) * (0.12 - s * 0.0016)));
         }
-        const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.026, 16);
+        const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 90, 0.026, 9);
         // Taper it to a point
         const tp = tube.getAttribute('position') as THREE.BufferAttribute;
         const cen = new THREE.CatmullRomCurve3(pts);
         for (let i = 0; i < tp.count; i++) {
-          const ring = Math.floor(i / 17);
-          const u = ring / 160;
+          const ring = Math.floor(i / 10);
+          const u = ring / 90;
           const c0 = cen.getPointAt(Math.min(1, u));
           const v = new THREE.Vector3().fromBufferAttribute(tp, i).sub(c0).multiplyScalar(1 - u * 0.85).add(c0);
           tp.setXYZ(i, v.x, v.y, v.z);
@@ -618,7 +625,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
         for (let s = 4; s < 54; s += 3) {
           const u = s / 60;
           const p = cen.getPointAt(u);
-          const su = mesh(new THREE.TorusGeometry(0.009 * (1 - u * 0.7), 0.004, 6, 14), std({ color: 0xd8a0a8, roughness: 0.4 }), p.x * 1.18, p.y - 0.02, p.z * 1.18, spec);
+          const su = mesh(hoop(0.009 * (1 - u * 0.7), 0.004, 6, 14), std({ color: 0xd8a0a8, roughness: 0.4 }), p.x * 1.18, p.y - 0.02, p.z * 1.18, spec);
           su.lookAt(new THREE.Vector3(p.x * 3, p.y, p.z * 3).add(jar.position));
         }
       } else if (k === 1) {
@@ -640,13 +647,13 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
             c.stroke();
           }
         });
-        const eye = mesh(new THREE.SphereGeometry(0.13, 48, 32), new THREE.MeshPhysicalMaterial({ map: eyeTex, roughness: 0.2, clearcoat: 1 }), 0, 0, 0, spec);
-        const iris = mesh(new THREE.SphereGeometry(0.131, 48, 16, 0, Math.PI * 2, 0, 0.5), std({ color: 0xc87a10, emissive: 0x6a3000, emissiveIntensity: 0.6, roughness: 0.3 }), 0, 0, 0, eye);
+        const eye = mesh(ball(0.13, 48, 32), new THREE.MeshPhysicalMaterial({ map: eyeTex, roughness: 0.2, clearcoat: 1 }), 0, 0, 0, spec);
+        const iris = mesh(ball(0.131, 48, 16, 0, Math.PI * 2, 0, 0.5), std({ color: 0xc87a10, emissive: 0x6a3000, emissiveIntensity: 0.6, roughness: 0.3 }), 0, 0, 0, eye);
         iris.rotation.x = Math.PI / 2;
-        const pupil = mesh(new THREE.SphereGeometry(0.132, 32, 8, -0.06, 0.12, 0, 0.42), std({ color: 0x050505, roughness: 0.2 }), 0, 0, 0, eye);
+        const pupil = mesh(ball(0.132, 32, 8, -0.06, 0.12, 0, 0.42), std({ color: 0x050505, roughness: 0.2 }), 0, 0, 0, eye);
         pupil.rotation.x = Math.PI / 2;
         // The nerve trailing off it
-        mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, -0.12), new THREE.Vector3(0.03, -0.08, -0.2), new THREE.Vector3(-0.02, -0.18, -0.18)]), 24, 0.018, 10), flesh, 0, 0, 0, eye);
+        mesh(pipe(new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, -0.12), new THREE.Vector3(0.03, -0.08, -0.2), new THREE.Vector3(-0.02, -0.18, -0.18)]), 24, 0.018, 10), flesh, 0, 0, 0, eye);
         eye.rotation.y = 0.7;
         specimens.push(eye);
       } else if (k === 2) {
@@ -662,7 +669,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
             seg.rotation.x = s * 0.35;
             y += len * 0.95;
           }
-          const nail = mesh(new THREE.ConeGeometry(0.01, 0.06, 14), std({ color: 0x1a1a1a, roughness: 0.25, metalness: 0.2 }), 0, y + 0.03, 0.05, finger);
+          const nail = mesh(cone(0.01, 0.06, 14), std({ color: 0x1a1a1a, roughness: 0.25, metalness: 0.2 }), 0, y + 0.03, 0.05, finger);
           nail.rotation.x = 0.8;
         }
       } else {
@@ -676,11 +683,11 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
             const th = -1.1 + s * 0.3;
             pts.push(new THREE.Vector3(Math.cos(a + s * 0.15) * Math.cos(th) * 0.135, Math.sin(th) * 0.16, Math.sin(a + s * 0.15) * Math.cos(th) * 0.135));
           }
-          mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.004, 6), std({ color: 0x3a1a4a, roughness: 0.4 }), 0, 0, 0, lump);
+          mesh(pipe(new THREE.CatmullRomCurve3(pts), 24, 0.004, 6), std({ color: 0x3a1a4a, roughness: 0.4 }), 0, 0, 0, lump);
         }
       }
       for (let b = 0; b < 6; b++) {
-        const m = mesh(new THREE.SphereGeometry(0.008 + hash(k, b) * 0.008, 10, 8), bubbleMat, (hash(b, k) - 0.5) * 0.25, 0.1, (hash(k + 3, b) - 0.5) * 0.25, jar);
+        const m = mesh(ball(0.008 + hash(k, b) * 0.008, 10, 8), bubbleMat, (hash(b, k) - 0.5) * 0.25, 0.1, (hash(k + 3, b) - 0.5) * 0.25, jar);
         tick.push(m);
         bubbles.push({ m, base: 0.1, sp: 0.05 + hash(b, k + 9) * 0.07, ph: hash(k, b + 4) });
       }
@@ -716,7 +723,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     }
     for (const y of [0.12, 0.7, 1.3, 1.9]) {
       mesh(rbox(0.46, 0.025, L + 0.06, 0.008), M.brushed, sx, y, sz);
-      for (const dx of [-0.225, 0.225]) mesh(new THREE.BoxGeometry(0.01, 0.04, L + 0.06), M.steel, sx + dx, y + 0.02, sz);
+      for (const dx of [-0.23, 0.23]) mesh(new THREE.BoxGeometry(0.01, 0.04, L + 0.064), M.steel, sx + dx, y + 0.02, sz);
       if (y < 0.2) continue;
       for (let k = 0; k < 6; k++) {
         const z = sz - L / 2 + 0.3 + k * 0.52;
@@ -727,7 +734,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
           const base = mesh(lumpGeo(0.06, 0.35, seed, 3, 0.6), M.dark, sx, y + 0.045, z);
           const cm = std({ color: 0x5a2a7a, emissive: 0x7a20c0, emissiveIntensity: 0.7, roughness: 0.15, metalness: 0.1 });
           for (let c = 0; c < 6; c++) {
-            const cr = mesh(new THREE.CylinderGeometry(0, 0.016 + hash(c, seed) * 0.01, 0.07 + hash(seed, c) * 0.08, 6), cm, (hash(c, 1) - 0.5) * 0.06, 0.04, (hash(c, 2) - 0.5) * 0.06, base);
+            const cr = mesh(cyl(0, 0.016 + hash(c, seed) * 0.01, 0.07 + hash(seed, c) * 0.08, 6), cm, (hash(c, 1) - 0.5) * 0.06, 0.04, (hash(c, 2) - 0.5) * 0.06, base);
             cr.rotation.set((hash(c, 3) - 0.5) * 0.9, 0, (hash(c, 4) - 0.5) * 0.9);
           }
         } else {
@@ -755,7 +762,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       mesh(rbox(0.29, 1.8, 0.012, 0.006), lm, s * 0.152, 0.98, 0.262, lk);
       for (let k = 0; k < 6; k++) mesh(new THREE.BoxGeometry(0.18, 0.012, 0.006), M.darker, s * 0.152, 1.6 + k * 0.035, 0.27, lk);
       mesh(rbox(0.025, 0.16, 0.03, 0.006), M.steel, s * 0.03, 1.0, 0.28, lk);
-      for (const y of [0.3, 1.65]) mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.06, 10), M.steel, s * 0.3, y, 0.265, lk);
+      for (const y of [0.3, 1.65]) mesh(cyl(0.008, 0.008, 0.06, 10), M.steel, s * 0.3, y, 0.265, lk);
     }
     const nt = canvasTex(128, 32, (c) => {
       c.fillStyle = '#e8e4d0';
@@ -767,11 +774,11 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     mesh(new THREE.PlaneGeometry(0.12, 0.03), std({ map: nt }), -0.152, 1.85, 0.27, lk);
     // The spare helmet on top
     const hm = new THREE.MeshPhysicalMaterial({ color: 0xc8ccd0, roughness: 0.3, metalness: 0.2, clearcoat: 0.8 });
-    const helm = mesh(new THREE.SphereGeometry(0.16, 48, 32), hm, 0, 2.08, 0, lk);
+    const helm = mesh(ball(0.16, 48, 32), hm, 0, 2.08, 0, lk);
     helm.scale.set(1, 1.08, 1.05);
-    const vis = mesh(new THREE.SphereGeometry(0.135, 48, 24, -1.0, 2.0, 0.85, 0.95), new THREE.MeshPhysicalMaterial({ color: 0xd99a22, roughness: 0.05, metalness: 1, clearcoat: 1 }), 0, 0.0, 0.035, helm);
+    const vis = mesh(ball(0.135, 48, 24, -1.0, 2.0, 0.85, 0.95), new THREE.MeshPhysicalMaterial({ color: 0xd99a22, roughness: 0.05, metalness: 1, clearcoat: 1 }), 0, 0.0, 0.035, helm);
     void vis;
-    const ring = mesh(new THREE.TorusGeometry(0.13, 0.022, 12, 48), M.dark, 0, -0.12, 0, helm);
+    const ring = mesh(hoop(0.13, 0.022, 12, 48), M.dark, 0, -0.12, 0, helm);
     ring.rotation.x = Math.PI / 2;
     solid(x0, 0, z0, x0 + 0.75, 1.92, z0 + 0.66);
   }
@@ -784,13 +791,13 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     const hw = 0.36;
     const hl = 0.94;
     for (const [x, z] of [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl], [-hw, -hl]]) frame.push(new THREE.Vector3(cx + x, 0.42, cz + z));
-    mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(frame, true, 'catmullrom', 0.02), 80, 0.017, 10, true), std({ color: 0x5a6a5a, roughness: 0.4, metalness: 0.6 }));
+    mesh(pipe(new THREE.CatmullRomCurve3(frame, true, 'catmullrom', 0.02), 80, 0.017, 10, true), std({ color: 0x5a6a5a, roughness: 0.4, metalness: 0.6 }));
     for (const s of [-1, 1])
       for (const t of [-0.85, 0, 0.85]) {
         // X legs
-        const leg = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.5, 10), M.steel, cx + s * 0.3, 0.21, cz + t);
+        const leg = mesh(cyl(0.012, 0.012, 0.5, 10), M.steel, cx + s * 0.3, 0.21, cz + t);
         leg.rotation.x = s * 0.35;
-        mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 12), M.rubber, cx + s * 0.3, 0.01, cz + t + s * 0.08);
+        mesh(cyl(0.022, 0.022, 0.02, 12), M.rubber, cx + s * 0.3, 0.01, cz + t + s * 0.08);
       }
     // The canvas, sagging
     const can = new THREE.PlaneGeometry(hw * 2 - 0.02, hl * 2 - 0.02, 16, 40);
@@ -834,7 +841,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       }
     });
     mesh(bl, std({ map: blanketTex, roughness: 0.95, side: THREE.DoubleSide }), cx, 0.4, cz + 0.32);
-    const pil = rbox(0.5, 0.12, 0.32, 0.05, 5);
+    const pil = rbox(0.5, 0.12, 0.32, 0.05, 4);
     const pp = pil.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < pp.count; i++) {
       const x = pp.getX(i);
@@ -866,11 +873,11 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       const a = (k / 5) * Math.PI * 2;
       const leg = mesh(rbox(0.3, 0.03, 0.04, 0.01), M.darker, Math.cos(a) * 0.15, 0.07, Math.sin(a) * 0.15, ch);
       leg.rotation.y = -a;
-      mesh(new THREE.SphereGeometry(0.025, 12, 10), M.rubber, Math.cos(a) * 0.29, 0.025, Math.sin(a) * 0.29, ch);
+      mesh(ball(0.025, 12, 10), M.rubber, Math.cos(a) * 0.29, 0.025, Math.sin(a) * 0.29, ch);
     }
-    mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.36, 16), M.steel, 0, 0.26, 0, ch);
-    mesh(rbox(0.46, 0.07, 0.44, 0.03, 4), std({ color: 0x23262a, roughness: 0.8 }), 0, 0.47, 0, ch);
-    const backr = mesh(rbox(0.44, 0.5, 0.06, 0.03, 4), std({ color: 0x23262a, roughness: 0.8 }), 0, 0.8, 0.2, ch);
+    mesh(cyl(0.025, 0.03, 0.36, 16), M.steel, 0, 0.26, 0, ch);
+    mesh(rbox(0.46, 0.07, 0.44, 0.03), std({ color: 0x23262a, roughness: 0.8 }), 0, 0.47, 0, ch);
+    const backr = mesh(rbox(0.44, 0.5, 0.06, 0.03), std({ color: 0x23262a, roughness: 0.8 }), 0, 0.8, 0.2, ch);
     backr.rotation.x = -0.12;
     for (const s of [-1, 1]) mesh(rbox(0.04, 0.03, 0.26, 0.01), M.darker, s * 0.24, 0.62, 0.02, ch);
     // The laptop, open, still on
@@ -907,18 +914,18 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       const pp2 = mesh(new THREE.PlaneGeometry(0.21, 0.29), paperM, dx + 0.36 + (k % 2) * 0.04, 0.782 + k * 0.0015, dz + 0.08 - k * 0.03);
       pp2.rotation.set(-Math.PI / 2, 0, (k - 1.5) * 0.3);
     }
-    const pen = mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.14, 10), std({ color: 0x1a3aa0, roughness: 0.3 }), dx + 0.3, 0.79, dz - 0.1);
+    const pen = mesh(cyl(0.004, 0.004, 0.14, 10), std({ color: 0x1a3aa0, roughness: 0.3 }), dx + 0.3, 0.79, dz - 0.1);
     pen.rotation.set(Math.PI / 2, 0, 0.6);
     // A desk lamp: weighted foot, two arms, the shade, the bulb lit
     const lampG = add(new THREE.Group(), dx + 0.5, 0.78, dz + 0.2);
-    mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.02, 32), M.darker, 0, 0.01, 0, lampG);
-    const a1 = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.3, 10), M.steel, -0.04, 0.15, 0, lampG);
+    mesh(cyl(0.06, 0.07, 0.02, 32), M.darker, 0, 0.01, 0, lampG);
+    const a1 = mesh(cyl(0.008, 0.008, 0.3, 10), M.steel, -0.04, 0.15, 0, lampG);
     a1.rotation.z = 0.3;
-    const a2 = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.25, 10), M.steel, -0.16, 0.32, 0, lampG);
+    const a2 = mesh(cyl(0.008, 0.008, 0.25, 10), M.steel, -0.16, 0.32, 0, lampG);
     a2.rotation.z = 1.2;
-    const shade = mesh(new THREE.ConeGeometry(0.06, 0.1, 32, 1, true), std({ color: 0xd8b21c, roughness: 0.4, metalness: 0.3, side: THREE.DoubleSide }), -0.28, 0.33, 0, lampG);
+    const shade = mesh(cone(0.06, 0.1, 32, 1, true), std({ color: 0xd8b21c, roughness: 0.4, metalness: 0.3, side: THREE.DoubleSide }), -0.28, 0.33, 0, lampG);
     shade.rotation.z = 2.4;
-    mesh(new THREE.SphereGeometry(0.022, 16, 12), glow(0xfff0c0, 0xffe0a0, 2.5), -0.27, 0.32, 0, lampG);
+    mesh(ball(0.022, 16, 12), glow(0xfff0c0, 0xffe0a0, 2.5), -0.27, 0.32, 0, lampG);
 
   }
   // ---- The meal: a plate with half a sandwich (bitten), crumbs, a fork; a mug, still steaming; a crushed chip bag
@@ -986,9 +993,9 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     // A fork across the plate's edge
     const fork = add(new THREE.Group(), 0.06, 0.02, 0.05, plate);
     fork.rotation.set(0, -0.7, 0.04);
-    mesh(rbox(0.012, 0.003, 0.11, 0.0015, 2), M.steel, 0, 0, 0.04, fork);
-    for (let k = 0; k < 4; k++) mesh(rbox(0.0022, 0.0025, 0.04, 0.001, 2), M.steel, -0.0045 + k * 0.003, 0, -0.035, fork);
-    mesh(rbox(0.014, 0.003, 0.02, 0.0015, 2), M.steel, 0, 0, -0.012, fork);
+    mesh(rbox(0.012, 0.003, 0.11, 0.0015), M.steel, 0, 0, 0.04, fork);
+    for (let k = 0; k < 4; k++) mesh(rbox(0.0022, 0.0025, 0.04, 0.001), M.steel, -0.0045 + k * 0.003, 0, -0.035, fork);
+    mesh(rbox(0.014, 0.003, 0.02, 0.0015), M.steel, 0, 0, -0.012, fork);
 
     // The mug: walls with thickness, a handle, coffee in it
     const mugG = add(new THREE.Group(), dx + 0.05, top, dz - 0.2);
@@ -1004,16 +1011,16 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       [0, 0.01]
     ].map(([x, y]) => new THREE.Vector2(x, y));
     mesh(new THREE.LatheGeometry(mugProf, 48), new THREE.MeshPhysicalMaterial({ color: 0x2a6a9a, roughness: 0.3, clearcoat: 0.7 }), 0, 0, 0, mugG);
-    const handle = mesh(new THREE.TorusGeometry(0.03, 0.007, 12, 32, Math.PI * 1.15), new THREE.MeshPhysicalMaterial({ color: 0x2a6a9a, roughness: 0.3, clearcoat: 0.7 }), 0.044, 0.055, 0, mugG);
+    const handle = mesh(hoop(0.03, 0.007, 12, 32, Math.PI * 1.15), new THREE.MeshPhysicalMaterial({ color: 0x2a6a9a, roughness: 0.3, clearcoat: 0.7 }), 0.044, 0.055, 0, mugG);
     handle.rotation.z = -Math.PI * 0.57;
-    const coffee = mesh(new THREE.CircleGeometry(0.038, 32), new THREE.MeshPhysicalMaterial({ color: 0x2a140a, roughness: 0.05, clearcoat: 1 }), 0, 0.085, 0, mugG);
+    const coffee = mesh(disc(0.038, 32), new THREE.MeshPhysicalMaterial({ color: 0x2a140a, roughness: 0.05, clearcoat: 1 }), 0, 0.085, 0, mugG);
     coffee.rotation.x = -Math.PI / 2;
     steamAt.set(dx + 0.05, top + 0.09, dz - 0.2);
     // A crushed bag of chips: foil, crumpled, open, a few spilled
     const bag = mesh(lumpGeo(0.06, 0.45, 11, 3, 0.35), new THREE.MeshStandardMaterial({ color: 0xc83a20, roughness: 0.25, metalness: 0.7 }), dx + 0.15, top + 0.02, dz + 0.22);
     bag.scale.set(1.4, 1, 0.9);
     bag.rotation.y = 0.8;
-    const chip = new THREE.SphereGeometry(0.014, 12, 6, 0, Math.PI * 2, 0, 0.9);
+    const chip = ball(0.014, 12, 6, 0, Math.PI * 2, 0, 0.9);
     for (let k = 0; k < 5; k++) {
       const c = mesh(chip, std({ color: 0xe0b050, roughness: 0.6, side: THREE.DoubleSide }), dx + 0.06 + hash(k, 5) * 0.12, top + 0.004, dz + 0.12 + hash(k, 6) * 0.08);
       c.rotation.set(Math.PI + hash(k, 7) * 0.5, hash(k, 8) * 3, 0);
@@ -1068,7 +1075,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     stew.scale.set(1.1, 1, 1.4);
     const mash = mesh(lumpGeo(0.035, 0.3, 4, 3, 0.45), std({ color: 0xe8dcb0, roughness: 0.8 }), 0.07, 0.035, -0.04, tray);
     void mash;
-    const peas = new THREE.InstancedMesh(new THREE.SphereGeometry(0.006, 10, 8), std({ color: 0x5aa030, roughness: 0.5 }), 14);
+    const peas = new THREE.InstancedMesh(ball(0.006, 10, 8), std({ color: 0x5aa030, roughness: 0.5 }), 14);
     for (let k = 0; k < 14; k++) {
       m4.makeTranslation(0.05 + hash(k, 1) * 0.06, 0.036 + hash(k, 3) * 0.004, 0.02 + hash(k, 2) * 0.05);
       peas.setMatrixAt(k, m4);
@@ -1086,8 +1093,8 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     mesh(lid, new THREE.MeshStandardMaterial({ color: 0xd0d4d8, roughness: 0.3, metalness: 0.9, side: THREE.DoubleSide }), 0, 0.036, 0.09, tray);
     const spork = add(new THREE.Group(), 0.0, 0.05, -0.02, tray);
     spork.rotation.set(0.35, 0.9, 0);
-    mesh(rbox(0.012, 0.004, 0.12, 0.002, 2), std({ color: 0xd8d0c0, roughness: 0.5 }), 0, 0, 0.05, spork);
-    const bowl = mesh(new THREE.SphereGeometry(0.018, 20, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), std({ color: 0xd8d0c0, roughness: 0.5, side: THREE.DoubleSide }), 0, 0.004, -0.02, spork);
+    mesh(rbox(0.012, 0.004, 0.12, 0.002), std({ color: 0xd8d0c0, roughness: 0.5 }), 0, 0, 0.05, spork);
+    const bowl = mesh(ball(0.018, 20, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), std({ color: 0xd8d0c0, roughness: 0.5, side: THREE.DoubleSide }), 0, 0.004, -0.02, spork);
     bowl.scale.set(0.8, 0.4, 1.1);
     void foil;
     // A soda can, opened, beside the tray
@@ -1114,9 +1121,9 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     ].map(([x, y]) => new THREE.Vector2(x, y));
     const cg = new THREE.LatheGeometry(canProf, 48);
     mesh(cg, std({ map: canTex, roughness: 0.25, metalness: 0.7 }), 0, 0, 0, canG);
-    const tab = mesh(rbox(0.012, 0.002, 0.02, 0.001, 2), M.steel, 0, 0.123, 0.008, canG);
+    const tab = mesh(rbox(0.012, 0.002, 0.02, 0.001), M.steel, 0, 0.123, 0.008, canG);
     tab.rotation.x = -0.4;
-    mesh(new THREE.CircleGeometry(0.006, 16), M.darker, 0, 0.1215, -0.012, canG).rotation.x = -Math.PI / 2;
+    mesh(disc(0.006, 16), M.darker, 0, 0.1215, -0.012, canG).rotation.x = -Math.PI / 2;
   }
   // ---- The bench at the south wall: drawers, a microscope, sample tubes, an apple core
   {
@@ -1135,25 +1142,25 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     mic.rotation.y = Math.PI + 0.3;
     const micM = new THREE.MeshPhysicalMaterial({ color: 0xeceae6, roughness: 0.35, clearcoat: 0.5 });
     mesh(rbox(0.18, 0.03, 0.22, 0.012), micM, 0, 0.015, 0, mic);
-    const armGeo = new THREE.TorusGeometry(0.11, 0.022, 12, 32, Math.PI * 0.7);
+    const armGeo = hoop(0.11, 0.022, 12, 32, Math.PI * 0.7);
     const arm = mesh(armGeo, micM, 0, 0.14, 0.07, mic);
     arm.rotation.set(0, Math.PI / 2, 0.4);
     mesh(rbox(0.13, 0.012, 0.11, 0.004), M.darker, 0, 0.12, -0.01, mic);
     for (const s of [-1, 1]) mesh(rbox(0.008, 0.004, 0.05, 0.002), M.steel, s * 0.04, 0.128, -0.02, mic);
     mesh(rbox(0.076, 0.026, 0.002, 0.0005), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, roughness: 0 }), 0, 0.128, -0.01, mic).rotation.x = Math.PI / 2;
-    mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 32), M.darker, 0, 0.2, -0.01, mic);
+    mesh(cyl(0.03, 0.03, 0.02, 32), M.darker, 0, 0.2, -0.01, mic);
     for (let k = 0; k < 3; k++) {
       const a = (k / 3) * Math.PI * 2;
-      mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.04, 16), M.steel, Math.cos(a) * 0.018, 0.175, -0.01 + Math.sin(a) * 0.018, mic);
+      mesh(cyl(0.008, 0.01, 0.04, 16), M.steel, Math.cos(a) * 0.018, 0.175, -0.01 + Math.sin(a) * 0.018, mic);
     }
     const head = mesh(rbox(0.07, 0.05, 0.09, 0.015), micM, 0, 0.235, 0.0, mic);
     void head;
     for (const s of [-1, 1]) {
-      const ep = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.07, 20), M.darker, s * 0.018, 0.28, 0.035, mic);
+      const ep = mesh(cyl(0.012, 0.012, 0.07, 20), M.darker, s * 0.018, 0.28, 0.035, mic);
       ep.rotation.x = -0.5;
     }
     for (const s of [-1, 1]) {
-      const kn = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.012, 24), M.darker, s * 0.06, 0.08, 0.07, mic);
+      const kn = mesh(cyl(0.02, 0.02, 0.012, 24), M.darker, s * 0.06, 0.08, 0.07, mic);
       kn.rotation.z = Math.PI / 2;
     }
     // A rack of sample tubes, coloured fluids
@@ -1164,10 +1171,10 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     const cols = [0x40ff80, 0xff6040, 0x60a0ff, 0xffd040, 0xc040ff, 0x40ff80];
     cols.forEach((col, i) => {
       const x = -0.12 + i * 0.048;
-      const tube = mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.11, 16, 1, true), M.glass, x, 0.06, 0, rack);
+      const tube = mesh(cyl(0.009, 0.009, 0.11, 16, 1, true), M.glass, x, 0.06, 0, rack);
       tube.renderOrder = 3;
-      mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.05 + (i % 3) * 0.015, 16), std({ color: col, emissive: col, emissiveIntensity: 0.35, transparent: true, opacity: 0.8 }), x, 0.03 + (i % 3) * 0.0075, 0, rack);
-      mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.014, 16), std({ color: [0xd03030, 0x3060d0, 0xe0e0e0][i % 3], roughness: 0.5 }), x, 0.12, 0, rack);
+      mesh(cyl(0.0085, 0.0085, 0.05 + (i % 3) * 0.015, 16), std({ color: col, emissive: col, emissiveIntensity: 0.35, transparent: true, opacity: 0.8 }), x, 0.03 + (i % 3) * 0.0075, 0, rack);
+      mesh(cyl(0.011, 0.011, 0.014, 16), std({ color: [0xd03030, 0x3060d0, 0xe0e0e0][i % 3], roughness: 0.5 }), x, 0.12, 0, rack);
     });
     // The bench's own screen: the atmosphere, on a stand
     const scrTex = canvasTex(512, 320, (c) => {
@@ -1186,7 +1193,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     const sm = add(new THREE.Group(), bx - 0.85, 0.925, bz + 0.12);
     sm.rotation.y = Math.PI;
     mesh(rbox(0.2, 0.015, 0.14, 0.005), M.darker, 0, 0.008, 0, sm);
-    mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.22, 12), M.steel, 0, 0.12, 0.02, sm);
+    mesh(cyl(0.015, 0.015, 0.22, 12), M.steel, 0, 0.12, 0.02, sm);
     mesh(rbox(0.62, 0.4, 0.03, 0.012), M.darker, 0, 0.36, 0.01, sm);
     mesh(new THREE.PlaneGeometry(0.58, 0.36), new THREE.MeshBasicMaterial({ map: scrTex, toneMapped: false }), 0, 0.36, -0.0055, sm).rotation.y = Math.PI;
     // An apple core by the microscope, browning
@@ -1202,11 +1209,11 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     mesh(new THREE.LatheGeometry(v2([[0.037, 0.074], [0.032, 0.084], [0.02, 0.09], [0.006, 0.088], [0, 0.084]]), 40), skin, 0, 0, 0, core);
     for (let k = 0; k < 3; k++) {
       const a = k * 2.1;
-      const pip = mesh(new THREE.SphereGeometry(0.004, 10, 8), std({ color: 0x2a1408, roughness: 0.3 }), Math.cos(a) * 0.013, 0.044 + k * 0.004, Math.sin(a) * 0.013, core);
+      const pip = mesh(ball(0.004, 10, 8), std({ color: 0x2a1408, roughness: 0.3 }), Math.cos(a) * 0.013, 0.044 + k * 0.004, Math.sin(a) * 0.013, core);
       pip.scale.set(1, 1.6, 0.7);
     }
-    mesh(new THREE.CylinderGeometry(0.0016, 0.0022, 0.022, 8), std({ color: 0x4a3018, roughness: 0.8 }), 0.002, 0.097, 0, core).rotation.z = 0.2;
-    mesh(new THREE.CylinderGeometry(0.004, 0.0, 0.006, 8), std({ color: 0x3a2a14, roughness: 0.9 }), 0, -0.002, 0, core);
+    mesh(cyl(0.0016, 0.0022, 0.022, 8), std({ color: 0x4a3018, roughness: 0.8 }), 0.002, 0.097, 0, core).rotation.z = 0.2;
+    mesh(cyl(0.004, 0.0, 0.006, 8), std({ color: 0x3a2a14, roughness: 0.9 }), 0, -0.002, 0, core);
     core.position.y = 0.965;
   }
 
@@ -1248,8 +1255,8 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       });
       const gg = add(new THREE.Group(), x, y, -0.465, gen);
       gg.rotation.y = Math.PI;
-      mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 32), M.steel, 0, 0, 0, gg).rotation.x = Math.PI / 2;
-      mesh(new THREE.CircleGeometry(0.052, 32), std({ map: tex, roughness: 0.4 }), 0, 0, 0.016, gg);
+      mesh(cyl(0.06, 0.06, 0.03, 32), M.steel, 0, 0, 0, gg).rotation.x = Math.PI / 2;
+      mesh(disc(0.052, 32), std({ map: tex, roughness: 0.4 }), 0, 0, 0.016, gg);
       const needle = add(new THREE.Group(), 0, 0, 0.018, gg);
       tick.push(needle);
       mesh(new THREE.BoxGeometry(0.004, 0.045, 0.002), std({ color: 0x111111 }), 0, 0.02, 0, needle);
@@ -1272,11 +1279,11 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     const ll = mesh(new THREE.PlaneGeometry(0.4, 0.15), std({ map: lab, roughness: 0.6 }), 0, 0.6, -0.465, gen);
     ll.rotation.y = Math.PI;
     for (const dzz of [-0.25, 0.25]) {
-      mesh(new THREE.CylinderGeometry(0.05, 0.05, h - 1.32, 16), M.steel, -0.1, 1.32 + (h - 1.32) / 2, dzz, gen);
-      for (const y of [1.4, h - 0.1]) mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 16), M.brushed, -0.1, y, dzz, gen);
+      mesh(cyl(0.05, 0.05, h - 1.32, 16), M.steel, -0.1, 1.32 + (h - 1.32) / 2, dzz, gen);
+      for (const y of [1.4, h - 0.1]) mesh(cyl(0.075, 0.075, 0.03, 16), M.brushed, -0.1, y, dzz, gen);
     }
     const genLed = glow(0x103010, 0x40ff60, 2);
-    mesh(new THREE.SphereGeometry(0.012, 12, 8), genLed, 0.35, 1.2, -0.462, gen);
+    mesh(ball(0.012, 12, 8), genLed, 0.35, 1.2, -0.462, gen);
     solid(gx - 0.55, 0, gz - 0.5, gx + 0.55, 1.32, gz + 0.5);
   }
 
@@ -1286,15 +1293,15 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     for (const sx of [-1, 1]) {
       mesh(rbox(0.32, 0.04, z1 - z0 - 0.2, 0.008), M.steel, sx * 2.6, h - 0.15, (z0 + z1) / 2);
       for (let k = 0; k < 5; k++) {
-        const cab = mesh(new THREE.CylinderGeometry(0.014, 0.014, z1 - z0 - 0.2, 10), std({ color: [0x1a1a1a, 0xaa2222, 0x2244aa, 0xd8b21c, 0x1a1a1a][k], roughness: 0.6 }), sx * 2.6 - 0.12 + k * 0.06, h - 0.11, (z0 + z1) / 2);
+        const cab = mesh(cyl(0.014, 0.014, z1 - z0 - 0.2, 10), std({ color: [0x1a1a1a, 0xaa2222, 0x2244aa, 0xd8b21c, 0x1a1a1a][k], roughness: 0.6 }), sx * 2.6 - 0.12 + k * 0.06, h - 0.11, (z0 + z1) / 2);
         cab.rotation.x = Math.PI / 2;
       }
       for (let z = z0 + 0.6; z < z1; z += 1.2) mesh(rbox(0.36, 0.12, 0.03, 0.006), M.dark, sx * 2.6, h - 0.08, z);
     }
     // A water pipe along the south wall, flanged
-    const pipe = mesh(new THREE.CylinderGeometry(0.05, 0.05, x1 - x0 - 0.2, 20), M.steel, 0, h - 0.32, z1 - 0.3);
-    pipe.rotation.z = Math.PI / 2;
-    for (let x = x0 + 0.6; x < x1; x += 1.4) mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.03, 20), M.brushed, x, h - 0.32, z1 - 0.3).rotation.z = Math.PI / 2;
+    const main = mesh(cyl(0.05, 0.05, x1 - x0 - 0.2, 20), M.steel, 0, h - 0.32, z1 - 0.3);
+    main.rotation.z = Math.PI / 2;
+    for (let x = x0 + 0.6; x < x1; x += 1.4) mesh(cyl(0.07, 0.07, 0.03, 20), M.brushed, x, h - 0.32, z1 - 0.3).rotation.z = Math.PI / 2;
     // The vent: a frame and louvres
     const vent = add(new THREE.Group(), 1.6, h - 0.01, 133);
     mesh(rbox(0.64, 0.02, 0.44, 0.006), M.dark, 0, 0, 0, vent);
@@ -1312,12 +1319,12 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     mesh(new THREE.BoxGeometry(0.18, 0.06, 0.01), std({ color: 0xcc1111 }), 0, 0, 0.052, fa);
     mesh(rbox(0.04, 0.02, 0.02, 0.005), M.steel, 0.15, 0, 0.055, fa);
     const ex = add(new THREE.Group(), x1 - 0.85, 0, z0 + 0.15);
-    mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.5, 32), std({ color: 0xc01818, roughness: 0.3, metalness: 0.3 }), 0, 0.3, 0, ex);
-    mesh(new THREE.SphereGeometry(0.075, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), std({ color: 0xc01818, roughness: 0.3, metalness: 0.3 }), 0, 0.55, 0, ex);
-    mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.06, 16), M.darker, 0, 0.63, 0, ex);
+    mesh(cyl(0.075, 0.075, 0.5, 32), std({ color: 0xc01818, roughness: 0.3, metalness: 0.3 }), 0, 0.3, 0, ex);
+    mesh(ball(0.075, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), std({ color: 0xc01818, roughness: 0.3, metalness: 0.3 }), 0, 0.55, 0, ex);
+    mesh(cyl(0.02, 0.025, 0.06, 16), M.darker, 0, 0.63, 0, ex);
     mesh(rbox(0.1, 0.015, 0.03, 0.005), M.darker, 0.03, 0.67, 0, ex);
     mesh(
-      new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0.02, 0.64, 0), new THREE.Vector3(0.09, 0.6, 0.03), new THREE.Vector3(0.09, 0.3, 0.05), new THREE.Vector3(0.06, 0.2, 0.06)]), 24, 0.01, 8),
+      pipe(new THREE.CatmullRomCurve3([new THREE.Vector3(0.02, 0.64, 0), new THREE.Vector3(0.09, 0.6, 0.03), new THREE.Vector3(0.09, 0.3, 0.05), new THREE.Vector3(0.06, 0.2, 0.06)]), 24, 0.01, 8),
       M.rubber,
       0,
       0,
@@ -1423,7 +1430,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
     });
     const mapM = mesh(new THREE.PlaneGeometry(0.5, 0.7), std({ map: mp, roughness: 0.9 }), 0.9, 1.6, z1 - 0.02);
     mapM.rotation.y = Math.PI;
-    for (const [px, py] of [[0.7, 1.92], [1.1, 1.92], [0.7, 1.28], [1.1, 1.28]]) mesh(new THREE.SphereGeometry(0.01, 10, 8), std({ color: 0xd02020 }), px, py, z1 - 0.025);
+    for (const [px, py] of [[0.7, 1.92], [1.1, 1.92], [0.7, 1.28], [1.1, 1.28]]) mesh(ball(0.01, 10, 8), std({ color: 0xd02020 }), px, py, z1 - 0.025);
   }
 
   // =============================================================== the steam off the coffee
@@ -1446,6 +1453,7 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
 
   // =============================================================== it all moving
   let last = -1;
+  let drawn = false;
   const screenAt = new THREE.Vector3(CONSOLE.x, 1.3, CONSOLE.z);
   const camDir = new THREE.Vector3();
   const anim: StationAnim = {
@@ -1464,20 +1472,52 @@ export function furnishStation(g: THREE.Group, solid: Solid, room: { x0: number;
       coilGlow.emissiveIntensity = 1.1 + 0.4 * Math.sin(t * 7) * Math.sin(t * 1.3) + 5 * arrive;
       recLight.intensity = 2.2 + 0.5 * Math.sin(t * 2.2) + 18 * arrive;
       leds.forEach((m, i) => (m.emissiveIntensity = Math.sin(t * (3 + i * 1.7) + i) > -0.2 ? 1.6 : 0.1));
-      // The console's face, redrawn a dozen times a second
-      // The console's face, redrawn eight times a second while he's close enough to read it and facing it
+      // The console's face, redrawn four times a second while he's close enough to read it and facing it
       const sx = screenAt.x - eye.x;
       const sz = screenAt.z - eye.z;
       const facing = cam ? (cam.getWorldDirection(camDir).x * sx + camDir.z * sz) / Math.max(0.01, Math.hypot(sx, sz)) > 0.3 : true;
-      if (Math.hypot(sx, sz) < 7 && facing && (t - last > 1 / 8 || t < last)) {
+      if (drawn) {
+        drawn = false;
+        stex.image.data = bytes();
+        stex.needsUpdate = true;
+      } else if (Math.hypot(sx, sz) < 7 && facing && (t - last > 1 / 4 || t < last)) {
         last = t;
         drawScreen(sctx, t);
-        stex.needsUpdate = true;
+        drawn = true;
       }
-
     }
   };
   return { anim, moving: [...tick, column, flash, ...specimens], specimens, pad: new THREE.Vector3(R.x, 0.122, R.z) };
+}
+
+// ================================================================ the room itself
+
+/**
+ * Its walls, ceiling and floor as seen from inside, one surface each. (The
+ * outside's the plating's, stationHull: they used to be boxes, their outer
+ * faces a centimetre behind the plates and flickering through them.)
+ */
+export function roomShell(g: THREE.Group, room: { x0: number; x1: number; z0: number; z1: number; h: number }, wall: THREE.Material, floor: THREE.Material): void {
+  const { x0, x1, z0, z1, h } = room;
+  const flat = (w: number, d: number, x: number, y: number, z: number, rx: number, ry: number, m: THREE.Material): void => {
+    const o = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m);
+    o.rotation.set(rx, ry, 0);
+    o.position.set(x, y, z);
+    g.add(o);
+  };
+  const W = x1 - x0;
+  const D = z1 - z0;
+  const cx = (x0 + x1) / 2;
+  const cz = (z0 + z1) / 2;
+  flat(W, D, cx, 0.02, cz, -Math.PI / 2, 0, floor);
+  flat(W, D, cx, h, cz, Math.PI / 2, 0, wall);
+  flat(D, h, x0, h / 2, cz, 0, Math.PI / 2, wall);
+  flat(D, h, x1, h / 2, cz, 0, -Math.PI / 2, wall);
+  flat(W, h, cx, h / 2, z1, 0, Math.PI, wall);
+  // (round the airlock's housing, which has the middle of it)
+  flat(cx - 2.1 - x0, h, (x0 + cx - 2.1) / 2, h / 2, z0, 0, 0, wall);
+  flat(x1 - cx - 2.1, h, (x1 + cx + 2.1) / 2, h / 2, z0, 0, 0, wall);
+  flat(4.2, h - 2.95, cx, (h + 2.95) / 2, z0, 0, 0, wall);
 }
 
 // ================================================================ the airlock
@@ -1555,23 +1595,34 @@ export function airlock(g: THREE.Group, solid: Solid, room: { z0: number; h: num
     m.rotation.set(0, ry, rot);
     g.add(m);
   };
-  for (const [z, ry] of [[z0 + D + 0.004, 0], [z0 - 0.204, Math.PI]] as [number, number][]) {
+  // (clear of the plating outside by enough that it can't flicker through from down the canyon)
+  for (const [z, ry] of [[z0 + D + 0.01, 0], [z0 - 0.236, Math.PI]] as [number, number][]) {
     strip(0.14, 2.5, -1.07, 1.25, z, 0, ry);
     strip(0.14, 2.5, 1.07, 1.25, z, 0, ry);
     strip(2.28, 0.14, 0, 2.57, z, Math.PI / 2, ry);
   }
-  // Steel jamb faces inside the opening
+  // Steel all round inside the opening, right through the wall: standing a finger's width in from the housing and the
+  // wall's own edge, so there's only the one surface there
+  const deep = D + 0.236;
+  const mid = z0 + D + 0.006 - deep / 2;
   for (const sx of [-1, 1]) {
-    const j = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.5, D + 0.2), steel);
-    j.position.set(sx * 1.03, 1.25, z0 + D / 2 - 0.1);
+    const j = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.52, deep), steel);
+    j.position.set(sx * 1.024, 1.25, mid);
     g.add(j);
   }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.08, deep), steel);
+  lintel.position.set(0, 2.526, mid);
+  g.add(lintel);
+  // ...and a plate underfoot, between the floor inside and the step
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.12, 0.24), steel);
+  sill.position.set(0, -0.034, z0 - 0.121);
+  g.add(sill);
   // The beacon over it
   const beaconMat = new THREE.MeshStandardMaterial({ color: 0x3a2400, emissive: 0xffa020, emissiveIntensity: 0.4, roughness: 0.3, transparent: true, opacity: 0.9 });
-  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.12, 24), beaconMat);
+  const beacon = new THREE.Mesh(cyl(0.08, 0.08, 0.12, 24), beaconMat);
   beacon.position.set(0, 2.82, z0 + D + 0.06);
   g.add(beacon);
-  const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.03, 24), steel);
+  const cage = new THREE.Mesh(cyl(0.09, 0.1, 0.03, 24), steel);
   cage.position.set(0, 2.75, z0 + D + 0.06);
   g.add(cage);
   // The leaves
@@ -1630,7 +1681,7 @@ export function airlock(g: THREE.Group, solid: Solid, room: { z0: number; h: num
     panel.position.y = 1.24;
     leaf.add(panel);
     // A round porthole, its rim
-    const win = new THREE.Mesh(new THREE.CircleGeometry(0.11, 32), glassMat);
+    const win = new THREE.Mesh(disc(0.11, 32), glassMat);
     win.position.set(sx * -0.18, 1.72, 0.047);
     leaf.add(win);
     const win2 = win.clone();
@@ -1638,7 +1689,7 @@ export function airlock(g: THREE.Group, solid: Solid, room: { z0: number; h: num
     win2.rotation.y = Math.PI;
     leaf.add(win2);
     for (const zz of [0.05, -0.05]) {
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.018, 10, 36), steel);
+      const rim = new THREE.Mesh(hoop(0.115, 0.018, 10, 36), steel);
       rim.position.set(sx * -0.18, 1.72, zz);
       leaf.add(rim);
     }
@@ -1782,29 +1833,29 @@ export function stationHull(r: { x0: number; x1: number; z0: number; z1: number;
   for (const s of [-1, 1]) {
     const x = s * 1.62;
     box(0.2, 0.26, 0.08, iron, x, 2.3, Z0 - 0.04);
-    add(new THREE.SphereGeometry(0.075, 14, 10).scale(1, 1.35, 1), glow, x, 2.3, Z0 - 0.15);
-    for (let k = 0; k < 4; k++) add(new THREE.TorusGeometry(0.1, 0.007, 5, 18), iron, x, 2.2 + k * 0.067, Z0 - 0.15).rotation.x = Math.PI / 2;
+    add(ball(0.075, 14, 10).scale(1, 1.35, 1), glow, x, 2.3, Z0 - 0.15);
+    for (let k = 0; k < 4; k++) add(hoop(0.1, 0.007, 5, 18), iron, x, 2.2 + k * 0.067, Z0 - 0.15).rotation.x = Math.PI / 2;
     lamps.push(new THREE.Vector3(x, 2.3, Z0 - 0.4));
   }
   // Along its sides: pipes, with elbows into the ground; a fuse box and its cable; a vent
   for (const [y, rr, m] of [[2.75, 0.06, rust], [2.93, 0.035, steel], [0.5, 0.08, rust]] as [number, number, THREE.Material][]) {
     const c = new THREE.CatmullRomCurve3([new THREE.Vector3(X0 - 0.16, -0.4, Z0 + 0.7), new THREE.Vector3(X0 - 0.17, y * 0.5, Z0 + 0.72), new THREE.Vector3(X0 - 0.17, y - 0.08, Z0 + 0.76), new THREE.Vector3(X0 - 0.17, y, Z0 + 0.95), new THREE.Vector3(X0 - 0.17, y, Z1 - 0.6), new THREE.Vector3(X0 - 0.15, y - 0.12, Z1 - 0.25), new THREE.Vector3(X0 - 0.12, -0.4, Z1 - 0.2)], false, 'catmullrom', 0.2);
-    add(new THREE.TubeGeometry(c, 60, rr, 9), m, 0, 0, 0);
+    add(pipe(c, 60, rr, 9), m, 0, 0, 0);
     for (const z of [1.8, 3.6, 5.4]) box(rr * 2.6, rr * 3, 0.05, iron, X0 - 0.13, y, Z0 + z);
   }
   box(0.22, 0.6, 0.46, yellow, X1 + 0.12, 1.4, Z0 + 1.1);
   box(0.03, 0.46, 0.34, iron, X1 + 0.235, 1.4, Z0 + 1.1);
-  add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(X1 + 0.12, 1.1, Z0 + 1.1), new THREE.Vector3(X1 + 0.16, 0.4, Z0 + 1.15), new THREE.Vector3(X1 + 0.5, -0.02, Z0 + 1.4), new THREE.Vector3(X1 + 1.6, -0.06, Z0 + 1.1), new THREE.Vector3(X1 + 2.6, -0.2, Z0 + 1.9)]), 40, 0.025, 7), iron, 0, 0, 0);
+  add(pipe(new THREE.CatmullRomCurve3([new THREE.Vector3(X1 + 0.12, 1.1, Z0 + 1.1), new THREE.Vector3(X1 + 0.16, 0.4, Z0 + 1.15), new THREE.Vector3(X1 + 0.5, -0.02, Z0 + 1.4), new THREE.Vector3(X1 + 1.6, -0.06, Z0 + 1.1), new THREE.Vector3(X1 + 2.6, -0.2, Z0 + 1.9)]), 40, 0.025, 7), iron, 0, 0, 0);
   box(0.1, 0.7, 1.0, iron, X1 + 0.05, 2.2, Z0 + 4.4);
   for (let k = 0; k < 7; k++) box(0.12, 0.03, 0.9, steel, X1 + 0.09, 1.92 + k * 0.095, Z0 + 4.4).rotation.z = 0.5;
   // A ladder up the back corner, and what's up there
-  for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.025, 0.025, H + 0.9, 8), steel, X1 + 0.2, H / 2 + 0.4, Z1 - 0.7 + s * 0.2);
-  for (let k = 0; k < 12; k++) add(new THREE.CylinderGeometry(0.018, 0.018, 0.4, 7).rotateX(Math.PI / 2), steel, X1 + 0.2, 0.25 + k * 0.32, Z1 - 0.7);
+  for (const s of [-1, 1]) add(cyl(0.025, 0.025, H + 0.9, 8), steel, X1 + 0.2, H / 2 + 0.4, Z1 - 0.7 + s * 0.2);
+  for (let k = 0; k < 12; k++) add(cyl(0.018, 0.018, 0.4, 7).rotateX(Math.PI / 2), steel, X1 + 0.2, 0.25 + k * 0.32, Z1 - 0.7);
   const T = H + 0.08;
   box(W + 0.24, 0.16, D + 0.24, iron, 0, T - 0.08, (Z0 + Z1) / 2);
   for (const s of [-1, 1]) {
-    for (let k = 0; k < 6; k++) add(new THREE.CylinderGeometry(0.02, 0.02, 0.55, 7), steel, (s * W) / 2, T + 0.27, Z0 + 0.1 + (k * (D - 0.2)) / 5);
-    for (const y of [0.3, 0.54]) add(new THREE.CylinderGeometry(0.016, 0.016, D - 0.2, 7).rotateX(Math.PI / 2), steel, (s * W) / 2, T + y, (Z0 + Z1) / 2);
+    for (let k = 0; k < 6; k++) add(cyl(0.02, 0.02, 0.55, 7), steel, (s * W) / 2, T + 0.27, Z0 + 0.1 + (k * (D - 0.2)) / 5);
+    for (const y of [0.3, 0.54]) add(cyl(0.016, 0.016, D - 0.2, 7).rotateX(Math.PI / 2), steel, (s * W) / 2, T + y, (Z0 + Z1) / 2);
   }
   // Panels to the sky, on a frame
   const cell = std(0x101a3a, 0.18, 0.4);
@@ -1815,12 +1866,12 @@ export function stationHull(r: { x0: number; x1: number; z0: number; z1: number;
     g.add(p);
     box(1.25, 0.05, 1.7, steel, 0, 0, 0, p);
     for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) box(0.38, 0.02, 0.39, cell, -0.4 + i * 0.4, 0.03, -0.62 + j * 0.415, p);
-    for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 7), iron, p.position.x + s * 0.5, T + 0.36, Z1 - 2.05);
+    for (const s of [-1, 1]) add(cyl(0.02, 0.02, 0.9, 7), iron, p.position.x + s * 0.5, T + 0.36, Z1 - 2.05);
   }
   // The fan unit
   box(1.5, 0.75, 1.2, plate, 2.2, T + 0.375, Z1 - 1.5);
   for (let k = 0; k < 8; k++) box(1.2, 0.02, 0.05, iron, 2.2, T + 0.12 + k * 0.075, Z1 - 2.11);
-  add(new THREE.CylinderGeometry(0.46, 0.46, 0.12, 28, 1, true), iron, 2.2, T + 0.8, Z1 - 1.5);
+  add(cyl(0.46, 0.46, 0.12, 28, 1, true), iron, 2.2, T + 0.8, Z1 - 1.5);
   const fan = new THREE.Group();
   fan.position.set(2.2, T + 0.79, Z1 - 1.5);
   g.add(fan);
@@ -1831,24 +1882,24 @@ export function stationHull(r: { x0: number; x1: number; z0: number; z1: number;
     b.rotateY((k / 5) * Math.PI * 2);
     add(b, steel, 0, 0, 0, fan);
   }
-  for (let k = 1; k < 5; k++) add(new THREE.TorusGeometry(k * 0.11, 0.007, 4, 28).rotateX(Math.PI / 2), iron, 2.2, T + 0.87, Z1 - 1.5);
+  for (let k = 1; k < 5; k++) add(hoop(k * 0.11, 0.007, 4, 28).rotateX(Math.PI / 2), iron, 2.2, T + 0.87, Z1 - 1.5);
   // The dish, on a yoke, turning to listen
   const dish = new THREE.Group();
   dish.position.set(2.5, T, Z0 + 1.4);
   g.add(dish);
-  add(new THREE.CylinderGeometry(0.07, 0.12, 0.9, 12), iron, 0, 0.45, 0, dish);
+  add(cyl(0.07, 0.12, 0.9, 12), iron, 0, 0.45, 0, dish);
   const bowl = new THREE.Group();
   bowl.position.y = 1.15;
   bowl.rotation.x = -0.9;
   dish.add(bowl);
   const prof = Array.from({ length: 12 }, (_, i) => new THREE.Vector2(0.02 + (i / 11) * 0.95, Math.pow(i / 11, 2) * 0.3));
   add(new THREE.LatheGeometry(prof, 36), wear(new THREE.MeshStandardMaterial({ color: 0xb8bfc2, roughness: 0.5, metalness: 0.3, side: THREE.DoubleSide })), 0, 0, 0, bowl);
-  add(new THREE.TorusGeometry(0.97, 0.02, 7, 36).rotateX(Math.PI / 2), steel, 0, 0.3, 0, bowl);
+  add(hoop(0.97, 0.02, 7, 36).rotateX(Math.PI / 2), steel, 0, 0.3, 0, bowl);
   for (let k = 0; k < 3; k++) {
     const a = (k / 3) * Math.PI * 2;
     const c = new THREE.LineCurve3(new THREE.Vector3(Math.cos(a) * 0.9, 0.28, Math.sin(a) * 0.9), new THREE.Vector3(0, 0.95, 0));
-    add(new THREE.TubeGeometry(c, 1, 0.014, 6), steel, 0, 0, 0, bowl);
+    add(pipe(c, 1, 0.014, 6), steel, 0, 0, 0, bowl);
   }
-  add(new THREE.CylinderGeometry(0.05, 0.08, 0.16, 12), iron, 0, 0.95, 0, bowl);
+  add(cyl(0.05, 0.08, 0.16, 12), iron, 0, 0.95, 0, bowl);
   return { group: g, dish, fan, lamps };
 }

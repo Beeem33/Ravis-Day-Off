@@ -74,6 +74,10 @@ interface Hang {
   was: THREE.Vector3;
   pivot: THREE.Vector3;
   stuck: number;
+  /** He clicked and didn't hold: it holds on by itself. */
+  tap: boolean;
+  /** The button, last frame. */
+  down: boolean;
 }
 
 /** Two kinds of thing at each other, until one of them's finished or he's noticed. */
@@ -106,8 +110,8 @@ export class SinkholeScene extends Level16Scene {
   private hang: Hang | null = null;
   /** Since he was last on the end of the tongue. */
   private loosed = 99;
-  /** The one he's just let go of: out of the tongue's way for a moment, so it takes the next and not the same again. */
-  private left: { f: GripFlesh; ball: THREE.Object3D | null } | null = null;
+  /** The one he's just let go of: out of the tongue's way for a moment, so it takes the next and not the same again (unless he's clicked again since: then he means it). */
+  private left: { f: GripFlesh; ball: THREE.Object3D | null; again: boolean } | null = null;
 
   private stock = { hound: [] as Hound[], crawler: [] as Crawler[], gulper: [] as Gulper[] };
   private brawls: Brawl[] = [];
@@ -131,6 +135,7 @@ export class SinkholeScene extends Level16Scene {
   constructor(ctx: GameContext, from = 0) {
     super(ctx, from, 3);
     this.reach = 36;
+    this.armsOnTheRun = true;
   }
 
   // ============================================================ setting it up
@@ -424,32 +429,64 @@ export class SinkholeScene extends Level16Scene {
     let score = 1;
     const v = new THREE.Vector3();
     for (const f of this.grips) {
-      if (this.hang?.f === f || this.left?.f === f) continue;
+      if (this.hang?.f === f || (this.left?.f === f && !this.left.again)) continue;
       v.subVectors(f.at, o);
       const along = v.dot(dir);
-      if (along < 1.5 || along > this.reach || along > clear + 3) continue;
+      if (along < 1.5 || along > this.reachOf(f, o)) continue;
       const off = v.addScaledVector(dir, -along).length() / (1.0 + along * 0.035);
       if (off >= score) continue;
       const to = f.at.clone().sub(o);
       const far = to.length();
-      const h = this.trace(o, to.divideScalar(far), far - 1.3, false);
-      if (h && !(h.obj && this.gripHits.has(h.obj))) continue;
+      if (this.rockBetween(o, to.divideScalar(far), far - 1.3)) continue;
       score = off;
       this.aimed = f;
+    }
+    // (a creature nearer than it, and nearer the crosshair: that's what he's after)
+    if (this.aimed) {
+      const h = this.houndUnderAim(o, dir, clear);
+      if (h) {
+        const to = this.midOf(h, v).sub(o);
+        const d = to.length();
+        if (d < this.aimed.at.distanceTo(o) && to.angleTo(dir) < this.aimed.at.clone().sub(o).angleTo(dir) + 0.02) this.aimed = null;
+      }
     }
     return this.aimed ? this.aimed.at.clone() : null;
   }
 
-  protected gripTaken(a: THREE.Vector3, b: THREE.Vector3): boolean {
+  /** Rock in the way: the walls, the ledges, the mat. Not the ribs he's looking out between, or a root: the tongue finds its way round those. */
+  private rockBetween(o: THREE.Vector3, dir: THREE.Vector3, far: number): boolean {
+    const solid = this.level.shootables.filter((m) => !this.gripHits.has(m) && !/^(bones|roots|drips|horn)/.test(m.name));
+    this.raycaster.set(o, dir);
+    this.raycaster.far = far;
+    return this.raycaster.intersectObjects(solid, false).length > 0;
+  }
+
+  /** How far off he can take hold of it: the first of them, up from the floor, from anywhere down there he can see it. */
+  private reachOf(f: GripFlesh, from: THREE.Vector3): number {
+    return f === this.grips[0] && from.y < f.at.y ? 64 : this.reach;
+  }
+
+  protected gripTaken(a: THREE.Vector3): boolean {
     const T = this.tongue;
     if (a.distanceToSquared(T.from) < 1e-4) this.chase = this.aimed;
     const f = this.chase;
     if (!f) return false;
-    // (after it, if it's moving)
-    T.dir.lerp(f.at.clone().sub(a).normalize(), 0.5).normalize();
-    const ab = b.clone().sub(a);
-    const u = THREE.MathUtils.clamp(f.at.clone().sub(a).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1);
-    if (a.clone().addScaledVector(ab, u).distanceTo(f.at) > 1.25) return false;
+    const { input } = this.ctx;
+    if (!this.player.alive || this.busyWith) {
+      this.chase = null;
+      T.state = 'back';
+      return true;
+    }
+    // Straight at it from the mouth of the arm, every frame, wherever he and it have got to since: it can't miss.
+    // (Steered by where its tip was, it swung wide of it when he moved, and the wilder the more frames there were.)
+    const to = f.at.clone().sub(T.from);
+    const d = to.length();
+    T.dir.copy(to.divideScalar(Math.max(d, 1e-3)));
+    if (T.len < d - 0.35) {
+      T.tip.copy(T.from).addScaledVector(T.dir, T.len);
+      return true;
+    }
+    T.len = d;
     this.chase = null;
     if (!f.ready) {
       // Shut: it slides off
@@ -464,7 +501,7 @@ export class SinkholeScene extends Level16Scene {
     f.taken = true;
     const p = this.player;
     const from = this.chest();
-    this.hang = { f, len: from.distanceTo(f.at), t: 0, v: V(p.velocity.x + p.boost.x, p.velocity.y, p.velocity.z + p.boost.z), was: p.position.clone(), pivot: f.at.clone(), stuck: 0 };
+    this.hang = { f, len: from.distanceTo(f.at), t: 0, v: V(p.velocity.x + p.boost.x, p.velocity.y, p.velocity.z + p.boost.z), was: p.position.clone(), pivot: f.at.clone(), stuck: 0, tap: !input.mouseHeld, down: true };
     this.ctx.audio.houndBite(2);
     this.ctx.audio.squelchPop();
     this.shake = Math.max(this.shake, 0.35);
@@ -489,7 +526,7 @@ export class SinkholeScene extends Level16Scene {
       ball.position.y = -500;
       ball.updateMatrixWorld(true);
     }
-    this.left = { f: H.f, ball };
+    this.left = { f: H.f, ball, again: false };
     this.drifter.load = 0;
     if (this.tongue.state === 'hold') this.tongue.state = 'back';
     p.stunned = false;
@@ -527,6 +564,7 @@ export class SinkholeScene extends Level16Scene {
     const H = this.hang;
     const { input } = this.ctx;
     this.loosed += dt;
+    if (this.left && !input.mouseHeld) this.left.again = true;
     if (this.left && (this.loosed > 0.9 || p.grounded)) this.comeBack();
     if (!H) {
       // Off one and holding on for the next: it goes for whatever he's looking at as soon as it can
@@ -534,7 +572,10 @@ export class SinkholeScene extends Level16Scene {
       return;
     }
     this.loosed = 0;
-    if (!p.alive || this.tongue.state !== 'hold' || !input.mouseHeld || this.phase !== 'play') {
+    // (clicked, not held: it keeps its hold till he leaps, or clicks on another of them)
+    const on = H.tap && input.mouseHeld && !H.down && !!this.gripAimed(p.camera.position, p.camera.getWorldDirection(new THREE.Vector3()), this.reach + 4);
+    H.down = input.mouseHeld;
+    if (!p.alive || this.tongue.state !== 'hold' || (!input.mouseHeld && !H.tap) || on || this.phase !== 'play') {
       this.letGo(false);
       return;
     }

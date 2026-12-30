@@ -393,6 +393,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
   protected prey: Hound | null = null;
   protected whooshAt = -9;
   protected lmbWas = false;
+  /** His alien arms work at a sprint too. */
+  protected armsOnTheRun = false;
   protected acidShots!: GlowShots;
   protected bossAcid!: GlowShots;
   protected puddles: Puddle[] = [];
@@ -1014,7 +1016,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (sideOut && a.side === 'knife' && a.knifeWanted && canFire && a.knifeStow < 0.15 && input.consumeClick() && this.knife.trick()) this.ctx.audio.punchSwish();
     if (armsOut) {
       input.consumeClick();
-      this.updateArms(dt, canFire && !p.sprinting);
+      this.updateArms(dt, canFire && (this.armsOnTheRun || !p.sprinting));
     } else if (this.tongue.state !== 'idle') this.retract(this.tongue);
     // (pressed while the tongue's still on its way back in: it goes again the moment it's home, if he's still holding)
     this.lmbWas = input.mouseHeld && (this.lmbWas || this.tongue.state !== 'back');

@@ -1939,7 +1939,7 @@ export class SinkholeScene extends Level16Scene {
     this.lamp.angle = 0.8;
     this.lamp.penumbra = 1;
     this.lamp.decay = 0.9;
-    this.lamp.intensity = 20 * this.lampOn;
+    this.lamp.intensity = 14 * this.lampOn;
     for (const m of L.clocks) {
       m.uniforms.uT.value = this.t;
       if (m.uniforms.uFog) {

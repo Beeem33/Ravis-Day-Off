@@ -2936,6 +2936,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
           let c = seen.get(src);
           if (!c) {
             c = src.clone();
+            // (what's been done to how it's drawn isn't copied with it: without that it's made all over again, on the frame it's hit)
+            c.onBeforeCompile = src.onBeforeCompile;
+            c.customProgramCacheKey = src.customProgramCacheKey;
             seen.set(src, c);
             const mm = c as THREE.MeshStandardMaterial;
             b.mats!.push({ m: mm, c0: mm.color.clone(), e0: mm.emissive ? mm.emissive.clone() : null });
@@ -3066,7 +3069,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   protected static poolTex: THREE.CanvasTexture | null = null;
-  protected bloodPool(x: number, z: number, r: number, color: number): void {
+  private static poolMat(color: number): THREE.MeshStandardMaterial {
     if (!Level16Scene.poolTex) {
       const c = document.createElement('canvas');
       c.width = c.height = 128;
@@ -3087,6 +3090,9 @@ export class Level16Scene extends CombatScene<Level16Data> {
       }
       Level16Scene.poolTex = new THREE.CanvasTexture(c);
     }
+    return new THREE.MeshStandardMaterial({ color, alphaMap: Level16Scene.poolTex, transparent: true, opacity: 0.92, roughness: 0.08, metalness: 0.1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  }
+  protected bloodPool(x: number, z: number, r: number, color: number): void {
     const geo = new THREE.PlaneGeometry(2, 2, 8, 8);
     const pos = geo.getAttribute('position') as THREE.BufferAttribute;
     const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
@@ -3097,7 +3103,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       pos.setXYZ(i, q.x, q.y + 0.035, q.z);
     }
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ color, alphaMap: Level16Scene.poolTex, transparent: true, opacity: 0.92, roughness: 0.08, metalness: 0.1, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+    const mat = Level16Scene.poolMat(color);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 2;
     mesh.scale.setScalar(0.01);
@@ -5638,7 +5644,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   /** The creatures that only turn up mid-level: their shaders paid for under the loading card. */
   protected warmExtras(): THREE.Object3D[] {
-    return [new Hound().group, new Crawler().group, new Spiderling().group];
+    return [new Hound().group, new Crawler().group, new Spiderling().group, new THREE.Mesh(new THREE.PlaneGeometry(1, 1), Level16Scene.poolMat(ACID))];
   }
 
   render(renderer: THREE.WebGLRenderer): void {

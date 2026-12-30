@@ -237,12 +237,12 @@ export function sinkRock(u: RockUniforms, side: THREE.Side = THREE.FrontSide): T
           float where = smoothstep(0.56, 0.74, skM.g) * (1.0 - vAux.y * 0.8);
           float vein = skT.a * skT.a * skT.a * 0.5 + smoothstep(0.7, 1.0, skT.a) * 0.55 + skM.r * skM.r * skM.r * 0.8;
           vec3 vc = mix(vec3(0.05, 0.62, 0.75), vec3(0.42, 0.2, 0.95), 0.5 + 0.5 * sin(vWP.y * 0.09 + 1.2));
-          totalEmissiveRadiance += vc * vein * where * (0.7 + 0.3 * sin(uAirT * 0.8 + vWP.y * 0.5)) * 0.55;
+          totalEmissiveRadiance += vc * vein * where * (0.7 + 0.3 * sin(uAirT * 0.8 + vWP.y * 0.5)) * mix(0.55, 0.17, smoothstep(0.55, 0.85, vWN.y));
           totalEmissiveRadiance += vec3(0.03, 0.42, 0.36) * skMoss * smoothstep(0.62, 0.85, skT.b) * 0.55;
         }`
       );
   };
-  m.customProgramCacheKey = () => 'sinkrock4';
+  m.customProgramCacheKey = () => 'sinkrock5';
   ownAir(m);
   return m;
 }

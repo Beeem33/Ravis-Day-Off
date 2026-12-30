@@ -5,6 +5,7 @@ import { mergeVertices } from '../core/mergeVertices';
 import type { Collider } from './OfficeLevelBuilder';
 import { fbm, frondTexture, ridged, type Level16Data } from './Level16Builder';
 import { air, clearAir, part, whole } from './AlienAir';
+import { quickRay } from './QuickRay';
 import { hard, shelfClump } from './AlienCrag';
 import { capCluster, crystalCluster, dripstone, fernGeometry, giantMushroom, leviathan, moundGeometry, rng, shelf as shelfPlate, spores, tube, tuftGeometry, bulbStalk } from './AlienFlora';
 import { NOISE, TILE, bedRock, noisePicture, sinkRock, type RockUniforms } from './SinkRock';
@@ -307,23 +308,43 @@ function piece(g: THREE.BufferGeometry, m?: THREE.Matrix4, ao: (p: THREE.Vector3
     c.setIndex(new THREE.BufferAttribute(w, 1));
     c.computeVertexNormals();
   }
-  const col = new Float32Array(P.count * 3);
-  const uv = new Float32Array(P.count * 2);
-  const q = new THREE.Color();
-  for (let i = 0; i < P.count; i++) {
-    a.fromBufferAttribute(P, i);
-    if (paint) paint(a, q);
-    else tone(a, ao(a), q);
-    q.toArray(col, i * 3);
-    b.fromBufferAttribute(Nm, i);
+  const col = new THREE.Color();
+  const at = new Map<number, number>();
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const cl: number[] = [];
+  const uv: number[] = [];
+  const J = c.index!;
+  const idx = new Uint32Array(J.count);
+  for (let i = 0; i < J.count; i += 3) {
+    const t = [J.getX(i), J.getX(i + 1), J.getX(i + 2)];
+    b.fromBufferAttribute(P, t[1]).sub(a.fromBufferAttribute(P, t[0]));
+    b.cross(d.fromBufferAttribute(P, t[2]).sub(a));
     const [x, y, z] = [Math.abs(b.x), Math.abs(b.y), Math.abs(b.z)];
-    if (y > x && y > z) uv.set([a.x / TILE, a.z / TILE], i * 2);
-    else if (x > z) uv.set([(-Math.sign(b.x) * a.z) / TILE, a.y / TILE], i * 2);
-    else uv.set([(Math.sign(b.z) * a.x) / TILE, a.y / TILE], i * 2);
+    const w = y > x * 1.15 && y > z * 1.15 ? 0 : x > z ? (b.x > 0 ? 1 : 2) : b.z > 0 ? 3 : 4;
+    for (let k = 0; k < 3; k++) {
+      const key = t[k] * 5 + w;
+      let n = at.get(key);
+      if (n === undefined) {
+        at.set(key, (n = pos.length / 3));
+        a.fromBufferAttribute(P, t[k]);
+        pos.push(a.x, a.y, a.z);
+        nrm.push((c.getAttribute('normal') as THREE.BufferAttribute).getX(t[k]), (c.getAttribute('normal') as THREE.BufferAttribute).getY(t[k]), (c.getAttribute('normal') as THREE.BufferAttribute).getZ(t[k]));
+        if (paint) paint(a, col);
+        else tone(a, ao(a), col);
+        cl.push(col.r, col.g, col.b);
+        uv.push((w === 0 ? a.x : w === 1 ? -a.z : w === 2 ? a.z : w === 3 ? a.x : -a.x) / TILE, (w === 0 ? a.z : a.y) / TILE);
+      }
+      idx[i + k] = n;
+    }
   }
-  c.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  c.setAttribute('tuv', new THREE.BufferAttribute(uv, 2));
-  return c;
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(cl, 3));
+  out.setAttribute('tuv', new THREE.Float32BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
 }
 /** A tube with nothing on it but its shape. */
 function bare(g: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -902,6 +923,7 @@ export class SinkholeBuilder {
       });
       this.put(piece(hard(bare(g)), undefined, (p) => 0.8 + 0.35 * fbm(p.x, p.y + p.z)), `horn${out.length}`);
       out.push({ at: tip, n: V(0, -1, 0), kind });
+      this.tips.push(tip);
       this.shine(tip.clone().add(V(0, -0.8, 0)), 0xff3a86, 10, 2.6);
     };
     horn(37, 19.8, 22.2, 'plain', { r: 34, y: 24.5 });
@@ -1042,7 +1064,10 @@ export class SinkholeBuilder {
       const m = new THREE.Mesh(g, this.rock);
       m.name = name;
       (name === 'plain' || name === 'rim' ? this.above : this.group).add(m);
-      if (l.hit) this.shootables.push(m);
+      if (l.hit) {
+        quickRay(m);
+        this.shootables.push(m);
+      }
     }
     this.lots.clear();
     this.layStanding();
@@ -1050,6 +1075,7 @@ export class SinkholeBuilder {
 
   // ------------------------------------------------------------- what grows
 
+  private tips: THREE.Vector3[] = [];
   private standing: THREE.InstancedMesh[] = [];
   private layStanding(): void {
     const m = new THREE.Matrix4();
@@ -1264,6 +1290,8 @@ export class SinkholeBuilder {
     const kinds = [strand(0), strand(1), strand(2)];
     const lists: Sown[][] = [[], [], []];
     const hang = (p: THREE.Vector3, len: number, w = 1): void => {
+      // (none across his face where he hangs)
+      if (this.tips.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 4 && p.y > t.y - 7 && p.y - len < t.y + 2)) return;
       lists[Math.floor(R() * 3)].push({ m: new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(UP, R() * 6), V(len * w * 0.55, len, len * w * 0.55)), c: new THREE.Color().setHSL(0.42 + R() * 0.15, 0.25, 0.55 + R() * 0.3) });
     };
     for (let k = 0; k < 250; k++) {

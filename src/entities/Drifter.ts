@@ -36,8 +36,8 @@ export class Drifter {
   constructor(path: THREE.Vector3[]) {
     this.path = new THREE.CatmullRomCurve3(path, true, 'centripetal');
     // ---- Its body: a wide thin wing thickest down the middle, a notch at the nose, a tail
-    const N = 88;
-    const M = 40;
+    const N = 60;
+    const M = 24;
     const pos: number[] = [];
     const uv: number[] = [];
     const idx: number[] = [];
@@ -71,7 +71,7 @@ export class Drifter {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     g.computeVertexNormals();
-    const skin = new THREE.MeshPhysicalMaterial({ color: 0x9fb8d8, roughness: 0.32, clearcoat: 0.6, transparent: true, side: THREE.DoubleSide });
+    const skin = new THREE.MeshStandardMaterial({ color: 0x9fb8d8, roughness: 0.32, transparent: true, side: THREE.DoubleSide });
     skin.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.u);
       sh.vertexShader = sh.vertexShader
@@ -112,11 +112,11 @@ export class Drifter {
     m.frustumCulled = false;
     this.group.add(m);
     // ---- Two horns either side of its mouth, a tail behind, eyes at the roots of the horns
-    const dark = new THREE.MeshPhysicalMaterial({ color: 0x4a4a6a, roughness: 0.4, clearcoat: 0.5 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x4a4a6a, roughness: 0.4 });
     for (const s of [-1, 1]) {
       const c = new THREE.CatmullRomCurve3([new THREE.Vector3(s * 0.55, 0, 2.0), new THREE.Vector3(s * 0.75, -0.1, 2.75), new THREE.Vector3(s * 0.45, -0.3, 3.3)]);
       this.group.add(new THREE.Mesh(profiledTube(c, 16, 10, (u, a) => (0.2 - 0.14 * u) * (1 + 0.4 * Math.abs(Math.cos(a)))), dark));
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), new THREE.MeshPhysicalMaterial({ color: 0x0a0806, roughness: 0.05, clearcoat: 1, emissive: 0x2a5a70, emissiveIntensity: 0.4 }));
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), new THREE.MeshStandardMaterial({ color: 0x0a0806, roughness: 0.05, emissive: 0x2a5a70, emissiveIntensity: 0.4 }));
       e.position.set(s * 0.95, 0.12, 1.75);
       this.group.add(e);
     }
@@ -125,13 +125,18 @@ export class Drifter {
     // ---- Feelers off its belly, trailing
     const F = 34;
     const fc = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.33, 0), new THREE.Vector3(0, -0.66, 0), new THREE.Vector3(0, -1, 0)]);
-    const fg = profiledTube(fc, 20, 5, (u) => 0.02 * (1 - u * 0.7) * (1 + 0.5 * Math.max(0, Math.sin(u * 40))));
-    const fm = new THREE.MeshStandardMaterial({ color: 0x9ad8e8, emissive: 0x3a9ab8, emissiveIntensity: 0.8, roughness: 0.4, transparent: true, opacity: 0.8 });
+    const fg = profiledTube(fc, 22, 4, (u) => 0.011 * (1 - u * 0.6) * (1 + 0.8 * Math.pow(Math.max(0, Math.sin(u * 40)), 4)));
+    const fm = new THREE.MeshLambertMaterial({ color: 0x1c3448, emissive: 0x2ab8d8, transparent: true, opacity: 0.85, depthWrite: false });
     fm.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.u);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT;').replace(
+      // (beads of light down each, running; and thinned to nothing right by his eye, hanging in among them)
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uT; varying float vF;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= smoothstep(0.7, 2.6, length(vViewPosition));')
+        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= 0.1 + 1.1 * pow(max(0.0, sin(vF * 40.0)), 4.0) * (0.45 + 0.55 * sin(uT * 2.4 - vF * 5.0));');
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT; varying float vF;').replace(
         '#include <begin_vertex>',
-        `vec3 transformed = position; { float d = -position.y; float s = instanceMatrix[3].x * 2.0 + instanceMatrix[3].z;
+        `vec3 transformed = position; vF = -position.y; { float d = -position.y; float s = instanceMatrix[3].x * 2.0 + instanceMatrix[3].z;
           transformed.xz += vec2(sin(uT * 1.5 - d * 4.0 + s), cos(uT * 1.2 - d * 3.4 + s)) * d * d * 0.16; transformed.z -= d * d * 0.3; }`
       );
     };

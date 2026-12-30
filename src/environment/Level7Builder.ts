@@ -16,6 +16,14 @@ import { mergeStatic } from './mergeStatic';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FlickeringLight } from './FlickeringLight';
 import { Level6Builder, type Level6Data } from './Level6Builder';
+import type { FloodSpec } from '../fx/FloodWater';
+import { wetFloorSign } from './Level13Props';
+import { coffeeTable } from './OfficeProps';
+import { sofaModel, stackChair } from './OfficeModels';
+import {
+  BAR, arcadeCabinet, backBar, barCounter, barLeavings, beerTaps, billiardLamp, brokenGlass, cardTable, cardsAndChips, cue, cueRack,
+  dartCabinet, loungeCarpet, loungeStool, loungeWall, planterWall, poolBalls, poolTable, portraitFrame, shotTelly, trophyCase
+} from './LoungeProps';
 
 // ---------------------------------------------------------------- footprint
 //
@@ -24,7 +32,9 @@ import { Level6Builder, type Level6Data } from './Level6Builder';
 // running down the east side to the stairwell door; the building's core
 // (lifts and the server room) closed in the middle; the security room off
 // the office's east side; and at the bottom a short hallway out to the
-// boss's office, where Ravi starts.
+// boss's office, where Ravi starts. At the far end of the top corridor, past
+// the restroom, wide doors into the management's lounge: the other half of
+// the fight is in there.
 //
 // x runs east, z runs south (the plan's "down"). Walls are centred on these
 // lines.
@@ -47,6 +57,12 @@ export const L7 = {
   securityDoor: { z: 21.8, w: 1.2 },
   /** The stairwell door at the bottom of the east corridor: the way on. */
   exitDoor: { x: 29.9, w: 1.4 },
+  /** The management's lounge, through the wide doorway at the end of the top corridor, and its windows (z spans, east wall). */
+  lounge: { x0: 31.6, x1: 45.6, z0: -2.6, z1: 11.4 },
+  loungeDoor: { z: 2.05, w: 2.3 },
+  loungeWindows: [[-1.2, 3.4], [5.0, 8.2]] as [number, number][],
+  /** Behind the lounge's bar: only the staff who are holding it go there. */
+  bar: { x0: 37.0, x1: 43.4, z0: 9.0, z1: 11.28 },
   /** The west wall's two long windows, as z spans. */
   windows: [[2.2, 9.6], [13.2, 21.8]] as [number, number][],
   sill: 0.8,
@@ -68,6 +84,18 @@ function fromBossRoom(x: number, z: number): THREE.Vector3 {
 export interface Spot {
   pos: THREE.Vector3;
   yaw: number;
+}
+
+/** The two rooms with a fight going on in them. */
+export type FightRoom = 'office' | 'lounge';
+
+/** One of a light's two places (in its parent's space), and how it burns there. */
+export interface LightJob {
+  at: THREE.Vector3;
+  color: number;
+  intensity: number;
+  distance: number;
+  decay: number;
 }
 
 export interface Level7Data {
@@ -92,26 +120,26 @@ export interface Level7Data {
   /** The rifle the second one dropped, lying by him. */
   droppedRifle: Spot;
 
-  // ---- The fight on the office floor
-  /** Agents firing from behind the north barricade, at the staff: some knelt behind it, some stood, some in armour. */
-  shooters: (Spot & { kneel: boolean; armour: boolean })[];
+  // ---- The fights: half the agents on the office floor, half in the lounge
+  /** Agents firing from behind what they've tipped over, at the staff: some knelt behind it, some stood, some in armour. */
+  shooters: (Spot & { room: FightRoom; kneel: boolean; armour: boolean })[];
   /**
-   * Staff behind the south barricade with pistols: where each kneels to
-   * shoot, where he sits with his back to the desk top, the top edge of it
-   * in front of him for his other hand, and the face of it the agents are
+   * Staff behind the south barricade (or the lounge's bar) with pistols: where
+   * each kneels to shoot, where he sits with his back to it, the top edge of
+   * it in front of him for his other hand, and the face of it the agents are
    * shooting at. The second is Kevin.
    */
-  gunners: { kneel: THREE.Vector3; hide: THREE.Vector3; brace: THREE.Vector3; shield: THREE.Vector3 }[];
+  gunners: { room: FightRoom; kneel: THREE.Vector3; hide: THREE.Vector3; brace: THREE.Vector3; shield: THREE.Vector3 }[];
   /** Fist fights out in the open: the middle of each pair and the line they face along. */
-  brawls: { centre: THREE.Vector3; yaw: number }[];
+  brawls: { room: FightRoom; centre: THREE.Vector3; yaw: number }[];
   /** An agent on his back, an employee knelt over him. */
   pound: { feet: THREE.Vector3; axisYaw: number; employee: Spot };
   /** Staff sat behind cover, hands over their ears. */
   cowering: Spot[];
-  /** Agents posted round the rest of the floor: one in the top corridor, one in the restroom, one at the stairwell. */
-  guards: { spot: Spot; radius: number; armour: boolean }[];
-  /** Where more of them come in once the floor is going badly: out of the lifts, or up the stairs. */
-  squad: THREE.Vector3[];
+  /** Agents posted round the rest of the floor: one in the top corridor, one in the restroom, one at the stairwell; and one watching the lounge's door. */
+  guards: { spot: Spot; radius: number; armour: boolean; room: FightRoom | null }[];
+  /** Where he's put back once the office is clear: behind the agents' line, the way on ahead of him. */
+  officeClear: Spot;
   /** Already dead when Ravi gets here. */
   corpses: { spot: Spot; civilian: boolean }[];
 
@@ -124,8 +152,16 @@ export interface Level7Data {
   /** The red emergency light in the east corridor, pulsed by the scene. */
   alarm: THREE.PointLight;
   alarmMat: THREE.MeshStandardMaterial;
-  /** Inside the office proper: where the fight is. */
-  officeBox: THREE.Box3;
+  /** Inside each of the two rooms with a fight in them. */
+  rooms: Record<FightRoom, THREE.Box3>;
+  /** Everything in the lounge but its walls: only drawn when he could see into it. */
+  lounge: THREE.Group;
+  /**
+   * Lights that are the boss's end of the floor's or the lounge's, whichever
+   * Ravi could see: the two are never in sight of each other, and every light
+   * there is costs something on every pixel, wherever it is.
+   */
+  shared: { light: THREE.PointLight; south: LightJob; lounge: LightJob }[];
   securityBox: THREE.Box3;
 
   // ---- Things the scene animates
@@ -133,8 +169,8 @@ export interface Level7Data {
   sparks: THREE.Vector3[];
   /** Water dripping from the ceiling, and the floor it lands on. */
   drips: THREE.Vector3[];
-  /** The burst pipe in the restroom: where it sprays from, and which way. */
-  spray: { at: THREE.Vector3; dir: THREE.Vector3 };
+  /** The water in the restroom: the burst pipe, the basin running over, the ceiling, and what it's all standing in. */
+  flood: FloodSpec;
   /** Bullet holes to put on the walls at the start. */
   bulletHoles: { pos: THREE.Vector3; normal: THREE.Vector3 }[];
 }
@@ -183,6 +219,14 @@ export class Level7Builder {
   private alarm!: THREE.PointLight;
   private alarmMat!: THREE.MeshStandardMaterial;
   private snow!: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture };
+  /** The lounge's own props, folded apart from the rest of the floor's so they can be left undrawn. */
+  private lounge = new THREE.Group();
+  private loungeDressing: THREE.Object3D[] = [];
+  /** Where props go as they're put down: the floor's pile, or the lounge's. */
+  private pile = { group: this.group, dressing: this.dressing };
+  private loungeFloor!: THREE.MeshLambertMaterial;
+  private loungeCeil!: THREE.MeshLambertMaterial;
+  private hallLight!: THREE.PointLight;
 
   build(): Level7Data {
     this.makeMaterials();
@@ -196,12 +240,14 @@ export class Level7Builder {
     this.buildRestroom();
     this.buildSecurity();
     this.buildHall();
+    this.buildLounge(boss.bossRoom.photo);
     this.buildLighting();
     this.buildOutside();
     // Skirting, casings, switches and sockets, off the walls as built (the
     // stairwell's door has its own frame)
     this.put(trimWalls(this.walls, { h: H, bare: (x, z) => Math.abs(x - L7.exitDoor.x) < 0.1 && Math.abs(z - L7.eastCorridor.z1) < 0.1 }), 0, 0);
     this.shootables = mergeStatic(this.group, this.dressing, this.shootables);
+    this.shootables = mergeStatic(this.lounge, this.loungeDressing, this.shootables, { cell: 100 });
     this.mergeShell();
 
     const O = L7.office;
@@ -221,25 +267,39 @@ export class Level7Builder {
       // Just behind each barricade's legs (and the cabinet on its back): clear
       // of them, rifles over the top. Two of them in armour.
       shooters: [
-        { pos: new THREE.Vector3(2.7, 0, 6.7), yaw: Math.PI, kneel: true, armour: false },
-        { pos: new THREE.Vector3(5.1, 0, 6.55), yaw: Math.PI, kneel: false, armour: true },
-        { pos: new THREE.Vector3(7.0, 0, 6.15), yaw: Math.PI, kneel: true, armour: false },
-        { pos: new THREE.Vector3(11.0, 0, 6.95), yaw: Math.PI, kneel: true, armour: false },
-        { pos: new THREE.Vector3(14.7, 0, 6.3), yaw: Math.PI, kneel: false, armour: true }
+        { room: 'office', pos: new THREE.Vector3(5.1, 0, 6.55), yaw: Math.PI, kneel: false, armour: true },
+        { room: 'office', pos: new THREE.Vector3(11.0, 0, 6.95), yaw: Math.PI, kneel: true, armour: false },
+        { room: 'office', pos: new THREE.Vector3(14.7, 0, 6.3), yaw: Math.PI, kneel: false, armour: false },
+        // The lounge's: behind the pool table, the sofa and the card table, the bar in front of them — and their backs to the door
+        { room: 'lounge', pos: new THREE.Vector3(36.9, 0, 3.72), yaw: Math.PI, kneel: false, armour: true },
+        { room: 'lounge', pos: new THREE.Vector3(40.6, 0, 3.98), yaw: Math.PI, kneel: true, armour: false },
+        { room: 'lounge', pos: new THREE.Vector3(43.7, 0, 3.95), yaw: Math.PI, kneel: false, armour: false }
       ],
-      gunners: this.staffLine.map(([x, z]) => {
-        const shield = z - 0.72;
-        const gx = x - 0.19;
-        return {
-          kneel: new THREE.Vector3(gx, 0, shield + 0.48),
-          hide: new THREE.Vector3(gx, 0, shield + 0.28),
-          brace: new THREE.Vector3(gx - 0.15, 0.77, shield + 0.03),
-          shield: new THREE.Vector3(gx, 0.45, shield - 0.03)
-        };
-      }),
+      gunners: [
+        ...this.staffLine.map(([x, z]) => {
+          const shield = z - 0.72;
+          const gx = x - 0.19;
+          return {
+            room: 'office' as const,
+            kneel: new THREE.Vector3(gx, 0, shield + 0.48),
+            hide: new THREE.Vector3(gx, 0, shield + 0.28),
+            brace: new THREE.Vector3(gx - 0.15, 0.77, shield + 0.03),
+            shield: new THREE.Vector3(gx, 0.45, shield - 0.03)
+          };
+        }),
+        // Behind the bar, up on the boards there
+        ...[38.6, 41.9].map((x) => ({
+          room: 'lounge' as const,
+          kneel: new THREE.Vector3(x, BAR.step, L7.bar.z0 + BAR.d + 0.44),
+          hide: new THREE.Vector3(x, BAR.step, L7.bar.z0 + BAR.d + 0.27),
+          brace: new THREE.Vector3(x - 0.15, BAR.h + 0.02, L7.bar.z0 + BAR.d - 0.02),
+          shield: new THREE.Vector3(x, 0.55, L7.bar.z0 - 0.02)
+        }))
+      ],
       brawls: [
-        { centre: new THREE.Vector3(5.6, 0, 11.7), yaw: 0.35 },
-        { centre: new THREE.Vector3(12.7, 0, 12.4), yaw: -0.5 }
+        { room: 'office', centre: new THREE.Vector3(5.6, 0, 11.7), yaw: 0.35 },
+        { room: 'office', centre: new THREE.Vector3(12.7, 0, 12.4), yaw: -0.5 },
+        { room: 'lounge', centre: new THREE.Vector3(34.4, 0, 8.6), yaw: 0.9 }
       ],
       // Just short of the staff's line, his head to the west; the man on
       // him knelt on his north side, facing the way Ravi comes in
@@ -256,13 +316,13 @@ export class Level7Builder {
         { pos: new THREE.Vector3(17.85, 0, 17.0), yaw: -Math.PI / 2 }
       ],
       guards: [
-        { spot: { pos: new THREE.Vector3(24.2, 0, 2.1), yaw: Math.PI / 2 }, radius: 5.5, armour: false },
-        { spot: { pos: new THREE.Vector3(21.5, 0, -2.0), yaw: -Math.PI / 2 }, radius: 4, armour: false },
+        { spot: { pos: new THREE.Vector3(24.2, 0, 2.1), yaw: Math.PI / 2 }, radius: 5.5, armour: false, room: null },
+        { spot: { pos: new THREE.Vector3(21.5, 0, -2.0), yaw: -Math.PI / 2 }, radius: 4, armour: false, room: null },
         // The stairwell door is the way out: its man is in armour
-        { spot: { pos: new THREE.Vector3(29.9, 0, 12.4), yaw: 0 }, radius: 4, armour: true }
+        { spot: { pos: new THREE.Vector3(29.9, 0, 12.4), yaw: 0 }, radius: 4, armour: true, room: null },
+        { spot: { pos: new THREE.Vector3(33.5, 0, 5.7), yaw: 0.49 }, radius: 3, armour: false, room: 'lounge' }
       ],
-      // In front of each lift, and at the top of the stairs
-      squad: [new THREE.Vector3(21.6, 0, 2.9), new THREE.Vector3(24.6, 0, 2.9), new THREE.Vector3(29.9, 0, 14.2)],
+      officeClear: { pos: new THREE.Vector3(12.9, 0, 6.2), yaw: -0.82 },
       corpses: [
         { spot: { pos: new THREE.Vector3(6.1, 0, 18.9), yaw: 2.4 }, civilian: true },
         { spot: { pos: new THREE.Vector3(9.6, 0, 8.9), yaw: -0.8 }, civilian: false },
@@ -277,14 +337,19 @@ export class Level7Builder {
       exitLight: this.exitLight,
       alarm: this.alarm,
       alarmMat: this.alarmMat,
-      officeBox: new THREE.Box3(new THREE.Vector3(O.x0, -1, O.z0), new THREE.Vector3(O.x1, 3, O.z1)),
+      rooms: {
+        office: new THREE.Box3(new THREE.Vector3(O.x0, -1, O.z0), new THREE.Vector3(O.x1, 3, O.z1)),
+        lounge: new THREE.Box3(new THREE.Vector3(L7.lounge.x0, -1, L7.lounge.z0), new THREE.Vector3(L7.lounge.x1, 3, L7.lounge.z1))
+      },
+      lounge: this.lounge,
+      shared: this.shareLights(boss.bossRoom.bulb),
       securityBox: new THREE.Box3(
         new THREE.Vector3(L7.security.x0, -1, L7.security.z0),
         new THREE.Vector3(L7.security.x1, 3, L7.security.z1)
       ),
       sparks: this.sparks,
       drips: this.drips,
-      spray: { at: new THREE.Vector3(27.95, 0.55, -3.55), dir: new THREE.Vector3(-0.85, 0.35, 0.35).normalize() },
+      flood: this.floodSpec(),
       bulletHoles: this.bulletHoles
     };
   }
@@ -303,6 +368,10 @@ export class Level7Builder {
     this.steel = new THREE.MeshStandardMaterial({ color: 0x6d737a, roughness: 0.4, metalness: 0.6 });
     this.darkMetal = new THREE.MeshLambertMaterial({ color: 0x353a41 });
     this.frameMat = new THREE.MeshLambertMaterial({ color: 0x2b2f35 });
+    const carpet = loungeCarpet();
+    carpet.repeat.set(7, 7);
+    this.loungeFloor = new THREE.MeshLambertMaterial({ map: carpet });
+    this.loungeCeil = new THREE.MeshLambertMaterial({ map: makeTex(noiseCanvas([116, 104, 88], 10), 8, 8) });
     // Standing water: dark, and glossy enough to throw the lights back
     this.puddleMat = new THREE.MeshPhongMaterial({
       color: 0x11181e,
@@ -365,8 +434,8 @@ export class Level7Builder {
   private put(o: THREE.Object3D, x: number, z: number, yaw = 0, y = 0): THREE.Object3D {
     o.position.set(x, y, z);
     o.rotation.y = yaw;
-    this.group.add(o);
-    this.dressing.push(o);
+    this.pile.group.add(o);
+    this.pile.dressing.push(o);
     o.traverse((m) => {
       if ((m as THREE.Mesh).isMesh) {
         if (!m.userData.surface) m.userData.surface = 'wood';
@@ -475,24 +544,28 @@ export class Level7Builder {
     const S = L7.security;
     const V = L7.vestibule;
     const HL = L7.hall;
+    const LG = L7.lounge;
     const h = L7.hole;
 
     // Floors
     this.slab(O.x0 - T, O.x1, O.z0 - T, O.z1 + T, -0.3, this.carpet);
-    this.slab(TC.x0, TC.x1 + T, TC.z0 - T, TC.z1, -0.3, this.carpetHall);
-    this.slab(EC.x0, EC.x1 + T, EC.z0, EC.z1 + T, -0.3, this.carpetHall);
+    // (the corridors' stop at the faces of the restroom's and the lounge's doorways, where theirs start)
+    this.slab(TC.x0, TC.x1 + T / 2, TC.z0, TC.z1, -0.3, this.carpetHall);
+    this.slab(EC.x0, EC.x1 + T / 2, EC.z0, EC.z1 + T, -0.3, this.carpetHall);
     this.slab(R.x0 - T, R.x1 + T, R.z0 - T, R.z1, -0.3, this.tileFloor);
     this.slab(S.x0, S.x1 + T, S.z0, S.z1 + T, -0.3, this.vinyl);
     this.slab(V.x0 - T, V.x1 + T, V.z0, V.z1, -0.3, this.carpetHall);
     this.slab(HL.x0 - T, HL.x1, HL.z0, HL.z1 + T, -0.3, this.carpetHall);
+    this.slab(LG.x0 + T / 2, LG.x1 + T, LG.z0 - T, LG.z1 + T, -0.3, this.loungeFloor);
 
     // Ceilings — the office's in four pieces round the hole where it came down
     this.slab(O.x0 - T, O.x1, O.z0 - T, h.z0, H, this.ceilMat);
     this.slab(O.x0 - T, O.x1, h.z1, O.z1 + T, H, this.ceilMat);
     this.slab(O.x0 - T, h.x0, h.z0, h.z1, H, this.ceilMat);
     this.slab(h.x1, O.x1, h.z0, h.z1, H, this.ceilMat);
-    this.slab(TC.x0, TC.x1 + T, TC.z0 - T, TC.z1, H, this.ceilMat);
-    this.slab(EC.x0, EC.x1 + T, EC.z0, EC.z1 + T, H, this.ceilMat);
+    this.slab(TC.x0, TC.x1 + T / 2, TC.z0, TC.z1, H, this.ceilMat);
+    this.slab(EC.x0, EC.x1 + T / 2, EC.z0, EC.z1 + T, H, this.ceilMat);
+    this.slab(LG.x0 + T / 2, LG.x1 + T, LG.z0 - T, LG.z1 + T, H, this.loungeCeil);
     this.slab(R.x0 - T, R.x1 + T, R.z0 - T, R.z1, H, this.ceilMat);
     this.slab(S.x0, S.x1 + T, S.z0, S.z1 + T, H, this.ceilMat);
     this.slab(V.x0 - T, V.x1 + T, V.z0, V.z1, H, this.ceilMat);
@@ -507,7 +580,11 @@ export class Level7Builder {
     // The core, and the corridors round it
     this.wall('x', TC.x0, EC.x0 + T / 2, TC.z1, [], this.coreMat);
     this.wall('z', EC.z0, EC.z1, EC.x0, [], this.coreMat);
-    this.wall('z', TC.z0 - T / 2, EC.z1 + T / 2, TC.x1);
+    this.wall('z', TC.z0 - T / 2, EC.z1 + T / 2, TC.x1, [{ at: L7.loungeDoor.z, w: L7.loungeDoor.w, kind: 'opening' }]);
+    // The lounge past it (its east wall goes up with its windows)
+    this.wall('z', LG.z0 - T / 2, TC.z0 - T / 2, LG.x0);
+    this.wall('x', LG.x0 + T / 2, LG.x1 + T / 2, LG.z0);
+    this.wall('x', LG.x0 + T / 2, LG.x1 + T / 2, LG.z1);
     // The stairwell's wall at the bottom of the east corridor, with the core's south face and the security room's north
     this.wall('x', S.x0, TC.x1, EC.z1, [{ at: L7.exitDoor.x, w: L7.exitDoor.w, kind: 'door' }]);
     // The security room's east wall
@@ -609,13 +686,16 @@ export class Level7Builder {
 
   /**
    * The office's west wall is mostly glass: two long runs of it between the
-   * piers, looking out over the car park eight floors down. Laminated, so a
+   * piers, looking out over the car park eight floors down; and the lounge
+   * has two of its own to the east, over the trees. Laminated, so a
    * round leaves a star in it and goes no further — and nobody falls out.
    */
   private buildWindows(): void {
     const O = L7.office;
-    const ops = L7.windows.map(([a, b]) => ({ at: (a + b) / 2, w: b - a, kind: 'window' as const }));
-    this.wall('z', O.z0 - T / 2, O.z1 + T / 2, O.x0, ops);
+    const LG = L7.lounge;
+    const ops = (spans: [number, number][]): { at: number; w: number; kind: 'window' }[] => spans.map(([a, b]) => ({ at: (a + b) / 2, w: b - a, kind: 'window' as const }));
+    this.wall('z', O.z0 - T / 2, O.z1 + T / 2, O.x0, ops(L7.windows));
+    this.wall('z', LG.z0 + T / 2, LG.z1 - T / 2, LG.x1, ops(L7.loungeWindows));
     const glass = new THREE.MeshStandardMaterial({
       color: 0x9fb8c8,
       roughness: 0.05,
@@ -624,15 +704,17 @@ export class Level7Builder {
       opacity: 0.16,
       depthWrite: false
     });
-    for (const [a, b] of L7.windows) {
+    // Each run of it, and which way is in
+    const runs = [...L7.windows.map((s) => [O.x0, 1, ...s]), ...L7.loungeWindows.map((s) => [LG.x1, -1, ...s])];
+    for (const [wx, into, a, b] of runs) {
       const h = L7.head - L7.sill;
       const pane = new THREE.Mesh(new THREE.BoxGeometry(0.03, h, b - a), glass);
-      pane.position.set(O.x0, L7.sill + h / 2, (a + b) / 2);
+      pane.position.set(wx, L7.sill + h / 2, (a + b) / 2);
       pane.userData.surface = 'glass';
       this.group.add(pane);
       this.shootables.push(pane);
       this.colliders.push({
-        box: new THREE.Box3(new THREE.Vector3(O.x0 - 0.08, 0, a), new THREE.Vector3(O.x0 + 0.08, H, b))
+        box: new THREE.Box3(new THREE.Vector3(wx - 0.08, 0, a), new THREE.Vector3(wx + 0.08, H, b))
       });
       // Mullions every 1.6m, a transom, and a sill board inside
       const frame = new THREE.Group();
@@ -641,8 +723,8 @@ export class Level7Builder {
         frame.add(this.box(0.1, h, 0.07, this.frameMat, 0, L7.sill + h / 2, a + ((b - a) * i) / n));
       }
       frame.add(this.box(0.1, 0.06, b - a, this.frameMat, 0, L7.sill + h * 0.78, (a + b) / 2));
-      frame.add(this.box(0.24, 0.04, b - a, new THREE.MeshLambertMaterial({ color: 0xb9b3a6 }), 0.12, L7.sill, (a + b) / 2));
-      this.put(frame, O.x0, 0);
+      frame.add(this.box(0.24, 0.04, b - a, new THREE.MeshLambertMaterial({ color: 0xb9b3a6 }), into * 0.12, L7.sill, (a + b) / 2));
+      this.put(frame, wx, 0);
     }
   }
 
@@ -1028,13 +1110,11 @@ export class Level7Builder {
     this.put(new THREE.Group().add(hinge), L7.restroomDoor.x - 0.62, -0.02, 0);
     this.put(roomSign('RESTROOM'), L7.restroomDoor.x + 1.1, T / 2 + 0.02, 0, 1.75);
     const vm = vendingMachine();
-    // Its front (−z) out to the corridor, not to the wall behind it
-    this.put(vm, 30.9, 1.4, Math.PI / 2);
-    this.blk(30.9, 1.4, 0.8, 1.0, 1.95);
+    // Along the north wall, clear of the lounge's doors: its front (−z) out to the corridor, not to the wall behind it
+    this.put(vm, 27.2, 0.54, Math.PI);
+    this.blk(27.2, 0.54, 1.0, 0.8, 1.95);
     this.put(flowerPot('bushy'), 18.6, 3.5);
     this.put(scatteredPaper(5, 0.9), 26.5, 2.0, 0.3);
-    this.puddle(23.9, 0.9, 0.7, 17);
-    this.puddle(25.2, 1.6, 0.5, 19);
   }
 
   /** Down the east side: an extinguisher, the alarm light, and the stairwell door at the bottom. */
@@ -1070,11 +1150,12 @@ export class Level7Builder {
     // An extinguisher on the wall, and the alarm beacon that is going off
     this.put(fireExtinguisher(), EC.x1 - T / 2, 9.5, -Math.PI / 2);
     this.alarmMat = new THREE.MeshStandardMaterial({ color: 0x300404, emissive: 0xff1a12, emissiveIntensity: 0.4 });
+    // (on the core's side: a light goes through walls, and it would be going off in the lounge)
     const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.12, 12), this.alarmMat);
-    beacon.position.set(EC.x1 - T / 2 - 0.08, 2.6, 7.0);
+    beacon.position.set(EC.x0 + T / 2 + 0.08, 2.6, 8.4);
     this.group.add(beacon);
-    this.alarm = new THREE.PointLight(0xff2a1a, 0, 9, 1.6);
-    this.alarm.position.set(EC.x1 - 0.5, 2.5, 7.0);
+    this.alarm = new THREE.PointLight(0xff2a1a, 0, 7, 1.5);
+    this.alarm.position.set(EC.x0 + 0.5, 2.5, 8.4);
     this.group.add(this.alarm);
     this.put(fireAlarm(), EC.x0 + T / 2 + 0.02, 12.0, Math.PI / 2, 1.35);
     this.put(scatteredPaper(4, 0.8), 29.6, 9.0, 1.2);
@@ -1082,7 +1163,7 @@ export class Level7Builder {
 
   // ------------------------------------------------------------- restroom
 
-  /** Four stalls along the back, basins along the side, and a pipe under them that has let go. */
+  /** Four stalls along the back, basins along the side (one of them running over), and a pipe under them that has let go. */
   private buildRestroom(): void {
     const R = L7.restroom;
     const back = R.z0 + T / 2;
@@ -1097,19 +1178,55 @@ export class Level7Builder {
     this.put(bathroomVanity(2.4, 3), vx, -2.0, -Math.PI / 2);
     this.blk(vx, -2.0, 0.55, 2.4, 0.9);
     this.put(mirrorPanel(2.3, 0.9), R.x1 - T / 2 - 0.02, -2.0, -Math.PI / 2, 1.55);
-    // The water, across the tiles and out of the door
-    this.puddle(27.2, -2.9, 1.1, 23);
-    this.puddle(25.6, -1.6, 1.0, 29);
-    this.puddle(24.2, -0.6, 0.8, 31);
     this.put(trashCan(), R.x0 + 5.6, -0.5);
     this.buildBurstPipe(R.x1 - T / 2);
+    // Somebody did put the sign out. It's on its side in the water, with the paper towels
+    const sign = wetFloorSign();
+    sign.rotation.set(0, 0, Math.PI / 2 - 0.02);
+    sign.position.y = 0.15;
+    this.put(new THREE.Group().add(sign), 25.3, -0.62, 0.7);
+    const towel = new THREE.MeshLambertMaterial({ color: 0xc9c8bf });
+    for (const [x, z, yaw] of [[26.0, -2.3, 0.4], [25.1, -2.9, 1.9], [24.6, -1.5, 2.6], [26.6, -1.35, 0.9]] as const) {
+      this.put(new THREE.Group().add(this.box(0.23, 0.003, 0.21, towel, 0, 0.0095, 0)), x, z, yaw);
+    }
+  }
+
+  /**
+   * The restroom's water, for the scene to run (FloodWater): deep where the
+   * pipe comes down in it, across the tiles in one ragged sheet with a pool
+   * under each drip, out over the threshold and into the corridor's carpet.
+   */
+  private floodSpec(): FloodSpec {
+    const R = L7.restroom;
+    const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+    return {
+      x0: R.x0 + T / 2,
+      x1: R.x1 - T / 2,
+      z0: R.z0 + T / 2,
+      z1: 3.0,
+      pools: [
+        [26.75, -2.95, 1.75], [25.55, -2.05, 1.45], [27.3, -1.7, 1.15], [24.75, -1.15, 1.15], [24.05, -0.3, 0.95],
+        // Into the carpet
+        [24.0, 0.55, 1.05], [24.75, 1.3, 0.95], [23.2, 1.25, 0.7],
+        // Under the other drip, and what's splashed about on its own
+        [21.6, -1.4, 0.72], [22.35, -1.75, 0.55], [23.3, -2.95, 0.62], [22.95, -0.75, 0.32], [26.3, -0.62, 0.42], [23.6, -3.55, 0.3], [20.7, -0.95, 0.26]
+      ],
+      room: new THREE.Box3(V(R.x0 + T / 2, 0, R.z0 + T / 2), V(R.x1 - T / 2, H, R.z1)),
+      eye: V(25.2, 1.25, -1.7),
+      lamps: [{ at: V(22.5, H - 0.1, -2.1), color: 0xfff2dc }, { at: V(24.5, H - 0.1, 2.0), color: 0xfff2dc }],
+      // (the floor's one slab: its tiles are cut from its corner)
+      grout: { x: R.x0 - T, z: R.z0 - T, w: (R.x1 - R.x0 + T * 2) / 96, d: (R.z1 - R.z0 + T) / 32 },
+      jet: { at: V(27.95, 0.55, -3.55), v: V(-0.85, 0.35, 0.35).normalize().multiplyScalar(2.8) },
+      basin: { edge: V(27.845, 0.88, -2.0), w: 0.44, bowl: V(28.08, 0.884, -2.0), r: 0.158, tap: V(28.16, 0.965, -2.0) },
+      drips: [V(24.9, H - 0.02, -2.5), V(21.6, H - 0.02, -1.4)]
+    };
   }
 
   /**
    * The supply line that has let go. It comes out of the east wall at knee
    * height, through a shut-off valve, and used to turn north at an elbow into
    * the end of the basin cabinet. The elbow has split off the run: the open
-   * end of the wall pipe is where the spray comes from (Level7Result.spray),
+   * end of the wall pipe is where the jet comes from (floodSpec's `jet`),
    * the stub out of the cabinet hangs dry, and the elbow lies on the tiles.
    */
   private buildBurstPipe(wallX: number): void {
@@ -1293,6 +1410,181 @@ export class Level7Builder {
     this.put(roomSign('EXECUTIVE', 'PRIVATE'), L7.boss.cx - 3 - T - 0.02, L7.boss.cz - 0.3, -Math.PI / 2, 1.8);
   }
 
+  // --------------------------------------------------------------- lounge
+
+  /** The lounge's papered and panelled face over a stretch of plain wall: from `a0` to `a1` along it, facing `out`. */
+  private skin(mat: THREE.Material, axis: 'x' | 'z', a0: number, a1: number, cross: number, out: 1 | -1, y0 = 0, y1: number = H): void {
+    const geo = new THREE.PlaneGeometry(a1 - a0, y1 - y0);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (a0 + uv.getX(i) * (a1 - a0)) / 2, (y0 + uv.getY(i) * (y1 - y0)) / H);
+    const m = new THREE.Mesh(geo, mat);
+    const at = cross + out * (T / 2 + 0.004);
+    m.position.set(axis === 'x' ? (a0 + a1) / 2 : at, (y0 + y1) / 2, axis === 'x' ? at : (a0 + a1) / 2);
+    m.rotation.y = axis === 'x' ? (out > 0 ? 0 : Math.PI) : (out * Math.PI) / 2;
+    this.put(new THREE.Group().add(m), 0, 0);
+  }
+
+  /** Something tipped over about X by `tilt`, let down until the lowest of it is on the floor. */
+  private tipped(o: THREE.Object3D, tilt: number): THREE.Group {
+    o.rotation.x = tilt;
+    const g = new THREE.Group().add(o);
+    g.updateMatrixWorld(true);
+    o.position.y = -new THREE.Box3().setFromObject(g, true).min.y;
+    return g;
+  }
+
+  /**
+   * The management's lounge: green paper and oak, a bar, a pool table — on
+   * the same floor as the people who never got a chair that worked. The raid
+   * found it, and some of the staff got behind the bar first. The agents have
+   * the pool table, a sofa and the card table over on their sides facing it,
+   * their backs to the door Ravi comes in by.
+   */
+  private buildLounge(portrait: THREE.Material): void {
+    const R = L7.lounge;
+    const D = L7.loungeDoor;
+    const B = L7.bar;
+    this.group.add(this.lounge);
+    this.pile = { group: this.lounge, dressing: this.loungeDressing };
+    const w = R.x0 + T / 2;
+    const e = R.x1 - T / 2;
+    const n = R.z0 + T / 2;
+    const s = R.z1 - T / 2;
+
+    // ---- The walls, papered over, and beams across the ceiling
+    const paper = new THREE.MeshLambertMaterial({ map: loungeWall() });
+    this.skin(paper, 'z', n, D.z - D.w / 2, R.x0, 1);
+    this.skin(paper, 'z', D.z + D.w / 2, s, R.x0, 1);
+    this.skin(paper, 'z', D.z - D.w / 2, D.z + D.w / 2, R.x0, 1, 2.55);
+    this.skin(paper, 'x', w, e, R.z0, 1);
+    this.skin(paper, 'x', w, e, R.z1, -1);
+    let from = n;
+    for (const [a, b] of [...L7.loungeWindows, [s, s]]) {
+      this.skin(paper, 'z', from, a, R.x1, -1);
+      if (b > a) {
+        this.skin(paper, 'z', a, b, R.x1, -1, 0, L7.sill);
+        this.skin(paper, 'z', a, b, R.x1, -1, L7.head);
+      }
+      from = b;
+    }
+    const oak = new THREE.MeshLambertMaterial({ color: 0x4b2a18 });
+    for (const z of [0.1, 3.4, 6.7]) this.put(new THREE.Group().add(this.box(e - w, 0.16, 0.2, oak, (w + e) / 2, H - 0.08, z)), 0, 0);
+
+    // ---- The doors, thrown back against the wall either side, and what they say on them
+    const leafW = D.w / 2 - 0.03;
+    this.put(doorLeaf(leafW, 2.5, 0x5a3420), w + 0.12, D.z - D.w / 2 - leafW / 2 - 0.02, 0.13);
+    this.put(doorLeaf(leafW, 2.5, 0x5a3420, -1), w + 0.12, D.z + D.w / 2 + leafW / 2 + 0.02, -0.13);
+    this.put(roomSign("CLOSERS' LOUNGE", 'MANAGEMENT ONLY'), R.x0 - T / 2 - 0.02, 3.66, -Math.PI / 2, 1.75);
+
+    // ---- Just inside: a planter across the way in, to get down behind
+    this.put(planterWall(2.3), 34.35, D.z, Math.PI / 2);
+    this.coverBox(34.35, D.z, 0.48, 2.36, 1.02, 0);
+
+    // ---- The agents' side: the pool table over on its long edge, the cloth to the bar
+    this.put(this.tipped(poolTable(), 1.408), 36.9, 4.2);
+    this.coverBox(36.9, 4.62, 2.3, 1.02, 1.23, 0);
+    for (let i = 0; i < 11; i++) {
+      // (on the cloth: it leans back a little)
+      const up = 0.24 + ((i * 0.37) % 0.78);
+      this.bulletHoles.push({ pos: new THREE.Vector3(36.05 + ((i * 0.71) % 1.7), up, 5.072 - (up - 0.24) * 0.164), normal: new THREE.Vector3(0, 0.162, 0.987) });
+    }
+    this.put(poolBalls([[36.2, 5.9], [37.1, 6.5], [37.9, 5.7], [38.4, 7.2], [35.6, 6.9], [39.3, 6.2], [36.8, 7.9], [40.4, 7.5], [38.9, 8.2], [35.1, 5.3], [41.6, 6.6], [37.5, 2.6], [39.0, 2.9]]), 0, 0);
+    this.put(cue(), 38.9, 6.7, 0.5);
+    this.put(cue(), 35.9, 6.3, -1.1);
+    this.put(cue(), 39.1, 3.3, 2.2);
+    this.put(billiardLamp(H - 1.98), 37.6, 6.1, 0.12, 1.98);
+    // A leather sofa over on its back
+    this.put(this.tipped(sofaModel(2.1, 0x5a201c), -Math.PI / 2), 40.6, 5.35, 0);
+    this.coverBox(40.6, 4.9, 2.14, 0.92, 0.82, 0);
+    // The card table up on its rim, the hand they were playing everywhere
+    this.put(this.tipped(cardTable(), Math.PI / 2 - 0.05), 43.7, 4.5);
+    this.coverBox(43.7, 4.92, 1.3, 0.86, 1.26, 0);
+    this.put(cardsAndChips(1.0, 3), 43.4, 6.5);
+    for (const [x, z, yaw, roll] of [[42.4, 6.6, 0.6, 1], [44.6, 7.2, -1.9, -1], [44.4, 2.7, 2.2, 1]] as const) {
+      const c = stackChair(0x5c1d1a);
+      c.rotation.z = (roll * Math.PI) / 2;
+      c.position.y = 0.21;
+      this.put(new THREE.Group().add(c), x, z, yaw);
+    }
+
+    // ---- The staff's: the bar, up on its boards, the shelves behind it
+    const barX = (B.x0 + B.x1) / 2;
+    const len = B.x1 - B.x0;
+    this.put(barCounter(len), barX, B.z0 + BAR.d / 2);
+    this.coverBox(barX, B.z0 + BAR.d / 2, len + 0.06, BAR.d + 0.06, BAR.h, 0);
+    this.solid(len, BAR.step, 1.36, barX, 0, B.z0 + BAR.d + 0.68, new THREE.MeshLambertMaterial({ color: 0x3a2417 }), { occlude: false, surface: 'wood' });
+    this.put(backBar(len, 2.78), barX, s);
+    this.blk(barX, s - 0.21, len + 0.04, 0.42, BAR.step + 0.94);
+    this.put(beerTaps(), 40.1, B.z0 + 0.27, 0, BAR.h);
+    this.put(barLeavings(len - 0.3, 13), barX, B.z0 + 0.22, 0, BAR.h);
+    this.put(brokenGlass(70, 1.5, 7), 39.6, 8.3);
+    this.put(brokenGlass(40, 0.8, 21), 42.6, 8.5);
+    for (const [x, z] of [[37.9, 8.45], [42.7, 8.4]] as const) {
+      this.put(loungeStool(), x, z);
+      this.blk(x, z, 0.36, 0.36, 0.8);
+    }
+    for (const [x, z, yaw] of [[39.4, 8.2, 0.7], [40.9, 7.9, 2.4], [36.3, 9.6, -0.6]] as const) {
+      const st = loungeStool();
+      st.rotation.z = Math.PI / 2;
+      st.position.y = 0.19;
+      this.put(new THREE.Group().add(st), x, z, yaw);
+    }
+
+    // ---- Along the north wall: the coin-ops, what they gave each other prizes for, the telly and the sofa it's watched from
+    const cab = arcadeCabinet();
+    this.put(cab, 35.3, n, 0);
+    this.put(cab.clone(), 36.15, n, 0);
+    this.blk(35.72, n + 0.44, 1.5, 0.88, 1.9);
+    this.put(trophyCase(), 38.7, n);
+    this.blk(38.7, n + 0.23, 1.56, 0.46, 2.05);
+    this.put(shotTelly(), 42.6, n, 0, 1.6);
+    this.put(sofaModel(2.1, 0x5a201c), 42.6, 0.95, Math.PI);
+    this.blk(42.6, 0.95, 2.14, 0.86, 0.8);
+    this.put(coffeeTable(), 42.6, -0.55);
+    this.blk(42.6, -0.55, 1.0, 0.55, 0.42);
+    this.put(flowerPot('tall'), 32.25, -2.0);
+    this.put(flowerPot('tall'), 45.0, 10.75);
+
+    // ---- The west wall: the cues, the darts, the manager of the month (it's always him)
+    this.put(cueRack(), w, 5.5, Math.PI / 2);
+    this.put(dartCabinet(), w, 7.0, Math.PI / 2, 1.62);
+    ['JANUARY', 'FEBRUARY', 'MARCH'].forEach((month, i) => {
+      const z = 8.45 + i * 0.95;
+      this.put(portraitFrame(0.6, 0.45, month), w, z, Math.PI / 2, 1.72);
+      // (his photograph's taken on the first frame: it stays out of the folding)
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.45), portrait);
+      p.position.set(w + 0.012, 1.72, z);
+      p.rotation.y = Math.PI / 2;
+      this.lounge.add(p);
+      this.shootables.push(p);
+    });
+    this.put(wallArt('coast'), 34.3, s - 0.03, Math.PI, 1.7);
+    this.put(scatteredPaper(5, 0.8), 33.4, 7.2, 0.8);
+    for (let i = 0; i < 15; i++) {
+      // The staff's misses, in the north wall; the agents', behind the bar and beside it
+      this.bulletHoles.push({ pos: new THREE.Vector3(33.2 + ((i * 3.71) % 11.6), 1.15 + ((i * 1.37) % 1.3), n + 0.007), normal: new THREE.Vector3(0, 0, 1) });
+      if (i < 8) this.bulletHoles.push({ pos: new THREE.Vector3(32.2 + ((i * 1.93) % 4.5), 1.1 + ((i * 1.13) % 1.3), s - 0.007), normal: new THREE.Vector3(0, 0, -1) });
+    }
+    this.pile = { group: this.group, dressing: this.dressing };
+  }
+
+  /**
+   * The bulb over the boss's desk and the hall's panel do the lounge as well:
+   * warm off the billiard lamp, and the day in at its windows. Which they are
+   * at any moment is the scene's to say, by where Ravi is.
+   */
+  private shareLights(bulb: THREE.PointLight): Level7Data['shared'] {
+    const as = (l: THREE.PointLight): LightJob => ({ at: l.position.clone(), color: l.color.getHex(), intensity: l.intensity, distance: l.distance, decay: l.decay });
+    const job = (l: THREE.PointLight, x: number, y: number, z: number, color: number, intensity: number, distance: number, decay: number): LightJob => {
+      l.parent!.updateWorldMatrix(true, false);
+      return { at: l.parent!.worldToLocal(new THREE.Vector3(x, y, z)), color, intensity, distance, decay };
+    };
+    return [
+      { light: bulb, south: as(bulb), lounge: job(bulb, 37.6, 1.95, 6.1, 0xffd7a0, 15, 15, 1.25) },
+      { light: this.hallLight, south: as(this.hallLight), lounge: job(this.hallLight, 44.0, 2.0, 2.6, 0xd6e2f2, 17, 19, 1.1) }
+    ];
+  }
+
   // -------------------------------------------------------------- lighting
 
   /**
@@ -1309,18 +1601,19 @@ export class Level7Builder {
     day.position.set(2.2, 2.4, 12.3);
     this.group.add(day);
 
-    const panel = (x: number, z: number, intensity = 7, dist = 11): void => {
+    const panel = (x: number, z: number, intensity = 7, dist = 11): THREE.PointLight => {
       const l = new THREE.PointLight(0xfff2dc, intensity, dist, 1.6);
       l.position.set(x, H - 0.25, z);
       this.group.add(l);
       const fix = this.box(1.2, 0.07, 0.3, new THREE.MeshStandardMaterial({ color: 0x999999, emissive: 0xfff6e0, emissiveIntensity: 1.4 }), x, H - 0.05, z);
       this.group.add(fix);
       this.put(lightTray(1.2, 0.3, 0.05), x, z, 0, H - 0.05);
+      return l;
     };
     const O = L7.office;
     const near = (x: number, z: number): boolean => x > L7.hole.x0 - 0.5 && x < L7.hole.x1 + 0.5 && z > L7.hole.z0 - 0.5 && z < L7.hole.z1 + 0.5;
     for (let x = O.x0 + 2; x < O.x1; x += 3.4) for (let z = O.z0 + 2.4; z < O.z1; z += 3.9) if (!near(x, z)) this.put(sprinklerHead(), x, z, 0, H);
-    for (const [x, z] of [[3.2, 6.4], [14.6, 9.4], [5.6, 17.2], [13.2, 18.4], [20.6, 1.4], [27.6, 2.6], [29.9, 6.4], [20.6, 20.2], [13.0, 26.2], [18.2, 30.2]] as const) {
+    for (const [x, z] of [[3.2, 6.4], [14.6, 9.4], [5.6, 17.2], [13.2, 18.4], [20.6, 1.4], [27.6, 2.6], [29.9, 6.4], [20.6, 20.2], [13.0, 26.2], [18.2, 30.2], [35.2, 1.7], [41.4, 1.7], [41.8, 8.1]] as const) {
       this.put(airDiffuser(), x, z, 0, H);
       this.put(smokeDetector(), x + 1.1, z + 0.5, 0, H);
     }
@@ -1340,7 +1633,7 @@ export class Level7Builder {
     // Corridors, restroom, security room, hallway — one each
     panel(24.5, 2.0, 6, 10);
     panel(22.5, -2.1, 5, 8);
-    panel(15.5, 30.0, 5, 10);
+    this.hallLight = panel(15.5, 30.0, 5, 10);
     // The CCTV wall throws a cold glow of its own
     const glow = new THREE.PointLight(0x8fb2ff, 3.6, 8.5, 1.5);
     glow.position.set(L7.security.x1 - 1.3, 1.9, 19.6);
@@ -1453,6 +1746,20 @@ export class Level7Builder {
       const r = 150 + rnd() * 120;
       tree(-60 - Math.cos(a) * r * 0.2 - r * 0.6, 12 + Math.sin(a) * r, 1.4 + rnd() * 1.2);
     }
+    // The other side, out of the lounge's windows: the lane behind the building, and woods
+    const lane = new THREE.Mesh(new THREE.PlaneGeometry(8, 900), flat(0x3f4144));
+    lane.rotation.x = -Math.PI / 2;
+    lane.position.set(82, G + 0.05, 12);
+    this.group.add(lane);
+    for (let z = -70; z <= 90; z += 5 + rnd() * 4) {
+      tree(74 + rnd() * 2, z, 0.9 + rnd() * 0.5);
+      tree(91 + rnd() * 4, z + 2, 1 + rnd() * 0.6);
+    }
+    for (let i = 0; i < 190; i++) {
+      const a = (rnd() - 0.5) * 2.5;
+      const r = 96 + Math.sqrt(rnd()) * 170;
+      tree(46 + Math.cos(a) * r, 4 + Math.sin(a) * r, 1.2 + rnd() * 1.3);
+    }
     const trunkGeo = new THREE.CylinderGeometry(0.22, 0.3, 3, 6);
     trunkGeo.translate(0, 1.5, 0);
     const crownGeo = new THREE.IcosahedronGeometry(2.6, 0);
@@ -1508,11 +1815,12 @@ export class Level7Builder {
     };
     const pts: [number, number][] = [];
     for (const d of this.doorPoints) if (clear(d[0], d[1])) pts.push(d);
-    const areas = [L7.office, L7.topCorridor, L7.eastCorridor, L7.restroom, L7.security, L7.vestibule, L7.hall];
+    const areas = [L7.office, L7.topCorridor, L7.eastCorridor, L7.restroom, L7.security, L7.vestibule, L7.hall, L7.lounge];
+    const barred = (x: number, z: number): boolean => x > L7.bar.x0 - 0.3 && x < L7.bar.x1 + 0.3 && z > L7.bar.z0;
     for (const a of areas) {
       for (let x = a.x0 + 0.6; x <= a.x1 - 0.6; x += STEP) {
         for (let z = a.z0 + 0.6; z <= a.z1 - 0.6; z += STEP) {
-          if (clear(x, z)) pts.push([x, z]);
+          if (clear(x, z) && !barred(x, z)) pts.push([x, z]);
         }
       }
     }

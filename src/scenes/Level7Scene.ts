@@ -3,7 +3,8 @@ import { Colognes } from '../entities/Colognes';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { Level7Builder, drawStatic, type Level7Data } from '../environment/Level7Builder';
+import { L7, Level7Builder, drawStatic, type FightRoom, type Level7Data } from '../environment/Level7Builder';
+import { FloodWater } from '../fx/FloodWater';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { bulletHoleCanvas } from '../fx/BulletHoleArt';
@@ -55,21 +56,19 @@ const HIT_CHANCE = { rifle: 0.12, pistol: 0.08 };
 /** The most bullet holes the staff and agents leave between them: each one is a draw. */
 const NPC_HOLES = 50;
 
-const GUNNER_NAMES = ['MARCUS', 'KEVIN', 'DOUG', 'RAJ'];
-const BRAWLER_NAMES = ['TONY', 'GREG'];
+const GUNNER_NAMES = ['MARCUS', 'KEVIN', 'DOUG', 'RAJ', 'VIKRAM', 'CARL'];
+const BRAWLER_NAMES = ['TONY', 'GREG', 'OSCAR'];
 const POUNDER_NAME = 'BIG STEVE';
 const COWER_NAMES = ['NEIL', 'PAUL', 'DEV'];
 
-/** The squad that comes in when the floor is going badly for them, and how many of it are in armour. */
-const SQUAD = 3;
-const SQUAD_ARMOURED = 1;
-
-type AgentRole = 'shooter' | 'brawler' | 'pinned' | 'guard' | 'squad';
+type AgentRole = 'shooter' | 'brawler' | 'pinned' | 'guard';
 
 /** One of the police force on this floor, and what he is busy with. */
 interface Agent {
   e: Enemy;
   role: AgentRole;
+  /** The fight he's part of, if he's in either: not the ones posted round the corridors. */
+  room: FightRoom | null;
   hp: number;
   armoured: boolean;
   /** Fighting Ravi: null while he is still busy with the staff, or not yet woken. */
@@ -82,13 +81,13 @@ interface Agent {
   post: { pos: THREE.Vector3; radius: number } | null;
   /** Counts toward INTRUDERS REMAINING. The man on his back does not: he is out of the fight. */
   counted: boolean;
-  /** On the floor. The squad is built at the start, out of sight, and only arrives later. */
-  here: boolean;
 }
 
 /** One of the staff, fighting back. */
 interface Staff {
   e: Enemy;
+  /** Which of the two fights he's in. */
+  room: FightRoom;
   hp: number;
   gunner: CoverGunner | null;
   brawl: Brawl | null;
@@ -98,39 +97,35 @@ interface Staff {
   shield: THREE.Vector3 | null;
 }
 
-type Stage = 'find' | 'fight' | 'cleared';
+type Stage = 'find' | 'fight';
 
 /**
- * Water: the burst sprinkler over the hole in the office ceiling dripping on
- * the carpet, and the pipe under the restroom basins spraying across the
- * tiles. One instanced mesh of drops, falling under gravity and respawned
- * where they came from — a single draw for all of it.
+ * The burst sprinkler over the hole in the office ceiling, dripping on the
+ * carpet. One instanced mesh of drops, falling under gravity and respawned
+ * where they came from — a single draw for all of it. (The restroom's water
+ * is FloodWater's.)
  */
 class WaterFx {
   private mesh: THREE.InstancedMesh;
-  private drops: { p: THREE.Vector3; v: THREE.Vector3; wait: number; src: number }[] = [];
+  private drops: { p: THREE.Vector3; v: number; wait: number; src: number }[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private s = new THREE.Vector3();
-  private d = new THREE.Vector3();
   private static ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-  private static UP = new THREE.Vector3(0, 1, 0);
 
   constructor(
     parent: THREE.Object3D,
-    private drips: THREE.Vector3[],
-    private spray: { at: THREE.Vector3; dir: THREE.Vector3 }
+    private drips: THREE.Vector3[]
   ) {
     const geo = new THREE.BoxGeometry(0.008, 0.06, 0.008);
     const mat = new THREE.MeshBasicMaterial({ color: 0xc4d8e8, transparent: true, opacity: 0.5, depthWrite: false });
     const perDrip = 6;
-    const n = drips.length * perDrip + 28;
+    const n = drips.length * perDrip;
     this.mesh = new THREE.InstancedMesh(geo, mat, n);
     this.mesh.frustumCulled = false;
     parent.add(this.mesh);
     for (let i = 0; i < n; i++) {
-      const src = i < drips.length * perDrip ? i % drips.length : -1;
-      this.drops.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), wait: Math.random() * 1.4, src });
+      this.drops.push({ p: new THREE.Vector3(), v: 0, wait: Math.random() * 1.4, src: i % drips.length });
       this.mesh.setMatrixAt(i, WaterFx.ZERO);
     }
   }
@@ -141,37 +136,23 @@ class WaterFx {
       if (d.wait > 0) {
         d.wait -= dt;
         if (d.wait > 0) continue;
-        this.spawn(d);
+        d.p.copy(this.drips[d.src]);
+        d.p.x += (Math.random() - 0.5) * 0.06;
+        d.p.z += (Math.random() - 0.5) * 0.06;
+        d.v = 0.2;
       }
-      d.v.y -= 9.8 * dt;
-      d.p.addScaledVector(d.v, dt);
+      d.v += 9.8 * dt;
+      d.p.y -= d.v * dt;
       if (d.p.y <= 0.01) {
         // Landed: gone, and another along in a moment
-        d.wait = d.src >= 0 ? 0.08 + Math.random() * 0.6 : Math.random() * 0.12;
+        d.wait = 0.08 + Math.random() * 0.6;
         this.mesh.setMatrixAt(i, WaterFx.ZERO);
         continue;
       }
-      const speed = d.v.length();
-      this.q.setFromUnitVectors(WaterFx.UP, this.d.copy(d.v).divideScalar(Math.max(1e-4, speed)));
-      this.s.set(1, 0.5 + Math.min(1.8, speed * 0.3), 1);
+      this.s.set(1, 0.5 + Math.min(1.8, d.v * 0.3), 1);
       this.mesh.setMatrixAt(i, this.m.compose(d.p, this.q, this.s));
     }
     this.mesh.instanceMatrix.needsUpdate = true;
-  }
-
-  private spawn(d: { p: THREE.Vector3; v: THREE.Vector3; src: number }): void {
-    if (d.src >= 0) {
-      d.p.copy(this.drips[d.src]);
-      d.p.x += (Math.random() - 0.5) * 0.06;
-      d.p.z += (Math.random() - 0.5) * 0.06;
-      d.v.set(0, -0.2, 0);
-    } else {
-      d.p.copy(this.spray.at);
-      d.v.copy(this.spray.dir).multiplyScalar(2.2 + Math.random() * 1.3);
-      d.v.x += (Math.random() - 0.5) * 0.7;
-      d.v.y += (Math.random() - 0.5) * 0.5;
-      d.v.z += (Math.random() - 0.5) * 0.7;
-    }
   }
 }
 
@@ -184,9 +165,14 @@ class WaterFx {
  * the south, shooting at each other over the top, with two fist fights and
  * a beating going on in the ground between. None of them are winning fast —
  * that is Ravi's job, and it is not a quick one: the agents take several
- * rounds each, some are in armour, and once the floor starts going against
- * them more come up out of the lifts. With every one of them down, the
- * stairwell door's lock lets go, and the boss went down those stairs.
+ * rounds each, and some are in armour. But only half of them are in there.
+ * The other half have found the management's lounge, down at the end of the
+ * hallway past the restroom, and have it out with the staff behind its bar:
+ * a second, smaller fight, that he comes in on from behind. With every one of
+ * them down, the stairwell door's lock lets go, and the boss went down those
+ * stairs.
+ *
+ * Checkpoints: 0 out of the boss's office, 1 the office clear.
  */
 export class Level7Scene extends CombatScene<Level7Data> {
   private arsenal!: Arsenal;
@@ -196,6 +182,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
   private kickVictim: Enemy | null = null;
   private hud!: FPSHUD;
   private water!: WaterFx;
+  private flood!: FloodWater;
 
   private agents: Agent[] = [];
   private staff: Staff[] = [];
@@ -212,16 +199,22 @@ export class Level7Scene extends CombatScene<Level7Data> {
   private over = false;
   private dead = false;
   private t = 0;
-  /** Any agent on the office floor has turned on Ravi: the rest look for him too. */
-  private floorAlert = false;
-  /** Seconds since the floor turned on him. */
-  private alertT = 0;
-  /** The squad: called (and seconds until it arrives), and the ! CONTACT ! banner for it. */
-  private squadCalled = false;
-  private squadT = -1;
-  private bannerT = 0;
-  /** Seconds since the last agent on the office floor went down, or -1. */
-  private clearT = -1;
+  /** Any agent in a room has turned on Ravi: the rest in there look for him too. */
+  private alerted: Record<FightRoom, boolean> = { office: false, lounge: false };
+  /** Every agent in a room down; and how long until the staff there see that it's over. */
+  private cleared: Record<FightRoom, boolean> = { office: false, lounge: false };
+  private standIn: Record<FightRoom, number> = { office: 0, lounge: 0 };
+  /**
+   * The lounge has been in sight (before that nobody in it is drawn or moves),
+   * and the fight in there is on: once the office is done with, or he has gone
+   * on past it.
+   */
+  private loungeOpen = false;
+  private loungeOn = false;
+  /** Whose the shared lights are: 0 the boss's end of the floor's, 1 the lounge's. */
+  private sharedK = 0;
+  /** Those in the office who aren't being drawn, while he's in the lounge. */
+  private unseen = new Set<Enemy>();
   private senseT = 0;
   private sparkT = 1;
   private snowAcc = 0;
@@ -250,7 +243,11 @@ export class Level7Scene extends CombatScene<Level7Data> {
   private static tmpE = new THREE.Vector3();
   private static tmpN = new THREE.Vector3();
 
-  constructor(ctx: GameContext) {
+  /** `checkpoint`: where he's put back when he dies here (see above). */
+  constructor(
+    ctx: GameContext,
+    private checkpoint = 0
+  ) {
     super(ctx);
   }
 
@@ -269,7 +266,8 @@ export class Level7Scene extends CombatScene<Level7Data> {
     this.world = this.createPhysicsWorld(this.level.colliders);
     const L = this.level;
 
-    this.player = new FPSPlayer(L.playerSpawn, L.playerSpawnYaw, input, audio, bus);
+    const start = this.checkpoint ? L.officeClear : { pos: L.playerSpawn, yaw: L.playerSpawnYaw };
+    this.player = new FPSPlayer(start.pos, start.yaw, input, audio, bus);
 
     // Dead: he goes over as a ragdoll and the gun in his hands drops
 
@@ -331,7 +329,8 @@ export class Level7Scene extends CombatScene<Level7Data> {
       'rifle'
     );
     this.bakeBulletHoles(L.bulletHoles);
-    this.water = new WaterFx(this.scene, L.drips, L.spray);
+    this.water = new WaterFx(this.scene, L.drips);
+    this.flood = new FloodWater(this.scene, L.flood);
 
     this.hooks = {
       thrown: (a) => this.onThrown(a),
@@ -339,7 +338,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
       fire: (s, target) => this.npcFire(s, target)
     };
     this.castFight();
-    this.layOutDead();
+    this.layOutDead(this.checkpoint ? this.officeDone() : []);
     this.seatSitter();
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, this.remaining, this.player.maxHealth);
@@ -396,16 +395,17 @@ export class Level7Scene extends CombatScene<Level7Data> {
 
   // ------------------------------------------------------------- the cast
 
-  private addAgent(pos: THREE.Vector3, yaw: number, index: number, role: AgentRole, armour = false): Agent {
+  private addAgent(pos: THREE.Vector3, yaw: number, index: number, role: AgentRole, room: FightRoom | null, armour = false): Agent {
     const e = new Enemy(pos, yaw, index, { name: 'POLICE FORCE AGENT' });
     if (role !== 'pinned') armWithAK(e);
     if (armour) e.wearArmour();
     this.scene.add(e.root);
-    const here = role !== 'squad';
-    if (here) for (const p of e.parts) this.level.shootables.push(p);
+    for (const p of e.parts) this.level.shootables.push(p);
+    if (room === 'lounge') e.root.visible = false;
     const a: Agent = {
       e,
       role,
+      room,
       hp: role === 'pinned' ? PINNED_HP : armour ? ARMOURED_HP : AGENT_HP,
       armoured: armour,
       ai: null,
@@ -413,8 +413,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
       brawl: null,
       wake: -1,
       post: null,
-      counted: role !== 'pinned',
-      here
+      counted: role !== 'pinned'
     };
     this.agents.push(a);
     this.agentOf.set(e, a);
@@ -422,39 +421,39 @@ export class Level7Scene extends CombatScene<Level7Data> {
     return a;
   }
 
-  private addStaff(pos: THREE.Vector3, yaw: number, index: number, name: string): Staff {
+  private addStaff(pos: THREE.Vector3, yaw: number, index: number, name: string, room: FightRoom = 'office'): Staff {
     const e = new Enemy(pos, yaw, index, { name, civilian: true });
     this.scene.add(e.root);
     for (const p of e.parts) this.level.shootables.push(p);
-    const s: Staff = { e, hp: STAFF_HP, gunner: null, brawl: null, stand: null, shield: null };
+    if (room === 'lounge') e.root.visible = false;
+    const s: Staff = { e, room, hp: STAFF_HP, gunner: null, brawl: null, stand: null, shield: null };
     this.staff.push(s);
     this.staffOf.set(e, s);
     return s;
   }
 
   /**
-   * Everyone on the floor, in the middle of it: agents shooting from their
-   * line, staff shooting from theirs, two fist fights, a man on his back
-   * taking a beating, staff hiding, guards posted round the rest — and a
-   * squad, built now so nothing about them costs a frame later, held out of
-   * sight under the floor until they are sent in.
+   * Everyone on the floor, in the middle of it. In the office and again in
+   * the lounge: agents shooting from their line, staff shooting from theirs,
+   * men fighting with their fists between. And in the office a man on his
+   * back taking a beating, staff hiding, and guards posted round the rest.
    */
   private castFight(): void {
     const L = this.level;
     L.shooters.forEach((sp, i) => {
-      const a = this.addAgent(sp.pos, sp.yaw, 20 + i, 'shooter', sp.armour);
+      const a = this.addAgent(sp.pos, sp.yaw, 20 + i, 'shooter', sp.room, sp.armour);
       a.shooter = new CoverShooter(a.e, (from) => this.staffTarget(from), this.hooks, sp.kneel);
     });
     L.brawls.forEach((b, i) => {
-      const a = this.addAgent(b.centre, 0, 30 + i, 'brawler');
-      const s = this.addStaff(b.centre, 0, 12 + i, BRAWLER_NAMES[i]);
+      const a = this.addAgent(b.centre, 0, 30 + i, 'brawler', b.room);
+      const s = this.addStaff(b.centre, 0, 12 + i, BRAWLER_NAMES[i], b.room);
       const brawl = new Brawl(a.e, s.e, b.centre, b.yaw, this.hooks);
       a.brawl = brawl;
       s.brawl = brawl;
       this.brawls.push(brawl);
     });
     const P = L.pound;
-    const pinned = this.addAgent(P.feet, 0, 40, 'pinned');
+    const pinned = this.addAgent(P.feet, 0, 40, 'pinned', 'office');
     const pounder = this.addStaff(P.employee.pos, P.employee.yaw, 15, POUNDER_NAME);
     pounder.hp = STAFF_HP * 2; // nobody is hitting him back
     this.pound = new GroundPound(pinned.e, pounder.e, P.feet, P.axisYaw, P.employee.pos, P.employee.yaw, this.hooks);
@@ -464,7 +463,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
     gun.rotation.y = 2.2;
     this.scene.add(gun);
     L.gunners.forEach((g, i) => {
-      const s = this.addStaff(g.hide, Math.PI, 2 + i, GUNNER_NAMES[i]);
+      const s = this.addStaff(g.hide, Math.PI, 2 + i, GUNNER_NAMES[i], g.room);
       s.gunner = new CoverGunner(s.e, g.kneel, g.hide, 0, g.brace, (from) => this.agentTarget(from), this.hooks);
       s.shield = g.shield;
     });
@@ -476,23 +475,51 @@ export class Level7Scene extends CombatScene<Level7Data> {
       s.e.poseCurl = 0.25;
     });
     L.guards.forEach((g, i) => {
-      const a = this.addAgent(g.spot.pos, g.spot.yaw, 50 + i, 'guard', g.armour);
+      const a = this.addAgent(g.spot.pos, g.spot.yaw, 50 + i, 'guard', g.room, g.armour);
       a.e.setRestCarry(true, true);
       a.post = { pos: g.spot.pos.clone(), radius: g.radius };
     });
-    for (let i = 0; i < SQUAD; i++) {
-      const a = this.addAgent(new THREE.Vector3(i * 2, -60, 0), 0, 60 + i, 'squad', i < SQUAD_ARMOURED);
-      a.e.root.visible = false;
+  }
+
+  /**
+   * Back at the checkpoint: the office's fight is over before it starts. Its
+   * agents are dropped where they were stood (they settle with the rest of
+   * the dead), the staff have put their guns down, and the men in the
+   * corridors are up and about.
+   */
+  private officeDone(): Enemy[] {
+    this.stage = 'fight';
+    this.cleared.office = true;
+    const dead: Enemy[] = [];
+    for (const a of this.agents) {
+      if (a.role === 'guard' && !a.room) this.postGuard(a);
+      if (a.room !== 'office') continue;
+      a.shooter?.end();
+      a.shooter = null;
+      a.e.root.updateMatrixWorld(true);
+      const chest = a.e.position.clone();
+      chest.y += 1.25;
+      a.e.die(chest, new THREE.Vector3((Math.random() - 0.5) * 0.6, -0.1, -1).normalize(), this.world, 'torso', 0.7);
+      if (a.brawl) this.endBrawl(a.brawl);
+      if (a.counted) this.remaining--;
+      dead.push(a.e);
     }
+    if (this.pound) {
+      this.pound.end();
+      const p = this.staffOf.get(this.pound.staff);
+      if (p) this.arm(p);
+    }
+    for (const s of this.staff) if (s.room === 'office') s.gunner?.rest();
+    return dead;
   }
 
   /**
    * The dead from before Ravi got here — two of the staff and an agent on
    * the office floor, and the boss's two agents where they fell in his
    * office — dropped and left to settle while the loading card is still up,
-   * so they are lying still by the first frame.
+   * so they are lying still by the first frame. `more`: anyone else dead.
    */
-  private layOutDead(): void {
+  private layOutDead(more: Enemy[]): void {
     const L = this.level;
     const drop = (e: Enemy, rifle: boolean): void => {
       if (!rifle) e.hideWeapon();
@@ -521,8 +548,9 @@ export class Level7Scene extends CombatScene<Level7Data> {
     for (let i = 0; i < 150; i++) {
       this.world.step(1 / 60);
       for (const e of this.corpses) e.update(1 / 60);
+      for (const e of more) e.update(1 / 60);
     }
-    for (const e of this.corpses) {
+    for (const e of [...this.corpses, ...more]) {
       this.poolUnder(e);
       this.pooled.add(e);
     }
@@ -560,7 +588,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
 
     // ---- The knife (F), the Deadbull (G) and the drop kick (Q), as downstairs
     const grab: Enemy[] = [];
-    for (const a of this.agents) if (a.e.alive && a.here && a.role !== 'pinned') grab.push(a.e);
+    for (const a of this.agents) if (a.e.alive && a.role !== 'pinned') grab.push(a.e);
     this.stepTakedown(dt, grab, this.playable && !this.arsenal.reloading && !this.drink.engaged && !this.dropKick.engaged, (on) =>
       this.hud.setTakedownHint(on)
     );
@@ -596,6 +624,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
     this.dropKick.applyCamera(this.player);
     this.holdTakedown();
 
+    this.updateLounge();
     this.updateStory(dt);
     this.updateFight(dt);
     this.updateCast(dt);
@@ -628,8 +657,8 @@ export class Level7Scene extends CombatScene<Level7Data> {
 
   /** Everyone's animation, and the bodies settling: a body is pooled and stops being a target once it lies still. */
   private updateCast(dt: number): void {
-    for (const a of this.agents) if (a.here) this.tick(a.e, dt);
-    for (const s of this.staff) this.tick(s.e, dt);
+    for (const a of this.agents) if (this.loungeOpen || a.room !== 'lounge') this.tick(a.e, dt);
+    for (const s of this.staff) if (this.loungeOpen || s.room !== 'lounge') this.tick(s.e, dt);
     for (const e of this.corpses) e.update(dt);
   }
 
@@ -643,6 +672,71 @@ export class Level7Scene extends CombatScene<Level7Data> {
 
   // -------------------------------------------------------------- the floor
 
+  /**
+   * The lounge, by where Ravi is. It can only be seen from the corridors, the
+   * restroom, and the end of the office that looks down the corridor: from
+   * anywhere else it isn't drawn, and until the first time, nobody in it is
+   * either. The two lights it shares with the boss's end of the floor go over
+   * to it as he comes up the office, out of sight of both.
+   */
+  private updateLounge(): void {
+    const L = this.level;
+    const p = this.player.position;
+    const east = p.x > L7.office.x1;
+    const inSight = east ? p.z < L7.eastCorridor.z1 : p.z < 6.5;
+    L.lounge.visible = inSight;
+    this.flood.group.visible = inSight;
+    if (inSight && !this.loungeOpen) {
+      this.loungeOpen = true;
+      for (const a of this.agents) if (a.room === 'lounge') a.e.root.visible = true;
+      for (const s of this.staff) if (s.room === 'lounge') s.e.root.visible = true;
+    }
+    if (this.loungeOpen && (this.cleared.office || east)) this.loungeOn = true;
+
+    // From inside it, the office is only what shows through its doors and down the corridor: nobody else in there is drawn
+    const inside = p.x > L7.lounge.x0;
+    if (inside || this.unseen.size) {
+      for (const e of this.everyone()) {
+        const q = e.position;
+        const hide = inside && q.x < L7.office.x1 && !this.throughDoors(p, q);
+        if (hide && e.root.visible) {
+          e.root.visible = false;
+          this.unseen.add(e);
+        } else if (!hide && this.unseen.delete(e)) e.root.visible = true;
+      }
+    }
+
+    const k = east ? Number(p.z < L7.eastCorridor.z1) : THREE.MathUtils.clamp((13 - p.z) / 5.5, 0, 1);
+    if (Math.abs(k - this.sharedK) < 0.003) return;
+    this.sharedK = k;
+    for (const s of L.shared) {
+      const job = k < 0.5 ? s.south : s.lounge;
+      s.light.position.copy(job.at);
+      s.light.color.setHex(job.color);
+      s.light.distance = job.distance;
+      s.light.decay = job.decay;
+      s.light.intensity = job.intensity * Math.abs(k * 2 - 1);
+    }
+  }
+
+  private *everyone(): Generator<Enemy> {
+    for (const a of this.agents) yield a.e;
+    for (const s of this.staff) yield s.e;
+    yield* this.corpses;
+  }
+
+  /** From `p` in the lounge, is somewhere in the office in line with its doors and the corridor? (With room for a man lying down.) */
+  private throughDoors(p: THREE.Vector3, q: THREE.Vector3): boolean {
+    const at = (x: number): number => p.z + ((q.z - p.z) * (p.x - x)) / (p.x - q.x);
+    const C = L7.topCorridor;
+    return Math.abs(at(L7.lounge.x0) - L7.loungeDoor.z) < L7.loungeDoor.w / 2 + 1.1 && at(L7.office.x1) > C.z0 - 1.3 && at(L7.office.x1) < C.z1 + 1.3;
+  }
+
+  /** Is the fight this one's in going on yet? */
+  private live(room: FightRoom | null): boolean {
+    return room !== 'lounge' || this.loungeOn;
+  }
+
   private updateStory(dt: number): void {
     const { audio } = this.ctx;
     const L = this.level;
@@ -651,26 +745,25 @@ export class Level7Scene extends CombatScene<Level7Data> {
     // In from black
     if (this.t < 1.4) this.fadeEl.style.opacity = String(Math.max(0, 1 - this.t / 1.2));
     else if (!this.leaving && this.fadeEl.style.opacity !== '0') this.fadeEl.style.opacity = '0';
-    if (this.t >= 1.2 && this.t - dt < 1.2 && this.stage === 'find') this.setObjective('FIND THE BOSS');
+    if (this.t >= 1.2 && this.t - dt < 1.2) {
+      if (this.stage === 'find') this.setObjective('FIND THE BOSS');
+      else if (this.checkpoint) this.setObjective('MORE OF THEM DOWN THE HALLWAY');
+    }
 
     // Into the office: the fight is the first thing in the way
-    if (this.stage === 'find' && L.officeBox.containsPoint(p)) {
+    if (this.stage === 'find' && L.rooms.office.containsPoint(p)) {
       this.stage = 'fight';
       this.setObjective('CLEAR THE FLOOR');
     }
 
-    // The office gone quiet: everyone on it down, the squad that came in for them too
-    if (this.stage !== 'cleared' && this.officeLeft(true) === 0) {
-      this.stage = 'cleared';
-      this.clearT = 0;
-      // The guards in the corridors hear it stop, and start moving about
-      for (const a of this.agents) if (a.role === 'guard' && a.e.alive && !a.ai) this.postGuard(a);
-      if (this.pound && !this.pound.done) this.pound.finish = true;
-    }
-    if (this.stage === 'cleared') {
-      const was = this.clearT;
-      this.clearT += dt;
-      if (was < 1.2 && this.clearT >= 1.2) this.standDown();
+    // A room gone quiet: everyone who was fighting in it down
+    for (const room of ['office', 'lounge'] as const) {
+      if (!this.cleared[room]) {
+        if (this.live(room) && !this.agents.some((a) => a.e.alive && a.room === room && a.role !== 'pinned')) this.clearRoom(room);
+      } else if (this.standIn[room] > 0) {
+        this.standIn[room] -= dt;
+        if (this.standIn[room] <= 0) this.standDown(room);
+      }
     }
 
     // Every one of them down: the stairwell's lock lets go
@@ -691,20 +784,23 @@ export class Level7Scene extends CombatScene<Level7Data> {
     if (this.leaving) this.updateLeaving(dt);
   }
 
-  /** Agents still fighting on the office floor; with `squad`, the squad that comes in for them counts too. */
-  private officeLeft(squad: boolean): number {
-    let n = 0;
-    for (const a of this.agents) {
-      if (!a.e.alive) continue;
-      if (a.role === 'shooter' || a.role === 'brawler' || (squad && a.role === 'squad')) n++;
+  /** The last of them in a room is down. The office's is the end of the first half: he's put back there from now on. */
+  private clearRoom(room: FightRoom): void {
+    this.cleared[room] = true;
+    this.standIn[room] = 1.2;
+    if (room === 'office') {
+      this.checkpoint = 1;
+      // The guards in the corridors hear it stop, and start moving about
+      for (const a of this.agents) if (a.role === 'guard' && !a.room && a.e.alive && !a.ai) this.postGuard(a);
+      if (this.pound && !this.pound.done) this.pound.finish = true;
     }
-    return n;
+    this.setObjective(this.cleared.lounge ? 'CLEAR THE FLOOR' : 'MORE OF THEM DOWN THE HALLWAY');
   }
 
   /** The shooting has stopped: the staff stay down where they were, guns lowered, and look round at Ravi. */
-  private standDown(): void {
+  private standDown(room: FightRoom): void {
     for (const s of this.staff) {
-      if (!s.e.alive) continue;
+      if (!s.e.alive || s.room !== room) continue;
       s.gunner?.rest();
       if (s.gunner || s.brawl) s.e.setHeadLook(this.player.camera.position);
     }
@@ -743,9 +839,10 @@ export class Level7Scene extends CombatScene<Level7Data> {
   // ---------------------------------------------------------------- the fight
 
   private updateFight(dt: number): void {
-    for (const b of this.brawls) b.update(dt);
+    for (const b of this.brawls) if (this.live(this.agentOf.get(b.agent)!.room)) b.update(dt);
     this.pound?.update(dt);
     for (const s of this.staff) {
+      if (!this.live(s.room)) continue;
       s.gunner?.update(dt);
       s.stand?.update(dt);
     }
@@ -754,7 +851,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
     const sense = this.senseT <= 0;
     if (sense) this.senseT = 0.15;
     for (const a of this.agents) {
-      if (!a.e.alive || !a.here) continue;
+      if (!a.e.alive || !this.live(a.room)) continue;
       // A man in Ravi's arms is out of it
       if (a.e.beingExecuted) continue;
       if (a.ai) {
@@ -769,62 +866,6 @@ export class Level7Scene extends CombatScene<Level7Data> {
         this.senseRavi(a);
       }
     }
-
-    // More of them, once the floor is going against them — or has been going on too long
-    if (this.floorAlert) this.alertT += dt;
-    if (!this.squadCalled && (this.officeLeft(false) <= 3 || this.alertT > 45)) {
-      this.squadCalled = true;
-      this.squadT = 3;
-      this.ctx.audio.radioChirp(8);
-    }
-    if (this.squadT > 0) {
-      this.squadT -= dt;
-      if (this.squadT <= 0 && !this.bringSquad()) this.squadT = 1;
-    }
-    if (this.bannerT > 0) {
-      this.bannerT -= dt;
-      if (this.bannerT <= 0) this.hud.setAlert(false);
-    }
-  }
-
-  /**
-   * The squad, in: at whichever way in Ravi cannot see and is not stood
-   * next to — out of a lift, or up the stairs — straight at him.
-   */
-  private bringSquad(): boolean {
-    const L = this.level;
-    const p = this.player.position;
-    const eye = this.player.eyePosition(Level7Scene.tmpE);
-    let at: THREE.Vector3 | null = null;
-    let lift = false;
-    L.squad.forEach((s, i) => {
-      if (at) return;
-      if (Math.hypot(s.x - p.x, s.z - p.z) < 7) return;
-      if (this.clearLine(eye, Level7Scene.tmpD.set(s.x, 1.6, s.z))) return;
-      at = s;
-      lift = i < 2;
-    });
-    if (!at) return false;
-    const from = at as THREE.Vector3;
-    const offsets = [[-0.45, -0.35], [0.45, -0.35], [-0.45, 0.4], [0.45, 0.4]];
-    let k = 0;
-    for (const a of this.agents) {
-      if (a.role !== 'squad' || a.here || !a.e.alive) continue;
-      const [ox, oz] = offsets[k++ % offsets.length];
-      a.e.position.set(from.x + ox, 0, from.z + oz);
-      a.e.root.visible = true;
-      a.here = true;
-      for (const part of a.e.parts) this.level.shootables.push(part);
-      a.ai = this.makeAI(a.e);
-      a.ai.alert(this.player.position);
-    }
-    const { audio } = this.ctx;
-    if (lift) audio.elevatorDing();
-    else audio.doorOpen();
-    this.floorAlert = true;
-    this.hud.setAlert(true);
-    this.bannerT = 2.2;
-    return true;
   }
 
   /** Is Ravi where this agent would notice him? Then he will turn on him, after a moment. */
@@ -833,7 +874,8 @@ export class Level7Scene extends CombatScene<Level7Data> {
     const e = a.e;
     const p = this.player.position;
     const d = Math.hypot(p.x - e.position.x, p.z - e.position.z);
-    if (d < 2.5) {
+    // (the lounge's are shooting the other way, with their backs to him: he can get right up to one)
+    if (d < (a.room === 'lounge' && a.role === 'shooter' && !this.inCone(e, p, 1.9) ? 1.1 : 2.5)) {
       this.wake(a, 0.15);
       return;
     }
@@ -842,10 +884,11 @@ export class Level7Scene extends CombatScene<Level7Data> {
       d < range && this.inCone(e, p, halfAngle) && this.clearLine(eye, this.player.eyePosition(Level7Scene.tmpC));
     switch (a.role) {
       case 'shooter':
-        // Facing the staff, and so the way he comes in. And once one of them
-        // has turned round, the rest are looking for him too.
+        // Facing the staff: in the office, the way he comes in. And once one of
+        // them has turned round, the rest are looking for him too.
         if (sees(16, 1.3)) this.wake(a, 0.35 + Math.random() * 0.7);
-        else if (this.floorAlert && sees(26, Math.PI)) this.wake(a, 0.6 + Math.random() * 1.0);
+        // (the lounge's have the bar to worry about: one at a time)
+        else if (this.alerted[a.room!] && sees(26, Math.PI)) this.wake(a, a.room === 'lounge' ? 1.8 + Math.random() * 3.4 : 0.6 + Math.random() * 1.0);
         break;
       case 'brawler':
         // Busy: only right next to them
@@ -869,7 +912,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
   }
 
   private wake(a: Agent, delay: number): void {
-    if (a.ai || a.wake >= 0 || !a.e.alive || a.role === 'pinned' || !a.here) return;
+    if (a.ai || a.wake >= 0 || !a.e.alive || a.role === 'pinned') return;
     a.wake = delay;
   }
 
@@ -903,7 +946,9 @@ export class Level7Scene extends CombatScene<Level7Data> {
       if (a.post) a.ai.setPatrolZone(a.post.pos, a.post.radius);
     }
     a.ai.alert(this.player.position);
-    if (a.role !== 'guard') this.floorAlert = true;
+    if (a.room) this.alerted[a.room] = true;
+    // (shot at from right down the hallway: it's on in there, whatever's left in the office)
+    if (a.room === 'lounge') this.loungeOn = true;
   }
 
   /** A guard, posted: walking his patch from now on, eyes and ears open. */
@@ -926,7 +971,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
     }
     if (a && a.e.alive && !a.ai) {
       a.e.slingWeapon(false);
-      if (this.floorAlert) this.wake(a, 0.3);
+      if (a.room && this.alerted[a.room]) this.wake(a, 0.3);
       else {
         // He won: rifle off his back, and looking for the next one
         a.ai = this.makeAI(a.e);
@@ -946,8 +991,9 @@ export class Level7Scene extends CombatScene<Level7Data> {
   private staffTarget(from: Enemy): Enemy | null {
     let best: Enemy | null = null;
     let bestD = 22;
+    const room = this.agentOf.get(from)?.room;
     for (const s of this.staff) {
-      if (!s.gunner || !s.e.alive || s.gunner.state === 'off') continue;
+      if (s.room !== room || !s.gunner || !s.e.alive || s.gunner.state === 'off') continue;
       const d = s.e.position.distanceTo(from.position) + (Math.random() - 0.5) * 3;
       if (d < bestD) {
         bestD = d;
@@ -961,9 +1007,10 @@ export class Level7Scene extends CombatScene<Level7Data> {
   private agentTarget(from: Enemy): Enemy | null {
     let best: Enemy | null = null;
     let bestD = 22;
+    const room = this.staffOf.get(from)?.room ?? 'office';
     for (const a of this.agents) {
-      if (!a.e.alive || !a.here || a.brawl || a.role === 'pinned' || a.role === 'guard') continue;
-      if (!this.level.officeBox.containsPoint(a.e.position)) continue;
+      if (!a.e.alive || a.room !== room || a.brawl || a.role === 'pinned' || a.role === 'guard') continue;
+      if (!this.level.rooms[room].containsPoint(a.e.position)) continue;
       const d = a.e.position.distanceTo(from.position) + (Math.random() - 0.5) * 3;
       if (d < bestD) {
         bestD = d;
@@ -1217,7 +1264,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
 
   /** Shot at by Ravi: whatever he was busy with, he is busy with Ravi now. */
   private shotAt(a: Agent): void {
-    if (!a.e.alive || !a.here || a.role === 'pinned') return;
+    if (!a.e.alive || a.role === 'pinned') return;
     if (a.ai) a.ai.alert(this.player.position);
     else this.turnOnRavi(a);
   }
@@ -1239,10 +1286,11 @@ export class Level7Scene extends CombatScene<Level7Data> {
       }
       if (a.counted) this.remaining = Math.max(0, this.remaining - 1);
       bus.emit(Events.EnemyKilled, { name: victim.name, remaining: this.remaining, headshot, by });
-      // The ones near him hear it
+      // The ones near him hear it (in the lounge, only one of their own)
       if (by === 'RAVI') {
         for (const o of this.agents) {
-          if (o !== a && !o.ai && o.e.alive && o.here && o.e.position.distanceTo(victim.position) < 12) this.wake(o, 0.3 + Math.random() * 0.5);
+          if (o.room === 'lounge' && a.room !== 'lounge') continue;
+          if (o !== a && !o.ai && o.e.alive && o.e.position.distanceTo(victim.position) < 12) this.wake(o, 0.3 + Math.random() * 0.5);
         }
       }
       return;
@@ -1293,7 +1341,7 @@ export class Level7Scene extends CombatScene<Level7Data> {
   private kickTarget(): Enemy | null {
     if (!this.playable) return null;
     const list: Enemy[] = [];
-    for (const a of this.agents) if (a.e.alive && a.here && a.role !== 'pinned') list.push(a.e);
+    for (const a of this.agents) if (a.e.alive && a.role !== 'pinned') list.push(a.e);
     return this.kickTargetFrom(list);
   }
 
@@ -1311,8 +1359,10 @@ export class Level7Scene extends CombatScene<Level7Data> {
   private heardShot(): void {
     const p = this.player.position;
     for (const a of this.agents) {
-      if (!a.e.alive || !a.here || a.ai || a.wake >= 0) continue;
+      if (!a.e.alive || a.ai || a.wake >= 0) continue;
       const d = a.e.position.distanceTo(p);
+      // Over their own shooting, the lounge's only hear his from the doors on
+      if (a.room === 'lounge' && (!this.loungeOn || d > 11)) continue;
       if (a.role === 'shooter' && d < 26 && Math.random() < 0.5) this.wake(a, 0.3 + Math.random() * 0.7);
       else if (a.role === 'brawler' && d < 10) this.wake(a, 0.25);
       else if (a.role === 'guard' && d < 14) this.wake(a, 0.45);
@@ -1335,6 +1385,10 @@ export class Level7Scene extends CombatScene<Level7Data> {
       this.particles.electricSparks(at, 5 + Math.floor(Math.random() * 8));
     }
     this.water.update(dt);
+    if (this.flood.group.visible) {
+      if (this.player.alive) this.flood.wade(this.player.position, this.player.currentSpeed, dt);
+      this.flood.update(dt);
+    }
     // Snow on the dead feeds: a dozen frames a second, and only while he is near enough to see it
     this.snowAcc += dt;
     if (this.snowAcc > 1 / 12 && this.player.position.distanceTo(L.screens.at) < 9) {
@@ -1391,13 +1445,13 @@ export class Level7Scene extends CombatScene<Level7Data> {
 
   /** A click is the gun's — except once he is dead, when it is the restart. */
   private onClick(): void {
-    if (this.dead) this.ctx.bus.emit(Events.RestartLevel7);
+    if (this.dead) this.ctx.bus.emit(Events.RestartLevel7, { checkpoint: this.checkpoint });
   }
 
   private onKey(e: KeyboardEvent): void {
     if (!this.dead) return;
     if (e.code === 'Escape') this.ctx.bus.emit(Events.ReturnToMenu);
-    else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.ctx.bus.emit(Events.RestartLevel7);
+    else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') this.ctx.bus.emit(Events.RestartLevel7, { checkpoint: this.checkpoint });
   }
 
   // ---------------------------------------------------------------- render
@@ -1453,7 +1507,10 @@ export class Level7Scene extends CombatScene<Level7Data> {
     // The photograph first: it gives the picture's material a texture it did
     // not have, which is a different shader — compiled with the rest in the
     // warm-up, instead of the first time Ravi faces that wall
-    if (!this.photoTaken) this.takePhoto(renderer);
+    if (!this.photoTaken) {
+      this.takePhoto(renderer);
+      this.flood.photograph(renderer, this.scene, [...this.agents, ...this.staff].map((x) => x.e.root));
+    }
     this.warmUp(renderer, this.player.camera);
     renderer.render(this.scene, this.player.camera);
   }

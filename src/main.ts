@@ -125,7 +125,7 @@ const LEVEL_SCENES: Record<LevelId, { title: string; make: (cp: number, handed: 
   // (1: the boss's order, if he was shot in the chair; 2: the fight — nobody
   // wants the whole talk again)
   level6: { title: 'LEVEL 6 — THE BOSS', make: (cp) => new Level6Scene(ctx, cp <= 0 ? false : cp === 1 ? 'cut' : 'fight') },
-  level7: { title: 'LEVEL 7 — THE TOP FLOOR', make: () => new Level7Scene(ctx) },
+  level7: { title: 'LEVEL 7 — THE TOP FLOOR', make: (cp) => new Level7Scene(ctx, cp) },
   stairwell: { title: 'LEVEL 8 — STAIRWELL B', make: (cp) => new StairwellScene(ctx, cp) },
   // (1: the fight: the chase and the reveal once is enough)
   level8: { title: 'LEVEL 9 — THE PARKING LOT', make: (cp) => new Level8Scene(ctx, cp > 0) },

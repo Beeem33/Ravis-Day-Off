@@ -378,6 +378,7 @@ export class Level21Scene implements GameScene {
         <p>IT FLOATS NOW<i>do not ask about the van</i></p>
         <h2>MUSIC</h2><p>FUZZEKE</p><p>ALEXANDER ZHELANOV</p>
         <p>"TREEHOUSE"<i>Alex G, Whocreatedus remix</i></p>
+        <p>"CHILDISHLY FRESH EYES"<i>The Caretaker, slowed remix by Killcam</i></p>
         <p>"RUN"<i>Run by Riyhsal</i><i>Free Download / Stream:</i><i>https://pixabay.com/music/rock-riyhsal-run-484944/</i><i>Licensed under Creative Commons Attribution 4.0 (CC BY 4.0)</i><i>https://creativecommons.org/licenses/by/4.0</i><i>This track has been edited for length.</i></p>
         <h2>&nbsp;</h2>
         <p><i>No coworkers were harmed in the making of this game.</i></p>

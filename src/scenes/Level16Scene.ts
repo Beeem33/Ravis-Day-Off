@@ -3,6 +3,7 @@ import { Supplies } from '../core/Supplies';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
+import { AlienSong } from '../core/AlienSong';
 import {
   Level16Builder,
   type Level16Data,
@@ -764,7 +765,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     document.addEventListener('keydown', this.keyHandler);
     document.addEventListener('click', this.clickHandler);
     this.underLoop = audio.underwaterLoop();
-    audio.startTrackMusic('audio/dark-amb.mp3', 0, 0, 0.5, 4);
+    this.ambientSong(4);
     if (this.part === 1) audio.readyTrackMusic(...BOSS_SONG);
 
     this.player.camera.fov = 74;
@@ -4011,6 +4012,12 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.shake = Math.max(this.shake, 0.4);
   }
 
+  /** What plays when nothing's got a song of its own: one out on the planet, another in the cave. */
+  protected ambientSong(fadeIn: number): void {
+    if (this.part === 2) this.ctx.audio.startTrackMusic('audio/dark-amb.mp3', 0, 0, 0.5, fadeIn);
+    else AlienSong.start(this.ctx.audio, fadeIn);
+  }
+
   protected wakeBoss(): void {
     this.bossAwake = true;
     this.checkpoint = Math.max(this.checkpoint, 4);
@@ -4648,7 +4655,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.setObjective('FIND THE EXIT PORTAL — THE CAVE');
     this.hint('[LMB] GRABBER — HOLD TO KEEP HOLD, SWING, LET GO TO THROW · [RMB] ACID · [5] ALIEN ARMS', 8);
     this.ctx.audio.portalHum();
-    this.ctx.audio.startTrackMusic('audio/dark-amb.mp3', 0, 0, 0.5, 3);
+    this.ambientSong(3);
     this.lightning(1);
   }
 
@@ -5581,7 +5588,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.phaseT = 0;
     this.cinema(false);
     this.setObjective('KILL THE PACK');
-    this.ctx.audio.startTrackMusic('audio/dark-amb.mp3', 0, 0, 0.5, 2);
+    this.ambientSong(2);
     this.later(9, () => {
       if (this.phase === 'play') this.setObjective(this.hasTablet ? 'FOLLOW THE TRACKER — HOLD [M]' : 'INVESTIGATE THE CRASHED DRONE');
     });

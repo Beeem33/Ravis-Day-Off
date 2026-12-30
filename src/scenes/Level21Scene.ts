@@ -379,6 +379,9 @@ export class Level21Scene implements GameScene {
         <h2>MUSIC</h2><p>FUZZEKE</p><p>ALEXANDER ZHELANOV</p>
         <p>"TREEHOUSE"<i>Alex G, Whocreatedus remix</i></p>
         <p>"CHILDISHLY FRESH EYES"<i>The Caretaker, slowed remix by Killcam</i></p>
+        <p>"CINEMATIC TENSION"<i>Sub_Clair</i><i>https://pixabay.com/music/suspense-cinematic-tension-644100/</i></p>
+        <p>"DARK CINEMATIC"<i>Leberch</i><i>https://pixabay.com/music/ambient-dark-cinematic-628203/</i></p>
+        <p>"DARK"<i>Leberch</i><i>https://pixabay.com/music/ambient-dark-628701/</i></p>
         <p>"RUN"<i>Run by Riyhsal</i><i>Free Download / Stream:</i><i>https://pixabay.com/music/rock-riyhsal-run-484944/</i><i>Licensed under Creative Commons Attribution 4.0 (CC BY 4.0)</i><i>https://creativecommons.org/licenses/by/4.0</i><i>This track has been edited for length.</i></p>
         <h2>&nbsp;</h2>
         <p><i>No coworkers were harmed in the making of this game.</i></p>

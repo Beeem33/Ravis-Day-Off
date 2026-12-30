@@ -6,7 +6,7 @@ import { GunmanAnim } from './GunmanAnim';
 
 /**
  * The testing range's gunmen (GunmanAnim), in every level: any armed man of
- * Camo Company's stands, steps, runs, shoots, reloads, kneels in cover,
+ * Calamity Company's stands, steps, runs, shoots, reloads, kneels in cover,
  * throws himself aside and fights on one-armed the way the range's do.
  *
  * The range runs its dummies itself (RangeGunmen). Here the level's own AI
@@ -51,7 +51,7 @@ export class LevelGunman implements EnemyAnimator {
     LevelGunman.men.clear();
   }
 
-  /** The moves for this man, if he's one of Camo Company's with a rifle. `full`: the whole gun, for one seen close to. */
+  /** The moves for this man, if he's one of Calamity Company's with a rifle. `full`: the whole gun, for one seen close to. */
   static give(e: Enemy, full = false): LevelGunman | null {
     if (e.gunman) return e.gunman;
     if (e.civilian || e.boss || e.general || e.gunKind !== 'rifle' || e.animator) return null;

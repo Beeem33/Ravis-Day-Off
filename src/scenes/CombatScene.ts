@@ -347,7 +347,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     return world;
   }
 
-  /** Camo Company's men in this level, with the testing range's moves (LevelGunman). */
+  /** Calamity Company's men in this level, with the testing range's moves (LevelGunman). */
   private upGunmen(): void {
     LevelGunman.begin({
       scene: this.scene,

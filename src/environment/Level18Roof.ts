@@ -7,7 +7,7 @@ import { Bake, apronPiece, bakeInto, baggageTug, baggageCart, fuelBowser, follow
 import { box } from './VehicleProps';
 
 /**
- * Level 18 part 2 — the roof of Camo Company's tower at sunrise: its own
+ * Level 18 part 2 — the roof of Calamity Company's tower at sunrise: its own
  * runway along the top of it, the boss's widebody (the same jet as Level 19)
  * waiting on it, nose west into the sun. The city a few hundred metres below
  * in the dawn haze, cloud scattered under the roof and a broken deck high

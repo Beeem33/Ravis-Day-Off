@@ -34,7 +34,7 @@ import { CombatScene } from './CombatScene';
  * of the lifts' control room there's one more floor before the roof. A
  * passage, a hall, along the south side's glass and round the corner; and
  * there's a corridor of glass down the whole side of the tower with the sun
- * coming up through it. Ravi's coworkers have it already: they've taken Camo
+ * coming up through it. Ravi's coworkers have it already: they've taken Calamity
  * Company's building off them, and they're sat about in their kit, pleased
  * with it.
  *
@@ -645,7 +645,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   private make(guard: boolean, i: number): Man {
     const who = CREW[i % CREW.length];
-    const e = new Enemy(V(0, -80, 0), 0, guard ? 300 + i * 7 : 40 + i * 13, guard ? { name: 'CAMO SECURITY' } : { name: who.name, civilian: true });
+    const e = new Enemy(V(0, -80, 0), 0, guard ? 300 + i * 7 : 40 + i * 13, guard ? { name: 'CALAMITY SECURITY' } : { name: who.name, civilian: true });
     let gun: THREE.Group | null = null;
     if (guard) {
       armWithAK(e);

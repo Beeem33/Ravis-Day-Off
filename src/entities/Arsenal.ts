@@ -15,7 +15,7 @@ import { Volley, type PelletHit, type VolleySettle } from '../scenes/Volley';
 
 /**
  * 'shotgun' is Shotgun V2, the pump gun Sanjay hands him (it replaced the
- * old one everywhere); 'quad' Camo Company's quad-barrel out of the lab
+ * old one everywhere); 'quad' Calamity Company's quad-barrel out of the lab
  * crate, which shares its slot (2 goes back and forth between the two).
  */
 export type Gun = 'pistol' | 'shotgun' | 'rifle' | 'quad';

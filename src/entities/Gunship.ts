@@ -5,7 +5,7 @@ import { atriumReflection } from '../environment/GalleryKit';
 import { glowTexture } from '../environment/Level18Roof';
 
 /**
- * The Gunship — Camo Company's attack helicopter, and in Camo Company's
+ * The Gunship — Calamity Company's attack helicopter, and in Calamity Company's
  * colours: two crew under a long canopy, a gatling gun in a turret under its
  * chin, a pod of rockets on each stub wing, five blades. The scene says where
  * it wants to be (`want`) and what it's got its nose on (`face`), and what
@@ -105,9 +105,9 @@ function skin(): THREE.CanvasTexture {
     g.save();
     g.translate(x, y);
     // (looked at from its right the nose is to the right, so it reads tail to nose: turned, not mirrored)
-    if (left) g.scale(1, 1);
+    // (and v runs up its left side, down its right)
+    if (left) g.scale(1, -1);
     else g.scale(-1, 1);
-    if (left) g.rotate(0);
     g.font = `900 ${px}px "Arial Black",Impact,sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
@@ -115,9 +115,9 @@ function skin(): THREE.CanvasTexture {
     g.fillText(t, 0, 0);
     g.restore();
   };
-  for (const left of [false, true]) {
-    const v = left ? 512 : 1024 - 10;
-    word('CAMO COMPANY', 1240, v, 58, 'rgba(228,224,204,0.85)', left);
+  // (its right side's either side of where the paint joins up: once off the bottom of it, once at the top; low enough to be clear of the engines)
+  for (const [left, v] of [[true, 494], [false, 1042], [false, 18]] as const) {
+    word('CALAMITY COMPANY', 1300, v, 50, 'rgba(228,224,204,0.85)', left);
     word('CC-07', 1720, v, 44, 'rgba(228,224,204,0.8)', left);
   }
   const t = tex(c);

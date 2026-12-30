@@ -13,7 +13,7 @@ import { DawnClouds, SUN, city, glowTexture, skyDome } from './Level18Roof';
 import { rackAK } from '../entities/AkModel';
 
 /**
- * The top floor of Camo Company's tower: the one under the roof. A corridor
+ * The top floor of Calamity Company's tower: the one under the roof. A corridor
  * down the whole of its long side, glass from the floor to over his head all
  * the way along it, the sun coming up over the city through it; and behind
  * the corridor's wall, the offices. In places the wall stops and there are
@@ -2429,8 +2429,8 @@ export class TopFloorBuilder {
       g.textAlign = 'center';
       g.font = '900 150px "Arial Black",Arial,sans-serif';
       g.fillText('ROOF', w / 2, 190, 470);
-      g.font = '800 44px Arial,sans-serif';
-      g.fillText('CAMO COMPANY', w / 2, 262, 440);
+      g.font = '800 38px Arial,sans-serif';
+      g.fillText('CALAMITY COMPANY', w / 2, 260, 440);
       g.lineWidth = 34;
       g.lineCap = 'butt';
       g.strokeStyle = g.fillStyle;

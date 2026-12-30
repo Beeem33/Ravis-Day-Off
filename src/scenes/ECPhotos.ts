@@ -4,7 +4,7 @@ import { HitmanVisual } from '../entities/HitmanVisual';
 import { Hound, alienCannon } from '../entities/AlienCreatures';
 
 /**
- * The pictures on the Extraterrestrial Weaponry Branch's page of Camo
+ * The pictures on the Extraterrestrial Weaponry Branch's page of Calamity
  * Company's intranet, taken with the game's own models: what they keep down
  * there, and what they do with it. Dark, grainy, nobody posing, and nothing
  * written on or under any of them to say what they're of. Each is set up in
@@ -201,7 +201,7 @@ function shoot(renderer: THREE.WebGLRenderer): HTMLCanvasElement[] {
     o.set(
       (x) => (scene.add(x), x),
       (x, z, yaw, s) => {
-        const e = new Enemy(V(x, 0, z), yaw, s, { name: 'CAMO STAFF', civilian: true });
+        const e = new Enemy(V(x, 0, z), yaw, s, { name: 'CALAMITY STAFF', civilian: true });
         e.setCalm();
         scene.add(e.root);
         people.push(e);

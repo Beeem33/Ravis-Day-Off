@@ -7,7 +7,7 @@ import { CAR_COLOURS } from './VehicleProps';
 import { makeCanvas, tiling, noiseTile, asphaltCanvas } from './Level8Builder';
 
 /**
- * HQBuilder — Camo Company's headquarters at night, in the
+ * HQBuilder — Calamity Company's headquarters at night, in the
  * rain: the security gates, the parking lot in front of it — four outpost
  * towers, rows of parked cars, blast walls, barriers, containers and sandbag
  * nests — and the building itself, a black tower going straight up into the
@@ -91,7 +91,7 @@ export interface HQData extends CombatLevel {
   starts: { pos: THREE.Vector3; yaw: number }[];
   /** The crew's places: round the van to start, then further up as the towers fall, then on to the stairs. */
   posts: { van: Post[]; mid: Post[]; far: Post[]; stairs: Post[]; charge: Post[] };
-  /** Where Camo Company's men come from: by the towers, and out of the podium. */
+  /** Where Calamity Company's men come from: by the towers, and out of the podium. */
   spawns: { near: HQSpawn[]; far: HQSpawn[]; podium: HQSpawn[] };
   /** Oil drums left burning about the lot: where the flames go. */
   burning: THREE.Vector3[];
@@ -286,7 +286,7 @@ function skylineCanvas(): HTMLCanvasElement {
   return c;
 }
 
-/** Camo Company's mark: a hexagon round its two Cs, and the name under it. Red on black. */
+/** Calamity Company's mark: a hexagon round its two Cs, and the name under it. Red on black. */
 function logoCanvas(): HTMLCanvasElement {
   const c = makeCanvas(1024, 512);
   const g = c.getContext('2d')!;
@@ -312,7 +312,7 @@ function logoCanvas(): HTMLCanvasElement {
   g.textBaseline = 'middle';
   g.fillText('CC', cx, cy + 6);
   g.font = 'bold 64px Arial, sans-serif';
-  g.fillText('CAMO COMPANY', cx, 440);
+  g.fillText('CALAMITY COMPANY', cx, 440);
   return c;
 }
 
@@ -326,8 +326,10 @@ function signCanvas(lines: string[]): HTMLCanvasElement {
   g.fillRect(12, 12, 488, 232);
   g.fillStyle = '#e8c31c';
   g.textAlign = 'center';
-  g.font = 'bold 52px Arial, sans-serif';
-  lines.forEach((l, i) => g.fillText(l, 256, 86 + i * 70));
+  lines.forEach((l, i) => {
+    g.font = `bold ${l.length > 14 ? 45 : 52}px Arial, sans-serif`;
+    g.fillText(l, 256, 86 + i * 70);
+  });
   return c;
 }
 
@@ -761,7 +763,7 @@ export class HQBuilder {
     this.group.add(wire);
 
     // Signs on the wall either side of the gate
-    const signMat = new THREE.MeshStandardMaterial({ map: tiling(signCanvas(['RESTRICTED AREA', 'CAMO COMPANY', 'KEEP OUT'])), roughness: 0.4 });
+    const signMat = new THREE.MeshStandardMaterial({ map: tiling(signCanvas(['RESTRICTED AREA', 'CALAMITY COMPANY', 'KEEP OUT'])), roughness: 0.4 });
     signMat.map!.wrapS = signMat.map!.wrapT = THREE.ClampToEdgeWrapping;
     for (const sx of [-1, 1]) {
       const s = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.5), signMat);
@@ -1089,7 +1091,7 @@ export class HQBuilder {
   }
 
   /**
-   * What the fight has already left lying about, and more to get behind: Camo
+   * What the fight has already left lying about, and more to get behind: Calamity
    * Company's own black vans parked across the lot, stacked concrete
    * blocks, oil drums (a few of them burning), and the litter of it all —
    * broken concrete, tyres, planks and sheet metal. Returns where the fires are.
@@ -1117,7 +1119,7 @@ export class HQBuilder {
       return null;
     };
 
-    // ---- Camo Company's vans: black, the logo down the sides; hard cover, head high
+    // ---- Calamity Company's vans: black, the logo down the sides; hard cover, head high
     const logoTex = new THREE.CanvasTexture(logoCanvas());
     logoTex.colorSpace = THREE.SRGBColorSpace;
     logoTex.anisotropy = 4;
@@ -1784,7 +1786,7 @@ export class HQBuilder {
   }
 
   /**
-   * What blocks Camo Company's line of sight: a plain box for everything
+   * What blocks Calamity Company's line of sight: a plain box for everything
    * solid that stands taller than a crouching man and wider than a pole —
    * never drawn, only raycast. Raycasting the drawn meshes meant testing
    * every triangle of the wall, the stairs and the podium on every look.

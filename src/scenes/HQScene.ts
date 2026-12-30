@@ -32,7 +32,7 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { track, smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
 
 /**
- * HQScene — Level 12: the assault on Camo Company's
+ * HQScene — Level 12: the assault on Calamity Company's
  * headquarters, at night, in a storm.
  *
  *  1. Arrival. The van comes up the road and through the security gates —
@@ -40,7 +40,7 @@ import { track, smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
  *     Ravi watches the door go back and the crew pile out; then he follows.
  *  2. The towers. Sanjay hands him the rocket launcher. Four outpost towers,
  *     an automated turret on each; one rocket brings one down. The crew take
- *     cover round the van and fight; Camo Company's men come at them
+ *     cover round the van and fight; Calamity Company's men come at them
  *     across the lot.
  *  3. The advance. Towers down, the launcher goes and the objective is the
  *     building: the crew run up the lot from cover to cover, fighting.
@@ -56,7 +56,7 @@ import { track, smooth, clamp01, yawPitchTo, wrapAngle } from './cutscene';
 
 type Phase = 'arrive' | 'towers' | 'advance' | 'breach' | 'hole' | 'ending';
 
-/** What it takes to put one of Camo Company's men down. */
+/** What it takes to put one of Calamity Company's men down. */
 const AGENT_HP = 45;
 const ARMOURED_HP = 70;
 /** The jetpack men: no plates (they'd never get off the ground), and one good burst brings them down. */
@@ -73,7 +73,7 @@ const ROCKET_KILL = 5.2;
 const ROCKET_HURT = 5.0;
 /** A rocket landing this close to a tower's frame brings it down. */
 const TOWER_REACH = 2.8;
-/** How many of Camo Company's dead stay on the ground before the oldest is cleared away. */
+/** How many of Calamity Company's dead stay on the ground before the oldest is cleared away. */
 const MAX_CORPSES = 4;
 /** How many of the advance's men have to go down before the crew blow the wall (of ADVANCE_QUOTA). */
 const BREACH_KILLS = 15;
@@ -81,11 +81,11 @@ const BREACH_KILLS = 15;
 const SANJAY_FIRE = new THREE.Vector3(-24, 0, -176);
 /** How often the dead drop a grenade. */
 const DROP_CHANCE = 0.34;
-/** How many of Camo Company come at them in each phase, all of whom have to go down before they can move on. */
+/** How many of Calamity Company come at them in each phase, all of whom have to go down before they can move on. */
 const TOWER_QUOTA = 24;
 const ADVANCE_QUOTA = 22;
 /**
- * The crew go up the lot a section at a time, as Camo Company's men go
+ * The crew go up the lot a section at a time, as Calamity Company's men go
  * down: this many of them down in the towers phase and they move up to the
  * near cover, this many and on to the second row (the near towers down
  * sends them too). In the advance: this many down and on from the cover
@@ -101,9 +101,9 @@ const SECTION_A_Z = -50;
 const SECTION_B_Z = -96;
 /** Ravi's death: how long before a click can take him back (ms). */
 const DEATH_HOLD = 2500;
-/** How far out in front of the fight's front line Camo Company's men come in. */
+/** How far out in front of the fight's front line Calamity Company's men come in. */
 const SPAWN_AHEAD = 18;
-/** How far up the lot from the front of the crew Camo Company hold their line (they fight from there, not down at the van). */
+/** How far up the lot from the front of the crew Calamity Company hold their line (they fight from there, not down at the van). */
 const HOLD_AHEAD = 9;
 /** Ravi's flashlight, on (candela). */
 const TORCH_ON = 28;
@@ -127,7 +127,7 @@ const CREW_UP = [6.9, 7.3, 7.75, 8.2, 8.65, 11.3, 11.75];
 const VAN_FROM = 64;
 const VAN_SPEED = 22;
 
-/** One of Camo Company's men. */
+/** One of Calamity Company's men. */
 interface Agent {
   e: Enemy;
   hp: number;
@@ -217,9 +217,9 @@ export class HQScene extends CombatScene<HQData> {
   // ---- Ravi's flashlight: F, when there's nobody in reach to grab
   private torch!: THREE.SpotLight;
   private torchOn = false;
-  /** Where Camo Company's men take cover in the lot. */
+  /** Where Calamity Company's men take cover in the lot. */
   private coverSpots: CoverSpot[] = [];
-  /** Camo Company's men down in the towers phase (what moves the crew up). */
+  /** Calamity Company's men down in the towers phase (what moves the crew up). */
   private towerKills = 0;
   /** The crew's section in each phase (towers: 0 the van, 1 the near cover, 2 the second row; advance: 0 the second row, 1 the cover past it, 2 the far rows, 3 the stairs). */
   private towerSec = 0;
@@ -1130,7 +1130,7 @@ export class HQScene extends CombatScene<HQData> {
     this.setObjective(`DESTROY THE OUTPOST TOWERS (${this.towersDown()}/4)`);
     this.hud.setCounter('TOWERS STANDING', 4 - this.towersDown());
     this.ctx.input.requestPointerLock();
-    // Camo Company come out to meet them
+    // Calamity Company come out to meet them
     for (let i = 0; i < 8; i++) this.waveQueue.push(L.spawns.near[i % L.spawns.near.length]);
     this.phaseSpawned = 8;
     this.spawnT = 4;
@@ -1206,9 +1206,9 @@ export class HQScene extends CombatScene<HQData> {
       this.spawnAgent(this.pickSpawn(pool));
       this.phaseSpawned++;
     }
-    // The crew go up the lot a section at a time as Camo Company thin out (the near
+    // The crew go up the lot a section at a time as Calamity Company thin out (the near
     // pair of towers down sends them on to the second row), never more than one step
-    // at once and never without Ravi; Camo Company come in from up the lot ahead of them
+    // at once and never without Ravi; Calamity Company come in from up the lot ahead of them
     const nearDown = !this.towers[0].alive && !this.towers[1].alive;
     const want = nearDown || this.towerKills >= TOWER_STEPS[1] ? 2 : this.towerKills >= TOWER_STEPS[0] ? 1 : 0;
     if (want > this.towerSec) {
@@ -1225,16 +1225,16 @@ export class HQScene extends CombatScene<HQData> {
         ]);
       } else this.callRaviUp(dt);
     }
-    // All four down isn't enough: every one of Camo Company's men out here has to be dealt with too
+    // All four down isn't enough: every one of Calamity Company's men out here has to be dealt with too
     if (this.towersDown() >= 4 && this.phaseT > 0.5) {
       const left = this.enemiesLeft();
-      this.showLeft(left, 'TOWERS DOWN — CLEAR OUT THE CAMO FORCES');
+      this.showLeft(left, 'TOWERS DOWN — CLEAR OUT THE CALAMITY FORCES');
       this.mopUp(dt, left, TOWER_QUOTA - this.phaseSpawned);
       if (left === 0) this.startAdvance(false);
     }
   }
 
-  /** Camo Company's men still to deal with in this phase: those still to come and those up. */
+  /** Calamity Company's men still to deal with in this phase: those still to come and those up. */
   private enemiesLeft(): number {
     const towers = this.phase === 'towers';
     const quota = towers ? TOWER_QUOTA : ADVANCE_QUOTA;
@@ -1248,7 +1248,7 @@ export class HQScene extends CombatScene<HQData> {
   private showLeft(left: number, what: string): void {
     if (left === this.leftShown && what === this.leftWhat) return;
     this.leftShown = left;
-    this.hud.setCounter('CAMO FORCES LEFT', left);
+    this.hud.setCounter('CALAMITY FORCES LEFT', left);
     if (left > 0) {
       // The banner across the middle only when the job changes; after that just the line top left
       const text = `${what} (${left} LEFT)`;
@@ -1317,7 +1317,7 @@ export class HQScene extends CombatScene<HQData> {
     // The launcher's done: he lets it drop
     this.dropLauncher(!restart);
     this.hud.setCounter(null);
-    this.setObjective('OBJECTIVE: ADVANCE TO THE CAMO HEADQUARTERS');
+    this.setObjective('OBJECTIVE: ADVANCE TO THE CALAMITY HEADQUARTERS');
     for (let i = 0; i < 7; i++) this.waveQueue.push(this.pickSpawn(L.spawns.podium));
     this.spawnT = 4;
     this.advanceSpawned = 7;
@@ -1373,7 +1373,7 @@ export class HQScene extends CombatScene<HQData> {
     }
     // Fight through most of them and the crew blow a way in; how many more, on the HUD
     const need = Math.max(0, BREACH_KILLS - this.advKills);
-    this.showLeft(need, 'FIGHT YOUR WAY TO THE CAMO HEADQUARTERS');
+    this.showLeft(need, 'FIGHT YOUR WAY TO THE CALAMITY HEADQUARTERS');
     this.mopUp(dt, this.agentsUp(), ADVANCE_QUOTA - this.advanceSpawned);
     if (need === 0 && this.player.alive) this.startBreach();
   }
@@ -1787,7 +1787,7 @@ export class HQScene extends CombatScene<HQData> {
 
   /**
    * The crew to a new section, staggered so they don't all break cover at
-   * once; each takes his cover spot, so none of Camo Company goes for it.
+   * once; each takes his cover spot, so none of Calamity Company goes for it.
    */
   private moveCrew(posts: Post[], delay: number): void {
     for (const sp of this.postSpot.values()) if (this.crew.includes(sp.taken as Enemy)) sp.taken = null;
@@ -1884,7 +1884,7 @@ export class HQScene extends CombatScene<HQData> {
   }
 
   /**
-   * Where Camo Company's men can get down out of the line of fire: round
+   * Where Calamity Company's men can get down out of the line of fire: round
    * everything about chest high in the lot (the parked cars, the barriers,
    * the sandbags, the vans), a step out from each side. Boxes that touch
    * (a car is several, cut along its length) are one piece of cover.
@@ -1941,7 +1941,7 @@ export class HQScene extends CombatScene<HQData> {
   private spawnAgent(at: HQSpawn): void {
     const L = this.level;
     const pos = at.pos.clone().add(V((Math.random() - 0.5) * 2.5, 0, (Math.random() - 0.5) * 2.5));
-    const e = new Enemy(pos, at.yaw, 300 + this.spawned, { name: 'CAMO OPERATIVE' });
+    const e = new Enemy(pos, at.yaw, 300 + this.spawned, { name: 'CALAMITY OPERATIVE' });
     armWithAK(e);
     const armour = Math.random() < 0.4;
     if (armour) e.wearArmour();
@@ -1973,7 +1973,7 @@ export class HQScene extends CombatScene<HQData> {
    */
   private waveQueue: HQSpawn[] = [];
 
-  /** Camo Company's men up and fighting, with any of a wave still coming out. */
+  /** Calamity Company's men up and fighting, with any of a wave still coming out. */
   private agentsUp(): number {
     return this.agents.filter((a) => a.e.alive).length + this.waveQueue.length;
   }
@@ -2029,7 +2029,7 @@ export class HQScene extends CombatScene<HQData> {
     const p = this.player.position;
     // Out ahead of the front line, like the men on foot: never in over the van once the crew have left it
     const from = V((Math.random() - 0.5) * 80, 24 + Math.random() * 8, Math.max(-175, Math.min(p.z - 70, this.frontZ() - SPAWN_AHEAD - 40) - Math.random() * 20));
-    const e = new Enemy(from, 0, 360 + this.jetsSpawned, { name: 'CAMO JETPACK' });
+    const e = new Enemy(from, 0, 360 + this.jetsSpawned, { name: 'CALAMITY JETPACK' });
     armWithAK(e);
     e.setAiming(true);
     this.scene.add(e.root);
@@ -2118,7 +2118,7 @@ export class HQScene extends CombatScene<HQData> {
     }
   }
 
-  /** Somewhere out in the lot, every few seconds: the crew's grenades, Camo Company's, a car going up. */
+  /** Somewhere out in the lot, every few seconds: the crew's grenades, Calamity Company's, a car going up. */
   private updateBooms(dt: number): void {
     if ((this.phase !== 'towers' && this.phase !== 'advance') || !this.player.alive) return;
     this.boomT -= dt;
@@ -2161,7 +2161,7 @@ export class HQScene extends CombatScene<HQData> {
     return this.phase === 'arrive';
   }
 
-  /** What the crew can shoot at: Camo Company's men, and the towers' guns. */
+  /** What the crew can shoot at: Calamity Company's men, and the towers' guns. */
   private crewTargets(): CrewTarget[] {
     const out: CrewTarget[] = [];
     for (const a of this.agents) {
@@ -2188,7 +2188,7 @@ export class HQScene extends CombatScene<HQData> {
   }
 
   /**
-   * One of Camo Company fires at Ravi: the usual roll on distance and how
+   * One of Calamity Company fires at Ravi: the usual roll on distance and how
    * fast he's moving, and cover — something solid between them takes the
    * round. Never during a cutscene, and less once the crew are drawing
    * their fire at the end.
@@ -2339,7 +2339,7 @@ export class HQScene extends CombatScene<HQData> {
       if (tw.userData.willHit && !tw.userData.hitThisBurst && tw.userData.shot >= 3) {
         tw.userData.hitThisBurst = true;
         this.particles.tracer(from, to, 0xffc890);
-        p.hit('A CAMO TURRET', from);
+        p.hit('A CALAMITY TURRET', from);
         return;
       }
       const miss = to.clone().add(V((Math.random() - 0.5) * 2.4, (Math.random() - 0.4) * 1.6, (Math.random() - 0.5) * 2.4));
@@ -2835,7 +2835,7 @@ export class HQScene extends CombatScene<HQData> {
     return d;
   }
 
-  /** A shot of his: Camo Company's men near enough to hear come for him. */
+  /** A shot of his: Calamity Company's men near enough to hear come for him. */
   private alertNear(at: THREE.Vector3, r: number): void {
     for (const a of this.agents) if (a.e.alive && a.ai && a.e.position.distanceTo(at) < r) a.ai.alert(at);
   }

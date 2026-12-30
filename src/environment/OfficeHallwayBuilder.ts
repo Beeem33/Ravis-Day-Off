@@ -18,7 +18,7 @@ import { doorLeaf, mug, taskChair, sideboard } from './WorkstationProps';
 
 /**
  * The way in to level two: the back corridors between the lift lobby and the
- * call floor, in the head office's white stone tile, after Camo Company
+ * call floor, in the head office's white stone tile, after Calamity Company
  * have been through them.
  *
  *   A   west to east from the fire doors, the split pipe half way along it

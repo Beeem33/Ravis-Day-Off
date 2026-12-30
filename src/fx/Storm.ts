@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * Storm — the weather over Camo Company's headquarters: rain
+ * Storm — the weather over Calamity Company's headquarters: rain
  * falling around the camera, splashing on the wet ground, a low ceiling of
  * cloud the skyscraper disappears into, wind that gusts, and lightning.
  *

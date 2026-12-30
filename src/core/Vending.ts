@@ -75,7 +75,7 @@ export const SPOTS: Record<string, Spot[]> = {
   'LEVEL 7 — THE TOP FLOOR': [S(23.88, 0, 32.65, NZ), S(0.57, 0, 10.18, PX)],
   'LEVEL 8 — STAIRWELL B': [S(0.7, 35.2, 0.45, PZ)],
   'LEVEL 9 — THE PARKING LOT': [S(-0.45, 0, 8.5, NX), S(-60.5, 0, 41.55, NZ)],
-  'LEVEL 12 — CAMO COMPANY': [S(10.55, 0, -5, NX), S(-1.5, 0, -92.5, PX), S(8.5, 0, -129.5, PX)],
+  'LEVEL 12 — CALAMITY COMPANY': [S(10.55, 0, -5, NX), S(-1.5, 0, -92.5, PX), S(8.5, 0, -129.5, PX)],
   'LEVEL 13 — THE UNDERWORKS': [S(-132.55, 29.25, 0, PX), S(-61.5, 46, -28.45, NZ)],
   'LEVEL 14 — THE LABORATORY': [S(-11.4, 0, -3, PX), S(11.4, 0, -5, NX)],
   'LEVEL 15 — THE PORTAL ROOM': [S(-11.15, 0, 14.54, PZ), S(4.67, 0, -16.65, NX)],

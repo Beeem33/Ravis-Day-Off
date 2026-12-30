@@ -297,7 +297,7 @@ export class ShotgunViewmodel {
   }
 
   /**
-   * Swap the 12-gauge for Camo Company's quad-barrel from the lab crate.
+   * Swap the 12-gauge for Calamity Company's quad-barrel from the lab crate.
    * Same frame, same grip and sight line, so every pose and hand still fits;
    * its loop and slide ride the pump group.
    */

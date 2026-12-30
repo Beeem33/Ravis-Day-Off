@@ -29,7 +29,7 @@ import { ECTerminal } from '../ui/ECTerminal';
 import { ecPhotos } from './ECPhotos';
 
 /**
- * Level13Scene — inside Camo Company.
+ * Level13Scene — inside Calamity Company.
  *
  *  1. The tube. Through the hole under the stairs and down a pipe in the
  *     dark, faster and faster, out of an outlet high in a sewer wall and
@@ -1259,7 +1259,7 @@ export class Level13Scene extends CombatScene<Level13Data> {
       this.ctx.audio.leverThrow();
       this.later(0.6, () => this.callMover(false));
     }
-    if (this.phase === 'play') this.hud.setPrompt(this.cratePromptOn ? '[ E ] TAKE THE QUAD-BARREL' : this.liftPrompt ? this.liftPrompt : near ? '[ E ] PULL THE LEVER' : this.officePromptOn ? '[ E ] USE THE TERMINAL (CAMO NET)' : this.doorPromptOn ? '[ E ] PLANT THE GRENADE ON THE DOOR' : null);
+    if (this.phase === 'play') this.hud.setPrompt(this.cratePromptOn ? '[ E ] TAKE THE QUAD-BARREL' : this.liftPrompt ? this.liftPrompt : near ? '[ E ] PULL THE LEVER' : this.officePromptOn ? '[ E ] USE THE TERMINAL (CALAMITY NET)' : this.doorPromptOn ? '[ E ] PLANT THE GRENADE ON THE DOOR' : null);
   }
 
   /** The lever's done: the platform starts over to him (`instant`: already crossed, a restart past it). */
@@ -1558,7 +1558,7 @@ export class Level13Scene extends CombatScene<Level13Data> {
 
   private terminal: ECTerminal | null = null;
 
-  /** Sat down at CAMO NET: the mouse let go, the intranet up; the ladder lock is in it somewhere. */
+  /** Sat down at CALAMITY NET: the mouse let go, the intranet up; the ladder lock is in it somewhere. */
   private openTerminal(): void {
     this.phase = 'terminal';
     this.officePromptOn = false;

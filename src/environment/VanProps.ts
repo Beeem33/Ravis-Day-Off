@@ -175,7 +175,7 @@ function plyTexture(): THREE.Texture {
   return t;
 }
 
-/** The plan, in marker on the bulkhead's whiteboard: Camo Company's building, the way in, who goes where. */
+/** The plan, in marker on the bulkhead's whiteboard: Calamity Company's building, the way in, who goes where. */
 function planTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -195,7 +195,7 @@ function planTexture(): THREE.Texture {
     g.fillText(s, 0, 0);
     g.restore();
   };
-  hand('CAMO COMPANY — HQ', 24, 44, 26, '#1c3d8f', -0.01);
+  hand('CALAMITY COMPANY — HQ', 24, 44, 26, '#1c3d8f', -0.01);
   // The building, its floors, the way in
   g.strokeStyle = '#1b1c1e';
   g.lineWidth = 4;
@@ -796,15 +796,15 @@ export function grenade(): THREE.Group {
   return g;
 }
 
-/** Where Camo Company works from: on Todd's badge, and the crew's objective. */
+/** Where Calamity Company works from: on Todd's badge, and the crew's objective. */
 export const EC_ADDRESS = ['1 KESTREL HEIGHTS', 'BLACKMOOR INDUSTRIAL PARK, EAST GATE'] as const;
 
 /**
- * Todd's ID: Camo Company's badge Sanjay found on one of
+ * Todd's ID: Calamity Company's badge Sanjay found on one of
  * them, on a short lanyard strap. Portrait, its face toward +Z, origin in
  * its middle; 8.6 × 12 cm.
  */
-export function camoBadge(): THREE.Group {
+export function calamityBadge(): THREE.Group {
   const g = new THREE.Group();
   const w = 0.086;
   const h = 0.12;
@@ -825,9 +825,9 @@ export function camoBadge(): THREE.Group {
 }
 
 /**
- * The badge's face: Camo Company's header with its logo, Todd's photo
+ * The badge's face: Calamity Company's header with its logo, Todd's photo
  * (black suit, sunglasses, a very small smile), his details, where he
- * reports to — Camo Company's headquarters, its address gone over with a
+ * reports to — Calamity Company's headquarters, its address gone over with a
  * highlighter (Sanjay's) — a barcode, the fine print, and a cute sticker
  * stuck on slightly crooked.
  */
@@ -880,7 +880,7 @@ function badgeTexture(): THREE.Texture {
   g.fillStyle = '#f4f3ee';
   g.textBaseline = 'alphabetic';
   g.font = 'bold 50px Impact, "Arial Black", sans-serif';
-  g.fillText('CAMO', 146, 118);
+  g.fillText('CALAMITY', 146, 118);
   g.font = 'bold 44px Impact, "Arial Black", sans-serif';
   g.fillText('COMPANY', 146, 166);
   g.font = 'bold 15px Arial, sans-serif';

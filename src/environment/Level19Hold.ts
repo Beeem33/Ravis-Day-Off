@@ -6,7 +6,7 @@ import { pkit } from './PlaneKit';
 /**
  * The hold under the boss's galley, where Ravi has been the whole flight:
  * the plane's own ribs and quilted insulation round it, a roller floor, his
- * luggage lashed down under nets, crates of Camo Company's, the golf clubs,
+ * luggage lashed down under nets, crates of Calamity Company's, the golf clubs,
  * and a crated bust of the man himself. A work lamp on its flex, swinging;
  * a ladder up to the galley's hatch.
  */
@@ -56,7 +56,7 @@ function stencil(lines: string[], tone = 'rgba(16,14,10,0.86)'): THREE.MeshStand
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     lines.forEach((l, i) => {
-      g.font = `900 ${i ? 38 : 62}px "Arial Narrow", Impact, sans-serif`;
+      g.font = `900 ${i ? 38 : l.length === 16 ? 56 : 62}px "Arial Narrow", Impact, sans-serif`;
       g.fillText(l, 256, 128 + (i - (lines.length - 1) / 2) * 62, 480);
     });
     // the bridges, and where the paint didn't take
@@ -306,7 +306,7 @@ export function buildHold(): HoldData {
   sack(-1.2, y + 0.17, 25.95, 0.04, 0, 0.2, 0x9c8b66, 0.95);
   sack(-0.5, y + 0.15, 24.95, -0.04, 0, 1.2, 0xb09f79, 0.85);
   k.in(-1.52, y + 0.4, 25.45, 0.1, 1.35, 0.1, () => holdall(k, 0x5b2b26, 0.6, 0.14));
-  // Camo Company's crates down the other side, one on another, and the long flat cases on top
+  // Calamity Company's crates down the other side, one on another, and the long flat cases on top
   k.in(1.35, y + 0.03, 23.5, 0, 0.03, 0, () => crate(k, 1.2, 0.85, 1.0, 11));
   k.in(1.42, y + 0.03, 24.75, 0, -0.04, 0, () => crate(k, 1.05, 0.72, 0.95, 23));
   k.in(1.4, y + 0.88, 23.45, 0, 0.09, 0, () => crate(k, 0.85, 0.6, 0.75, 37));
@@ -429,7 +429,7 @@ export function buildHold(): HoldData {
     p.rotation.y = ry;
     group.add(p);
   };
-  const cc = stencil(['CAMO COMPANY', 'THIS WAY UP']);
+  const cc = stencil(['CALAMITY COMPANY', 'THIS WAY UP']);
   const frag = stencil(['PROPERTY OF THE BOSS', 'DO NOT DROP'], 'rgba(110,18,12,0.85)');
   mark(cc, 0.86, 0.43, 0.738, y + 0.52, 23.48, -HP + 0.03);
   mark(cc, 0.76, 0.38, 0.88, y + 0.45, 24.77, -HP - 0.04);

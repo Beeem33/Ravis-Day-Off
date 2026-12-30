@@ -1,5 +1,5 @@
 /**
- * The control office's terminal: CAMO NET, Camo Company's
+ * The control office's terminal: CALAMITY NET, Calamity Company's
  * intranet, logged in and left that way. The walkway 7 ladder isn't on a
  * lever any more — it's in there somewhere. Click the company's name for
  * its branches, into the Extraterrestrial Weaponry Branch (pictures nobody
@@ -155,10 +155,10 @@ export class ECTerminal {
 
   private render(): void {
     const urls: Record<Page, string> = {
-      home: 'camonet://intranet/home',
-      branches: 'camonet://intranet/branches',
-      xc: 'camonet://intranet/branches/extraterrestrial-weaponry',
-      controls: 'camonet://intranet/branches/extraterrestrial-weaponry/tools/facility-controls'
+      home: 'calamitynet://intranet/home',
+      branches: 'calamitynet://intranet/branches',
+      xc: 'calamitynet://intranet/branches/extraterrestrial-weaponry',
+      controls: 'calamitynet://intranet/branches/extraterrestrial-weaponry/tools/facility-controls'
     };
     this.el.innerHTML = `
       <div class="mon"><div class="scr">
@@ -168,7 +168,7 @@ export class ECTerminal {
           <button class="x" data-act="close">✕ Log out (Esc)</button>
         </div>
         <div class="top">
-          <div class="brand" data-go="branches" title="Our branches">${HEX}<div class="bname">CAMO COMPANY ▾<small>CAMO NET · EST. 2003</small></div></div>
+          <div class="brand" data-go="branches" title="Our branches">${HEX}<div class="bname">CALAMITY COMPANY ▾<small>CALAMITY NET · EST. 2003</small></div></div>
           <div class="nav"><span data-go="home">Home</span><span data-act="denied">HR</span><span data-act="denied">Payroll</span><span data-go="branches">Branches</span></div>
         </div>
         <div class="body${this.page === 'xc' ? ' dark' : ''}">${this.pageHtml()}</div>
@@ -195,7 +195,7 @@ export class ECTerminal {
           <h1>Our branches</h1>
           <p>One company, many branches. Click a branch to visit its page.</p>
           <div class="cards">
-            <div class="card branch" data-act="denied"><b>Camo Company — Head Office</b>Admin, legal, the good coffee machine.</div>
+            <div class="card branch" data-act="denied"><b>Calamity Company — Head Office</b>Admin, legal, the good coffee machine.</div>
             <div class="card branch" data-act="denied"><b>Security Contracts</b>Black suits, black vans, no questions. No refunds either.</div>
             <div class="card branch" data-act="denied"><b>Sanitation &amp; Waste</b>The grinder. The vats. Do not ask about the vats.</div>
             <div class="card branch" data-go="xc"><b>Extraterrestrial Weaponry Branch <span class="tag">NEW</span></b>What we brought back, and what it can be made to do. Sector 7.</div>
@@ -206,7 +206,7 @@ export class ECTerminal {
           : '<p class="hint">(photos loading…)</p>';
         return `
           <div class="side"><div class="main">
-            <h1>Camo Company</h1>
+            <h1>Calamity Company</h1>
             <p class="sub">Extraterrestrial Weaponry Branch</p>
             <div class="gal">${gal}</div>
           </div>

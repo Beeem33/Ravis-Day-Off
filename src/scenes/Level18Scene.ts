@@ -33,19 +33,19 @@ import { FPSHUD } from '../ui/FPSHUD';
 import { AlienReticle } from '../ui/AlienReticle';
 
 /**
- * Level 18 (part 1) — THE LIFT LOBBY. The boss has gone up Camo Company's
+ * Level 18 (part 1) — THE LIFT LOBBY. The boss has gone up Calamity Company's
  * tower, and the only way after him is its lift shaft: a concrete well
  * twenty-two levels high, lost in its own haze, nine open works lifts in a
  * grid, each hung on four wires, a gap in each one's rail where you get on.
  * A lift's buttons only answer where the way is: he goes where the shaft lets
- * him. Camo Company coming down past him on one; his lift jammed, a barrel
+ * him. Calamity Company coming down past him on one; his lift jammed, a barrel
  * coming over a ledge far above, and seconds to get across to the next; that
  * one hit and stalled at level 7, the way on through its corridor; a machine
  * gun coming down past him; the next lift locked by a keypad, and down to the
  * site office for its code; stopped under a room they swing out of on ropes;
  * a laser in a doorway over his lift, and across to the next before it cuts
  * its wires; two of them coming down the wires at him; the crew partying on
- * their own lift, who put a rocket into the last of Camo Company's; a
+ * their own lift, who put a rocket into the last of Calamity Company's; a
  * footbridge being hung across the shaft, no lift getting past it, and the way
  * round: a store whose door won't budge, its vent, the tower's air shaft,
  * floating up it past the fans, the fan room; and from there the east lift,
@@ -736,7 +736,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.lz.phase = 'spent';
     this.laserFire = 2;
     if (cp >= 6) {
-      // Up under the bridge and off: the crew back at the top of their run, the last of Camo Company's lifts down
+      // Up under the bridge and off: the crew back at the top of their run, the last of Calamity Company's lifts down
       this.beats.add('cUp').add('se').add('rappel').add('span').add('northDoor');
       this.wreckNow(S.SE, true);
       S.NE.L.y = NE_TOP;
@@ -1463,7 +1463,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     }
   }
 
-  /** Two of Camo Company aboard the south lift, coming down past him. */
+  /** Two of Calamity Company aboard the south lift, coming down past him. */
   private sDescent(): void {
     const S = this.lifts;
     S.S.L.y = Math.max(S.S.L.y, S.SW.L.y + 24);
@@ -2951,10 +2951,10 @@ export class Level18Scene extends CombatScene<Level18Data> {
     }
   }
 
-  // ================================================================ Camo Company
+  // ================================================================ Calamity Company
 
   private spawnEnemy(pos: THREE.Vector3, yaw: number): Enemy {
-    const e = new Enemy(pos, yaw, Math.floor(Math.random() * 1000), { name: 'CAMO SECURITY' });
+    const e = new Enemy(pos, yaw, Math.floor(Math.random() * 1000), { name: 'CALAMITY SECURITY' });
     armWithAK(e);
     this.scene.add(e.root);
     for (const p of e.parts) this.level.shootables.push(p);

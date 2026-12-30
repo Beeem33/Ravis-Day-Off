@@ -117,7 +117,7 @@ type Step = 'beat' | 'windup' | 'strike' | 'after';
  * Ravi comes round tied to a chair, his wrists bound together behind its
  * back. The boss is sat behind his desk, chin on his fists, an agent either
  * side of him with an AK, and a portrait of himself in exactly that pose on
- * the wall behind him. He explains: Camo Company are paying
+ * the wall behind him. He explains: Calamity Company are paying
  * him to empty his own call center so they can have the building for an
  * outpost, and he is retiring on it — with no employees left, and no trace
  * that he ever had any. His last words are to the agent on his left:
@@ -709,7 +709,8 @@ export class Level6Scene extends CombatScene<Level6Data> {
 
   /**
    * The boss explains. The men on the floor aren't the police force: that's
-   * a disguise. They're Camo Company, who want the building — a
+   * a disguise. They're Calamity Company (he came across them on the dark web, on
+   * his iPhone), who want the building — a
    * call center makes a quiet front for an outpost in the middle of the city
    * — and they are paying him to hand it over empty: no staff, no records,
    * nobody left who ever sat at those phones. He retires on it, and as far as
@@ -726,16 +727,17 @@ export class Level6Scene extends CombatScene<Level6Data> {
         boss('The raid tonight? I ordered it. And those men out there are not the police force.'),
         ravi('It says police on their backs.'),
         boss('It says what they want it to say. Badges, trucks, a story in the newspaper. All of it a costume.'),
-        boss('They call themselves Camo Company. The real police do not even know they are here.'),
+        boss('They call themselves Calamity Company. The real police do not even know they are here.'),
+        boss('I found them while I was scrolling the dark web on my iPhone.'),
         ravi('Why? This place is yours. We made you rich.'),
-        boss('Rich enough. But Camo Company made me a better offer.'),
+        boss('Rich enough. But Calamity Company made me a better offer.'),
         boss('They want this building. A call center makes a very quiet front for an outpost.'),
         boss('And they are paying me very well to hand it over empty.'),
         ravi('Empty...'),
         boss('No staff. No records. Nobody left who ever sat at those phones.'),
         boss('I retire somewhere warm, and as far as anyone will ever know, I never had a single employee.'),
         ravi("They're my friends. They've got nothing to do with this."),
-        boss('They are already being hunted, Ravi. Camo Company do not stop until the job is done.')
+        boss('They are already being hunted, Ravi. Calamity Company do not stop until the job is done.')
       ],
       () => this.orderExecution()
     );

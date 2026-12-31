@@ -2355,6 +2355,8 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
   /** Some of a bay's floor's gone: the lumps that are left of it, each by itself. */
   private split(b: number, lane: 0 | 1 | 2): void {
+    // (nothing before the first: the numbers below nought are the sills')
+    if (b < 0) return;
     const d = this.decks.get(b * 4 + lane);
     if (!d) return;
     this.world.removeBody(d);

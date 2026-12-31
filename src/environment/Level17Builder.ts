@@ -1856,7 +1856,7 @@ export class Level17Builder {
   }
 
   /** Papers thrown about the floor round (x, z), radius r. */
-  private floorPapers: [number, number][] = [];
+  private floorPapers: [number, number, number][] = [];
   private paperSpots: THREE.Vector3[] = [];
   /** A sheet of the level's paperwork, for the scene's flying paper. */
   static paperMaterial(): THREE.Material {
@@ -1869,8 +1869,9 @@ export class Level17Builder {
       const px = x + Math.cos(a) * d;
       const pz = z + Math.sin(a) * d;
       // Each one a sheet's thickness over every sheet it lies across
-      const under = this.floorPapers.filter(([qx, qz]) => Math.hypot(qx - px, qz - pz) < 0.34).length;
-      this.floorPapers.push([px, pz]);
+      let under = 0;
+      for (const [qx, qz, n] of this.floorPapers) if (Math.hypot(qx - px, qz - pz) < 0.37) under = Math.max(under, n + 1);
+      this.floorPapers.push([px, pz, under]);
       this.paper(px, 0.004 + under * 0.0022, pz, Math.random() * 6);
     }
   }
@@ -3360,7 +3361,7 @@ export class Level17Builder {
     this.monitor(1.4, 0.95, -5.5, -0.3);
     for (let k = 0; k < 6; k++) this.cyl(0.04, 0.05, 0.14, -1.2 + k * 0.18, 1.02, -5.3, this.sm({ color: 0xc8e8f0, transparent: true, opacity: 0.5, roughness: 0.05 }), { seg: 10 });
     this.box(0.32, 0.02, 0.24, 0.4, 0.96, -5.2, M.plastic, { ry: 0.6 });
-    for (let k = 0; k < 8; k++) this.paper(-3 + Math.random() * 5, 0.96, -5.4 + (Math.random() - 0.5) * 0.4, Math.random() * 6);
+    for (let k = 0; k < 8; k++) this.paper(-3 + Math.random() * 5, 0.96 + k * 0.0016, -5.4 + (Math.random() - 0.5) * 0.4, Math.random() * 6);
     this.filingCabinet(-3.55, 4.9, Math.PI / 2, 2);
     this.chair(-1.5, -4.3, 2.4, true);
     this.chair(1.0, -3.8, -0.4);
@@ -3387,7 +3388,7 @@ export class Level17Builder {
     cp(1.1, 0.5, 0.05, 0, 0.25, -0.325, M.green);
     for (const s of [-1, 1]) cp(0.05, 0.5, 0.6, s * 0.525, 0.25, 0, M.green);
     // Its steel corners and the handles at the ends
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) cp(0.06, 0.52, 0.06, sx * 0.53, 0.26, sz * 0.33, M.darkSteel);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) cp(0.06, 0.52, 0.06, sx * 0.534, 0.26, sz * 0.334, M.darkSteel);
     for (const s of [-1, 1]) cp(0.03, 0.05, 0.22, s * 0.56, 0.36, 0, M.darkSteel);
     // The foam, a cut-out for each gun
     cp(1.0, 0.06, 0.6, 0, 0.41, 0, this.sm({ color: 0x24262a, roughness: 0.95 }));
@@ -3930,7 +3931,7 @@ export class Level17Builder {
     // feeds on one wall, a couch and an armchair in front of them, the coffee, the guns racked
     // (and lying about) — and its door shut on the records room
     this.room(17, 0, 25, 8, 2.7, M.carpet);
-    this.wallX(0, 16.9, 25.1, 2.7, [[19.4, 20.6, 0, 2.2]]);
+    this.wallX(0, 17, 25.1, 2.7, [[19.4, 20.6, 0, 2.2]]);
     // Its back door, in the south wall: through to the lobby of the tower's lifts (shut till the lounge is quiet)
     const roofDoor = this.door(false, 0, 19.4, 20.6, 'LIFTS');
     const tower = this.liftLobby();

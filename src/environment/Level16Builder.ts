@@ -2043,7 +2043,8 @@ export class Level16Builder {
     bea.position.set(-3.6, h + 3.15, 132.1);
     room.add(bea);
     room.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh) this.shootables.push(o);
+      // (a shot goes through what's only light or glass in there)
+      if ((o as THREE.Mesh).isMesh && !((o as THREE.Mesh).material as THREE.Material).transparent) this.shootables.push(o);
     });
     return { slab, collider, button: new THREE.Vector3(2.55, fy + 1.34, z0 + 0.13), buttonMat, light, open: door.open };
   }
@@ -2836,7 +2837,8 @@ export class Level16Builder {
     this.group.add(gate.group);
     this.gate = gate;
     this.far.push({ obj: gate.group, at: gate.group.position.clone(), r: 118 });
-    gate.group.traverse((o) => void ((o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && this.shootables.push(o)));
+    // (what's only light in it, a shot goes through)
+    gate.group.traverse((o) => void ((o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && !((o as THREE.Mesh).material as THREE.Material).transparent && this.shootables.push(o)));
     const { w, fw, fh, deep } = GATE;
     const z = CAVE_MOUTH_Z;
     // The posts, the walls of the way in, its end; the leaves across it

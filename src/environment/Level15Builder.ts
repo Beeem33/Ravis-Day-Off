@@ -848,7 +848,7 @@ export class Level15Builder {
     this.collide(x0 - 0.6, 0, z0, x0, h, z1 + 1);
     this.collide(x1, 0, z0, x1 + 0.6, h, z1 + 1);
     this.box(x1 - x0 + 1.2, 0.5, 0.6, 0, h + 0.25, z0, M.dark);
-    for (const s of [-1, 1]) this.box(0.4, h, 0.6, s * (x1 + 0.2), h / 2, z0, M.dark);
+    for (const s of [-1, 1]) this.box(0.46, h + 0.04, 0.66, s * (x1 + 0.2), h / 2 + 0.02, z0, M.dark); // (proud of the wall it's in, and of the beam over it)
     // A strip lamp down the middle of its ceiling, a conduit, a fire extinguisher on its wall
     this.box(0.12, 0.05, 2.4, 0, h - 0.03, (z0 + z1) / 2, M.white);
     this.cyl(0.05, 0.05, z1 - z0, x1 - 0.15, h - 0.3, (z0 + z1) / 2, M.steel, 8).rotation.x = Math.PI / 2;
@@ -1556,7 +1556,11 @@ export class Level15Builder {
     };
     if (seed % 2 === 0) loose(this.cup(), 0.6, 0.2, V(0.045, 0.05, 0.045), 0.3, 'cup');
     if (seed % 3 !== 1) loose(this.cup(), -0.82, 0.05, V(0.045, 0.05, 0.045), 0.3, 'cup');
-    for (let k = 0; k < 2 + (seed % 2); k++) loose(this.paper(), -0.05 + k * 0.18 + Math.random() * 0.1, 0.12 + Math.random() * 0.1, V(0.105, 0.003, 0.148), 0.02, 'paper', (Math.random() - 0.5) * 0.8);
+    for (let k = 0; k < 2 + (seed % 2); k++) {
+      const p = this.paper();
+      loose(p, -0.05 + k * 0.18 + Math.random() * 0.1, 0.12 + Math.random() * 0.1, V(0.105, 0.003, 0.148), 0.02, 'paper', (Math.random() - 0.5) * 0.8);
+      p.position.y += k * 0.0026; // (each on the one before)
+    }
     if (seed % 2 === 1) loose(this.clipboard(), 0.45, 0.1, V(0.12, 0.008, 0.16), 0.25, 'clipboard', 0.3);
     if (seed % 3 === 0) loose(this.binder(), 0.85, 0.15, V(0.04, 0.15, 0.13), 0.9, 'binder', 0.1);
     this.sparkPoints.push(g.localToWorld(V(0, 1.3, 0.3)));

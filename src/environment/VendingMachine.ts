@@ -224,10 +224,12 @@ export function buildVendingMachine(): VendingMachine {
   const plinth = 0.09;
   const left = [paint, new THREE.MeshStandardMaterial({ map: sideArt('frenzy'), roughness: 0.38, metalness: 0.25 }), paint, paint, paint, paint];
   const right = [new THREE.MeshStandardMaterial({ map: sideArt('amped'), roughness: 0.5, metalness: 0.2 }), paint, paint, paint, paint, paint];
-  add(box(sideT, H - plinth, D), left, -W / 2 + sideT / 2, plinth + (H - plinth) / 2, 0);
-  add(box(sideT, H - plinth, D), right, W / 2 - sideT / 2, plinth + (H - plinth) / 2, 0);
+  // (up to the underside of the top, not into it)
+  const sideH = H - 0.04 - plinth;
+  add(box(sideT, sideH, D), left, -W / 2 + sideT / 2, plinth + sideH / 2, 0);
+  add(box(sideT, sideH, D), right, W / 2 - sideT / 2, plinth + sideH / 2, 0);
   add(box(W, 0.04, D), paint, 0, H - 0.02, 0); // the top
-  add(box(W - 2 * sideT, H - plinth, 0.03), paintDark, 0, plinth + (H - plinth) / 2, -D / 2 + 0.015); // the back
+  add(box(W - 2 * sideT, sideH, 0.03), paintDark, 0, plinth + sideH / 2, -D / 2 + 0.015); // the back
   // The plinth: set back, its vents, and the feet under it
   add(box(W - 0.04, plinth, D - 0.06), paintDark, 0, plinth / 2, -0.02);
   {
@@ -267,8 +269,8 @@ export function buildVendingMachine(): VendingMachine {
   const header = new THREE.Mesh(new THREE.PlaneGeometry(W - 2 * sideT - 0.02, headerH), new THREE.MeshBasicMaterial({ map: headerArt(), toneMapped: false }));
   header.position.set(0, H - 0.04 - headerH / 2, fz - 0.012);
   g.add(header);
-  add(box(W, 0.025, 0.05), chrome, 0, H - 0.04 - headerH - 0.0125, fz - 0.02);
-  add(box(W, 0.02, 0.05), paint, 0, H - 0.05, fz - 0.02);
+  add(box(W - 0.006, 0.025, 0.05), chrome, 0, H - 0.04 - headerH - 0.0125, fz - 0.02);
+  add(box(W - 0.006, 0.02, 0.05), paint, 0, H - 0.05, fz - 0.02);
 
   // The interior: the lit back wall, the side walls, five shelves, the cans on their coils
   const inner = new THREE.Group();
@@ -420,13 +422,13 @@ export function buildVendingMachine(): VendingMachine {
   const screenTex = T(scr);
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.085), new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
   const sy = glassY1 - 0.09;
-  screen.position.set(cx, sy, fz + 0.002);
+  screen.position.set(cx, sy, fz + 0.0035);
   g.add(screen);
   add(box(0.19, 0.105, 0.012), black, cx, sy, fz - 0.004);
   // The keypad: its face, and the keys standing proud of it
   const kpY = sy - 0.2;
   const kp = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.165), new THREE.MeshStandardMaterial({ map: keypadArt(), roughness: 0.5, metalness: 0.3 }));
-  kp.position.set(cx, kpY, fz + 0.001);
+  kp.position.set(cx, kpY, fz + 0.002);
   g.add(kp);
   add(box(0.15, 0.185, 0.01), steel, cx, kpY, fz - 0.004);
   // The card reader: a slot in a chrome lip and its light

@@ -7,6 +7,7 @@ import { fbm, frondTexture, ridged, type Level16Data } from './Level16Builder';
 import { air, clearAir, part, whole } from './AlienAir';
 import { quickRay } from './QuickRay';
 import { hard, shelfClump } from './AlienCrag';
+import { SinkholePassage, type WayIn } from './SinkholePassage';
 import { buildGateHouse, type Gate } from './GateHouse';
 import { capCluster, crystalCluster, dripstone, fernGeometry, giantMushroom, leviathan, moundGeometry, rng, shelf as shelfPlate, spores, tube, tuftGeometry, bulbStalk } from './AlienFlora';
 import { NOISE, TILE, bedRock, noisePicture, sinkRock, type RockUniforms } from './SinkRock';
@@ -35,6 +36,9 @@ import {
   floorY,
   holeAt,
   inTunnel,
+  upTunnel,
+  SEALED,
+  WAY_IN,
   ledgeFace,
   ledgeLow,
   ledgeMean,
@@ -77,6 +81,8 @@ export interface GripSpot {
   kind: GripKind;
 }
 export interface SinkExtras {
+  /** The last of the cave, that he comes in by. */
+  wayIn: WayIn;
   /** The rock as triangles, for loose bodies. */
   caveTri: { pos: Float32Array; idx: Uint32Array };
   eggs: { mesh: THREE.Group; at: THREE.Vector3; eaten: boolean }[];
@@ -435,7 +441,10 @@ export class SinkholeBuilder {
       colliders: this.colliders,
       shootables: this.shootables,
       glassPanes: [],
-      start: { pos: V(0, floorY(0, 45), 45), yaw: 0 },
+      start: (() => {
+        const s = WAY_IN.samples[SEALED + 10];
+        return { pos: V(s.p.x, floorY(s.p.x, s.p.z), s.p.z), yaw: Math.atan2(-s.t.x, -s.t.z) };
+      })(),
       door: { slab: new THREE.Object3D(), collider: { box: new THREE.Box3(far, far), disabled: true }, button: far.clone(), buttonMat: new THREE.MeshStandardMaterial(), light: new THREE.PointLight(), open: () => {} },
       tablet: { obj: new THREE.Object3D(), at: far.clone(), beacon: new THREE.MeshStandardMaterial() },
       portal: { group: new THREE.Group(), disc: dummyMat({ uT: { value: 0 }, uK: { value: 0 } }), at: V(GATE.x, GATE.y, GATE.z) },
@@ -447,6 +456,7 @@ export class SinkholeBuilder {
       far: [],
       dispose: () => {
         gate.dispose();
+        this.wayIn.dispose();
         [rockT, this.noise, frondT].forEach((t) => t.dispose());
       },
       terrain: this.shootables[0] as THREE.Mesh,
@@ -464,7 +474,11 @@ export class SinkholeBuilder {
       caveTri: { pos: new Float32Array(this.tri.pos), idx: new Uint32Array(this.tri.idx) },
       eggs,
       drips,
-      lightAt: (p, out, dir) => this.lightAt(p, null, out, dir),
+      lightAt: (p, out, dir) => {
+        this.lightAt(p, null, out, dir);
+        return upTunnel(p.x, p.y, p.z) > 0 ? out.add(this.wayIn.lightAt(p, this.wc)) : out;
+      },
+      wayIn: this.wayIn,
       grips,
       mat,
       clocks,
@@ -586,6 +600,8 @@ export class SinkholeBuilder {
       at: (i, j, p) => {
         p.copy(polar(((i / nc) * 360) % 360, 0.02 + Math.pow(j / nr, 0.85) * 36.5));
         p.y = floorY(p.x, p.z);
+        // (in under the cave's own floor)
+        if (p.z > 33 && inTunnel(p.x, p.z)) p.y -= 0.4 * smooth(33.4, 35, p.z);
         const wet = 1 - smooth(POOL.r * 0.7, POOL.r * 1.5, Math.hypot(p.x - POOL.x, p.z - POOL.z));
         return 0.8 - wet * 0.4 + (ridged(p.x * 0.35, p.z * 0.35) - 0.5) * 0.35;
       },
@@ -799,37 +815,14 @@ export class SinkholeBuilder {
     );
   }
 
-  /** The way in: the last of the cave, opening out of the wall. */
+  /** The way in: the last of the cave (its own rock: SinkholePassage), opening out of the wall. */
   private buildTunnel(): void {
-    // (its mouth just proud of the wall, spread wide enough to run into it all round)
-    const MOUTH = 32.6;
-    const nc = 26;
-    const nr = 24;
-    this.put(
-      sheet({
-        nc,
-        nr,
-        at: (i, j, p) => {
-          const a = ((i % nc) / nc) * Math.PI * 2;
-          const z = MOUTH + (j / nr) * (TUNNEL.z1 - MOUTH);
-          const k = ridged((i % nc) * 0.34 + 21, z * 0.23);
-          const flare = 1 + 0.8 * Math.pow(1 - smooth(MOUTH, MOUTH + 5, z), 2);
-          const w = (TUNNEL.w + 0.85 - k * 0.8) * flare;
-          const h = (TUNNEL.h * 0.5 + 0.35 - k * 0.7) * flare;
-          const x = Math.cos(a) * w;
-          let y = TUNNEL.h * 0.5 + Math.sin(a) * h;
-          const f = floorY(x, z);
-          if (y < f + 0.1) y = f - 0.06;
-          p.set(x, y, z);
-          return (0.45 + 0.6 * k) * (0.5 + 0.5 * (1 - smooth(TUNNEL.z0 + 4, TUNNEL.z0 + 18, z)));
-        },
-        tone: (_i, _j, p, ao, c) => void tone(p, ao, c, 7),
-        uv: (i, _j, p) => [(i / nc) * 3, p.z / TILE],
-        closed: true,
-        flip: true
-      }),
-      'tunnel'
-    );
+    const way = (this.wayIn = new SinkholePassage().build());
+    this.group.add(way.group);
+    this.shootables.push(...way.shootables);
+    const b = this.tri.pos.length / 3;
+    for (const n of way.tri.pos) this.tri.pos.push(n);
+    for (const n of way.tri.idx) this.tri.idx.push(b + n);
     // Its mouth: broken rock all round it
     for (let k = 0; k < 24; k++) {
       const a = -0.35 + ((k + this.R() * 0.9) / 24) * (Math.PI + 0.7);
@@ -839,11 +832,17 @@ export class SinkholeBuilder {
       const y = TUNNEL.h * 0.5 + Math.sin(a) * (3.9 + o);
       this.put(this.boulder(300 + k, V(x, y, 33.1 + this.R() * 0.6 - Math.abs(x) * 0.09), 0.6 + big * 1.3), 'tunnel');
     }
-    // Its far end, fallen in behind him
-    for (let k = 0; k < 24; k++) this.put(this.boulder(k, V((this.R() - 0.5) * 5.4, 0.2 + this.R() * 4.4, TUNNEL.z1 - 4.2 + this.R() * 2.6), 0.8 + this.R() * 1.4), 'tunnel');
-    this.shine(V(-1.7, 2.6, 40), 0x3ab0f0, 9, 1.5);
-    this.shine(V(1.8, 1.4, 47), 0x40d8c8, 8, 1.3);
+    // ...and some of it fallen in over the cave's own floor, where the one runs into the other
+    for (let k = 0; k < 16; k++) {
+      const z = 32.6 + this.R() * 3.6;
+      const x = (this.R() < 0.5 ? -1 : 1) * (2.9 + this.R() * 1.5);
+      this.put(this.boulder(340 + k, V(x, floorY(x, z) + 0.05, z), 0.14 + this.R() ** 2 * 0.6), 'tunnel');
+    }
+    this.shine(V(-1.7, 2.6, 36), 0x3ab0f0, 7, 0.9);
   }
+
+  private wayIn!: WayIn;
+  private wc = new THREE.Color();
 
   private stones = new Map<number, THREE.BufferGeometry>();
   private boulder(k: number, at: THREE.Vector3, s: number): THREE.BufferGeometry {
@@ -1842,7 +1841,12 @@ export class SinkholeBuilder {
     ringAt((a) => wallMean(a % 360, 4), 0, 360);
     g.fillStyle = '#0a2a1a';
     g.fill();
-    g.fillRect(X(-2.5), Z(30), 30, 130);
+    // (the last of the cave, as far back as there is any)
+    g.beginPath();
+    for (let i = SEALED; i < WAY_IN.samples.length; i++) g.lineTo(X(WAY_IN.samples[i].p.x), Z(WAY_IN.samples[i].p.z));
+    g.strokeStyle = '#0a2a1a';
+    g.lineWidth = 32;
+    g.stroke();
     LEDGES.forEach((l) => {
       g.beginPath();
       ringAt((a) => Math.min(33, ledgeMean(l, a)), l.a0 + 0.1, l.a1 - 0.1);

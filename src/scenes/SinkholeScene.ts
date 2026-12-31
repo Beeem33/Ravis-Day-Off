@@ -5,7 +5,7 @@ import { AIR } from '../environment/AlienAir';
 import { GripFlesh } from '../environment/GripFlesh';
 import { SinkholeBuilder, type SinkExtras } from '../environment/SinkholeBuilder';
 import type { Level16Data } from '../environment/Level16Builder';
-import { DAIS, DENS, GATE, LEDGES, REF, SUN, TOP, angleOf, floorY, holeAt, inTunnel, moonAt, onSurface, polar, sinkCeiling, sinkConfine, sinkGround, sinkNormal, smooth, wallFace } from '../environment/SinkholeWorld';
+import { DAIS, DENS, GATE, LEDGES, REF, SUN, TOP, angleOf, floorY, holeAt, moonAt, onSurface, polar, sinkCeiling, sinkConfine, sinkGround, sinkNormal, smooth, upTunnel, SEALED, WAY_IN, wallFace } from '../environment/SinkholeWorld';
 import { Hound } from '../entities/AlienCreatures';
 import { Crawler } from '../entities/Crawler';
 import { Drifter, Flock } from '../entities/Drifter';
@@ -167,7 +167,10 @@ export class SinkholeScene extends Level16Scene {
     this.wind = this.ctx.audio.windLoop(0.5);
   }
 
+  private settling: { stop(): void } | null = null;
+
   exit(): void {
+    this.settling?.stop();
     this.wind?.stop();
     this.wind = null;
     this.home.hum?.stop();
@@ -301,6 +304,22 @@ export class SinkholeScene extends Level16Scene {
       this.fadeEl.style.transition = 'opacity 1.8s';
       this.fadeEl.style.opacity = '0';
     });
+    // Just out from under it: the last of the roof still settling behind him, the dust of it hanging
+    if (cp === 0) {
+      const at = WAY_IN.samples[SEALED + 1].p;
+      const rumble = this.ctx.audio.rumbleLoop();
+      for (let i = 0; i < 14; i++)
+        this.later(0.05 + i * 0.2, () => {
+          rumble.set(0.7 * (1 - i / 13));
+          this.shake = Math.max(this.shake, 0.4 * (1 - i / 10));
+          this.particles.dustPuff(V(at.x + Math.random() - 0.5, 0.8 + Math.random() * 1.6, at.z + Math.random() - 0.5), WAY_IN.samples[SEALED].t, 1.3 - i * 0.05, 0);
+        });
+      this.later(3.4, () => {
+        rumble.stop();
+        this.settling = null;
+      });
+      this.settling = rumble;
+    }
     // (nothing on the screen tells him what to do down here: not a word of it)
     this.hud.setPrompt = () => undefined;
     this.ctx.uiRoot.querySelector('.hud-bottom')?.remove();
@@ -1974,25 +1993,33 @@ export class SinkholeScene extends Level16Scene {
     const fog = this.scene.fog as THREE.FogExp2;
     const up = smooth(TOP - 8, TOP + 2, eye.y);
     const high = smooth(20, TOP - 6, eye.y);
-    const tun = inTunnel(eye.x, eye.z) && eye.y < 8 ? smooth(29, 36, eye.z) : 0;
+    // (in the last of the cave it's still the cave's air, and its dark, going over to the night at its mouth)
+    const tun = smooth(1, 13, upTunnel(eye.x, eye.y, eye.z));
     const k = Math.min(1, dt * 3);
     // Night, and thicker the further down in it he is
-    fog.color.lerp(this.dusk.set(0x131634).lerp(this.dusk2.set(0x1e1d42), high).lerp(this.dusk2.set(0x04060c), tun * 0.8), k);
-    fog.density += (THREE.MathUtils.lerp(0.0165, 0.0115, high) + tun * 0.02 - up * 0.0045 - fog.density) * k;
+    fog.color.lerp(this.dusk.set(0x131634).lerp(this.dusk2.set(0x1e1d42), high).lerp(this.dusk2.set(0x18223c), tun), k);
+    fog.density += (THREE.MathUtils.lerp(0.0165, 0.0115, high) + tun * 0.0235 - up * 0.0045 - fog.density) * k;
     AIR.uAirT.value = this.t;
     AIR.uAirOn.value = 0;
-    AIR.uCave.value = 0;
+    AIR.uCave.value = tun;
+    AIR.uGlowK.value = 1.7;
     AIR.uBakeK.value = 1 + 0.06 * Math.sin(this.t * 0.7);
-    AIR.uMistK.value = 0;
-    AIR.uBeamC.value.set(0, 0, 0);
+    AIR.uMistK.value = 0.55 * tun;
+    AIR.uMistY.value = 0.2;
+    this.lamp.getWorldPosition(AIR.uBeamDir.value);
+    AIR.uBeamDir.value.subVectors(this.lamp.target.getWorldPosition(Level16Scene.look), AIR.uBeamDir.value).normalize();
+    const bk = 0.2 * this.lampOn * tun;
+    AIR.uBeamC.value.set(0.78 * bk, 0.9 * bk, bk);
     const c = fog.color.getRGB(this.dusk2, THREE.SRGBColorSpace);
     AIR.uHaze.value.set(c.r, c.g, c.b);
-    this.hemi.intensity += (0.62 - tun * 0.4 + up * 0.7 - this.hemi.intensity) * k;
+    this.hemi.intensity += (0.62 - tun * 0.3 + up * 0.7 - this.hemi.intensity) * k;
     // The moon on him, where it is; and whatever else there is where he's stood
     const on = Math.max(moonAt(eye), holeAt(eye) * this.moonIn);
     this.moon.intensity += (3.4 * on - this.moon.intensity) * k;
     const N = this.local;
     if (!(eye.y > TOP && L.home.lightAt(eye, N.c, N.d, this.home.power))) L.lightAt(eye, N.c, N.d);
+    this.hemi.color.lerp(this.dusk2.set(0x7e86c4).lerp(this.dusk.setRGB(0.21 + N.c.r * 1.6, 0.24 + N.c.g * 1.6, 0.36 + N.c.b * 1.6), tun), k);
+    this.hemi.groundColor.lerp(this.dusk2.set(0x3a3048).lerp(this.dusk.copy(this.hemi.color).multiplyScalar(0.6), tun), k);
     const m = Math.max(N.c.r, N.c.g, N.c.b, 1e-3);
     this.fill!.color.lerp(N.c.multiplyScalar(1 / m).lerp(WHITE, 0.3), k);
     this.fill!.intensity += (0.35 + 2.2 * Math.min(1.1, m) - this.fill!.intensity) * k;
@@ -2007,7 +2034,8 @@ export class SinkholeScene extends Level16Scene {
     this.lamp.angle = 0.8;
     this.lamp.penumbra = 1;
     this.lamp.decay = 0.9;
-    this.lamp.intensity = 14 * this.lampOn;
+    this.lamp.intensity = (14 + 6 * tun) * this.lampOn;
+    this.lampSpill.intensity = 1.4 * this.lampOn * tun;
     for (const m of L.clocks) {
       m.uniforms.uT.value = this.t;
       if (m.uniforms.uFog) {
@@ -2024,6 +2052,9 @@ export class SinkholeScene extends Level16Scene {
       e.obj.visible = d > 5 && d < 70 && !(Math.sin(this.t * 0.9 + i * 2) > 0.985 || Math.sin(this.t * 0.53 + i) > 0.992);
     });
     L.above.visible = eye.y > TOP - 16;
+    // (the cave: its mouth from across the floor of it, the rest only from in it or right in front of it)
+    const inIt = eye.y < 24 && eye.z > 12 && Math.abs(eye.x) < 26;
+    for (const c of L.wayIn.chunks) c.mesh.visible = inIt || (c.z0! < 40 && eye.y < 40);
     if (this.matFall < 20) L.mat.group.visible = eye.y > 60;
     for (const s of L.small) s.o.visible = s.at.distanceToSquared(eye) < s.far * s.far;
     for (const f of this.grips) if (f !== this.ride) f.group.visible = f.at.distanceToSquared(eye) < 60 * 60;

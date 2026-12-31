@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fbm, ridged } from './Level16Builder';
+import { Passage, STEP } from './CavePassage';
 
 /**
  * SinkholeWorld — the shape of the great sinkhole (Level 16, part 3, past the
@@ -17,8 +18,25 @@ import { fbm, ridged } from './Level16Builder';
 export const TOP = 112;
 export const ROOF = 106;
 export const POOL = { x: 3, z: -13, r: 10.5, y: -0.16 };
-/** The way in from the cave: along +z, out through the wall. */
-export const TUNNEL = { w: 2.5, h: 4.4, z0: 27, z1: 54 };
+/** The way in from the cave, where it's come out through the wall (z0 on: his way kept clear in front of it). */
+export const TUNNEL = { w: 2.5, h: 4.4, z0: 27 };
+/** ...and the last of the cave itself, from where it's fallen in, round the bend and out: he comes in still going the way he was. */
+export const WAY_IN = new Passage({
+  path: [
+    [31, 0, 58],
+    [24, 0, 54],
+    [17, 0, 51],
+    [9.5, 0, 49],
+    [3.6, 0, 45.8],
+    [0.6, 0, 41],
+    [0, 0, 37],
+    [0, -0.04, 34.8],
+    [0, -0.4, 32.4]
+  ],
+  mouth: { len: 5.5, w: 5.7, h: 6.6 }
+});
+/** The sample the fall comes down to. */
+export const SEALED = WAY_IN.nearest(20.5, 52.4).i;
 /** Which way the sky is open (the rest's roofed), and which way the star is, up through it. */
 export const OPEN = THREE.MathUtils.degToRad(-60);
 export const SUN = new THREE.Vector3(Math.cos(OPEN) * Math.cos(0.908), Math.sin(0.908), Math.sin(OPEN) * Math.cos(0.908)).normalize();
@@ -201,7 +219,14 @@ export function wallFace(deg: number, y: number, q = bedQ(deg, y)): { r: number;
 }
 
 /** In the way in from the cave (its mouth cut through the wall). */
-export const inTunnel = (x: number, z: number): boolean => z > TUNNEL.z0 && Math.abs(x) < TUNNEL.w + 0.6;
+export const inTunnel = (x: number, z: number): boolean => {
+  if (z <= TUNNEL.z0) return false;
+  if (z < 33) return Math.abs(x) < (z > 30.5 ? 3.7 : TUNNEL.w + 0.6);
+  const { s, d } = WAY_IN.nearest(x, z);
+  return d < s.w + 0.4;
+};
+/** How far in from its mouth he is, metres along it (0 outside). */
+export const upTunnel = (x: number, y: number, z: number): number => (y < 8 && z > 32.4 && inTunnel(x, z) ? (WAY_IN.samples.length - 1 - WAY_IN.nearest(x, z).i) * STEP : 0);
 
 // ================================================================ the ledges
 
@@ -426,7 +451,10 @@ export const REF = { y: 0 };
 
 export function floorY(x: number, z: number): number {
   const r = Math.hypot(x, z);
-  if (inTunnel(x, z) && r > 27) return fbm(x * 0.5, z * 0.5) * 0.12;
+  if (inTunnel(x, z) && r > 27) {
+    const y = fbm(x * 0.5, z * 0.5) * 0.12;
+    return z < 33.2 ? y : THREE.MathUtils.lerp(y, WAY_IN.floor(x, z), smooth(33.2, 34.6, z));
+  }
   const d = Math.hypot(x - POOL.x, z - POOL.z) + fbm(x * 0.2, z * 0.2) * 2.4;
   const pool = 1 - smooth(POOL.r * 0.45, POOL.r, d);
   // Broken rock heaped up against the foot of the walls, but clear in front of the way in
@@ -467,7 +495,7 @@ export function sinkCeiling(x: number, z: number): number {
     if (REF.y < u) c = Math.min(c, u + 0.1);
   }
   if (REF.y > TOP - 2 && offGate(x, z) < 0) c = Math.min(c, GATE.y + archY(z - GATE.z) - 0.25);
-  if (inTunnel(x, z) && r > 31 && REF.y < 8) c = Math.min(c, TUNNEL.h - 0.35);
+  if (inTunnel(x, z) && r > 33 && REF.y < 8) c = Math.min(c, WAY_IN.arch(x, z) - 0.7);
   return c;
 }
 
@@ -492,16 +520,20 @@ export function sinkConfine(p: THREE.Vector3, r: number): boolean {
   const deg = angleOf(p.x, p.z);
   const d = Math.hypot(p.x, p.z);
   if (d < 18) return false;
-  if (inTunnel(p.x, p.z) && p.y < 4 && p.z > 0) {
-    if (d < 30.5 && Math.abs(p.x) > TUNNEL.w - r) {
-      /* (at its mouth: the wall's own business) */
-    } else {
-      const was = p.x;
-      p.x = THREE.MathUtils.clamp(p.x, -(TUNNEL.w - r), TUNNEL.w - r);
-      const z = p.z;
-      p.z = Math.min(p.z, TUNNEL.z1 - 5 - r);
-      return p.x !== was || p.z !== z;
+  if (p.y < 5 && inTunnel(p.x, p.z)) {
+    if (p.z < 32) return false; // (at its mouth, and out in the open)
+    let moved = WAY_IN.confine(p, r);
+    // The far end of it's under the roof of it
+    if (WAY_IN.nearest(p.x, p.z).i < SEALED) {
+      const s = WAY_IN.samples[SEALED];
+      const back = (p.x - s.p.x) * s.t.x + (p.z - s.p.z) * s.t.z;
+      if (back < 0) {
+        p.x -= s.t.x * back;
+        p.z -= s.t.z * back;
+        moved = true;
+      }
     }
+    return moved;
   }
   let lim = Infinity;
   for (const h of [0.35, 1, 1.75]) lim = Math.min(lim, wallFace(deg, p.y + h).r);

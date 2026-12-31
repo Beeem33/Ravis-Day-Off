@@ -882,7 +882,9 @@ export class Level18Builder {
     part(paint, w, 0.24, 0.05, w / 2, 2.03, 0);
     part(paint, w - 0.34, 0.74, 0.05, (w - 0.34) / 2, 1.54, 0);
     part(paint, 0.14, 0.74, 0.05, w - 0.07, 1.54, 0);
-    part(M.wired, 0.2, 0.74, 0.012, w - 0.24, 1.54, 0);
+    part(new THREE.MeshStandardMaterial({ color: 0x8f9c98, emissive: 0xb8c8c4, emissiveIntensity: 0.28, roughness: 0.4 }), 0.2, 0.74, 0.012, w - 0.24, 1.54, 0);
+    for (let i = 1; i < 6; i++) part(M.black, 0.2, 0.004, 0.016, w - 0.24, 1.17 + i * 0.123, 0);
+    for (const x of [-0.034, 0.034]) part(M.black, 0.004, 0.74, 0.016, w - 0.24 + x, 1.54, 0);
     part(M.rail, w - 0.2, 0.036, 0.036, w / 2, 1.02, -0.09);
     for (const x of [0.12, w - 0.12]) part(M.black, 0.07, 0.14, 0.08, x, 1.02, -0.06);
     part(M.rail, w - 0.06, 0.24, 0.056, w / 2, 0.15, 0);
@@ -890,24 +892,17 @@ export class Level18Builder {
     this.group.add(g);
     this.shootables.push(...g.children);
     this.cabShut = this.block(-D, y, R - 0.1, D, y + 2.2, R);
-    // ---- And a bit of the top floor's back passage, for the look through it: blockwork, painted to the shoulder
-    const P = R + 5.2;
-    const block = new THREE.MeshStandardMaterial({ color: 0x9a9c94, roughness: 0.9 });
-    const dado = new THREE.MeshStandardMaterial({ color: 0x4f6157, roughness: 0.5 });
-    const Q = 0.95;
-    this.solid(new THREE.MeshStandardMaterial({ color: 0x6b6c67, roughness: 0.6 }), -Q - 0.1, y - 0.2, R, Q + 0.1, y, P);
+    // (what's behind it isn't here: only the dark, for the moment it's coming open)
+    const dark = new THREE.Mesh(new THREE.PlaneGeometry(D * 2 + 0.5, 2.6), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }));
+    dark.position.set(0, y + 1.2, R + 0.62);
+    this.group.add(dark);
     for (const s of [-1, 1]) {
-      const [x0, x1] = s < 0 ? [-Q - 0.12, -Q] : [Q, Q + 0.12];
-      this.solid(block, x0, y, R, x1, y + 2.5, P, true);
-      this.add(dado, span(s * Q - 0.004, y, R, s * Q + 0.004, y + 1.3, P));
-      this.add(M.yellow, span(s * Q - 0.007, y + 1.3, R, s * Q + 0.007, y + 1.36, P));
+      const side = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 2.6), dark.material);
+      side.position.set(s * (D + 0.25), y + 1.2, R + 0.31);
+      side.rotation.y = Math.PI / 2;
+      this.group.add(side);
     }
-    this.solid(block, -Q - 0.12, y, P, Q + 0.12, y + 2.5, P + 0.12, true);
-    this.add(dado, span(-Q, y, P - 0.004, Q, y + 1.3, P + 0.004));
-    this.add(M.yellow, span(-Q, y + 1.3, P - 0.007, Q, y + 1.36, P + 0.007));
-    this.solid(new THREE.MeshStandardMaterial({ color: 0x55574f, roughness: 0.95 }), -Q - 0.12, y + 2.5, R, Q + 0.12, y + 2.62, P + 0.12);
-    this.add(M.lamp, span(-0.08, y + 2.46, R + 0.8, 0.08, y + 2.5, R + 2.1));
-    this.add(M.lamp, span(-0.08, y + 2.46, R + 3.3, 0.08, y + 2.5, R + 4.6));
+    this.shootables.push(dark);
   }
   private cabShut!: Collider;
 

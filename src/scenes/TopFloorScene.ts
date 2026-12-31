@@ -251,7 +251,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private hud!: FPSHUD;
   private caption!: Caption;
   private dead = false;
-  private phase: 'door' | 'calm' | 'run' | 'blown' | 'stairs' | 'top' = 'door';
+  private phase: 'calm' | 'run' | 'blown' | 'stairs' | 'top' = 'calm';
   private phaseT = 0;
   private shake = 0;
   private warmLeft = 4;
@@ -487,7 +487,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
 
     // ---- Him
     const from = FROM[this.checkpoint];
-    this.player = new FPSPlayer(this.checkpoint ? V(2.1, 0, -from) : V(HALL.far + 1.35, 0, HALL.mid), this.checkpoint ? 0 : HP, input, audio, bus);
+    this.player = new FPSPlayer(this.checkpoint ? V(2.1, 0, -from) : V(HALL.far - 0.62, 0, HALL.mid), this.checkpoint ? 0 : HP, input, audio, bus);
     const p = this.player;
     p.ground = L.ground;
     p.noLift = 0.6;
@@ -717,7 +717,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     const ps = this.ps;
     // (whoever's along the glass, while he's still in the halls behind it: they'll be there when he's round the corner)
     const me = this.player.position;
-    const apart = this.phase === 'door' || (this.phase === 'calm' && me.x > HALL.x0 - 0.2 && me.z < -4);
+    const apart = this.phase === 'calm' && me.x > HALL.x0 - 0.2 && me.z < -4;
     if (apart !== this.apart) {
       this.apart = apart;
       if (apart) this.left = [...this.manOf.values()].filter((m) => m.e.position.x < HALL.x0 - 0.4 && m.e.position.z < 0);
@@ -835,30 +835,19 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
   private start(): void {
     const { audio } = this.ctx;
     const p = this.player;
-    this.fade(0, 0.9);
     const cp = this.checkpoint;
+    this.fade(0, cp ? 0.9 : 0.35);
     if (cp === 0) {
-      this.go('door');
-      p.cinematic = true;
-      this.cinema(true);
+      this.go('calm');
+      this.cinema(false);
+      this.uzis.shown = true;
       this.room = audio.officeRoom();
       this.room.set(0.5);
       this.populate(0);
-      this.level.halls.shut.disabled = true;
-      this.later(0.45, () => {
-        this.doorNow.inTo = 1;
-        audio.doorOpen();
-      });
-      for (const at of [0.75, 1.2, 1.65]) this.later(at, () => audio.footstep(false, false));
-      this.later(1.9, () => (this.doorNow.inTo = 0));
-      this.later(1.7, () => this.say('RAVI', 'Top floor. One set of stairs, then the roof.', 1.5));
-      this.later(2.2, () => {
-        this.level.halls.shut.disabled = false;
-        p.cinematic = false;
-        this.cinema(false);
-        this.go('calm');
-        this.uzis.shown = true;
-      });
+      // (the door he's just come through, back on its closer behind him)
+      this.doorNow.in = 1;
+      this.later(0.95, () => audio.doorOpen());
+      this.later(0.9, () => this.say('RAVI', 'Top floor. One set of stairs, then the roof.', 1.5));
       return;
     }
     // Already going: everything behind him's gone, the lights with it
@@ -4262,8 +4251,6 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     else if (this.fallT >= 0 && p.alive) this.stepDrop(dt);
     else {
       if (this.back && p.alive) this.stepBack(dt);
-      // Three steps in, his shoulder to it
-      if (this.phase === 'door') p.position.x = HALL.far + 1.35 - 3.3 * smooth((this.t - 0.5) / 1.7);
       p.update(dt, this.around());
       if (this.phase === 'calm' && !this.seen && p.position.x < WALL_X - 0.4) {
         this.seen = true;
@@ -4327,7 +4314,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     this.dust.within(deep, p.camera.aspect);
     if (this.fallT >= 0) L.kit.group.visible = this.dust.group.visible = L.sky.visible = deep < 1;
     burnsNear(p.position.z + 30, p.position.z - 60);
-    L.kit.only(this.phase === 'door' || (this.phase === 'calm' && p.position.x > HALL.x1 + 0.4) ? (this.inPassage ??= L.halls.first()) : null);
+    L.kit.only(this.phase === 'calm' && p.position.x > HALL.x1 + 0.4 ? (this.inPassage ??= L.halls.first()) : null);
     L.kit.look(p.position.z, going ? -this.front : 1e9, p.camera, this.dust.thick >= 1 ? -this.front + 27 : 1e9);
     // (now, not next time round: he can turn right about between one frame and the next)
     L.kit.flush();
@@ -4386,7 +4373,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
       }
       if (!this.warmLeft) {
         this.uzis.reloadT = -1;
-        this.uzis.shown = this.phase !== 'door' && !this.back;
+        this.uzis.shown = !this.back;
         if (!this.uzis.shown) this.uzis.raise = 0;
         this.uzis.update(0, { dx: 0, dy: 0 }, 0, 0);
       }

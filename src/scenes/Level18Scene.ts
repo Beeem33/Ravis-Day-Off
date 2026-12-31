@@ -2108,42 +2108,21 @@ export class Level18Scene extends CombatScene<Level18Data> {
     }
   }
 
-  /** His shoulder to the door and on through it: the end of the shaft, and the top floor's next. */
+  /** The door opened: that's the shaft done with, and the top floor's the other side of it. */
   private walkOut(): void {
     if (this.step === 'end') return;
     this.step = 'end';
-    const p = this.player;
-    p.cinematic = true;
+    this.player.cinematic = true;
     this.setPrompt(null);
-    this.level.cabShut.disabled = true;
-    this.outFrom = { at: p.position.clone(), yaw: p.yaw, pitch: p.pitch, t: 0 };
+    this.doorT = 0;
     this.ctx.audio.doorOpen();
-    for (const at of [0.35, 0.8, 1.25, 1.7]) this.later(at, () => this.ctx.audio.footstep(false, false));
     this.fadeEl.style.background = '#000';
-    this.later(1.05, () => {
-      this.fadeEl.style.transition = 'opacity 0.85s';
-      this.fadeEl.style.opacity = '1';
-    });
-    this.later(2.1, () => this.ctx.bus.emit(Events.Level18Top));
+    this.fadeEl.style.transition = 'opacity 0.2s ease-in';
+    this.fadeEl.style.opacity = '1';
+    this.later(0.24, () => this.ctx.bus.emit(Events.Level18Top));
   }
-  private outFrom: { at: THREE.Vector3; yaw: number; pitch: number; t: number } | null = null;
-
-  /** That: the door swinging away in front of him, and him through it. */
-  private stepOut(dt: number): void {
-    const o = this.outFrom!;
-    const p = this.player;
-    const ease = (x: number): number => THREE.MathUtils.smoothstep(x, 0, 1);
-    o.t += dt;
-    this.level.cabDoor.rotation.y = -1.66 * ease(o.t / 0.6);
-    const to = this.level.wayOut;
-    // (in line with it first, then through)
-    const k = ease(o.t / 0.55);
-    p.position.x = THREE.MathUtils.lerp(o.at.x, to.x + 0.08, k);
-    p.position.z = THREE.MathUtils.lerp(o.at.z, Math.min(o.at.z, to.z - 0.1), k) + 3.4 * Math.max(0, o.t - 0.3) * ease((o.t - 0.3) / 0.6) * 0.62;
-    p.position.y = to.y;
-    p.yaw = o.yaw + Math.atan2(Math.sin(Math.PI - o.yaw), Math.cos(Math.PI - o.yaw)) * k;
-    p.pitch = o.pitch * (1 - k);
-  }
+  /** Since he opened it (−1: he hasn't). */
+  private doorT = -1;
 
   /** The two in the site office, waiting for whoever comes down for the code. */
   private spawnOffice(): void {
@@ -3356,7 +3335,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.updateLook(dt);
     this.updateAir(dt);
     const wasGrounded = p.grounded;
-    if (this.outFrom) this.stepOut(dt);
+    if (this.doorT >= 0) this.level.cabDoor.rotation.y = -1.1 * THREE.MathUtils.smoothstep((this.doorT += dt), 0, 0.42);
     p.update(dt, this.level.colliders);
     this.holdTakedown();
     this.onLift = p.alive && p.grounded ? this.standingOn(p.position) : null;

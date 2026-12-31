@@ -99,7 +99,7 @@ export const STAIR = { x0: 0.7, x1: 3.0, foot: END_Z - 1.9, run: 7.28, rise: ROO
 /** The door out on to the roof. */
 export const TOP_DOOR_Z = STAIR.foot - STAIR.run - STAIR.land;
 /** The way in: the steel door's at `far`, the passage from it runs back to the hall between x0 and x1, and that comes out along the south glass (z1). */
-export const HALL = { x0: 12, x1: 15, far: 25, z0: -15, z1: 3, mid: -13.5 };
+export const HALL = { x0: 12, x1: 15, far: 17.3, z0: -15, z1: 3, mid: -13.5 };
 /** Whether there's floor there, in one of those. */
 const inHalls = (x: number, z: number): boolean =>
   z > 0 ? x > 0 && x < HALL.x1 && z < HALL.z1 : z > HALL.z0 && ((x > HALL.x0 && x < HALL.x1) || (x >= HALL.x1 && x < HALL.far + 2.4 && Math.abs(z - HALL.mid) < 1.3));
@@ -1922,8 +1922,8 @@ export class TopFloorBuilder {
   }
 
   /**
-   * From the lifts to the corridor: the passage, the hall, the south glass and
-   * the corner. It's all parts, like the rest (the same light, the same few
+   * From the lifts to the corridor: a step or two inside the door, the hall, the
+   * south glass and the corner. It's all parts, like the rest (the same light, the same few
    * draws), but it stays put.
    */
   private halls(): Halls {
@@ -1936,7 +1936,7 @@ export class TopFloorBuilder {
       const W = 1.3;
       const T = 2.75;
       k.box('satin', 0x6b6c67, L + 0.1, 0.1, W * 2, 0, -0.05, 0, 0, 0, 0, 0);
-      for (let i = 0; i < 5; i++) k.box('matte', 0x484945, 0.012, 0.002, W * 2, -4 + i * 2, 0.001, 0, 0, 0, 0, 0);
+      k.box('matte', 0x484945, 0.012, 0.002, W * 2, 0, 0.001, 0, 0, 0, 0, 0);
       k.box('matte', 0x55574f, L, 0.12, W * 2 + 0.4, 0, T + 0.06, 0, 0, 0, 0, 0);
       const r = dice(41);
       for (const s of [-1, 1]) {
@@ -1950,7 +1950,7 @@ export class TopFloorBuilder {
           for (let x = -L / 2 + (j % 2 ? 0.2 : 0.4); x < L / 2; x += 0.4) k.box('matte', 0x7d8078, 0.008, 0.2, 0.004, x, 1.4 + j * 0.2, s * (W - 0.0015), 0, 0, 0, 0);
         }
         // (scuffed where the trolleys catch it)
-        for (let i = 0; i < 9; i++) k.box('matte', 0x39463f, 0.3 + r() * 0.8, 0.012, 0.003, (r() - 0.5) * (L - 1), 0.5 + r() * 0.3, s * (W - 0.006), 0, 0, (r() - 0.5) * 0.08, 0);
+        for (let i = 0; i < 3; i++) k.box('matte', 0x39463f, 0.3 + r() * 0.6, 0.012, 0.003, (r() - 0.5) * (L - 1), 0.5 + r() * 0.3, s * (W - 0.006), 0, 0, (r() - 0.5) * 0.08, 0);
       }
       // A tray of cable, a red main and two of steel, all the way along
       k.box('metal', 0x7f868c, L, 0.012, 0.34, 0, T - 0.24, -0.86, 0, 0, 0, 0);
@@ -1958,20 +1958,20 @@ export class TopFloorBuilder {
       for (let i = 0; i < 6; i++) k.cyl('satin', [0x24272b, 0x2a5ca6, 0x24272b, 0xc8a02a, 0x8a2a24, 0x24272b][i], 0.014, 0.014, L, 0, T - 0.218, -0.98 + i * 0.045, 0, 0, HP, 6, true);
       k.cyl('satin', 0x8f2a20, 0.055, 0.055, L, 0, T - 0.17, 1.02, 0, 0, HP, 12, true);
       for (const z of [0.86, 0.78]) k.cyl('metal', 0x9aa2a8, 0.022, 0.022, L, 0, T - 0.14, z, 0, 0, HP, 8, true);
-      for (let x = -4.2; x < 5; x += 2.1) {
+      for (const x of [-0.7]) {
         k.box('metal', G.gun, 0.04, 0.03, 0.42, x, T - 0.24, 0.92, 0, 0, 0, 0);
         k.rod('metal', G.gun, [x, T, -0.86], [x, T - 0.24, -0.86], 0.006, 5);
         k.cyl('satin', 0x8f2a20, 0.075, 0.075, 0.09, x + 0.6, T - 0.17, 1.02, 0, 0, HP, 12);
       }
       // Tubes, in battens; a board of breakers, its conduit up to the tray
-      for (const x of [-3.3, 0, 3.3]) {
+      for (const x of [0]) {
         k.box('satin', G.white, 1.36, 0.05, 0.15, x, T - 0.025, 0, 0, 0, 0, 0.006);
         for (const z of [-0.035, 0.035]) k.cyl('glow', 0xeaf2ff, 0.014, 0.014, 1.26, x, T - 0.066, z, 0, 0, HP, 8);
       }
-      k.box('satin', 0x6f7a80, 0.62, 0.8, 0.14, 1.5, 1.72, -W + 0.07, 0, 0, 0, 0.01);
-      k.box('satin', 0x7c878d, 0.54, 0.72, 0.012, 1.5, 1.72, -W + 0.146, 0, 0, 0, 0.004);
-      k.box('metal', G.steel, 0.02, 0.09, 0.02, 1.72, 1.7, -W + 0.16, 0, 0, 0, 0.003);
-      for (const x of [1.34, 1.5, 1.66]) k.cyl('metal', 0x9aa2a8, 0.013, 0.013, 0.42, x, 2.32, -W + 0.05, 0, 0, 0, 7);
+      k.box('satin', 0x6f7a80, 0.62, 0.8, 0.14, 0.1, 1.72, -W + 0.07, 0, 0, 0, 0.01);
+      k.box('satin', 0x7c878d, 0.54, 0.72, 0.012, 0.1, 1.72, -W + 0.146, 0, 0, 0, 0.004);
+      k.box('metal', G.steel, 0.02, 0.09, 0.02, 0.32, 1.7, -W + 0.16, 0, 0, 0, 0.003);
+      for (const x of [-0.06, 0.1, 0.26]) k.cyl('metal', 0x9aa2a8, 0.013, 0.013, 0.42, x, 2.32, -W + 0.05, 0, 0, 0, 7);
       // The end of it, a door's width out of it; and a bit of what's the other side of that
       const x = L / 2 + 0.1;
       for (const s of [-1, 1]) {
@@ -2084,11 +2084,7 @@ export class TopFloorBuilder {
     this.stand('planter', H.x1 - 0.5, 2.4, 1, 0.56, 0.56, 1);
     this.stand('rack', H.x1 - 0.28, -4.4, -HP, 0.34, 1.5, 1.2);
     this.stand('crate', H.x1 - 0.42, -10.6, HP, 0.6, 0.95, 0.5);
-    this.stand('locker', 17.4, H.mid - 1.03, 0, 1.2, 0.5, 1.95);
-    this.stand('crate', 23.2, H.mid + 0.98, 0, 0.95, 0.6, 0.5);
-    this.stand('crate', 22.1, H.mid + 1.0, 0.06, 0.95, 0.6, 0.5);
-    K.put('exting', 24.4, 0, H.mid - 1.28, 0);
-    K.put('notice', 20.6, 1.62, H.mid - 1.27, 0);
+    K.put('exting', H.far - 0.42, 0, H.mid - 1.28, 0);
     // For bullets
     const at = (x0: number, x1: number, z0: number, z1: number, s = 'wood'): void => this.proxy(x1 - x0, CEIL, z1 - z0, (x0 + x1) / 2, CEIL / 2, (z0 + z1) / 2, s);
     at(H.x0 - 0.1, H.x0 + 0.02, H.z0, 0.2);

@@ -352,6 +352,8 @@ export class CaveAmbush {
     this.manFall = { from: this.man.group.position.clone(), to: this.on(at, 0.5), t: 0 };
     this.at = at;
     this.man.hit.position.y = -50;
+    // (still facing Ravi: over backwards)
+    this.man.back = Math.cos(turn(this.manYaw, this.toward(this.at))) > 0;
   }
 
   private blow(onHim: boolean): void {

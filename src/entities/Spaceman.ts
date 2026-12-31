@@ -65,6 +65,8 @@ export class Spaceman {
   run = 0;
   /** Off his feet: how far over he is, 1 flat on his face. */
   down = 0;
+  /** ...or on his back, if that's the way it took him. */
+  back = false;
   /** His head turned to look (radians, + to his left). */
   look = 0;
 
@@ -158,7 +160,7 @@ export class Spaceman {
     }
     rig.apply();
     // The whole of him over on to his front, about his feet
-    rig.root.rotation.x = D * (Math.PI / 2);
+    rig.root.rotation.x = D * (Math.PI / 2) * (this.back ? -1 : 1);
     rig.root.position.set(0, D * 0.2, 0);
     // ---- What's in his hand (on his hip till then), left where he falls
     const g = this.gun;

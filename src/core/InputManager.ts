@@ -28,7 +28,7 @@ export class InputManager {
   private get blocked(): boolean {
     return this.weaponsBlocked || this.meleeBlock || this.vendBlock;
   }
-  private static readonly WEAPON_KEYS = new Set(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'KeyR', 'KeyF', 'KeyQ', 'KeyG', 'KeyV', 'KeyX']);
+  private static readonly WEAPON_KEYS = new Set(['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'KeyR', 'KeyF', 'KeyQ', 'KeyG', 'KeyV', 'KeyX']);
   get mouseHeld(): boolean {
     return this.lmb && !this.blocked;
   }

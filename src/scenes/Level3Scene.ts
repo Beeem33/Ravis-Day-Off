@@ -1,3 +1,4 @@
+import { rackSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import { Colognes } from '../entities/Colognes';
 import * as CANNON from 'cannon-es';
@@ -591,7 +592,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
       for (const p of this.gunner!.parts) this.level.shootables.push(p);
       this.remaining++;
     });
-    this.beat('rack', T_FIRE - 0.5, () => audio.slideRack());
+    this.beat('rack', T_FIRE - 0.5, () => rackSound(audio, 'rifle'));
     if (t >= T_STOP) this.updateGunner(dt);
 
     // The side door swings and the team piles out — this is the handover

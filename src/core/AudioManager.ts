@@ -171,6 +171,8 @@ const SHOTGUN_V2_LEVEL = 0.86;
 /** Played this much slower than it was recorded: a bigger bore. */
 const SHOTGUN_RATE = 0.76;
 const PUMP_LEVEL = 0.4;
+/** The reload sounds (cut to sit right against each other already: the bolt's the loudest, a magazine finding the well the quietest). */
+const RELOAD_LEVEL = 0.65;
 const CAN_LEVEL = 0.3;
 const CLICK_LEVEL = 0.18;
 
@@ -396,7 +398,7 @@ export class AudioManager {
     'ak-player', 'ak-1', 'ak-2', 'ak-3', 'ak-4', 'ak-5', 'ak-6', 'shotgun',
     'pistol-1', 'pistol-2', 'pistol-3', 'pistol-4', 'pistol-5', 'pistol-6', 'pistol-7', 'pistol-8', 'pistol-9', 'pistol-10',
     'pump-back', 'pump-forward', 'pump-back-slow', 'pump-forward-slow', 'can-open', 'mouse-click',
-    'alien-hound.mp3', 'cave-spider.mp3'
+    'alien-hound.mp3', 'cave-spider.mp3', ...RELOAD_SOUNDS
   ];
   private recordings = new Map<string, AudioBuffer>();
 
@@ -1262,6 +1264,22 @@ export class AudioManager {
     return c;
   }
 
+  /**
+   * One beat of a gun being reloaded or racked (ReloadSounds says which goes
+   * where). Never quite the same twice; `from` seconds into it. Till the
+   * recordings are in, the synthesised knocks they took over from.
+   */
+  reloadSound(name: ReloadSound, level = 1, from = 0): void {
+    if (this.rec(name, RELOAD_LEVEL * level * (0.93 + Math.random() * 0.1), { rate: 0.975 + Math.random() * 0.05, group: 'reload', voices: 5, cut: 0.02, from })) return;
+    if (name === 'shell-in') {
+      this.tone('square', 750, 320, 0.04, 0.12);
+      this.noise(0.05, 'lowpass', 1100, 0.22);
+    } else if (name.endsWith('mag-out')) this.magOut();
+    else if (name.endsWith('mag-in')) this.magIn();
+    else if (name.endsWith('forward')) this.boltForward();
+    else if (name.endsWith('back')) this.boltBack();
+  }
+
   /** The fresh mag's spine hitting the release paddle. */
   magStrike(): void {
     this.tone('square', 1300, 500, 0.03, 0.14);
@@ -1318,8 +1336,7 @@ export class AudioManager {
 
   /** A shell thumbed into the loading port. */
   shellIn(): void {
-    this.tone('square', 750, 320, 0.04, 0.12);
-    this.noise(0.05, 'lowpass', 1100, 0.22);
+    this.reloadSound('shell-in');
   }
 
   /**
@@ -8436,4 +8453,5 @@ export class AudioManager {
       }
     };
   }
-}
+}import { RELOAD_SOUNDS, type ReloadSound } from './ReloadSounds';
+

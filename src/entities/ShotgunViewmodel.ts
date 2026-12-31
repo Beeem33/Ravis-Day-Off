@@ -99,7 +99,7 @@ export class ShotgunViewmodel {
   /** Ravi's own arms, laid onto the box hands each frame. */
   private arms!: FirstPersonArms;
   static readonly SHELL_TIME = 0.53;
-  onReloadEvent: ((e: 'shellIn' | 'done') => void) | null = null;
+  onReloadEvent: ((e: 'shellTouch' | 'shellIn' | 'done') => void) | null = null;
 
   get reloading(): boolean {
     return this.load.reloading;

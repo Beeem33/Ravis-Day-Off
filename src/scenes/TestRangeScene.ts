@@ -1,3 +1,4 @@
+import { uziReloadSounds } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
@@ -451,8 +452,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       else if (e === 'forward') audio.pumpForward();
     };
     this.v2.onReloadEvent = (e) => {
-      if (e === 'shellIn') {
-        audio.shellIn();
+      if (e === 'shellTouch') audio.shellIn();
+      else if (e === 'shellIn') {
         this.v2Shells = Math.min(V2_TUBE, this.v2Shells + 1);
       }
     };
@@ -506,13 +507,13 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
             label: 'WEAPONS',
             items: [
               { label: 'PISTOL', code: 'Digit1', on: () => inHand('pistol') },
-              { label: 'SHOTGUN V2', code: 'Digit2', on: () => inHand('shotgun') || inHand('quad') },
+              { label: 'SHOTGUN V2', code: 'Digit2', on: () => inHand('shotgun') },
               { label: 'AK-47', code: 'Digit3', on: () => inHand('rifle') },
               { label: 'ROCKET', code: 'Digit4', on: () => inHand('rocket') },
               { label: 'UZIS', code: 'Digit5', on: () => inHand('uzis') },
               { label: 'ALIEN', code: 'Digit6', on: () => inHand('blaster') },
               { label: 'V2 (TEST)', code: 'Digit7', on: () => inHand('v2') },
-              { label: 'QUAD ✚', code: 'KeyL', on: () => a.owns('quad') }
+              { label: 'QUAD', code: 'KeyL', on: () => inHand('quad') }
             ]
           },
           {
@@ -628,7 +629,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
   }
 
   private updateHelp(): void {
-    const quad = this.arsenal.owns('quad') ? 'QUAD-BARREL on 2 as well (2 again swaps; P takes it back)' : 'SHOTGUN V2';
+    const quad = this.arsenal.owns('quad') ? `SHOTGUN V2 on 2, QUAD-BARREL on ${this.arsenal.quadKey} (P takes it back)` : 'SHOTGUN V2';
     const count = `KILLS  ${this.kills}   STANDING  ${this.enemies.filter((e) => e.alive).length}`;
     if (TOUCH) {
       // (the buttons say what they do: this is just what isn't on them)
@@ -651,7 +652,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
       `<b>N</b>  dummy at crosshair\n<b>B</b>  row of 5 at crosshair\n<b>K</b>  clear the range\n` +
       `<b>M</b>  their moves: all, or one at a time (now: ${this.gunmen.move})\n   shoot at them: they fire back, some run for cover\n   the arm off the gun hit: it hangs, he shoots one-handed\n   a near miss: they try to dodge\n` +
       `<b>L</b>  quad-barrel shotgun (now: ${quad})\n<b>P</b>  reset the range\n\n` +
-      `<b>1-3</b> pistol · shotgun V2 (and the quad, L) · AK\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
+      `<b>1-3</b> pistol · shotgun V2 · AK   <b>8</b> the quad, once he has it (L)\n<b>4</b>  rocket launcher\n<b>5</b>  dual Uzis\n` +
       `<b>6</b>  alien arms: LMB grab · RMB acid\n` +
       `<b>7</b>  SHOTGUN PROTOTYPE V2\n<b>U</b>  armoured dummies (now: ${this.armourMode ? 'ON' : 'OFF'})\n` +
       `<b>Y</b>  slow deaths: 2 in 5 clutch the wound, stagger, drop (an arm or leg: every one, slower); V2 leg off: crawl (now: ${this.slowDeaths ? 'ON' : 'OFF'})\n` +
@@ -1366,16 +1367,7 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
     if (this.uzis.reloadT >= 0) return;
     this.uzis.startReload();
     this.reloadPending = true;
-    const a = this.ctx.audio;
-    const R = DualUziViewmodel.RELOAD;
-    const B = DualUziViewmodel.BEAT;
-    this.later(R * B.drop, () => a.magStrike());
-    this.later(R * B.slam, () => a.magStrike());
-    this.later(R * (B.slam + 0.025), () => a.magStrike());
-    this.later(R * (B.hookR + 0.02), () => a.boltBack());
-    this.later(R * B.rackR, () => a.boltForward());
-    this.later(R * (B.hookL + 0.02), () => a.boltBack());
-    this.later(R * B.rackL, () => a.boltForward());
+    uziReloadSounds(this.ctx.audio, (s, then) => this.later(s, then), DualUziViewmodel.RELOAD, DualUziViewmodel.BEAT);
     this.updateAmmoHud();
   }
 
@@ -1461,9 +1453,19 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         audio.uiBeep(this.meleeV2Mode);
         this.updateHelp();
       }
-      if (input.wasPressed('KeyL') && !a.reloading && !a.owns('quad')) {
-        // (one way, as in Level 13: P puts the range back; it shares slot 2 with the shotgun)
+      if (input.wasPressed('KeyL') && !a.reloading && a.owns('quad')) {
+        // (he has it: into his hands)
+        this.launcherUp = false;
+        this.v2Up = false;
+        a.knifeWanted = false;
+        a.wanted = 'quad';
+        a.showInventory();
+      } else if (input.wasPressed('KeyL') && !a.reloading) {
+        // (one way, as in Level 13: P puts the range back)
         a.give('quad');
+        this.launcherUp = false;
+        this.v2Up = false;
+        a.knifeWanted = false;
         a.wanted = 'quad';
         a.pressureOn = true;
         a.pressure = 1;
@@ -1535,8 +1537,8 @@ export class TestRangeScene extends CombatScene<CombatLevel> {
         this.launcherUp = false;
       }
       if (this.launcherUp || this.v2Up) {
-        for (const [key, g] of [['Digit1', 'pistol'], ['Digit2', 'shotgun'], ['Digit3', 'rifle']] as [string, Gun][]) {
-          if (input.wasPressed(key)) {
+        for (const [key, g] of [['Digit1', 'pistol'], ['Digit2', 'shotgun'], ['Digit3', 'rifle'], ['Digit8', 'quad']] as [string, Gun][]) {
+          if (input.wasPressed(key) && a.owns(g)) {
             this.launcherUp = false;
             this.v2Up = false;
             a.knifeWanted = false;

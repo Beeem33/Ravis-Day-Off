@@ -3,7 +3,7 @@ import { Colognes } from '../entities/Colognes';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { RIDE_SONG, RIDE_LEVEL, RIDE_AT_GATE } from '../core/RideSong';
+import { RIDE_SONG, RIDE_LEVEL, RIDE_LOOP } from '../core/RideSong';
 import { HQBuilder, type HQData, type Post, type HQSpawn } from '../environment/HQBuilder';
 import { crewVan, type VanRig } from '../environment/VanProps';
 import { CombatScene } from './CombatScene';
@@ -459,7 +459,7 @@ export class HQScene extends CombatScene<HQData> {
     this.rain = audio.rainLoop();
     // The ride's song sees them in through the gate; then (or straight off, later in the level) its
     // ambient score (Alexander Zhelanov), looped whole
-    if (this.from === 0) audio.startTrackMusic(RIDE_SONG, 0, -1, RIDE_LEVEL, 0, RIDE_AT_GATE);
+    if (this.from === 0) audio.startTrackMusic(RIDE_SONG, ...RIDE_LOOP, RIDE_LEVEL);
     else audio.startTrackMusic('audio/demo3.ogg', 0, 0, 0.5, 4);
     this.klaxon = audio.klaxonLoop();
 

@@ -1,9 +1,10 @@
+import { rackSound, rifleReloadSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GameScene } from '../core/GameEngine';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { RIDE_SONG, RIDE_LEVEL } from '../core/RideSong';
+import { RIDE_SONG, RIDE_LEVEL, RIDE_LOOP, RIDE_TWO_BARS } from '../core/RideSong';
 import { StreetBuilder, STREET_ATMOSPHERE } from '../environment/StreetBuilder';
 import type { StreetData, JetRig, RoadPos } from './StreetContracts';
 import type { CarRig, CivicRig } from './Level8Contracts';
@@ -379,7 +380,7 @@ export class RunwayScene implements GameScene {
     this.jetSound = audio.jetEngine();
     this.vanEngine = audio.engineLoop();
     this.vanEngine.setGain(0);
-    audio.readyTrackMusic(RIDE_SONG, 0, -1);
+    audio.readyTrackMusic(RIDE_SONG, ...RIDE_LOOP);
     this.setBeat('pinned');
   }
 
@@ -669,13 +670,7 @@ export class RunwayScene implements GameScene {
     this.nadeRoot.visible = false;
     this.rifle = new RifleViewmodel(this.camera);
     this.rifle.stow = 1;
-    this.rifle.onReloadEvent = (e) => {
-      const a = this.ctx.audio;
-      if (e === 'magOut') a.magOut();
-      else if (e === 'magIn') a.magIn();
-      else if (e === 'rackBack') a.boltBack();
-      else if (e === 'rack') a.boltForward();
-    };
+    this.rifle.onReloadEvent = (e) => rifleReloadSound(this.ctx.audio, e);
   }
 
   /** From the driver's seat the Civic must be a closed box: panels double-sided, glass clearer. */
@@ -1288,7 +1283,7 @@ export class RunwayScene implements GameScene {
     const t = this.beatT;
     if (t < 0.05 && !this.vanMoving) {
       // The ride: the song comes in as the van pulls away, and goes with them to Calamity Company's gate
-      this.ctx.audio.startTrackMusic(RIDE_SONG, 0, -1, RIDE_LEVEL);
+      this.ctx.audio.startTrackMusic(RIDE_SONG, ...RIDE_LOOP, RIDE_LEVEL);
       this.startVan(this.smoothApt(VAN_AWAY), 0, (s) => Math.min(26, 3 + s * 0.55), 3.2, 14, false);
       this.vanEngine?.setGain(1);
       this.ctx.audio.tyreSqueal(0.6, 14);
@@ -1297,8 +1292,8 @@ export class RunwayScene implements GameScene {
     if (this.vanV < 13 && t < 2.6) {
       for (const x of [-1.05, 1.05]) this.particles.tyreSmoke(RunwayScene.tmpC.set(x, 0.25, 2.8).applyMatrix4(this.van.group.matrixWorld), RunwayScene.tmpA.set(0, 0.5, 0), 0.35);
     }
-    if (t > 3.4) this.fadeEl.style.opacity = '1';
-    if (t > 4.4) this.startMontage();
+    if (t > RIDE_TWO_BARS - 1) this.fadeEl.style.opacity = '1';
+    if (t > RIDE_TWO_BARS) this.startMontage();
   }
 
   // ------------------------------------------------------------ the montage
@@ -1326,7 +1321,7 @@ export class RunwayScene implements GameScene {
     this.sunsetOn = true;
     this.applySunset(0);
     this.van.headlights.emissiveIntensity = 2.2;
-    this.ctx.audio.startTrackMusic(RIDE_SONG, 0, -1, RIDE_LEVEL);
+    this.ctx.audio.startTrackMusic(RIDE_SONG, ...RIDE_LOOP, RIDE_LEVEL);
     this.vanEngine?.setSpeed(26, 0.6);
     this.vanEngine?.setGain(0.7);
     this.fadeEl.style.opacity = '0';
@@ -1365,8 +1360,7 @@ export class RunwayScene implements GameScene {
       const rack = racks[i] > 0 ? Math.sin(Math.PI * clamp01((t - racks[i]) / 0.45)) : 0;
       e.pose = this.kneeRifles.has(e) ? RIFLE_HANDS(rack) : SEATED_HANDS();
       if (racks[i] > 0 && cut(racks[i] + 0.12)) {
-        this.ctx.audio.boltBack();
-        setTimeout(() => this.ctx.audio.boltForward(), 130);
+        rackSound(this.ctx.audio, 'rifle', 0.7);
       }
     });
 

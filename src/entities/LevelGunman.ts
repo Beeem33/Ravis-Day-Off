@@ -1,3 +1,4 @@
+import { gunmanReloadSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import type { AudioManager } from '../core/AudioManager';
 import type { Enemy, EnemyAnimator, EnemyRig } from './Enemy';
@@ -106,10 +107,7 @@ export class LevelGunman implements EnemyAnimator {
       const h = this.host;
       // (only near enough to hear it: these have no distance of their own)
       if (!h || h.player().distanceTo(e.position) > 9) return;
-      if (ev === 'magOut') h.audio.magOut();
-      else if (ev === 'magIn') h.audio.magIn();
-      else if (ev === 'slideBack') h.audio.boltBack();
-      else h.audio.boltForward();
+      gunmanReloadSound(h.audio, ev, 'rifle');
     };
     this.anim.onMagFlung = (pose) => this.host?.dropMag({ ...pose, mesh: this.anim.magazine, half: V(0.012, 0.08, 0.035) });
     e.animator = this;

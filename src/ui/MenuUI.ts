@@ -192,6 +192,7 @@ export class MenuUI {
             <tr><td></td><td>SUB_CLAIR — CINEMATIC TENSION<small>https://pixabay.com/music/suspense-cinematic-tension-644100/</small></td></tr>
             <tr><td></td><td>LEBERCH — DARK CINEMATIC<small>https://pixabay.com/music/ambient-dark-cinematic-628203/</small></td></tr>
             <tr><td></td><td>LEBERCH — DARK<small>https://pixabay.com/music/ambient-dark-628701/</small></td></tr>
+            <tr><td></td><td>SERGEQUADRADO — BIG BEAT LOOP</td></tr>
             <tr><td></td><td>Run by Riyhsal<small>Free Download / Stream:<br/>https://pixabay.com/music/rock-riyhsal-run-484944/<br/>Licensed under Creative Commons Attribution 4.0 (CC BY 4.0)<br/>https://creativecommons.org/licenses/by/4.0<br/>This track has been edited for length.</small></td></tr>
             <tr><td>PISTOL SOUND</td><td>"9MM PISTOL - RAPID FIRE, 10 SHOTS" BY ONESHOTOFFICIAL<br/>FREESOUND.ORG — CC BY 4.0, EDITED</td></tr>
             <tr><td>HELMET BREATHING</td><td>"BREATHE2.WAV" BY REC242<br/>FREESOUND.ORG — CC BY 3.0, EDITED</td></tr>

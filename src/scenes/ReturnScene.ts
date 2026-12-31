@@ -1,3 +1,4 @@
+import { pistolReloadSound, rackSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -302,10 +303,8 @@ export class ReturnScene extends CombatScene<PrologueData> {
 
     this.weapon = new WeaponViewmodel(this.player.camera);
     this.weapon.onReloadEvent = (e) => {
-      if (e === 'magOut') audio.magOut();
-      else if (e === 'magIn') audio.magIn();
-      else if (e === 'rack') audio.slideRack();
-      else if (e === 'done') this.ammo = MAG_SIZE;
+      pistolReloadSound(audio, e);
+      if (e === 'done') this.ammo = MAG_SIZE;
     };
     this.drink = new DrinkViewmodel(this.player.camera);
     this.drink.onEvent = (e, i) => {
@@ -2076,7 +2075,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.setStage('rising');
     InvasionSong.go(this.ctx.audio);
     this.ctx.audio.effortGrunt?.();
-    this.ctx.audio.slideRack();
+    rackSound(this.ctx.audio, 'pistol');
   }
 
   // ------------------------------------------------------------------ the fire door

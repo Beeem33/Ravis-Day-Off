@@ -78,7 +78,7 @@ export class ShotgunV2Viewmodel {
   private works: ReturnType<typeof gunWorks> | null = null;
   private arms!: FirstPersonArms;
   static readonly SHELL_TIME = 0.36;
-  onReloadEvent: ((e: 'shellIn' | 'done') => void) | null = null;
+  onReloadEvent: ((e: 'shellTouch' | 'shellIn' | 'done') => void) | null = null;
 
   get reloading(): boolean {
     return this.load.reloading;

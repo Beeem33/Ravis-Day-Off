@@ -73,7 +73,9 @@ export class ShellReload {
   private frame = new THREE.Object3D();
   /** 0..1: how far the shell going in has the lifter pushed up. */
   lifter = 0;
-  onEvent: ((e: 'shellIn' | 'done') => void) | null = null;
+  /** 'shellTouch': the next one's nose at the port, a tenth of a second off being home (its sound clicks as it seats). */
+  onEvent: ((e: 'shellTouch' | 'shellIn' | 'done') => void) | null = null;
+  private touched = 0;
 
   constructor(private g: ShellReloadGun) {
     g.gun.add(this.frame);
@@ -87,6 +89,7 @@ export class ShellReload {
     this.t = 0;
     this.want = count;
     this.done = 0;
+    this.touched = 0;
     this.wob = 0.7 + Math.random() * 0.6;
     this.ph = Math.random() * 6;
     return true;
@@ -134,6 +137,10 @@ export class ShellReload {
     this.t += dt;
     const t = this.t;
     const S = g.shellTime;
+    if (this.touched < this.want && t >= this.seatAt(this.touched) - 0.1) {
+      this.touched++;
+      this.onEvent?.('shellTouch');
+    }
     // (every shell whose moment's gone by is in, however long the frame)
     while (this.done < this.want && t >= this.seatAt(this.done)) {
       this.done++;

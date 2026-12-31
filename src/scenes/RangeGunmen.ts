@@ -1,3 +1,4 @@
+import { gunmanReloadSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import type { AudioManager } from '../core/AudioManager';
 import type { Collider } from '../environment/OfficeLevelBuilder';
@@ -654,11 +655,6 @@ export class RangeGunmen {
   private sound(e: Enemy, ev: GunmanEvent, gun: GunmanGun): void {
     // (only near enough to hear it: these have no distance of their own)
     if (this.dist(e) > 9) return;
-    const { audio } = this.host;
-    if (ev === 'magOut') audio.magOut();
-    else if (ev === 'magIn') audio.magIn();
-    else if (gun === 'pistol') audio.slideRack();
-    else if (ev === 'slideBack') audio.boltBack();
-    else audio.boltForward();
+    gunmanReloadSound(this.host.audio, ev, gun);
   }
 }

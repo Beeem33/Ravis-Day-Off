@@ -1,3 +1,4 @@
+import { uziReloadSounds } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
@@ -3595,16 +3596,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
     if (this.uzis.reloadT >= 0) return;
     this.uzis.startReload();
     this.reloadPending = true;
-    const a = this.ctx.audio;
-    const R = DualUziViewmodel.RELOAD;
-    const B = DualUziViewmodel.BEAT;
-    this.later(R * B.drop, () => a.magStrike());
-    this.later(R * B.slam, () => a.magStrike());
-    this.later(R * (B.slam + 0.025), () => a.magStrike());
-    this.later(R * (B.hookR + 0.02), () => a.boltBack());
-    this.later(R * B.rackR, () => a.boltForward());
-    this.later(R * (B.hookL + 0.02), () => a.boltBack());
-    this.later(R * B.rackL, () => a.boltForward());
+    uziReloadSounds(this.ctx.audio, (s, then) => this.later(s, then), DualUziViewmodel.RELOAD, DualUziViewmodel.BEAT);
     this.updateAmmoHud();
   }
 

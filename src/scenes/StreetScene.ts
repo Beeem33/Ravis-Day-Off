@@ -1,3 +1,4 @@
+import { rifleReloadSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import { Colognes } from '../entities/Colognes';
 import * as CANNON from 'cannon-es';
@@ -641,11 +642,8 @@ export class StreetScene implements GameScene {
     this.rifle = new RifleViewmodel(this.camera);
     this.rifle.stow = 1;
     this.rifle.onReloadEvent = (e) => {
-      const a = this.ctx.audio;
-      if (e === 'magIn') a.magIn();
-      else if (e === 'rackBack') a.boltBack();
-      else if (e === 'rack') a.boltForward();
-      else if (e === 'done') this.ammo = 30;
+      rifleReloadSound(this.ctx.audio, e);
+      if (e === 'done') this.ammo = 30;
     };
 
     this.buildUI();
@@ -4014,7 +4012,7 @@ export class StreetScene implements GameScene {
       return;
     }
     if (this.ammo <= 0) {
-      if (r.startReload()) audio.magOut();
+      r.startReload();
       return;
     }
     if (!input.mouseHeld || !input.pointerLocked || this.rifleCd > 0) return;
@@ -4110,13 +4108,13 @@ export class StreetScene implements GameScene {
       this.pistolReload -= dt;
       if (this.pistolReload <= 0) {
         this.pistolAmmo = PISTOL_MAG;
-        audio.magIn();
+        audio.reloadSound('pistol-mag-in');
       }
     }
     if (this.leanK < 0.97 || this.pistolReload > 0 || !input.mouseHeld || !input.pointerLocked || this.pistolCd > 0) return;
     if (this.pistolAmmo <= 0) {
       this.pistolReload = 1.15;
-      audio.magOut();
+      audio.reloadSound('pistol-mag-out');
       return;
     }
     this.pistolCd = 0.14;
@@ -4138,7 +4136,7 @@ export class StreetScene implements GameScene {
     this.particles.tracer(muzzle, end, 0xffe6b0);
     if (this.pistolAmmo <= 0) {
       this.pistolReload = 1.15;
-      audio.magOut();
+      audio.reloadSound('pistol-mag-out');
     }
   }
 

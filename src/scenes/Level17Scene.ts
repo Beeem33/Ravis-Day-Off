@@ -1,3 +1,4 @@
+import { uziReloadSounds } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
@@ -1128,8 +1129,8 @@ export class Level17Scene extends CombatScene<Level17Data> {
     this.reticle.classList.add('on');
     if (!instant) {
       this.ctx.audio.itemGet();
-      this.later(0.78, () => this.ctx.audio.slideRack());
-      this.later(0.86, () => this.ctx.audio.slideRack());
+      this.later(0.78, () => this.ctx.audio.reloadSound('uzi-bolt-forward'));
+      this.later(0.86, () => this.ctx.audio.reloadSound('uzi-bolt-forward', 0.8));
     } else {
       for (const u of this.level.crate.uzis) u.visible = false;
     }
@@ -1237,18 +1238,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
     if (this.uzis.reloadT >= 0) return;
     this.uzis.startReload();
     this.reloadPending = true;
-    const a = this.ctx.audio;
-    // On the viewmodel's beats: the empties out, the fresh pair slammed home, then each knob
-    // dragged back on the other gun's sight and let go
-    const R = DualUziViewmodel.RELOAD;
-    const B = DualUziViewmodel.BEAT;
-    this.later(R * B.drop, () => a.magStrike());
-    this.later(R * B.slam, () => a.magStrike());
-    this.later(R * (B.slam + 0.025), () => a.magStrike());
-    this.later(R * (B.hookR + 0.02), () => a.boltBack());
-    this.later(R * B.rackR, () => a.boltForward());
-    this.later(R * (B.hookL + 0.02), () => a.boltBack());
-    this.later(R * B.rackL, () => a.boltForward());
+    uziReloadSounds(this.ctx.audio, (s, then) => this.later(s, then), DualUziViewmodel.RELOAD, DualUziViewmodel.BEAT);
     this.updateAmmoHud();
   }
 

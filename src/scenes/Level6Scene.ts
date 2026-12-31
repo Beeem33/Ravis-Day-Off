@@ -1,3 +1,4 @@
+import { rackSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import { Colognes } from '../entities/Colognes';
 import * as CANNON from 'cannon-es';
@@ -1401,7 +1402,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
         this.hud.setPrompt(null);
         this.takeGun();
         this.arsenal.equip('rifle', 1);
-        this.ctx.audio.boltBack();
+        rackSound(this.ctx.audio, 'rifle');
       }
     }
   }
@@ -1432,7 +1433,7 @@ export class Level6Scene extends CombatScene<Level6Data> {
     this.takeGun();
     this.arsenal.equip('rifle', 0.85);
     audio.magIn();
-    audio.boltBack();
+    rackSound(audio, 'rifle');
     // Cut the slow fall of his hands short: they are on the gun now
     this.afterT = Math.max(this.afterT, 0.6);
     this.slowRamp = true;

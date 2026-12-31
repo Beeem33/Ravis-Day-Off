@@ -1,3 +1,4 @@
+import { pistolReloadSound, rifleReloadSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import { CameraFX } from '../core/CameraFX';
 import * as CANNON from 'cannon-es';
@@ -16,9 +17,12 @@ import { Volley, type PelletHit, type VolleySettle } from '../scenes/Volley';
 /**
  * 'shotgun' is Shotgun V2, the pump gun Sanjay hands him (it replaced the
  * old one everywhere); 'quad' Calamity Company's quad-barrel out of the lab
- * crate, which shares its slot (2 goes back and forth between the two).
+ * crate, which has a number of its own (2 and 6: see quadKey).
  */
 export type Gun = 'pistol' | 'shotgun' | 'rifle' | 'quad';
+
+/** The number keys the slots are on. */
+const SLOT_KEYS = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8'];
 
 /**
  * What Ravi is carrying when a level starts. He keeps everything he picks up:
@@ -106,8 +110,6 @@ export class Arsenal {
   shells = TUBE_SIZE;
   quadShells = QUAD_TUBE;
   rifleAmmo = RIFLE_MAG;
-  /** Which of slot 2's two he last had (2 brings it back; 2 again, the other). */
-  private twoPick: 'shotgun' | 'quad' = 'shotgun';
   /** V2's pattern thrown open by a shot, settling back (0..1). */
   private bloom = 0;
   /** The gun the round being cast right now came out of. */
@@ -163,10 +165,8 @@ export class Arsenal {
     const cam = player.camera;
     this.pistol = new WeaponViewmodel(cam);
     this.pistol.onReloadEvent = (e) => {
-      if (e === 'magOut') audio.magOut();
-      else if (e === 'magDrop') host.dropMagazine(this.pistol.ejectedMagPose());
-      else if (e === 'magIn') audio.magIn();
-      else if (e === 'rack') audio.slideRack();
+      pistolReloadSound(audio, e);
+      if (e === 'magDrop') host.dropMagazine(this.pistol.ejectedMagPose());
       else if (e === 'done') this.ammo = MAG_SIZE;
     };
     this.shotgun = new ShotgunViewmodel(cam);
@@ -176,8 +176,8 @@ export class Arsenal {
       else if (e === 'forward') audio.pumpForward(true);
     };
     this.shotgun.onReloadEvent = (e) => {
-      if (e === 'shellIn') {
-        audio.shellIn();
+      if (e === 'shellTouch') audio.shellIn();
+      else if (e === 'shellIn') {
         this.quadShells = Math.min(QUAD_TUBE, this.quadShells + 1);
       }
     };
@@ -188,19 +188,15 @@ export class Arsenal {
       else if (e === 'forward') audio.pumpForward();
     };
     this.proto.onReloadEvent = (e) => {
-      if (e === 'shellIn') {
-        audio.shellIn();
+      if (e === 'shellTouch') audio.shellIn();
+      else if (e === 'shellIn') {
         this.shells = Math.min(TUBE_SIZE, this.shells + 1);
       }
     };
     this.rifle = new RifleViewmodel(cam);
     this.rifle.onReloadEvent = (e) => {
-      if (e === 'strike') audio.magStrike();
-      else if (e === 'magOut') audio.magOut();
-      else if (e === 'magDrop') this.dropRifleMagazine();
-      else if (e === 'magIn') audio.magIn();
-      else if (e === 'rackBack') audio.boltBack();
-      else if (e === 'rack') audio.boltForward();
+      rifleReloadSound(audio, e);
+      if (e === 'magDrop') this.dropRifleMagazine();
       else if (e === 'done') this.rifleAmmo = RIFLE_MAG;
     };
     for (const g of owned) this.owned.add(g);
@@ -237,17 +233,13 @@ export class Arsenal {
 
   /** Pick one up. `equip` puts it straight in his hands, with no swing. */
   give(g: Gun, equip = false): void {
-    if (g === 'quad') {
-      this.shotgun.useQuad();
-      this.twoPick = 'quad';
-    }
+    if (g === 'quad') this.shotgun.useQuad();
     this.owned.add(g);
     if (equip) this.equip(g);
   }
 
   /** Straight into his hands, everything else stowed (cutscenes, hand-overs). */
   equip(g: Gun, stow = 0): void {
-    if (g === 'shotgun' || g === 'quad') this.twoPick = g;
     this.active = g;
     this.wanted = g;
     for (const v of this.all) v.stow = 1;
@@ -300,20 +292,25 @@ export class Arsenal {
     for (const v of this.all) v.stow = 1;
   }
 
+  /** The quad-barrel's number: 6, clear of everything he has where he has it (8 on the range, where he has the lot; 2 if it's the only shotgun he's got). */
+  get quadKey(): number {
+    return !this.owned.has('shotgun') ? 2 : this.hasUzis && this.hasBlaster ? 8 : 6;
+  }
+
   /** What he's carrying, slot by slot, and which is in hand (or being reached for). */
   inventory(): { items: InventoryItem[]; active: number } {
     const items: InventoryItem[] = [];
     if (this.owned.has('pistol')) items.push({ key: 1, icon: 'pistol', name: 'PISTOL' });
     if (this.owned.has('shotgun')) items.push({ key: 2, icon: 'shotgun', name: 'SHOTGUN V2' });
-    if (this.owned.has('quad')) items.push({ key: 2, icon: 'quad', name: 'QUAD-BARREL' });
     if (this.owned.has('rifle')) items.push({ key: 3, icon: 'rifle', name: 'AK-47' });
     if (this.hasKnife) items.push({ key: 4, icon: 'knife', name: 'KARAMBIT' });
     // (both: the Uzis on 5, the blaster on 6)
     if (this.hasUzis) items.push({ key: 5, icon: 'uzi', name: 'DUAL UZIS' });
     if (this.hasBlaster) items.push({ key: this.hasUzis ? 6 : 5, icon: 'blaster', name: 'ALIEN BLASTER' });
-    const sideKey = this.sideWant === 'knife' ? 4 : this.sideWant === 'blaster' && this.hasUzis ? 6 : 5;
-    if (!this.knifeWanted) return { items, active: items.findIndex((i) => i.icon === this.wanted) };
-    return { items, active: items.findIndex((i) => i.key === sideKey) };
+    if (this.owned.has('quad')) items.push({ key: this.quadKey, icon: 'quad', name: 'QUAD-BARREL' });
+    items.sort((a, b) => a.key - b.key);
+    const up = !this.knifeWanted ? this.wanted : this.sideWant === 'uzis' ? 'uzi' : this.sideWant;
+    return { items, active: items.findIndex((i) => i.icon === up) };
   }
 
   /** The panel on the left: what's in which slot, and the grenades. */
@@ -322,33 +319,13 @@ export class Arsenal {
     showInventory(items, active, this.grenades);
   }
 
-  private select(key: number): void {
-    if (key === 4 || key === 5 || key === 6) {
-      this.knifeWanted = true;
-      this.sideWant = key === 4 ? 'knife' : key === 6 ? 'blaster' : this.hasUzis ? 'uzis' : 'blaster';
-    } else if (key === 2) {
-      // Slot 2 holds the shotgun and the quad-barrel, where he has both: the one he had last,
-      // and 2 again with one of them already up (or coming up) for the other
-      const both = this.owned.has('shotgun') && this.owned.has('quad');
-      const up = !this.knifeWanted && (this.wanted === 'shotgun' || this.wanted === 'quad') ? this.wanted : null;
-      let g: 'shotgun' | 'quad' = this.owned.has(this.twoPick) ? this.twoPick : this.owned.has('shotgun') ? 'shotgun' : 'quad';
-      if (both && up) g = up === 'shotgun' ? 'quad' : 'shotgun';
-      this.knifeWanted = false;
-      this.wanted = g;
-      this.twoPick = g;
-    } else {
-      this.knifeWanted = false;
-      this.wanted = key === 1 ? 'pistol' : 'rifle';
-    }
-  }
-
-  /** One of the inventory's items picked (the wheel): exactly that one, slot 2's two told apart. */
+  /** One of the inventory's items picked, by its number or on the wheel. */
   private selectItem(item: InventoryItem): void {
-    if (item.icon === 'shotgun' || item.icon === 'quad') {
-      this.knifeWanted = false;
-      this.wanted = item.icon;
-      this.twoPick = item.icon;
-    } else this.select(item.key);
+    const i = item.icon;
+    this.knifeWanted = i === 'knife' || i === 'blaster' || i === 'uzi';
+    if (i === 'knife' || i === 'blaster') this.sideWant = i;
+    else if (i === 'uzi') this.sideWant = 'uzis';
+    else this.wanted = i;
   }
 
   /** The strongest of the three sights' blends, for the HUD. */
@@ -397,28 +374,11 @@ export class Arsenal {
     const wheel = input.consumeWheel();
     if (o.canSwitch && !o.busy && !held.reloading) {
       let picked = false;
-      if (this.owned.has('pistol') && input.wasPressed('Digit1')) {
-        this.select(1);
-        picked = true;
-      }
-      if ((this.owned.has('shotgun') || this.owned.has('quad')) && input.wasPressed('Digit2')) {
-        this.select(2);
-        picked = true;
-      }
-      if (this.owned.has('rifle') && input.wasPressed('Digit3')) {
-        this.select(3);
-        picked = true;
-      }
-      if (this.hasKnife && input.wasPressed('Digit4')) {
-        this.select(4);
-        picked = true;
-      }
-      if ((this.hasBlaster || this.hasUzis) && input.wasPressed('Digit5')) {
-        this.select(5);
-        picked = true;
-      }
-      if (this.hasBlaster && this.hasUzis && input.wasPressed('Digit6')) {
-        this.select(6);
+      for (const code of SLOT_KEYS) {
+        if (!input.wasPressed(code)) continue;
+        const item = this.inventory().items.find((i) => `Digit${i.key}` === code);
+        if (!item) continue;
+        this.selectItem(item);
         picked = true;
       }
       if (wheel) {

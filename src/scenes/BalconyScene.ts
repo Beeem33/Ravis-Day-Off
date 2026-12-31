@@ -1,3 +1,4 @@
+import { pistolReloadSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import { Controls, keyName } from '../core/Controls';
 import * as CANNON from 'cannon-es';
@@ -206,10 +207,8 @@ export class BalconyScene extends CombatScene<BalconyData> {
 
     this.weapon = new WeaponViewmodel(this.player.camera);
     this.weapon.onReloadEvent = (e) => {
-      if (e === 'magOut') audio.magOut();
-      else if (e === 'magIn') audio.magIn();
-      else if (e === 'rack') audio.slideRack();
-      else if (e === 'done') this.ammo = MAG_SIZE;
+      pistolReloadSound(audio, e);
+      if (e === 'done') this.ammo = MAG_SIZE;
     };
     this.dropKick = new GalleryKick(this.scene, this.player.camera);
     this.dropKick.onEvent = (e) => {

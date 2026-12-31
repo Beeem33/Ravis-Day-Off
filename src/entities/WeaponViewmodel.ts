@@ -2,58 +2,79 @@ import * as THREE from 'three';
 import { BarrelHeat } from '../fx/BarrelHeat';
 import { withGlock } from './GunModels';
 import type { FPSPlayer } from './FPSPlayer';
-import { FirstPersonArms, grip, mixGrip, type Grip } from './RaviVisual';
+import { FirstPersonArms, grip, mixGrip, reframe, type Grip, type HandShape } from './RaviVisual';
+import { gripAlong, gripKey } from './HandTrack';
 
 /**
  * How Ravi's hands sit on the two box anchors below (each in the box's own
- * frame): the shooting hand wrapped round the grip, trigger finger in the
- * guard; the support hand cupped under it, thumb along the frame.
- *
- * The shooting hand is fitted to the Glock's own geometry: the web of the
- * hand high under the back of the slide, the trigger finger laid along the
- * right of the frame and bent in at the middle joint so its pad is on the
- * face of the trigger, the other three wrapped across the front strap under
- * the guard, the thumb along the left side. It used to sit a hand's depth
- * too low, the finger hooked under the guard and out the other side.
+ * frame). They're fitted to the Glock's own skin, not placed by eye: every
+ * joint closed till the pad of the finger is resting on the metal, the web of
+ * the hand up against the backstrap, the finger's tip through the guard to the
+ * trigger, the thumb along the frame. (It's a big pistol for his hands: the
+ * fingers get round to the front strap and no further. The old hold had them
+ * all the way round because the palm was a centimetre and a half inside it.)
  */
-export const GRIP_R = grip([0.0128, -0.0058, 0.0717], [0.172, 0.077, -0.982], [-0.912, -0.003, -0.411], [0.16, -0.22, 0.34], {
-  fingers: [[-5, 39, 63], [72, 57, 35], [73, 57, 35], [70, 57, 35]],
-  thumb: [0.2, -0.09, 0.1],
-  spread: 3.4
-});
+const HOLD_R: HandShape = { fingers: [[1, 0, 2], [1, 54, 33], [-9, 60, 28], [-2, 12, 14]], thumb: [0.74, -0.44, -0.52], spread: -1.2, splay: [0, -11, -4, 5] };
+export const GRIP_R = grip([0.0323, 0.0354, 0.0995], [0.0447, -0.1357, -0.9897], [-0.9964, -0.0769, -0.0344], [0.16, -0.22, 0.34], HOLD_R);
 /**
  * The shooting hand aimed one-handed: the same hold on the grip, but the
  * forearm running straight back to his right shoulder along the arm, the
  * elbow all but locked.
  */
-const GRIP_R_AIM = grip([0.0128, -0.0058, 0.0717], [0.172, 0.077, -0.982], [-0.912, -0.003, -0.411], [0.34, -0.3, 0.9], {
-  fingers: [[-5, 39, 63], [72, 57, 35], [73, 57, 35], [70, 57, 35]],
-  thumb: [0.2, -0.09, 0.1],
-  spread: 3.4
-});
+const GRIP_R_AIM: Grip = { ...GRIP_R, toward: new THREE.Vector3(0.34, -0.3, 0.9).normalize() };
 /** The shooting hand open, reaching for the pistol on the desk: same wrist, fingers out. */
-const GRIP_R_OPEN = grip([0.0128, -0.0058, 0.0717], [0.172, 0.077, -0.982], [-0.912, -0.003, -0.411], [0.16, -0.22, 0.34], {
-  fingers: [[2, 8, 6], [4, 9, 6], [6, 10, 8], [8, 12, 9]],
-  thumb: [-0.25, -0.35, 0],
-  spread: 7
+const GRIP_R_OPEN: Grip = { ...GRIP_R, shape: { fingers: [[2, 8, 6], [4, 9, 6], [6, 10, 8], [8, 12, 9]], thumb: [-0.25, -0.35, 0], spread: 7 } };
+/** The support hand: round the front of the other one's fingers, its thumb forward along the frame under the trigger guard. */
+const GRIP_L = grip([-0.0547, -0.0145, 0.067], [0.3464, 0.0354, -0.9374], [0.9135, 0.2147, 0.3456], [-0.2, -0.2, 0.26], {
+  fingers: [[68, 97, 52], [75, 99, 54], [76, 102, 55], [78, 83, 46]],
+  thumb: [-0.05, 0.32, -0.35],
+  spread: 2.9,
+  splay: [2, 1, 1, -3]
 });
-const GRIP_L = grip([-0.057, -0.012, 0.074], [0.458, 0.186, -0.87], [0.958, 0.083, 0.2], [-0.2, -0.2, 0.26], {
-  fingers: [[45, 60, 30], [50, 62, 30], [55, 64, 32], [60, 66, 34]],
-  thumb: [0.2, 0.15, 0.1]
+/**
+ * The fresh magazine in his left hand, in the magazine's own frame: the foot
+ * of it in his palm, his fingers up the front of it and his thumb up the side.
+ * Then the same with the hand laid open, to clear the other hand's fingers as
+ * it goes up the grip, and the last of the way home on the flat of his palm.
+ */
+const GRIP_MAG = grip([0.0067, -0.1249, 0.1364], [-0.2191, -0.151, -0.9639], [-0.1009, 0.9862, -0.1316], [0.94, -0.33, -0.06], {
+  fingers: [[96, 1, 0], [79, 3, 1], [72, 5, 0], [62, 3, 4]],
+  thumb: [0.27, 0.9, -0.67],
+  spread: 2.3,
+  splay: [32, 11, 14, 22]
+});
+const GRIP_MAG_PUSH = grip([0.0101, -0.1258, 0.1314], [-0.2704, -0.1469, -0.9515], [-0.1328, 0.9845, -0.1143], [0.94, -0.33, -0.06], {
+  fingers: [[35, 20, 11], [31, 36, 18], [25, 40, 19], [28, 10, 6]],
+  thumb: [0, 0.15, 0.1],
+  spread: -2.4,
+  splay: [-2, -2, -1, 4]
 });
 /**
  * The support hand racking the slide, in the gun's own frame with the slide
  * home: over the top from the left, palm on the back of the slide, the four
- * fingers wrapped down its right side across the rear serrations, the thumb
- * down the left. It rides the slide back and forward as it is hauled. The
+ * fingers down its right side across the rear serrations, the thumb hooked
+ * behind it. It rides the slide back and forward as it is hauled. The
  * forearm runs in at 45° to the back of the hand, not square to it, so the
  * wrist is cocked over the slide rather than folded down onto it.
  */
-const GRIP_RACK = grip([-0.071, 0.115, 0.051], [0.938, -0.218, 0.268], [-0.316, -0.948, -0.034], [-0.907, -0.309, 0.286], {
-  fingers: [[31, 59, 30], [38, 59, 30], [34, 59, 30], [27, 59, 30]],
-  thumb: [0.14, 1, 0.2],
-  spread: -8
+const GRIP_RACK = grip([-0.0704, 0.0928, 0.0764], [0.983, 0.0956, -0.1569], [0.1474, -0.9202, 0.3626], [-0.907, -0.309, 0.286], {
+  fingers: [[87, 0, 0], [80, 9, 0], [67, 16, 0], [52, 11, 4]],
+  thumb: [0.19, 0.52, 0.2],
+  spread: 0.6,
+  splay: [10, 7, 15, 23]
 });
+/** On its way between the bottom of the grip and the top of the slide: out round the left of the pistol, open (never through it). */
+const GRIP_ROUND = grip([-0.158, 0.0, 0.1], [0.4, 0.3, -0.86], [0.85, -0.25, 0.4], [-0.5, -0.75, 0.4], {
+  fingers: [[20, 25, 12], [22, 27, 13], [25, 30, 14], [28, 32, 15]],
+  thumb: [0, 0.15, 0.1],
+  spread: 3
+});
+/** A hand laid open, coming on to something or just off it. */
+const OPEN: HandShape = { fingers: [[20, 22, 12], [22, 24, 13], [24, 26, 14], [27, 28, 15]], thumb: [0, 0.15, 0.1], spread: 3 };
+/** 'magTouch': the fresh magazine going up into the well. 'slideBack': the slide starting to move. */
+export type PistolReloadEvent = 'magOut' | 'magDrop' | 'magTouch' | 'magIn' | 'slideBack' | 'rack' | 'done';
+/** Which way his left elbow hangs (camera space). */
+const ELBOW = new THREE.Vector3(-0.55, -1, 0.15);
 
 /**
  * WeaponViewmodel — Ravi's sidearm, a modelled Glock 17 (models/glock.glb)
@@ -136,8 +157,9 @@ export class WeaponViewmodel {
   private arms: FirstPersonArms;
   private static _m = new THREE.Matrix4();
   private static _q = new THREE.Quaternion();
-  /** Hook for the scene: 'magOut' | 'magDrop' | 'magIn' | 'rack' | 'done'. */
-  onReloadEvent: ((e: 'magOut' | 'magDrop' | 'magIn' | 'rack' | 'done') => void) | null = null;
+  private static readonly _one = new THREE.Vector3(1, 1, 1);
+  /** Hook for the scene: every beat of the reload as it comes. */
+  onReloadEvent: ((e: PistolReloadEvent) => void) | null = null;
   /**
    * His right shoulder, in camera space, while it isn't where it usually is:
    * a cutscene reaching low and far (a pistol on the floor) drops it so the
@@ -170,7 +192,7 @@ export class WeaponViewmodel {
     return true;
   }
 
-  private reloadEvent(name: 'magOut' | 'magDrop' | 'magIn' | 'rack' | 'done'): void {
+  private reloadEvent(name: PistolReloadEvent): void {
     if (this.reloadFired.has(name)) return;
     this.reloadFired.add(name);
     this.onReloadEvent?.(name);
@@ -252,6 +274,7 @@ export class WeaponViewmodel {
       // Hand cups the baseplate the whole way in
       this.supportHand.position.copy(this.magazine.position).add(new THREE.Vector3(-0.005, -0.14, 0.085));
       this.supportHand.rotation.set(0, 0, 0.2);
+      if (t > 0.845) this.reloadEvent('magTouch');
       if (k > 0.98) this.reloadEvent('magIn');
     } else if (t < 1.18) {
       // Seated: roll upright, slap the baseplate, gun jolts
@@ -271,6 +294,7 @@ export class WeaponViewmodel {
       this.slidePull = pull;
       this.supportHand.position.set(-0.02, 0.085, 0.0 + pull * 0.06);
       this.supportHand.rotation.set(0, 0, 0);
+      if (t > 1.21) this.reloadEvent('slideBack');
       if (k > 0.55) this.reloadEvent('rack');
     } else {
       // Hand back to the support grip, done
@@ -287,29 +311,41 @@ export class WeaponViewmodel {
   }
 
   /**
-   * The support hand's grip this frame, in its box's frame: cupped under the
-   * shooting hand, except through the rack, where it goes over onto the
-   * slide, holds it all the way back and forward, and comes off again.
+   * The support hand's grip this frame, in its box's frame: round the shooting
+   * hand, except from when it comes back into sight with the fresh magazine.
+   * Then it's holding the magazine wherever that goes, opens as it goes home,
+   * goes out round the gun and over onto the slide, holds that all the way
+   * back and forward, and comes off round the side again.
    */
   private leftGrip(): Grip {
-    if (!this.reloading) return GRIP_L;
     const t = this.reloadT;
-    const ease = (x: number) => x * x * (3 - 2 * x);
+    if (!this.reloading || t < 0.66) return GRIP_L;
     const c01 = (x: number) => Math.min(1, Math.max(0, x));
-    const k = t < 1.18 ? ease(c01((t - 1.0) / 0.18)) : t < 1.43 ? 1 : 1 - ease(c01((t - 1.43) / 0.18));
-    if (k <= 0) return GRIP_L;
-    // Gun frame into the box's, the wrist carried back with the slide
+    const arm = (g: Grip): Grip => ({ ...g, toward: this.arms.ready ? this.arms.forearm('l', this.gun, g.wrist, ELBOW) : g.toward });
+    this.magazine.updateMatrix();
+    const mag = (open: number): Grip => arm(reframe(open <= 0 ? GRIP_MAG : open >= 1 ? GRIP_MAG_PUSH : mixGrip(GRIP_MAG, GRIP_MAG_PUSH, open), this.magazine.matrix));
+    const off = (g0: Grip, x: number, y: number, z: number, shape = OPEN): Grip => ({ ...g0, wrist: g0.wrist.clone().add(new THREE.Vector3(x, y, z)), shape });
+    // (over the slide with nothing in it, his elbow's dropped again: his arm stays down out of the view)
+    const low = (g0: Grip, k: number): Grip => ({ ...g0, toward: g0.toward.clone().lerp(arm(g0).toward, k).normalize() });
+    let g: Grip;
+    if (t < 1.0) {
+      // (open by the time his fingers would be at the other hand's)
+      const k = c01((this.magazine.position.y + 0.125) / 0.065);
+      g = mag(k * k * (3 - 2 * k));
+    } else if (t < 1.18) {
+      // Off the foot of it, out round the side, and down onto the slide from above
+      const home = mag(1);
+      g = gripAlong([gripKey(1.0, home), gripKey(1.035, arm(off(home, -0.045, -0.035, 0.005))), gripKey(1.075, arm(GRIP_ROUND)), gripKey(1.112, low(off(GRIP_RACK, -0.1, 0.05, 0.004), 1)), gripKey(1.145, low(off(GRIP_RACK, -0.008, 0.034, 0.004), 0.6)), gripKey(1.18, GRIP_RACK)], t);
+    }
+    else if (t < 1.43) g = { ...GRIP_RACK, wrist: GRIP_RACK.wrist.clone().setZ(GRIP_RACK.wrist.z + this.slide.position.z) };
+    else {
+      const home = reframe(GRIP_L, WeaponViewmodel._m.compose(this.handHome, WeaponViewmodel._q.setFromEuler(new THREE.Euler(0, 0, 0.4)), WeaponViewmodel._one));
+      // (his fingers lift off the far side of it before his hand goes anywhere)
+      g = gripAlong([gripKey(1.43, GRIP_RACK), gripKey(1.455, low(off(GRIP_RACK, 0.004, 0.022, 0.01), 0.3)), gripKey(1.495, low(off(GRIP_RACK, -0.115, 0.045, 0.014), 1)), gripKey(1.54, arm(GRIP_ROUND)), gripKey(1.58, off(home, -0.045, -0.012, -0.012)), gripKey(1.615, home)], t);
+    }
+    // Out of the gun's frame into the box's
     this.supportHand.updateMatrix();
-    const m = WeaponViewmodel._m.copy(this.supportHand.matrix).invert();
-    const q = WeaponViewmodel._q.setFromRotationMatrix(m);
-    const rack: Grip = {
-      wrist: GRIP_RACK.wrist.clone().setZ(GRIP_RACK.wrist.z + this.slide.position.z).applyMatrix4(m),
-      along: GRIP_RACK.along.clone().applyQuaternion(q),
-      palm: GRIP_RACK.palm.clone().applyQuaternion(q),
-      toward: GRIP_RACK.toward.clone().applyQuaternion(q),
-      shape: GRIP_RACK.shape
-    };
-    return k >= 1 ? rack : mixGrip(GRIP_L, rack, k);
+    return reframe(g, WeaponViewmodel._m.copy(this.supportHand.matrix).invert());
   }
 
   /**

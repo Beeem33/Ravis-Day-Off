@@ -1,3 +1,4 @@
+import { uziReloadSounds } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
@@ -4171,16 +4172,7 @@ export class TopFloorScene extends CombatScene<TopFloorData> {
     if (this.uzis.reloadT >= 0) return;
     this.uzis.startReload();
     this.reloadPending = true;
-    const a = this.ctx.audio;
-    const T = DualUziViewmodel.RELOAD;
-    const B = DualUziViewmodel.BEAT;
-    this.later(T * B.drop, () => a.magStrike());
-    this.later(T * B.slam, () => a.magStrike());
-    this.later(T * (B.slam + 0.025), () => a.magStrike());
-    this.later(T * (B.hookR + 0.02), () => a.boltBack());
-    this.later(T * B.rackR, () => a.boltForward());
-    this.later(T * (B.hookL + 0.02), () => a.boltBack());
-    this.later(T * B.rackL, () => a.boltForward());
+    uziReloadSounds(this.ctx.audio, (s, then) => this.later(s, then), DualUziViewmodel.RELOAD, DualUziViewmodel.BEAT);
   }
 
   // ================================================================ every frame

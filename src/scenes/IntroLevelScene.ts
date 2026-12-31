@@ -1,3 +1,4 @@
+import { pistolReloadSound } from '../core/ReloadSounds';
 import { TOUCH } from '../core/Touch';
 import * as THREE from 'three';
 import { Colognes } from '../entities/Colognes';
@@ -247,10 +248,8 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     this.weapon = new WeaponViewmodel(this.player.camera);
     this.weapon.stow = 1; // still in the drawer
     this.weapon.onReloadEvent = (e) => {
-      if (e === 'magOut') audio.magOut();
-      else if (e === 'magIn') audio.magIn();
-      else if (e === 'rack') audio.slideRack();
-      else if (e === 'done') this.ammo = MAG_SIZE;
+      pistolReloadSound(audio, e);
+      if (e === 'done') this.ammo = MAG_SIZE;
     };
     // Middle-finger emote (T toggles it; reloading puts the hand back to work)
     this.emote = new EmoteViewmodel(this.player.camera);

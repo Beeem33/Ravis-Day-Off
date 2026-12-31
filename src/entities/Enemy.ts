@@ -3659,8 +3659,14 @@ export class Enemy {
     }
   }
 
+  /** Brought up to date since this was last put back to false (LaidOut: a body nobody's looking after hangs where it was). */
+  seen = false;
+  /** How fast what he's lying on is going: he's still if he's still on that. */
+  readonly ground = new THREE.Vector3();
+
   private updateDead(dt: number): void {
     if (this.ragdoll.length === 0) return;
+    this.seen = true;
     if (this.settled) {
       // Asleep; only sync if something woke them (a bullet, a body landing on them)
       if (!this.ragdoll.some((r) => r.body.sleepState !== CANNON.Body.SLEEPING)) return;
@@ -3682,7 +3688,8 @@ export class Enemy {
       const bq = Enemy.between ? body.interpolatedQuaternion : body.quaternion;
       container.position.set(bp.x, bp.y, bp.z);
       container.quaternion.set(bq.x, bq.y, bq.z, bq.w);
-      speed += v + body.angularVelocity.length() * 0.5;
+      const g = this.ground;
+      speed += Math.hypot(body.velocity.x - g.x, body.velocity.y - g.y, body.velocity.z - g.z) + body.angularVelocity.length() * 0.5;
     }
     if (this.gunBody) {
       const g = this.gunBody;
@@ -3718,6 +3725,28 @@ export class Enemy {
     if (this.hitman) this.poseHitman(0);
   }
 
+  /**
+   * Lying still on something that moves (LaidOut takes him along with it), or
+   * not any more. The deck's a moving body to the physics, and one of those
+   * wakes whatever's asleep on it, every step: carried by the one and pushed
+   * by the other he hopped along above it. So it doesn't touch him till he's
+   * stirred. `gun`: the one he dropped as well, if it's on it with him.
+   */
+  ride(on: boolean, gun = false): void {
+    if (on === this.riding) return;
+    this.riding = on;
+    for (const { body } of this.ragdoll) {
+      body.collisionFilterMask = on ? 0 : 1;
+      if (on) body.sleep();
+    }
+    const g = this.gunBody;
+    if (!g || (on && !gun)) return;
+    g.collisionFilterMask = on ? 0 : -1;
+    if (on) g.sleep();
+    else g.wakeUp();
+  }
+  private riding = false;
+
   /** The gun he dropped, if he did. */
   get dropped(): CANNON.Body | null {
     return this.gunBody;
@@ -3736,6 +3765,7 @@ export class Enemy {
   wakeCorpse(): void {
     if (!this.ragdoll.length) return;
     this.unpark();
+    this.ride(false);
     for (const { body } of this.ragdoll) body.wakeUp();
     this.gunBody?.wakeUp();
     this.settled = false;
@@ -3950,7 +3980,7 @@ export class Enemy {
    * Come to rest. The bodies STAY in the world (asleep, so they cost
    * nothing) — a corpse can still be shot and will jolt, bleed and shift.
    */
-  private settle(): void {
+  settle(): void {
     this.settled = true;
     for (const { body } of this.ragdoll) body.sleep();
     if (this.gunBody && this.gunBody.velocity.length() < 0.4) this.gunBody.sleep();

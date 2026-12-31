@@ -208,6 +208,12 @@ export class RangeMeleeReact {
     for (const e of [...this.on.keys()]) this.forget(e);
   }
 
+  /** What he's on has moved, and he's been moved with it: so has the floor he thinks he's on. */
+  shift(e: Enemy, by: THREE.Vector3): void {
+    const r = this.on.get(e);
+    if (r) r.floorY += by.y;
+  }
+
   /** The knife's gone in: `push` the blow (world), `from` where Ravi is. */
   start(e: Enemy, kind: CutReact, push: THREE.Vector3, from: THREE.Vector3, deferred = false): boolean {
     if (this.on.has(e)) return false;

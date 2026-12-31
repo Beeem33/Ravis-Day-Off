@@ -541,6 +541,7 @@ export class BloodDecalSystem {
     return idx;
   }
 
+  private static readonly feel = new THREE.Raycaster();
   private swept = 0;
   /** Whatever's on something that isn't there any more goes too: `gone` asked of a few of them each time. */
   sweep(gone: (p: THREE.Vector3) => boolean, n = 40): void {
@@ -650,7 +651,19 @@ export class BloodDecalSystem {
     }
 
     const list = (this.scene.userData.bloodOn as (() => THREE.Object3D[]) | undefined)?.();
-    const on = (surface as THREE.Mesh | undefined)?.isMesh ? surface! : null;
+    let on = (surface as THREE.Mesh | undefined)?.isMesh ? surface! : null;
+    // (a drip, a trail: only where it is. On a lift's deck it's to go with the deck)
+    if (!on && list && kind !== 'bullethole') {
+      const r = BloodDecalSystem.feel;
+      r.layers.enableAll();
+      r.set(mesh.position.clone().addScaledVector(n, 0.12), n.clone().negate());
+      r.far = 0.3;
+      const h = r.intersectObjects(list.filter((o) => o.userData.carry), false)[0];
+      if (h && !h.object.userData.enemy && !h.object.userData.glass) {
+        if (h.object.userData.noDecal) return;
+        on = h.object;
+      }
+    }
     const carry = (on?.userData.carry as THREE.Object3D | undefined) ?? null;
     const rough = !!on?.userData.projectDecals;
     const { x: sx, y: sy } = mesh.scale;

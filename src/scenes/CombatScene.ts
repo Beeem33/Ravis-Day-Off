@@ -715,23 +715,100 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
         },
         wounded: (e, kind, box, local, out, hands) => this.staggerBlood().start(e, kind, box, local, out, hands),
         bleed: (at) => {
-          const y = this.surfaceBelow(at, 3)?.point.y ?? at.y - 0.9;
-          this.decals?.place('blood', new THREE.Vector3(at.x, y + 0.012, at.z), new THREE.Vector3(0, 1, 0), 0.3 + Math.random() * 0.25);
+          const s = this.surfaceBelow(at, 3);
+          if (s && !s.object.userData.noDecal) this.decals?.place('blood', s.point, s.normal, 0.3 + Math.random() * 0.25, undefined, 1, s.object);
         }
       });
     }
     return this.staggers;
   }
 
+  /** What each man dying on his feet is stood on, if it's something that moves, and where it was. */
+  private footings = new Map<Enemy, { on: THREE.Object3D | null; at: THREE.Vector3; look: number; none: number; stood: boolean }>();
+  private static readonly _cd = new THREE.Vector3();
+  /**
+   * The men dying on their feet go with what they're stood on: a lift's deck
+   * goes and they went on dying where it had been, on the air. Cut loose, or
+   * gone from under them any other way, and they drop.
+   */
+  private carryDying(dt: number): void {
+    const men = [...(this.staggers?.men ?? []), ...(this.mvReacts?.men ?? [])];
+    for (const e of this.footings.keys()) if (!men.includes(e)) this.footings.delete(e);
+    for (const e of men) {
+      let f = this.footings.get(e);
+      if (!f) this.footings.set(e, (f = { on: null, at: new THREE.Vector3(), look: 0, none: 0, stood: false }));
+      if (f.on) {
+        if (!f.on.parent || this.wrecked(f.on)) {
+          this.dropOff(e);
+          continue;
+        }
+        const now = f.on.getWorldPosition(new THREE.Vector3());
+        const by = CombatScene._cd.subVectors(now, f.at);
+        if (by.lengthSq() > 1e-10) {
+          e.position.add(by);
+          this.staggers?.shift(e, by);
+          this.mvReacts?.shift(e, by);
+          f.at.copy(now);
+        }
+      }
+      f.look -= dt;
+      if (f.look > 0) continue;
+      f.look = 0.1;
+      const h = this.footOn(e.position);
+      if (!h) {
+        // (twice running: not just a crack between two boards. And never in a level whose floor can't be found at all)
+        if (f.stood && ++f.none >= 2) this.dropOff(e);
+        continue;
+      }
+      f.none = 0;
+      f.stood = true;
+      const on = (h.object.userData.carry as THREE.Object3D | undefined) ?? null;
+      if (on !== f.on) {
+        f.on = on;
+        on?.getWorldPosition(f.at);
+      }
+    }
+  }
+
+  /** Nothing under him: down he goes, in whatever shape he's in. */
+  private dropOff(e: Enemy): void {
+    this.footings.delete(e);
+    const at = e.position.clone().setY(e.position.y + 1.1);
+    this.staggers?.forget(e);
+    this.mvReacts?.forget(e);
+    e.ragdollFromPose = true;
+    e.ragdollKeepBends = true;
+    e.die(at, new THREE.Vector3(0, -1, 0), this.world, 'torso', 0.05, { wound: false });
+    this.levelGore?.afterDeath(e);
+  }
+
   /** The floor at a man's feet there, a step up or down allowed for (null: a drop, or a wall's top). */
   private floorUnder(p: THREE.Vector3): number | null {
-    return this.surfaceBelow(new THREE.Vector3(p.x, p.y + 0.55, p.z), 1.2)?.point.y ?? null;
+    return this.footOn(p)?.point.y ?? null;
   }
+
+  /** What a man's feet are on there: the first level thing down from his knees (past anything he couldn't stand on: a gun's legs, a sloping edge). */
+  private footOn(p: THREE.Vector3): THREE.Intersection | null {
+    this.raycaster.set(new THREE.Vector3(p.x, p.y + 0.6, p.z), CombatScene.FOOT_DOWN);
+    this.raycaster.far = 1.25;
+    // (drawn or not: the ones a long way off up a lift shaft aren't)
+    this.raycaster.layers.enableAll();
+    const hits = this.raycaster.intersectObjects(this.level.shootables, false);
+    this.raycaster.layers.set(0);
+    for (const h of hits) {
+      const u = h.object.userData;
+      if (u.enemy || u.glass || u.noStand) continue;
+      if (CombatScene._cd.copy(h.face?.normal ?? CombatScene.FOOT_UP).transformDirection(h.object.matrixWorld).y > 0.5) return h;
+    }
+    return null;
+  }
+  private static readonly FOOT_DOWN = new THREE.Vector3(0, -1, 0);
+  private static readonly FOOT_UP = new THREE.Vector3(0, 1, 0);
 
   /** A wall, a desk or a drop between him and where he's lurching to. */
   private staggerBlocked(a: THREE.Vector3, b: THREE.Vector3): boolean {
     if (this.wallBetween(a, b)) return true;
-    const floor = this.surfaceBelow(new THREE.Vector3(b.x, a.y + 0.6, b.z), 1.2);
+    const floor = this.footOn(new THREE.Vector3(b.x, a.y, b.z));
     return !floor || Math.abs(floor.point.y - a.y) > 0.35;
   }
 
@@ -960,6 +1037,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   /** Every frame, after the level's own update: the gore's loose limbs and bleeding stumps, and the men staggering. */
   afterUpdate(dt: number): void {
     this.levelGore?.update(dt);
+    this.carryDying(dt);
     this.staggers?.update(dt);
     this.mvReacts?.update(dt);
     this.bleeders?.update(dt);

@@ -66,6 +66,9 @@ interface Dying {
   /** When he next looks ahead for a wall, and the floor he last found under him. */
   nextLook: number;
   floorY: number;
+  /** When he next feels for the edge of what he's on; and whether his next step's off it. */
+  nextEdge: number;
+  edge: boolean;
   /** When he next makes a sound (seconds into his dying). */
 }
 
@@ -209,6 +212,16 @@ export class RangeDeaths {
 
   reset(): void {
     for (const e of [...this.dying.keys(), ...this.crawling.keys()]) this.forget(e);
+  }
+
+  /** What he's on has moved, and he's been moved with it: so has the floor he thinks he's on. */
+  shift(e: Enemy, by: THREE.Vector3): void {
+    const d = this.dying.get(e);
+    if (d) d.floorY += by.y;
+    const c = this.crawling.get(e);
+    if (!c) return;
+    c.y0 += by.y;
+    c.bledAt.add(by);
   }
 
   /** Stood back up out of a crawl, for whatever has hold of him now. */
@@ -452,6 +465,8 @@ export class RangeDeaths {
       deferred,
       nextLook: 0,
       floorY: e.position.y,
+      nextEdge: 0,
+      edge: false
     };
     d.legs = this.plan(d, flat);
     // Reeling back from it straight off: the round's shove behind it
@@ -604,6 +619,13 @@ export class RangeDeaths {
     // ---- Where he goes: shoved back by the round, then lurching off, then nowhere
     const pos = e.position;
     d.push.multiplyScalar(Math.exp(-dt * 7));
+    // (a small deck with a drop all round it: whichever way he's going, no further than the edge)
+    if (this.o.blocked && this.o.floor && t >= d.nextEdge) {
+      d.nextEdge = t + 0.08;
+      const go = RangeDeaths._b.copy(d.travel).multiplyScalar(groundSpeed(Math.max(d.w, 0.2))).add(d.push).setY(0);
+      d.edge = this.o.floor(RangeDeaths._c.copy(pos).addScaledVector(go.normalize(), 0.42)) === null;
+      if (d.edge) d.push.set(0, 0, 0);
+    }
     pos.addScaledVector(d.push, dt);
     pos.y += (d.floorY - pos.y) * Math.min(1, dt * 10);
     // The stretch of his stagger he's in, and how far through it
@@ -650,7 +672,8 @@ export class RangeDeaths {
       const look = RangeDeaths._w.copy(leg.face).applyAxisAngle(RangeDeaths._a.set(0, 1, 0), 0.4 * wob + 0.6 * weave).add(pos);
       e.faceToward(look, dt, leg.kind === 'reel' ? 4 : 2);
     }
-    d.w += (want - d.w) * Math.min(1, dt * 5);
+    if (d.edge) want = 0;
+    d.w += (want - d.w) * Math.min(1, dt * (d.edge ? 14 : 5));
     const w = d.w;
     e.setWalk(w);
     // Which way that is, to him (his frame: + to his right, π straight back)
@@ -660,7 +683,7 @@ export class RangeDeaths {
     // The ground the stride covers (strideBlend eases after setWalk; this follows it closely enough): a
     // little less going sideways, where the steps are shorter
     const fwd = RangeDeaths._w.set(-Math.sin(e.yaw), 0, -Math.cos(e.yaw));
-    pos.addScaledVector(d.travel, groundSpeed(w) * (0.75 + 0.25 * Math.abs(Math.cos(e.walkDir))) * dt);
+    if (!d.edge) pos.addScaledVector(d.travel, groundSpeed(w) * (0.75 + 0.25 * Math.abs(Math.cos(e.walkDir))) * dt);
     if (this.o.halfW !== undefined && this.o.back !== undefined && this.o.front !== undefined) {
       pos.x = THREE.MathUtils.clamp(pos.x, -this.o.halfW + 0.6, this.o.halfW - 0.6);
       pos.z = THREE.MathUtils.clamp(pos.z, this.o.back + 0.6, this.o.front - 0.6);

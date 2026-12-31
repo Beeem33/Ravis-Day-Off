@@ -629,6 +629,9 @@ export class Level18Scene extends CombatScene<Level18Data> {
       if ((o as THREE.Mesh).isMesh) {
         o.userData.surface = 'metal';
         o.userData.noDecal = true;
+        // (on the lift, and goes with it: so does anybody lying over it. And it's not a floor)
+        o.userData.carry = L.lifts.E.model.group;
+        o.userData.noStand = true;
         L.shootables.push(o);
         this.losTargets.push(o);
       }
@@ -3904,7 +3907,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
         .uzi-ret i.hot{border-color:#ffc878}
         .uzi-ret i.hit{border-color:#ff3131;box-shadow:0 0 6px #ff3131,inset 0 0 3px rgba(255,49,49,.6)}
         body[data-level="17"] .hitmarker{display:none!important}
-        body[data-level="17"] .crosshair.hit span{background:#ff3131;box-shadow:0 0 5px #ff3131}
+        body[data-level="17"] .crosshair.hit span:not(.ch-pl):not(.ch-pr){background:#ff3131;box-shadow:0 0 5px #ff3131}
         body[data-level="17"] .crosshair.hit .ch-ring{background:transparent;border-color:#ff3131}
         body[data-gun="uzi"] .crosshair{display:none}`;
       document.head.appendChild(s);
@@ -3914,7 +3917,7 @@ export class Level18Scene extends CombatScene<Level18Data> {
       s.id = 'l18-css';
       s.textContent = `
         body[data-level="18"] .hitmarker{display:none!important}
-        body[data-level="18"] .crosshair.hit span{background:#ff3131;box-shadow:0 0 5px #ff3131}
+        body[data-level="18"] .crosshair.hit span:not(.ch-pl):not(.ch-pr){background:#ff3131;box-shadow:0 0 5px #ff3131}
         body[data-level="18"] .crosshair.hit .ch-ring{background:transparent;border-color:#ff3131}`;
       document.head.appendChild(s);
     }

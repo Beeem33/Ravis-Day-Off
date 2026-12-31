@@ -87,6 +87,9 @@ export class TrackerTablet {
     this.root.visible = false;
   }
 
+  /** What it's got its fix on. */
+  label = 'EXIT PORTAL';
+
   update(dt: number, want: boolean, at: THREE.Vector3, yaw: number, target: THREE.Vector3, bob: { phase: number; amount: number }): void {
     this.t += dt;
     this.up = Math.max(0, Math.min(1, this.up + (want ? dt * 3.2 : -dt * 4)));
@@ -218,7 +221,7 @@ export class TrackerTablet {
     g.fillText('BEACON SIGNAL', x0, 74);
     g.fillStyle = '#5ae0ff';
     g.font = 'bold 22px monospace';
-    g.fillText('EXIT PORTAL', x0, 100);
+    g.fillText(this.label, x0, 100);
     const coord = (v: number): string => (v >= 0 ? '+' : '-') + Math.abs(Math.round(v)).toString().padStart(3, '0');
     g.font = 'bold 20px monospace';
     g.fillText(`X ${coord(target.x)}`, x0, 132);

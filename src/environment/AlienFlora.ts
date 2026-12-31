@@ -674,7 +674,7 @@ export function leviathan(ground: (x: number, z: number) => number): { geo: THRE
 
 // ================================================================ in the air
 
-const VNOISE = `
+export const VNOISE = `
   float h1(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float vn(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
     return mix(mix(h1(i), h1(i+vec2(1,0)), f.x), mix(h1(i+vec2(0,1)), h1(i+vec2(1,1)), f.x), f.y); }`;

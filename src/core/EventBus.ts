@@ -119,9 +119,11 @@ export const Events = {
   RestartLevel16: 'restart-level16',
   /** Into the cave at the end of the canyon: part two. */
   Level16Cave: 'level16-cave',
+  /** Out of the cave's far end, and it's come down behind him: the sinkhole. */
+  Level16Out: 'level16-out',
   /** {checkpoint: number} — Level 16 part two again: 0 the cave's mouth, 1 past the first chamber. */
   RestartLevel16b: 'restart-level16b',
-  /** {checkpoint: number} — the sinkhole (the test level) again: 0 the way in, then ledge by ledge. */
+  /** {checkpoint: number} — the sinkhole again: 0 the way in, then ledge by ledge. */
   RestartSinkhole: 'restart-sinkhole',
   /** Through the receiver at the end of the cave: Level 17. */
   Level16Complete: 'level16-complete',
@@ -189,6 +191,7 @@ export const LEVELS = [
   { id: 'level15', n: '15', name: 'THE PORTAL ROOM', blurb: 'The suit, the three buttons, the Atom Warper' },
   { id: 'level16', n: '16', name: 'THE FAR SIDE', blurb: 'The station, the tracker, the water, and the thing with the arms' },
   { id: 'level16b', n: '16 PT 2', name: 'THE CAVE', blurb: 'Eggs on the walls, things in the holes, and the way out' },
+  { id: 'sinkhole', n: '16 PT 3', name: 'THE SINKHOLE', blurb: 'Up the great hole by the grabber: grips, gulpers, what lives behind the falls, and the gate home' },
   { id: 'level17', n: '17', name: 'THE B WING', blurb: 'Home through the receiver, the floor stormed, two Uzis and room B-7' },
   { id: 'level18', n: '18', name: 'THE LIFT LOBBY', blurb: 'Nine open lifts up the tower: the barrel, the laser, the crew disco, the control room' },
   { id: 'topfloor', n: '18 PT 3', name: 'THE GLASS FLOOR', blurb: 'One more floor before the roof: a corridor of glass, a helicopter alongside it, and the floor coming down behind' },
@@ -196,9 +199,7 @@ export const LEVELS = [
   { id: 'level19', n: '19', name: 'THE FLYING LOUNGE', blurb: 'Stowed away on the boss\'s plane: the security, the cockpit, the back door' },
   { id: 'level19b', n: '19 PT 2', name: 'FREEFALL', blurb: 'After him, down through the birds, the planes and the FBI' },
   { id: 'level20', n: '20', name: 'THE BOSS', blurb: 'On the beach, in the ring, with his bare hands' },
-  { id: 'level21', n: '21', name: 'THE RIDE HOME', blurb: 'The van floats, the sun goes down, and nobody has to do anything' },
-  // (not part of the running order: only ever started from here)
-  { id: 'sinkhole', n: 'TEST', name: 'THE SINKHOLE', blurb: 'Out of the cave and up the great hole by the grabber: grips, gulpers, and what lives behind the falls' }
+  { id: 'level21', n: '21', name: 'THE RIDE HOME', blurb: 'The van floats, the sun goes down, and nobody has to do anything' }
 ] as const;
 
 export type LevelId = (typeof LEVELS)[number]['id'];

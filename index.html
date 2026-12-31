@@ -62,6 +62,9 @@
     .menu-panel td { padding: 4px 2px; font-size: 13px; }
     .menu-panel td:first-child { color: #6b716e; width: 46%; letter-spacing: 0.14em; }
     /* The credits: long, so its names get the width, and the links under them are small */
+    /* (a short window: the list scrolls, and BACK stays on the screen under it) */
+    .menu-panel.credits { max-height: max(150px, calc(100vh - 380px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #7a1017 transparent; padding-right: 8px; }
+    body.touch .menu-panel.credits { max-height: none; overflow: visible; }
     .menu-panel.credits td { padding: 2px; vertical-align: top; line-height: 1.35; }
     .menu-panel.credits td:first-child { width: 22%; padding-right: 10px; letter-spacing: 0.1em; }
     .menu-panel.credits small { display: block; font-size: 10.5px; letter-spacing: 0.02em; color: #7d8380; overflow-wrap: anywhere; }

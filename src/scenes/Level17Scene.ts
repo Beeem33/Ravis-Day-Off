@@ -712,7 +712,7 @@ export class Level17Scene extends CombatScene<Level17Data> {
         .uzi-ret i.hot{border-color:#ffc878}
         .uzi-ret i.hit{border-color:#ff3131;box-shadow:0 0 6px #ff3131,inset 0 0 3px rgba(255,49,49,.6)}
         body[data-level="17"] .hitmarker{display:none!important}
-        body[data-level="17"] .crosshair.hit span:not(.ch-pl):not(.ch-pr){background:#ff3131;box-shadow:0 0 5px #ff3131}
+        body[data-level="17"] .crosshair.hit span:not(.ch-pl):not(.ch-pr):not(.ch-ring){background:#ff3131;box-shadow:0 0 5px #ff3131}
         body[data-level="17"] .crosshair.hit .ch-ring{background:transparent;border-color:#ff3131}
         body[data-gun="uzi"] .crosshair{display:none}`;
       document.head.appendChild(s);

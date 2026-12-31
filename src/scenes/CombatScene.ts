@@ -18,6 +18,7 @@ import { HitmanVisual } from '../entities/HitmanVisual';
 import { DropKickV2 } from '../entities/DropKickV2';
 import { CUTS, CUT_IMPACT_T, QuickMeleeV2Arms, type CutDef } from '../entities/QuickMeleeV2Arms';
 import { CameraFX } from '../core/CameraFX';
+import { DownLook, type Below } from '../core/DownLook';
 import { QuickMelee } from '../core/QuickMelee';
 import { RangeMeleeReact } from './RangeMeleeReact';
 import { TakedownViewmodel } from '../entities/TakedownViewmodel';
@@ -784,32 +785,23 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
 
   /** The floor at a man's feet there, a step up or down allowed for (null: a drop, or a wall's top). */
   private floorUnder(p: THREE.Vector3): number | null {
-    return this.footOn(p)?.point.y ?? null;
+    return this.footOn(p)?.y ?? null;
   }
 
+  /** What's straight down from anywhere, quickly: for the dead, and those dying on their feet. */
+  private readonly downLook = new DownLook();
+
   /** What a man's feet are on there: the first level thing down from his knees (past anything he couldn't stand on: a gun's legs, a sloping edge). */
-  private footOn(p: THREE.Vector3): THREE.Intersection | null {
-    this.raycaster.set(new THREE.Vector3(p.x, p.y + 0.6, p.z), CombatScene.FOOT_DOWN);
-    this.raycaster.far = 1.25;
-    // (drawn or not: the ones a long way off up a lift shaft aren't)
-    this.raycaster.layers.enableAll();
-    const hits = this.raycaster.intersectObjects(this.level.shootables, false);
-    this.raycaster.layers.set(0);
-    for (const h of hits) {
-      const u = h.object.userData;
-      if (u.enemy || u.glass || u.noStand) continue;
-      if (CombatScene._cd.copy(h.face?.normal ?? CombatScene.FOOT_UP).transformDirection(h.object.matrixWorld).y > 0.5) return h;
-    }
-    return null;
+  private footOn(p: THREE.Vector3): Below | null {
+    return this.downLook.under(this.level.shootables, p.x, p.y + 0.6, p.z, 1.25, CombatScene.noFooting, 0.5);
   }
-  private static readonly FOOT_DOWN = new THREE.Vector3(0, -1, 0);
-  private static readonly FOOT_UP = new THREE.Vector3(0, 1, 0);
+  private static readonly noFooting = (o: THREE.Object3D): boolean => !!(o.userData.enemy || o.userData.glass || o.userData.noStand);
 
   /** A wall, a desk or a drop between him and where he's lurching to. */
   private staggerBlocked(a: THREE.Vector3, b: THREE.Vector3): boolean {
     if (this.wallBetween(a, b)) return true;
     const floor = this.footOn(new THREE.Vector3(b.x, a.y, b.z));
-    return !floor || Math.abs(floor.point.y - a.y) > 0.35;
+    return !floor || Math.abs(floor.y - a.y) > 0.35;
   }
 
   /** Another round into a man staggering off his first: down now, in the shape he's in. */
@@ -1037,6 +1029,8 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   /** Every frame, after the level's own update: the gore's loose limbs and bleeding stumps, and the men staggering. */
   afterUpdate(dt: number): void {
     this.levelGore?.update(dt);
+    // (the level's big meshes got ready for looking down at, a little each frame from the start)
+    this.downLook.work(this.level.shootables, 0.5);
     this.carryDying(dt);
     this.staggers?.update(dt);
     this.mvReacts?.update(dt);
@@ -2005,12 +1999,18 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   }
 
   /** The dead, once they're still: kept lying on something. */
-  protected laid = new LaidOut({
+  protected laid = new LaidOut(this.downLook, {
     shootables: () => this.level.shootables,
     gone: (on) => this.wrecked(on),
+    lifts: () => this.movingFloors,
     pool: (e) => this.poolNow(e),
     bottom: () => this.corpseBottom
   });
+  /** Floors that go up and down with men on them (LaidOut watches the dead closer there). */
+  protected get movingFloors(): boolean {
+    return false;
+  }
+
   /** What a body's lying on is done for (a level whose lifts come down says so). */
   protected wrecked(_on: THREE.Object3D): boolean {
     return false;

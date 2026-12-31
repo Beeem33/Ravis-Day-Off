@@ -315,7 +315,7 @@ export class CaveRockwork {
   }
 
   /** A lump of broken rock, a metre or so through. */
-  protected rubble(): THREE.BufferGeometry {
+  protected rubble(shade = 0.4): THREE.BufferGeometry {
     let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 2);
     g.deleteAttribute('uv');
     g.deleteAttribute('normal');
@@ -330,7 +330,7 @@ export class CaveRockwork {
     g = g.toNonIndexed();
     g.computeVertexNormals();
     g = mergeVertices(g);
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 3).fill(0.4), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 3).fill(shade), 3));
     return g;
   }
 

@@ -5312,6 +5312,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     L.groundFog.uniforms.uScale.value = Math.max(window.innerHeight, 400) * 0.75;
     L.groundFog.uniforms.uAlpha.value = cave || uw ? 0 : 0.2;
     fog.density = uw ? dens : fog.density + (dens - fog.density) * Math.min(1, dt * 3);
+    // (in the cave, past the last of the rock that's drawn, there's only the haze)
+    if (this.part === 2) (this.scene.background as THREE.Color).copy(fog.color);
     this.murk.style.opacity = uw ? '1' : '0';
     const dark = uw ? 0.5 : this.part === 2 ? 0.2 : cave ? 0.18 : 1;
     this.hemi.intensity += (Level16Scene.HEMI * dark + fl * 2.5 - this.hemi.intensity) * Math.min(1, dt * 8 + fl);

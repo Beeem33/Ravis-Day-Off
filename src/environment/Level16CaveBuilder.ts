@@ -896,7 +896,7 @@ export class Level16CaveBuilder extends CaveRockwork {
       falls.push({ from: to.clone().setY(samples[i].p.y + samples[i].h + 1.4 + R()), to, q: new THREE.Quaternion().setFromEuler(new THREE.Euler(R() * 6, R() * 6, R() * 6)), s, i: i + pile * 5 });
     }
     falls.sort((a, b) => a.i - b.i);
-    const g = this.rubble();
+    const g = this.rubble(0.17);
     const [bake, from] = [new Float32Array(N * 3), new Float32Array(N * 3)];
     g.setAttribute('bake', new THREE.InstancedBufferAttribute(bake, 3));
     g.setAttribute('bakeDir', new THREE.InstancedBufferAttribute(from, 3));

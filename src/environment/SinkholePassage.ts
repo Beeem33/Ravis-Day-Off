@@ -146,6 +146,6 @@ export class SinkholePassage extends CaveRockwork {
       q.setFromEuler(new THREE.Euler(R() * 6, R() * 6, R() * 6));
       list.push({ m: new THREE.Matrix4().compose(p, q, V(s, s, s)), at: p.clone().addScaledVector(S.t, s).add(V(0, 0.2, 0)) });
     }
-    this.instanced(this.rubble(), this.loosen, list);
+    this.instanced(this.rubble(0.17), this.loosen, list);
   }
 }

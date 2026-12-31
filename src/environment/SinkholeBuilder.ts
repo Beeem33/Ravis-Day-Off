@@ -838,6 +838,13 @@ export class SinkholeBuilder {
       const x = (this.R() < 0.5 ? -1 : 1) * (2.9 + this.R() * 1.5);
       this.put(this.boulder(340 + k, V(x, floorY(x, z) + 0.05, z), 0.14 + this.R() ** 2 * 0.6), 'tunnel');
     }
+    // (and grit and flat bits of it right across, so there's no line to be seen where the floors meet)
+    for (let k = 0; k < 64; k++) {
+      const x = (this.R() * 2 - 1) * 4.2;
+      const z = 33.9 + (this.R() + this.R() - 1) * 1.5 + Math.sin(x * 1.1) * 0.35;
+      const s = 0.07 + this.R() ** 2 * (Math.abs(x) < 1.6 ? 0.14 : 0.3);
+      this.put(this.boulder(360 + (k % 24), V(x, floorY(x, z) - s * 0.35, z), s), 'tunnel');
+    }
     this.shine(V(-1.7, 2.6, 36), 0x3ab0f0, 7, 0.9);
   }
 

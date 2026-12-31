@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Supplies } from '../core/Supplies';
 import * as CANNON from 'cannon-es';
 import { BrokenMouth } from '../fx/BrokenMouth';
+import type { Fallen } from '../scenes/LaidOut';
 import { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import { woundCanvas } from '../fx/BulletHoleArt';
 import { RoundedBoxGeometry } from '../core/RoundedBoxGeometry';
@@ -2312,6 +2313,7 @@ export class Enemy {
     const deadFace = this.civilian ? Enemy.faceDeadCivilian : Enemy.faceDead;
     if (Array.isArray(mats) && deadFace && !opts.liveFace) mats[5] = deadFace;
     this.world = world;
+    ((world as Fallen).fallen ??= []).push(this);
     this.deadTimer = 0;
     this.root.updateMatrixWorld(true);
     const parent = this.root.parent ?? this.root;
@@ -3698,25 +3700,36 @@ export class Enemy {
   }
 
   /**
-   * Moved as he lies, asleep, by `dy`: a corpse on a lift's deck goes with
-   * the deck. (Asleep, the physics won't carry him: he stays where he was.)
+   * Moved as he lies, asleep: a corpse on a lift's deck goes with the deck.
+   * (Asleep, the physics won't carry him: he stays where he was.) `gun`: the
+   * one he dropped as well, if that's on it with him.
    */
-  carryCorpse(dy: number): void {
-    const up = (body: CANNON.Body): void => {
-      body.position.y += dy;
-      body.previousPosition.y += dy;
-      body.interpolatedPosition.y += dy;
+  carryCorpse(dy: number, dx = 0, dz = 0, gun = true): void {
+    const d = new CANNON.Vec3(dx, dy, dz);
+    const by = (body: CANNON.Body, o: THREE.Object3D): void => {
+      for (const p of [body.position, body.previousPosition, body.interpolatedPosition]) p.vadd(d, p);
       body.aabbNeedsUpdate = true;
+      o.position.x += dx;
+      o.position.y += dy;
+      o.position.z += dz;
     };
-    for (const { body, container } of this.ragdoll) {
-      up(body);
-      container.position.y += dy;
-    }
-    if (this.gunBody) {
-      up(this.gunBody);
-      this.rifle.position.y += dy;
-    }
+    for (const { body, container } of this.ragdoll) by(body, container);
+    if (this.gunBody && gun) by(this.gunBody, this.rifle);
     if (this.hitman) this.poseHitman(0);
+  }
+
+  /** The gun he dropped, if he did. */
+  get dropped(): CANNON.Body | null {
+    return this.gunBody;
+  }
+
+  /** It can still be on its way down (a lift shaft's a long one) when he's lying still. */
+  followGun(): void {
+    const g = this.gunBody;
+    if (!g || !this.settled || this.parked || g.sleepState === CANNON.Body.SLEEPING) return;
+    if (g.position.y < -80) g.sleep();
+    this.rifle.position.set(g.position.x, g.position.y, g.position.z);
+    this.rifle.quaternion.set(g.quaternion.x, g.quaternion.y, g.quaternion.z, g.quaternion.w);
   }
 
   /** Whatever he was lying on has gone: up out of his sleep, to fall. */
@@ -3940,7 +3953,7 @@ export class Enemy {
   private settle(): void {
     this.settled = true;
     for (const { body } of this.ragdoll) body.sleep();
-    this.gunBody?.sleep();
+    if (this.gunBody && this.gunBody.velocity.length() < 0.4) this.gunBody.sleep();
   }
 
   /**

@@ -12,6 +12,7 @@ import type { ParticleManager } from '../fx/ParticleManager';
 import type { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import type { BloodDecalSystem } from '../fx/BloodDecalSystem';
 import { readyForBlood } from '../fx/BloodPatch';
+import { LaidOut } from './LaidOut';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { HitmanVisual } from '../entities/HitmanVisual';
 import { DropKickV2 } from '../entities/DropKickV2';
@@ -1897,6 +1898,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
   protected debrisFloor = -5;
 
   protected updateDebris(dt: number): void {
+    if (this.world) this.laid.update(this.world, dt);
     // Two of the queued blood casts a frame
     for (let k = 0; k < 2 && this.splats.length; k++) {
       const s = this.splats.shift()!;
@@ -1924,8 +1926,27 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     this.poolUnder(e);
   }
 
-  /** Blood pool under a corpse that has come to rest. */
+  /** The dead, once they're still: kept lying on something. */
+  protected laid = new LaidOut({
+    shootables: () => this.level.shootables,
+    gone: (on) => this.wrecked(on),
+    pool: (e) => this.poolNow(e),
+    bottom: () => this.corpseBottom
+  });
+  /** What a body's lying on is done for (a level whose lifts come down says so). */
+  protected wrecked(_on: THREE.Object3D): boolean {
+    return false;
+  }
+  /** Fallen past this, a body's gone for good. */
+  protected corpseBottom = -400;
+
+  /** Blood pool under a corpse that has come to rest (once he's lying on something). */
   protected poolUnder(enemy: Enemy): void {
+    if (enemy.settled && enemy.ragdollParts().size) this.laid.bleeds(enemy);
+    else this.poolNow(enemy);
+  }
+
+  private poolNow(enemy: Enemy): void {
     const under = this.surfaceBelow(enemy.corpseBase(), 3);
     if (under && !under.object.userData.noDecal) {
       this.decals.place('pool', under.point, under.normal, undefined, undefined, 1, under.object);

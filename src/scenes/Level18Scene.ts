@@ -311,8 +311,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
   private gravity0 = 0;
   private streaks!: THREE.LineSegments;
   private fanLight!: FanLight;
-  /** Where each of the dead lies once he's still: on a lift (which he then goes with), or not; and how often he's been let go of. */
-  private lying = new Map<Enemy, { on: LiftState | null; t: number; drops: number }>();
   private motes!: THREE.Points;
   private steamT = 0;
   /** The green arrow over what's next: a lift that'll take him, a door, a vent. */
@@ -418,6 +416,8 @@ export class Level18Scene extends CombatScene<Level18Data> {
       lift.model.group.traverse((o) => {
         // (not the rails: you see through them, and so do bullets)
         if ((o as THREE.Mesh).isMesh && o !== lift.model.up && o !== lift.model.down && !o.userData.seeThrough) {
+          // (what's bled on it, and whoever's lying on it, goes with it)
+          o.userData.carry = lift.model.group;
           L.shootables.push(o);
           this.losTargets.push(o);
         }
@@ -3001,7 +3001,6 @@ export class Level18Scene extends CombatScene<Level18Data> {
       const e = g.e;
       if (!e.alive) {
         this.tick(e, dt);
-        if (!this.melting.has(e)) this.layDead(e, dt);
         continue;
       }
       if (this.melting.has(e)) {
@@ -3075,46 +3074,13 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.updateRopes(dt);
   }
 
-  /**
-   * The dead and the lifts. A body that's come to rest is asleep to the
-   * physics, and stays wherever that was: on a lift it's moved with the deck
-   * under it, and when that deck's cut loose, or whatever else he was lying
-   * on is gone, he's let go to fall. Nobody's left hanging in the shaft.
-   */
-  private layDead(e: Enemy, dt: number): void {
-    if (!e.ragdollParts().size) return;
-    let r = this.lying.get(e);
-    if (!e.settled) {
-      if (r) r.on = null;
-      // (down past the bottom of everything: gone)
-      if ((e.ragdollPart('torso')?.position.y ?? 0) < -12) {
-        this.lying.delete(e);
-        e.removeCorpse();
-      }
-      return;
-    }
-    const at = e.corpseBase();
-    if (!r) this.lying.set(e, (r = { on: null, t: 0, drops: 0 }));
-    if (r.on) {
-      const s = r.on;
-      if (s.mode === 'wreck' || s.mode === 'gone') {
-        r.on = null;
-        e.wakeCorpse();
-      } else if (s.dy) e.carryCorpse(s.dy);
-      return;
-    }
-    r.t -= dt;
-    if (r.t > 0) return;
-    r.t = 0.35;
-    at.y += 0.25;
-    r.on = this.standingOn(at, 0.25);
-    if (r.on || r.drops >= 4) return;
-    const chest = e.ragdollPart('torso')!.position;
-    const seat = e.ragdollPart('pelvis')!.position;
-    for (const b of [chest, seat]) if (this.surfaceBelow(V(b.x, b.y + 0.15, b.z), 0.85)) return;
-    r.drops++;
-    e.wakeCorpse();
+  /** The dead go with the deck they're lying on (LaidOut); cut loose, it drops them. */
+  protected wrecked(on: THREE.Object3D): boolean {
+    const s = this.liftList.find((x) => x.L.model.group === on);
+    return !!s && (s.mode === 'wreck' || s.mode === 'gone');
   }
+  /** Down past the bottom of everything. */
+  protected corpseBottom = -12;
 
   /** The gunner on the north-east lift: the gun traversed onto him, bursts, the rounds off the gun's own muzzle. */
   private updateGunner(g: Guard, dt: number): void {

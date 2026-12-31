@@ -27,7 +27,9 @@ import {
   inChasm,
   PILLARS
 } from '../environment/Level16Builder';
-import { Level16CaveBuilder, caveGround, caveConfine, caveNormal, caveFloor, caveRoof, caveOffAxis, caveRoofMap, WAY_OUT, type CaveExtras } from '../environment/Level16CaveBuilder';
+import { Level16CaveBuilder, caveGround, caveConfine, caveNormal, caveFloor, caveRoof, caveOffAxis, CAVE as CAVE_WAY, CAVE_IN, WAY_OUT, type CaveExtras } from '../environment/Level16CaveBuilder';
+import { roofMap } from '../environment/CavePassage';
+import { CaveAmbush } from './CaveAmbush';
 import type { Collider } from '../environment/OfficeLevelBuilder';
 import { CombatScene } from './CombatScene';
 import { BloodDecalSystem } from '../fx/BloodDecalSystem';
@@ -85,7 +87,8 @@ import { Colognes } from '../entities/Colognes';
  *  5. The cave in the canyon's end wall, and the portal at the back of it.
  */
 
-type Phase = 'play' | 'intro' | 'harvest' | 'end';
+/** `ambush`: the cave's one man, talking (CaveAmbush has the camera). */
+type Phase = 'play' | 'intro' | 'harvest' | 'ambush' | 'end';
 
 /**
  * The world the scene plays in, asked through here so the one scene can play
@@ -406,10 +409,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
   protected acidHeat = 0;
   /** The cave lamp's next stutter (s); below 0 it's stuttering. */
   protected lampFlicker = 8;
-  /** Out of the cave: seconds since the roof started to go (−1 till it does), the noise of it, and whether he's been told there's a way. */
+  /** Out of the cave: seconds since he rounded the last bend of it (−1 till he does). */
   protected exitT = -1;
-  protected exitRumble: { set(k: number): void; stop(): void } | null = null;
-  protected exitHinted = false;
+  /** What's waiting for him up the far end of it. */
+  protected ambush: CaveAmbush | null = null;
   protected acidSpent = 0;
   protected acidIdle = 0;
   protected spentHinted = false;
@@ -546,7 +549,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
     for (let i = 0; i < 64; i++) this.nearPool.push({ box: new THREE.Box3() });
 
-    this.checkpoint = Math.min(this.from, [7, 2, 8][this.part - 1]);
+    this.checkpoint = Math.min(this.from, [7, 3, 8][this.part - 1]);
 
     const start = this.checkpointPose(this.checkpoint);
     this.player = new FPSPlayer(start.pos.clone(), start.yaw, input, audio, bus);
@@ -563,7 +566,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
       // The cave's roof is rock: a jump, or the pressure gun's kick, stops with his head against it
       const C = this.level as Level16Data & Partial<CaveExtras>;
       if (C.caveTri) {
-        const roof = caveRoofMap(C.caveTri);
+        const roof = roofMap(CAVE_WAY, C.caveTri);
         const r = 0.22;
         this.player.ceiling = (x, z) =>
           Math.min(roof(x, z), roof(x + r, z), roof(x - r, z), roof(x, z + r), roof(x, z - r)) - 0.1;
@@ -646,10 +649,10 @@ export class Level16Scene extends CombatScene<Level16Data> {
     // Part one's is out in front of the cave's mouth, lighting the arch and not the way in
     this.portalLight.position.copy(L.portal.at).add(this.part === 1 ? V(0, 3.2, 7) : V(0, 2.6, 1.5));
     if (this.part === 1) this.portalLight.distance = 55;
-    // (the cave's is the moon, just in from its mouth)
+    // (the cave's is on what's being pushed up the far end of it: CaveAmbush)
     if (this.part === 2) {
-      this.portalLight.color.setHex(0xa9c4ff);
-      this.portalLight.position.add(V(0.8, 0.8, 1.5));
+      this.portalLight.intensity = 0;
+      this.portalLight.distance = 22;
     }
     this.scene.add(this.portalLight);
     if (this.part === 1) {
@@ -789,7 +792,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     RaviVisual.dressBody = null;
     this.eatFade?.remove();
     this.visor?.dispose();
-    this.exitRumble?.stop();
+    this.ambush?.dispose();
     this.lens.dispose();
     this.breath?.stop();
     this.ctx.audio.helmetGuns(false);
@@ -877,7 +880,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   protected checkpointPose(c: number): { pos: THREE.Vector3; yaw: number } {
     const at = (x: number, z: number, yaw: number): { pos: THREE.Vector3; yaw: number } => ({ pos: V(x, W.groundY(x, z), z), yaw });
-    if (this.part === 2) return c >= 2 ? at(-3.2, -124, -0.15) : c >= 1 ? at(6, -54, 0) : this.level.start;
+    if (this.part === 2) return c >= 3 ? at(5.4, -157, -0.36) : c >= 2 ? at(-3.2, -124, -0.15) : c >= 1 ? at(6, -54, 0) : this.level.start;
     switch (c) {
       case 1:
         return at(MEADOW.x - 2, MEADOW.z - 2, 0.2);
@@ -960,7 +963,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
 
   /** Skippable: the pack coming over the hill, and the graft. */
   get cutscene(): boolean {
-    return !this.dead && (this.phase === 'intro' || this.phase === 'harvest');
+    return !this.dead && (this.phase === 'intro' || this.phase === 'harvest' || this.phase === 'ambush');
   }
 
   update(dt: number, _time: number): void {
@@ -3279,6 +3282,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     else if (h.kind === 'boss') this.hurtBoss(s.damage * 2, h.point, dir, !!h.head);
     else if (h.kind === 'trap' && h.trap) this.hurtTrap(h.trap, s.damage * 2, h.point, dir);
     else if (h.kind === 'tongue') this.hurtTongue(3);
+    else if (this.ambush?.shot(h.obj, h.point, dir)) return;
     this.spawnPuddle(h.point.x, h.point.z, 1.6, false, 3.2, h.point.y);
   }
 
@@ -4132,7 +4136,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     }
     this.raycaster.set(o, dir);
     this.raycaster.far = best ? best.dist : far;
-    const w = this.raycaster.intersectObjects(this.level.shootables, false).find((h) => h.distance > 0.02);
+    const more = this.ambush?.targets;
+    const w = this.raycaster.intersectObjects(more?.length ? this.level.shootables.concat(more) : this.level.shootables, false).find((h) => h.distance > 0.02);
     if (w) {
       const n = (w.face?.normal ?? V(0, 1, 0)).clone().transformDirection(w.object.matrixWorld);
       best = { dist: w.distance, point: w.point.clone(), normal: n, kind: 'world', obj: w.object };
@@ -4174,7 +4179,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     else if (h.kind === 'boss') this.hurtBoss(dmg, h.point, dir, !!h.head);
     else if (h.kind === 'trap' && h.trap) this.hurtTrap(h.trap, dmg, h.point, dir);
     else if (h.kind === 'tongue') this.hurtTongue(dmg);
-    else {
+    else if (!this.ambush?.shot(h.obj, h.point, dir)) {
       const tint = h.kind === 'terrain' ? 0xc8c49a : h.kind === 'trunk' ? 0x5a4a40 : 0xa8a49a;
       this.particles.concreteChips(h.point, h.normal, tint);
       if (h.kind !== 'trunk') this.decals.place('bullethole', h.point, h.normal);
@@ -4689,97 +4694,72 @@ export class Level16Scene extends CombatScene<Level16Data> {
   }
 
   /**
-   * The way out of the cave: moonlight in it. A few steps short of the mouth
-   * the roof goes behind him: he looks round, sees it coming down the way he
-   * came, and runs for the light.
+   * The way out of the cave: past the one with the cart, and round the bend
+   * with the roof coming down behind him (CaveAmbush). The sinkhole's scene
+   * starts in the same passage, further along it.
    */
   protected updateWayOut(dt: number): void {
-    const X = (this.level as Level16Data & Partial<CaveExtras>).exit;
-    const p = this.player;
-    if (!X) return;
-    X.night.uniforms.uT.value = this.t;
-    X.night.uniforms.uFog.value.copy(AIR.uHaze.value);
-    this.portalLight.intensity = 26 * this.outK;
-    const play = this.phase === 'play' && p.alive;
-    if (play && !this.exitHinted && p.position.z < -150) {
-      this.exitHinted = true;
-      this.hint('COLD AIR — THERE\'S A WAY OUT UP AHEAD', 5);
-    }
-    if (play && p.position.z < WAY_OUT.z && !this.heldBy && !this.grabbed) this.leaveCave();
+    this.ambush?.update(dt);
     if (this.exitT < 0) return;
-    const was = this.exitT;
-    const t = (this.exitT += dt);
-    // ---- The rock: each piece let go in its turn, bigger the nearer the end, dust where it lands
-    const m = Level16Scene.fallM;
-    const q = Level16Scene.fallQ;
-    X.falls.forEach((f, i) => {
-      const k = t - 0.45 - f.at;
-      if (k <= 0) return;
-      const H = f.from.y - f.to.y;
-      const y = Math.max(f.to.y, f.from.y - 9 * k * k);
-      const down = Math.min(1, (f.from.y - y) / H);
-      q.setFromAxisAngle(Level16Scene.fallAxis.set(Math.sin(i), 0.3, Math.cos(i)).normalize(), (1 - down) * 2.4).multiply(f.q);
-      X.rocks.setMatrixAt(i, m.compose(Level16Scene.look.set(f.to.x, y, f.to.z), q, Level16Scene.fallS.setScalar(f.s)));
-      const land = Math.sqrt(H / 9);
-      if (k >= land && k - dt < land) {
-        this.shake = Math.max(this.shake, 0.25 + f.s * 0.3);
-        this.particles.dust(f.to.clone().add(V(0, 0.2, 0)), 2 + f.s * 1.8, 1.6);
-        if (i % 16 === 7) this.ctx.audio.wallCollapse();
-      }
-    });
-    X.rocks.instanceMatrix.needsUpdate = true;
-    this.shake = Math.max(this.shake, t < 0.5 ? 0.35 : 0.22);
-    this.exitRumble?.set(Math.min(1, t * 1.6));
-    // (grit off the roof over him, and the dust of it catching him up)
-    if (Math.floor(t * 7) !== Math.floor(was * 7)) {
-      const a = Math.random() * 6.28;
-      this.particles.dust(V(p.position.x + Math.cos(a) * 1.6, caveRoof(p.position.x, p.position.z) - 0.5, p.position.z + Math.sin(a) * 1.6), 0.7, 1);
-      if (t > 1.6) this.particles.dust(V(p.position.x + 1.2 + Math.random(), p.position.y + 0.8, p.position.z + 3.4), 2.4, 1.2);
-    }
-    // ---- Him: round to look, a step back from it, then about and out
-    const back = smooth((t - 0.35) / 0.55) * (1 - smooth((t - 2.25) / 0.5));
-    const out = Math.atan2(-(WAY_OUT.mouth.x - p.position.x), -(WAY_OUT.mouth.z - 6 - p.position.z));
-    const behind = Math.atan2(-(7.5 - p.position.x), -(-173 - p.position.z));
-    const turn = Math.atan2(Math.sin(behind - out), Math.cos(behind - out));
-    const yaw = out + turn * back;
-    p.yaw += Math.atan2(Math.sin(yaw - p.yaw), Math.cos(yaw - p.yaw)) * Math.min(1, dt * 12);
-    p.pitch += ((back > 0.5 ? 0.12 : 0.02) - p.pitch) * Math.min(1, dt * 6);
-    const speed = t < 0.4 ? 1.2 * (1 - t / 0.4) : t < 2.3 ? 0.7 * smooth((t - 1.25) / 0.4) : 6.4 * smooth((t - 2.3) / 0.55);
-    const to = Level16Scene.look.set(WAY_OUT.mouth.x - p.position.x, 0, WAY_OUT.mouth.z + 1 - p.position.z);
-    if (to.length() > 0.4) p.position.addScaledVector(to.normalize(), speed * dt);
+    this.exitT += dt;
+    // Still running, as it goes to black
+    const p = this.player;
+    const { s, i } = CAVE_WAY.nearest(p.position.x, p.position.z);
+    const on = CAVE_WAY.samples[Math.min(CAVE_WAY.samples.length - 1, i + 6)].p;
+    const yaw = Math.atan2(-(on.x - p.position.x), -(on.z - p.position.z));
+    p.yaw += Math.atan2(Math.sin(yaw - p.yaw), Math.cos(yaw - p.yaw)) * Math.min(1, dt * 6);
+    p.pitch += (0 - p.pitch) * Math.min(1, dt * 5);
+    p.position.addScaledVector(s.t, 5.8 * dt);
     p.position.y = W.groundY(p.position.x, p.position.z);
-    this.exitStep += speed * dt;
-    p.camera.position.copy(p.position).add(V(0, 1.63 + Math.sin(this.exitStep * 2.6) * 0.035 * Math.min(1, speed / 3), 0));
+    p.camera.position.copy(p.position).add(V(0, 1.63 + Math.sin(this.exitT * 15) * 0.035, 0));
     p.camera.quaternion.setFromEuler(new THREE.Euler(p.pitch, p.yaw, 0, 'YXZ'));
   }
-  protected exitStep = 0;
-  /** How near the way out he is: 0 in the dark of the cave, 1 at its mouth. */
+  /** How near the way out he is: 0 in the dark of the cave, 1 at its last bend. */
   protected outK = 0;
-  protected static readonly fallM = new THREE.Matrix4();
-  protected static readonly fallQ = new THREE.Quaternion();
-  protected static readonly fallS = new THREE.Vector3();
-  protected static readonly fallAxis = new THREE.Vector3();
+
+  /** The one with the cart's stopped him, or he's done talking and it's Ravi's move. */
+  protected ambushTalk(on: boolean): void {
+    const p = this.player;
+    this.phase = on ? 'ambush' : 'play';
+    this.phaseT = 0;
+    p.cinematic = on;
+    this.cinema(on);
+    this.hud.setPrompt(null);
+    if (!on) {
+      this.arsenal.equip(this.arsenal.wanted, 0.25);
+      this.arsenal.knifeActive = false;
+      this.hud.setAmmo(...this.arsenal.ammoReadout());
+      return;
+    }
+    this.release();
+    this.tabletOn = false;
+    this.hintTimer = 0;
+    this.hintEl.style.opacity = '0';
+    // Whatever was still after him's lost him by now
+    for (const h of this.hounds) {
+      if (!h.alive) continue;
+      h.alive = false;
+      h.group.visible = false;
+      this.houndHits = this.houndHits.filter((m) => !h.hitboxes.includes(m));
+    }
+  }
 
   protected leaveCave(): void {
+    if (this.phase === 'end') return;
     this.phase = 'end';
     this.exitT = 0;
     this.player.cinematic = true;
-    this.player.velocity.set(0, 0, 0);
-    this.cinema(true);
+    this.hud.hide();
     this.hud.setPrompt(null);
     this.ctx.audio.wallCollapse();
-    this.exitRumble = this.ctx.audio.rumbleLoop();
-    this.ctx.audio.stopTrackMusic(2.4);
-    this.fadeEl.style.transition = 'opacity 1s ease-in';
+    this.ctx.audio.stopTrackMusic(1.2);
+    this.fadeEl.style.transition = 'opacity 0.42s ease-in';
     this.fadeEl.style.background = '#000';
+    this.fadeEl.style.opacity = '1';
     this.hintTimer = 0;
     this.hintEl.style.opacity = '0';
-    this.later(3.8, () => (this.fadeEl.style.opacity = '1'));
-    this.later(5, () => {
-      this.exitRumble?.stop();
-      this.exitRumble = null;
-    });
-    this.later(5.3, () => this.ctx.bus.emit(Events.Level16Out));
+    this.later(0.6, () => this.ambush?.hush());
+    this.later(0.95, () => this.ctx.bus.emit(Events.Level16Out));
   }
 
   /**
@@ -5127,6 +5107,27 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.giveArms();
     this.packs = (C.packs ?? []).map((p) => ({ trigger: p.trigger, at: p.at, spawned: this.checkpoint >= 2 }));
     this.tablet.label = 'THE WAY OUT';
+    if (C.exit)
+      this.ambush = new CaveAmbush({
+        ctx: this.ctx,
+        scene: this.scene,
+        player: this.player,
+        arsenal: this.arsenal,
+        particles: this.particles,
+        drops: this.drops,
+        flash: this.flashPool,
+        glow: this.portalLight,
+        way: CAVE_WAY,
+        rocks: C.exit.rocks,
+        falls: C.exit.falls,
+        out: WAY_OUT.i,
+        free: () => this.playable && !this.promptBusy && !this.seizedBy && !this.drink.engaged,
+        shake: (k) => (this.shake = Math.max(this.shake, k)),
+        hint: (text, sec) => (sec > 0 ? this.hint(text, sec) : ((this.hintTimer = 0), (this.hintEl.style.opacity = '0'))),
+        objective: (text) => this.setObjective(text),
+        talking: (on) => this.ambushTalk(on),
+        leave: () => this.leaveCave()
+      });
     this.setObjective('FIND A WAY OUT — FOLLOW THE TRACKER [M]');
     // The eggs' glow on the rock round them: a few warm lights among the clusters
     // (two, and dim: the dark is the point)
@@ -5226,6 +5227,8 @@ export class Level16Scene extends CombatScene<Level16Data> {
     if (this.part === 2) {
       if (c < 1 && p.z < -50) this.checkpoint = 1;
       if (c < 2 && p.z < -122 && !this.heldBy) this.checkpoint = 2;
+      // (just short of the one with the cart)
+      if (c < 3 && p.z < -156 && !this.heldBy && !this.seizedBy) this.checkpoint = 3;
       return;
     }
     if (inChasm(p.x, p.z) && p.y < -1) {
@@ -5288,7 +5291,7 @@ export class Level16Scene extends CombatScene<Level16Data> {
     this.flash = Math.max(0, this.flash - dt * 4.5);
     const fl = cave || uw ? 0 : this.flash;
     const want = uw ? Level16Scene.FOG_WATER : this.part === 2 ? Level16Scene.FOG_DEEP : cave ? Level16Scene.FOG_CAVE : Level16Scene.FOG_AIR;
-    this.outK = this.part === 2 ? THREE.MathUtils.smoothstep(-p.camera.position.z, 163, 190) : 0;
+    this.outK = this.part === 2 ? THREE.MathUtils.smoothstep(CAVE_WAY.nearest(p.camera.position.x, p.camera.position.z).i, CAVE_IN.from, WAY_OUT.i) : 0;
     fog.color.lerp(this.outK > 0 ? Level16Scene.fogTo.copy(want).lerp(Level16Scene.FOG_OUT, this.outK) : want, uw ? 1 : Math.min(1, dt * 3));
     const dens = uw ? 0.13 : this.part === 2 ? 0.058 - 0.022 * this.outK : cave ? 0.05 : 0.0195;
     // The air: the haze's glow and the mist, gone under water and in rock

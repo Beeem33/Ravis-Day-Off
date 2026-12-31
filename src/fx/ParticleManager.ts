@@ -1500,9 +1500,9 @@ export class ParticleManager {
    * goes over to thick soot inside a second, the smoke rolling on and
    * hanging under the ceiling, a little grit and only a few sparks. Nothing
    * like a firework: the glow is gone in a tenth of a second.
-   * `floorY` / `ceilY` keep it inside the room.
+   * `floorY` / `ceilY` keep it inside the room; `toxic`, and it burns green at the heart.
    */
-  blast(pos: THREE.Vector3, dir: THREE.Vector3, radius = 3, floorY = 0, ceilY = 3): void {
+  blast(pos: THREE.Vector3, dir: THREE.Vector3, radius = 3, floorY = 0, ceilY = 3, toxic = false): void {
     const r = Math.max(0.8, radius);
     const d = this.unit(dir).clone();
     const col = ParticleManager.tmpC;
@@ -1513,7 +1513,8 @@ export class ParticleManager {
     // The heart of it, glowing through the fireball: big, slow and brief
     for (let i = 0; i < 7; i++) {
       vel.set(d.x + (Math.random() - 0.5), d.y + (Math.random() - 0.5) * 0.6, d.z + (Math.random() - 0.5)).normalize().multiplyScalar(r * (0.5 + Math.random() * 0.9));
-      col.setRGB(1, 0.5 + Math.random() * 0.25, 0.14);
+      if (toxic) col.setRGB(0.5 + Math.random() * 0.3, 1, 0.16);
+      else col.setRGB(1, 0.5 + Math.random() * 0.25, 0.14);
       this.glow.spawn(pos, vel, 0.2 + Math.random() * 0.15, (0.9 + Math.random() * 0.5) * (r / 3), col, 0, 3.5);
     }
     // The soot it leaves, rolling on along the corridor and hanging. Spawned (and so drawn)
@@ -1531,7 +1532,8 @@ export class ParticleManager {
       p.alpha = 0.65 + Math.random() * 0.2;
       p.fadeIn = 0.07;
       const shade = 0.06 + Math.random() * 0.06;
-      p.color.setRGB(shade * 1.05, shade, shade * 0.95);
+      if (toxic) p.color.setRGB(shade * 1.1, shade * 1.5, shade * 0.7);
+      else p.color.setRGB(shade * 1.05, shade, shade * 0.95);
       p.floorY = floorY;
       p.wind = 0.2;
     }
@@ -1569,7 +1571,8 @@ export class ParticleManager {
       p.fadeIn = 0.02;
       const heat = Math.random();
       // hot yellow at the heart, dull red at the edges
-      p.color.setRGB(1 - 0.12 * (1 - heat), 0.24 + 0.52 * heat, 0.03 + 0.24 * heat * heat);
+      if (toxic && i % 3) p.color.setRGB(0.35 + 0.5 * heat, 0.62 + 0.38 * heat, 0.05 + 0.2 * heat * heat);
+      else p.color.setRGB(1 - 0.12 * (1 - heat), 0.24 + 0.52 * heat, 0.03 + 0.24 * heat * heat);
       p.cool = 1;
       p.floorY = floorY;
       p.wind = 0;

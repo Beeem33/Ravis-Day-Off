@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { fbm, ridged } from './Level16Builder';
 
 /**
- * SinkholeWorld — the shape of the great sinkhole (the test level past the
+ * SinkholeWorld — the shape of the great sinkhole (Level 16, part 3, past the
  * cave): a shaft of rock a hundred and twelve metres deep, more than half roofed over
  * at the top, ledges round its walls one above another, a pool in its floor.
  * Everything's worked out by asking here — the rock that's drawn, what he
  * stands on and is stopped by, where the creatures walk — so it all agrees.
+ * Over the rim there's the surface, and a trail across it to the way home.
  *
  * Round the shaft, an angle in degrees (0 is +x, 90 is +z, where he comes in
  * from the cave). The way up goes back from 90 through 0 and round.
@@ -305,7 +306,7 @@ export function offHole(p: THREE.Vector3): number {
 
 /** Which way down the light goes; how much of the moon gets to a place, in at the open mouth (0..1, soft at the edge of it). */
 export function moonAt(p: THREE.Vector3): number {
-  if (p.y > TOP + 0.5) return 1;
+  if (p.y > TOP + 0.5) return gateShade(p) ? 0 : 1;
   let k = 1;
   for (const h of [ROOF, TOP - 0.4]) {
     if (p.y > h) continue;
@@ -348,11 +349,67 @@ function way(p: THREE.Vector3): number {
   return k;
 }
 
-/** The surface: over the rim and off across it. */
+/** The way home: its shed (its middle, half its length along x and its width along z, the level it's built at), its door toward the hole. */
+export const GATE = { x: 78, z: 15, hx: 8, hz: 6.5, y: TOP + 1.3 };
+/** The trail out to it from the rim. */
+export const TRAIL: [number, number][] = [[33, 7], [42, 5.6], [52, 7.4], [60, 11.6], [66.5, 15], [78, 15]];
+const LANE = 3.6;
+/** The nearest of the trail's middle to (x, z), and how far off it is. */
+export function trailAt(x: number, z: number): { d: number; x: number; z: number } {
+  let d = Infinity;
+  let bx = 0;
+  let bz = 0;
+  for (let i = 0; i + 1 < TRAIL.length; i++) {
+    const [ax, az] = TRAIL[i];
+    const ex = TRAIL[i + 1][0] - ax;
+    const ez = TRAIL[i + 1][1] - az;
+    const t = Math.min(1, Math.max(0, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez)));
+    const q = Math.hypot(ax + ex * t - x, az + ez * t - z);
+    if (q >= d) continue;
+    d = q;
+    bx = ax + ex * t;
+    bz = az + ez * t;
+  }
+  return { d, x: bx, z: bz };
+}
+/** How far (x, z) is outside the shed's walls (less than 0: in it). */
+export const offGate = (x: number, z: number): number => Math.max(Math.abs(x - GATE.x) - GATE.hx, Math.abs(z - GATE.z) - GATE.hz);
+/** The dais its ring stands on: how far in from the shed's middle, how big, how high; the floor's height. */
+export const DAIS = { x: 3.7, r: 2.35, h: 0.34, floor: 0.12 };
+/** What's been built there to stand on, over the ground's own level: the apron, the floor, the ramp and the dais. */
+export function gateFloor(x: number, z: number): number {
+  const lx = x - GATE.x;
+  const lz = z - GATE.z;
+  if (Math.abs(lz) > GATE.hz || lx > GATE.hx || lx < -10.4) return 0;
+  if (lx < -8.9) return Math.abs(lz) < 2.2 ? DAIS.floor * ((lx + 10.4) / 1.5) : 0;
+  const foot = DAIS.x - DAIS.r + 0.12;
+  let up = Math.hypot(lx - DAIS.x, lz) < DAIS.r ? 1 : 0;
+  if (Math.abs(lz) < 1.25 && lx > foot - 1.5 && lx < DAIS.x) up = Math.max(up, Math.min(1, (lx - foot + 1.5) / 1.5));
+  return DAIS.floor + DAIS.h * up;
+}
+/** Under its arched roof: how high that is, `lz` off its middle. */
+export const archY = (lz: number, a = 6.1, b = 4.1): number => 1.5 + b * Math.sqrt(Math.max(0, 1 - (lz / a) ** 2));
+
+/** The surface: over the rim and off across it, broken higher the further it goes; a cutting through that for the trail, and a level place to build on. */
 export function surfaceY(x: number, z: number): number {
   const r = Math.hypot(x, z);
   const far = smooth(34, 62, r);
-  return TOP + fbm(x * 0.08, z * 0.08) * (0.8 + far * 3.4) + fbm(x * 0.35, z * 0.35, 2) * 0.2 + far * far * 3 - 0.7 * (1 - smooth(0, 3.5, r - 26.5)) + smooth(60, 78, r) * 9;
+  const y = TOP + fbm(x * 0.08, z * 0.08) * (0.8 + far * 3.4) + fbm(x * 0.35, z * 0.35, 2) * 0.2 + far * far * 3 - 0.7 * (1 - smooth(0, 3.5, r - 26.5)) + smooth(60, 78, r) * 9 + (r > 56 ? (ridged(x * 0.06 + 7, z * 0.06 + 2) - 0.45) * 5 * smooth(56, 76, r) : 0);
+  if (x < 34 || z < -16 || z > 46) return y;
+  const pad = offGate(x, z);
+  const k = (1 - smooth(0, 10, Math.min(trailAt(x, z).d - LANE, pad - 4))) * smooth(35, 54, r);
+  if (k <= 0) return y;
+  return y + (GATE.y + (pad > 0.4 ? fbm(x * 0.35, z * 0.35, 2) * 0.14 : 0) - y) * k;
+}
+/** Does the shed stand between (x, y, z) and the moon. */
+export function gateShade(p: THREE.Vector3): boolean {
+  if (p.x < GATE.x - 16 || p.x > GATE.x + 10 || p.y > GATE.y + 5.8) return false;
+  for (let h = Math.max(0.3, p.y - GATE.y + 0.1); h < 5.6; h += 0.7) {
+    const t = (GATE.y + h - p.y) / SUN.y;
+    const lz = p.z + SUN.z * t - GATE.z;
+    if (Math.abs(p.x + SUN.x * t - GATE.x) < GATE.hx + 0.2 && Math.abs(lz) < 6.3 && h < archY(lz) + 0.2) return true;
+  }
+  return false;
 }
 /** Is there surface at (x, z) (not the open mouth of it, nor the hole). */
 export function onSurface(x: number, z: number): boolean {
@@ -381,7 +438,7 @@ export function floorY(x: number, z: number): number {
 export function sinkGround(x: number, z: number): number {
   const ref = REF.y;
   if (ref > TOP - 5 && onSurface(x, z)) {
-    const s = surfaceY(x, z);
+    const s = surfaceY(x, z) + (x > GATE.x - 10.5 ? gateFloor(x, z) : 0);
     if (s < ref + 3.4) return s;
   }
   let y = floorY(x, z);
@@ -409,6 +466,7 @@ export function sinkCeiling(x: number, z: number): number {
     const u = ledgeUnder(l, deg, r);
     if (REF.y < u) c = Math.min(c, u + 0.1);
   }
+  if (REF.y > TOP - 2 && offGate(x, z) < 0) c = Math.min(c, GATE.y + archY(z - GATE.z) - 0.25);
   if (inTunnel(x, z) && r > 31 && REF.y < 8) c = Math.min(c, TUNNEL.h - 0.35);
   return c;
 }
@@ -416,10 +474,19 @@ export function sinkCeiling(x: number, z: number): number {
 /** Kept in off the walls, `r` clear of them: true if he had to be. */
 export function sinkConfine(p: THREE.Vector3, r: number): boolean {
   if (p.y > TOP - 3.5) {
+    // Up top: so far from the hole any way but the trail's, and along that to the shed (whose own walls stop him)
     const d = Math.hypot(p.x, p.z);
-    if (d < 58) return false;
-    p.x *= 58 / d;
-    p.z *= 58 / d;
+    if (d < 58 || offGate(p.x, p.z) < 0) return false;
+    const q = trailAt(p.x, p.z);
+    const w = LANE + 0.6;
+    if (q.d <= w) return false;
+    if (d - 58 < q.d - w) {
+      p.x *= 58 / d;
+      p.z *= 58 / d;
+    } else {
+      p.x = q.x + ((p.x - q.x) * w) / q.d;
+      p.z = q.z + ((p.z - q.z) * w) / q.d;
+    }
     return true;
   }
   const deg = angleOf(p.x, p.z);

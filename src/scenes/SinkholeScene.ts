@@ -5,7 +5,7 @@ import { AIR } from '../environment/AlienAir';
 import { GripFlesh } from '../environment/GripFlesh';
 import { SinkholeBuilder, type SinkExtras } from '../environment/SinkholeBuilder';
 import type { Level16Data } from '../environment/Level16Builder';
-import { DENS, LEDGES, REF, SUN, TOP, angleOf, floorY, holeAt, inTunnel, moonAt, onSurface, polar, sinkCeiling, sinkConfine, sinkGround, sinkNormal, smooth, wallFace } from '../environment/SinkholeWorld';
+import { DAIS, DENS, GATE, LEDGES, REF, SUN, TOP, angleOf, floorY, holeAt, inTunnel, moonAt, onSurface, polar, sinkCeiling, sinkConfine, sinkGround, sinkNormal, smooth, wallFace } from '../environment/SinkholeWorld';
 import { Hound } from '../entities/AlienCreatures';
 import { Crawler } from '../entities/Crawler';
 import { Drifter, Flock } from '../entities/Drifter';
@@ -18,9 +18,8 @@ import { dressSuitLegs } from '../entities/SuitDress';
 import { ACID_G, Level16Scene, type Hit, type World16 } from './Level16Scene';
 
 /**
- * SinkholeScene — a level of its own to try out (the menu's level select
- * only): out of the cave and there's a hole in the planet, and he's at the
- * bottom of it.
+ * SinkholeScene — Level 16, part 3: out of the cave and there's a hole in the
+ * planet, and he's at the bottom of it.
  *
  * The pressure gun won't get him up it. Knots of raw flesh grow on horns of
  * rock out over the drop: the grabber's tongue takes hold of those, and hauls
@@ -35,6 +34,7 @@ import { ACID_G, Level16Scene, type Hit, type World16 } from './Level16Scene';
  *  Ledge 5      shoot down the mat of roots, let the moon in
  *  Ledge 6      crawlers at a gulper; then across the hole under the belly of the drifter
  *  Ledge 7      the last of them, two grips, and out over the rim
+ *  The surface  a trail of lamps across it to a shed; its doors open and its ring's up by the time he's there
  */
 
 type Level = Level16Data & SinkExtras;
@@ -170,6 +170,8 @@ export class SinkholeScene extends Level16Scene {
   exit(): void {
     this.wind?.stop();
     this.wind = null;
+    this.home.hum?.stop();
+    this.home.hum = null;
     super.exit();
   }
 
@@ -195,6 +197,8 @@ export class SinkholeScene extends Level16Scene {
         return at(177.5, 26, 6, polar(160, 22));
       case 7:
         return at(53, 25.4, 7, polar(20, 23));
+      case 8:
+        return at(10.5, 37.5, 8, V(56, 0, 9.6));
       default:
         return this.level.start;
     }
@@ -375,7 +379,7 @@ export class SinkholeScene extends Level16Scene {
     const pp = p.position;
     if (p.grounded) this.ledge = this.ledgeOf(pp);
     const l = this.ledge;
-    if (p.grounded && l > this.checkpoint && l < 8) {
+    if (p.grounded && l > this.checkpoint && (l < 8 || Math.hypot(pp.x, pp.z) > 30.5)) {
       // (the third's only counted once he's through what's on it)
       if (l !== 3 || this.done.has('latch')) {
         this.checkpoint = l;
@@ -1935,8 +1939,31 @@ export class SinkholeScene extends Level16Scene {
     this.updateLoose(dt);
     this.holeTongue.update(dt);
     REF.y = p.position.y;
-    if (this.phase === 'end') this.updateEnd(dt);
-    else if (p.alive && p.grounded && p.position.y > TOP - 2.5 && onSurface(p.position.x, p.position.z) && Math.hypot(p.position.x, p.position.z) > 30) this.finish();
+    this.updateHome(dt);
+  }
+
+  // ============================================================ the way home
+
+  private home = { open: 0, power: 0, hum: null as { setDistance(m: number): void; stop(): void } | null };
+  /** The shed at the end of the trail: its doors run back and its ring comes up while he's still well off; into it, and he's gone. */
+  private updateHome(dt: number): void {
+    const H = this.home;
+    const p = this.player;
+    const at = p.position;
+    const up = at.y > TOP - 4;
+    const d = Math.hypot(at.x - (GATE.x - GATE.hx), at.z - GATE.z);
+    if (!H.hum && up && p.alive && this.phase === 'play' && d < 24) {
+      H.hum = this.ctx.audio.portalHum();
+      this.ctx.audio.elevatorDoors(2.4);
+    }
+    if (H.hum) {
+      H.open = Math.min(1, H.open + dt / 2.4);
+      if (H.open > 0.3) H.power = Math.min(1, H.power + dt / 3);
+      H.hum.setDistance(at.distanceTo(Level16Scene.look.set(GATE.x + DAIS.x, at.y, GATE.z)) + 30 * (1 - H.power));
+    }
+    this.L.home.update(this.t, dt, ease(H.open), ease(H.power));
+    if (this.phase === 'end') this.updateEnd();
+    else if (p.alive && up && H.power > 0.9 && at.x > GATE.x + DAIS.x - 0.75 && at.x < GATE.x + DAIS.x + 0.6 && Math.abs(at.z - GATE.z) < 1.4) this.finish();
   }
 
   private local = { c: new THREE.Color(), d: new THREE.Vector3(), from: new THREE.Vector3(0, 1, 0) };
@@ -1965,7 +1992,7 @@ export class SinkholeScene extends Level16Scene {
     const on = Math.max(moonAt(eye), holeAt(eye) * this.moonIn);
     this.moon.intensity += (3.4 * on - this.moon.intensity) * k;
     const N = this.local;
-    L.lightAt(eye, N.c, N.d);
+    if (!(eye.y > TOP && L.home.lightAt(eye, N.c, N.d, this.home.power))) L.lightAt(eye, N.c, N.d);
     const m = Math.max(N.c.r, N.c.g, N.c.b, 1e-3);
     this.fill!.color.lerp(N.c.multiplyScalar(1 / m).lerp(WHITE, 0.3), k);
     this.fill!.intensity += (0.35 + 2.2 * Math.min(1.1, m) - this.fill!.intensity) * k;
@@ -2028,23 +2055,26 @@ export class SinkholeScene extends Level16Scene {
     this.cinema(true);
     this.endFrom.p.copy(p.camera.position);
     this.endFrom.q.copy(p.camera.quaternion);
-    this.ctx.audio.revealSting();
-    this.fadeEl.style.background = '#000';
-    this.later(4.6, () => {
-      this.fadeEl.style.transition = 'opacity 1.6s';
-      this.fadeEl.style.opacity = '1';
+    // Into the light, and that down to black
+    this.fadeEl.style.transition = 'opacity 0.55s';
+    this.fadeEl.style.background = '#e8fbff';
+    this.fadeEl.style.opacity = '1';
+    for (let i = 1; i <= 8; i++) {
+      const k = 1 - i / 8;
+      this.later(0.7 + i * 0.08, () => (this.fadeEl.style.background = `rgb(${Math.round(232 * k)},${Math.round(251 * k)},${Math.round(255 * k)})`));
+    }
+    this.later(1, () => {
+      this.home.hum?.stop();
+      this.home.hum = null;
     });
-    this.later(6.6, () => this.ctx.bus.emit(Events.ReturnToMenu));
+    this.later(1.7, () => this.ctx.bus.emit(Events.Level16Complete));
   }
-  /** Up out of it, and round to what there is up there. */
-  private updateEnd(_dt: number): void {
-    const t = this.phaseT;
+  /** On through the ring. */
+  private updateEnd(): void {
+    const k = ease(this.phaseT / 0.9);
     const cam = this.player.camera;
-    const out = V(this.endFrom.p.x, 0, this.endFrom.p.z).normalize();
-    cam.position.copy(this.endFrom.p).addScaledVector(out, 3.2 * ease(t / 5)).add(V(0, 0.9 * ease(t / 5), 0));
-    const look = cam.position.clone().add(V(-0.55, 0.13, -0.85).multiplyScalar(40));
-    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(cam.position, look, V(0, 1, 0)));
-    cam.quaternion.slerpQuaternions(this.endFrom.q, q, ease(t / 2.6));
+    cam.position.lerpVectors(this.endFrom.p, Level16Scene.look.set(GATE.x + DAIS.x + 0.5, this.endFrom.p.y + 0.1, GATE.z), k);
+    const q = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), -Math.PI / 2);
+    cam.quaternion.slerpQuaternions(this.endFrom.q, q, ease(this.phaseT / 0.5));
   }
 }
-

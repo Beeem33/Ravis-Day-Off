@@ -7,11 +7,13 @@ import { fbm, frondTexture, ridged, type Level16Data } from './Level16Builder';
 import { air, clearAir, part, whole } from './AlienAir';
 import { quickRay } from './QuickRay';
 import { hard, shelfClump } from './AlienCrag';
+import { buildGateHouse, type Gate } from './GateHouse';
 import { capCluster, crystalCluster, dripstone, fernGeometry, giantMushroom, leviathan, moundGeometry, rng, shelf as shelfPlate, spores, tube, tuftGeometry, bulbStalk } from './AlienFlora';
 import { NOISE, TILE, bedRock, noisePicture, sinkRock, type RockUniforms } from './SinkRock';
 import {
   BEDS,
   DENS,
+  GATE,
   HOLE,
   HOLE_R,
   LEDGES,
@@ -38,6 +40,7 @@ import {
   ledgeMean,
   ledgeTop,
   moonAt,
+  offGate,
   offHole,
   onSurface,
   polar,
@@ -46,6 +49,7 @@ import {
   roofed,
   smooth,
   surfaceY,
+  trailAt,
   wallFace,
   wallMean
 } from './SinkholeWorld';
@@ -95,6 +99,8 @@ export interface SinkExtras {
   small: { o: THREE.Object3D; at: THREE.Vector3; far: number }[];
   /** What's up on the surface: nothing of it to be seen from far down. */
   above: THREE.Group;
+  /** The way home, out along the trail. */
+  home: Gate;
 }
 
 interface Light {
@@ -403,6 +409,11 @@ export class SinkholeBuilder {
     this.buildGrowth();
     this.buildRoots();
     const mat = this.buildMat();
+    const gate = buildGateHouse();
+    this.above.add(gate.group);
+    this.colliders.push(...gate.colliders);
+    this.shootables.push(...gate.shootables);
+    for (const l of gate.spill) this.shine(l.p, l.c, l.r, l.k);
     const eyes = this.buildEyes();
     const clocks: THREE.ShaderMaterial[] = [];
     const falls = this.buildFalls(clocks);
@@ -427,14 +438,17 @@ export class SinkholeBuilder {
       start: { pos: V(0, floorY(0, 45), 45), yaw: 0 },
       door: { slab: new THREE.Object3D(), collider: { box: new THREE.Box3(far, far), disabled: true }, button: far.clone(), buttonMat: new THREE.MeshStandardMaterial(), light: new THREE.PointLight(), open: () => {} },
       tablet: { obj: new THREE.Object3D(), at: far.clone(), beacon: new THREE.MeshStandardMaterial() },
-      portal: { group: new THREE.Group(), disc: dummyMat({ uT: { value: 0 }, uK: { value: 0 } }), at: polar(13, 31, TOP) },
+      portal: { group: new THREE.Group(), disc: dummyMat({ uT: { value: 0 }, uK: { value: 0 } }), at: V(GATE.x, GATE.y, GATE.z) },
       trunks: [],
       water: dummyMat({ uT: { value: 0 }, fogColor: { value: new THREE.Color() }, fogDensity: { value: 0 } }),
       bubbleSpots: [{ x: POOL.x, z: POOL.z, y: POOL.y, r: 4 }],
       sky: dummyMat({ uT: { value: 0 }, uFlash: { value: 0 }, uFlashDir: { value: new THREE.Vector2() } }),
       planets: [],
       far: [],
-      dispose: () => [rockT, this.noise, frondT].forEach((t) => t.dispose()),
+      dispose: () => {
+        gate.dispose();
+        [rockT, this.noise, frondT].forEach((t) => t.dispose());
+      },
       terrain: this.shootables[0] as THREE.Mesh,
       mapCanvas: this.buildMap(),
       mapBounds: { x0: -40, x1: 40, z0: -40, z1: 56 },
@@ -461,7 +475,8 @@ export class SinkholeBuilder {
       skyMat,
       rockU: this.rockU,
       small: this.small,
-      above: this.above
+      above: this.above,
+      home: gate
     };
   }
 
@@ -734,21 +749,25 @@ export class SinkholeBuilder {
 
   /** Out over the rim: a plain of broken rock running off to the crags round it. */
   private buildSurface(): void {
-    const nc = 110;
-    const nr = 24;
+    // (closer together where he walks out over it)
+    const A: number[] = [];
+    for (let a = 0; a < 359.4; a += a < 32 || a > 349 ? 1.1 : 3.4) A.push(a);
+    A.push(360);
+    const nc = A.length - 1;
+    const nr = 40;
     this.put(
       sheet({
         nc,
         nr,
         at: (i, j, p) => {
-          const a = ((i / nc) * 360) % 360;
+          const a = A[i] % 360;
           const u = j / nr;
           const r0 = wallFace(a, TOP - 1.6).r + 4.2;
           p.copy(polar(a, r0 + (96 - r0) * Math.pow(u, 1.45)));
           const r = Math.hypot(p.x, p.z);
           const k = ridged(p.x * 0.06 + 7, p.z * 0.06 + 2);
-          p.y = surfaceY(p.x, p.z) + (k - 0.45) * 5 * smooth(56, 76, r);
-          return 0.6 + 0.5 * k;
+          p.y = surfaceY(p.x, p.z);
+          return 0.6 + 0.5 * k * smooth(0, 4, Math.min(offGate(p.x, p.z), trailAt(p.x, p.z).d) + (r < 40 ? 4 : 0)) + 0.12;
         },
         uv: flat,
         closed: true
@@ -900,7 +919,19 @@ export class SinkholeBuilder {
       const p = polar(this.R() * 360, 30 + this.R() * 34);
       const s = 0.3 + Math.pow(this.R(), 2.6) * 2.6;
       p.y = surfaceY(p.x, p.z) + s * 0.1;
-      if (Math.abs(angleOf(p.x, p.z) - 13) < 9 && Math.hypot(p.x, p.z) < 52) continue;
+      if (Math.abs(angleOf(p.x, p.z) - 13) < 9 && Math.hypot(p.x, p.z) < 40) continue;
+      if (trailAt(p.x, p.z).d < 3 + s * 1.2 || offGate(p.x, p.z) < 2.5 + s) continue;
+      this.put(this.boulder(k++, p, s), 'rim');
+    }
+    // Along the trail, where it's cut through
+    for (let i = 0; i < 34; i++) {
+      const t = 0.12 + this.R() * 0.82;
+      const x = 38 + t * 30;
+      const c = trailAt(x, 6 + t * 8);
+      const s = 0.25 + Math.pow(this.R(), 2.2) * 1.5;
+      const p = V(c.x + (this.R() - 0.5) * 3, 0, c.z + (i % 2 ? 1 : -1) * (4.2 + s * 1.1 + this.R() * 3.4));
+      if (offGate(p.x, p.z) < 3 + s) continue;
+      p.y = surfaceY(p.x, p.z) + s * 0.08;
       this.put(this.boulder(k++, p, s), 'rim');
     }
   }
@@ -1196,7 +1227,7 @@ export class SinkholeBuilder {
     }
     for (let k = 0; k < 90; k++) {
       const p = polar(R() * 360, 30 + R() * 26);
-      if (fbm(p.x * 0.12, p.z * 0.12) < 0) continue;
+      if (fbm(p.x * 0.12, p.z * 0.12) < 0 || trailAt(p.x, p.z).d < 3.4) continue;
       p.y = surfaceY(p.x, p.z);
       (R() < 0.6 ? tufts : mounds).push({ m: this.stood(p, 0.5 + R() * 0.8), c: new THREE.Color().setHSL(0.6 + R() * 0.1, 0.35, 0.36) });
     }

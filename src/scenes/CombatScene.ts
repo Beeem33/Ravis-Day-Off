@@ -11,6 +11,7 @@ import { LevelGunman } from '../entities/LevelGunman';
 import type { ParticleManager } from '../fx/ParticleManager';
 import type { MuzzleFlashPool } from '../fx/MuzzleFlashPool';
 import type { BloodDecalSystem } from '../fx/BloodDecalSystem';
+import { readyForBlood } from '../fx/BloodPatch';
 import { DrinkViewmodel } from '../entities/DrinkViewmodel';
 import { HitmanVisual } from '../entities/HitmanVisual';
 import { DropKickV2 } from '../entities/DropKickV2';
@@ -277,10 +278,14 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       // nothing and ages nothing.
       this.particles.update(0);
     }
+    // (what blood can land on: whatever a bullet can. The biggest of it's sorted through now, not on the first shot)
+    this.scene.userData.bloodOn = () => this.level.shootables;
+    readyForBlood(this.level.shootables);
+    const systems = (this.scene.userData.bloodSystems ?? []) as BloodDecalSystem[];
+    const others = systems.filter((d) => d !== this.decals).map((d) => ({ d, n: d.count }));
+    for (const { d } of others) d.warm(far);
     if (this.decals) {
-      this.decals.place('blood', far, up);
-      this.decals.place('pool', far, up);
-      this.decals.place('bullethole', far, up);
+      this.decals.warm(far);
     }
     const wound = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), Enemy.woundMaterial());
     wound.position.copy(far);
@@ -304,6 +309,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
     for (const o of hidden) o.visible = false;
     for (const o of culled) o.frustumCulled = true;
     if (this.decals) this.decals.trimTo(nDecals);
+    for (const { d, n } of others) d.trimTo(n);
     if (this.particles) this.particles.clear();
     if (probe) {
       this.scene.remove(probe.model);
@@ -586,7 +592,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       if (obj.userData.pierce && pierces < 1) {
         pierces++;
         this.impactPuff(point, normal, 'panel');
-        if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal, undefined, undefined, 1, undefined, 'panel');
+        if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal, undefined, undefined, 1, obj, 'panel');
         // Exit-side puff
         this.impactPuff(point.clone().addScaledVector(dir, 0.1), dir, 'panel');
         remaining -= hit.distance + 0.12;
@@ -600,7 +606,7 @@ export abstract class CombatScene<L extends CombatLevel> implements GameScene {
       // Decals live in world space, not on what they hit — so nothing that
       // moves gets one (`noDecal`: the cars, which get thrown; a hole would be
       // left hanging in the air where the car had been).
-      if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal, undefined, undefined, 1, undefined, surface);
+      if (!obj.userData.noDecal) this.decals.place('bullethole', point, normal, undefined, undefined, 1, obj, surface);
       audio.ricochet(point.distanceTo(this.player.position));
       return point;
     }

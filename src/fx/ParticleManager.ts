@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BloodStyle } from './BloodStyle';
 import { SprayPool } from './BloodSpray';
+import { footing } from './BloodPatch';
 
 interface Particle {
   alive: boolean;
@@ -935,6 +936,7 @@ export class ParticleManager {
   private bloodBurst(pos: THREE.Vector3, dir: THREE.Vector3, floorY: number, hue: number, count: number[], speed: number): void {
     const red = hue === 0.995;
     const floor = floorY === -1 ? NO_FLOOR : floorY;
+    const foot = floor === NO_FLOOR ? null : footing(this.scene, pos.x, floor, pos.z);
     const f = this.unit(dir).clone();
     const u = new THREE.Vector3(-f.z, 0, f.x);
     if (u.lengthSq() < 1e-4) u.set(1, 0, 0);
@@ -969,6 +971,7 @@ export class ParticleManager {
         d.y = pos.y + f.y * from + d.vy * lead + (Math.random() - 0.5) * 0.03;
         d.z = pos.z + f.z * from + d.vz * lead + (Math.random() - 0.5) * 0.03;
         d.floorY = floor;
+        d.foot = foot;
         let l: number;
         if (kind === 0) {
           d.r = 0.0014 + Math.random() * Math.random() * 0.0032;
@@ -1027,6 +1030,7 @@ export class ParticleManager {
     d.alpha = 1;
     d.stays = true;
     d.floorY = floorY === -1 ? NO_FLOOR : floorY;
+    d.foot = floorY === -1 ? null : footing(this.scene, pos.x, floorY, pos.z);
     d.cr = l;
     d.cg = l * 0.045;
     d.cb = l * 0.055;

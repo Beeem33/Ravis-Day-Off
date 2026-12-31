@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js';
+import { cover, cutTo, fromSheet, type Ground, groundNear, type Smear, Smears, solidAt, trianglesIn } from './BloodPatch';
 import { bulletHoleCanvas, type HoleKind } from './BulletHoleArt';
 
 export type DecalKind = 'blood' | 'bullethole' | 'pool';
@@ -15,23 +15,33 @@ interface Drip {
   speed: number;
 }
 
-/** A pool spreading out: its instance, where it is, how big it gets. */
+/** A pool spreading out: its instance, where it is, how big it gets; or, cut to what it's on, the cut of it. */
 interface Growing {
-  pool: THREE.Material;
+  pool: THREE.Material | null;
   idx: number;
   pos: THREE.Vector3;
   quat: THREE.Quaternion;
   target: THREE.Vector3; // final scale
+  cut: { in: Smears; s: Smear } | null;
   t: number;
   duration: number;
 }
 
+/** One thing laid down: a card in its picture's pool (`gen`: which time round), a cut one, or a drip. */
+type Laid = { pool: THREE.Material; idx: number; gen: number } | { in: Smears; s: Smear } | { drip: Drip };
+
+/** The sheet they're all painted on, for the cut ones: this many across and down, this big each. */
+const ACROSS = 5;
+const TILE = 192;
+
 /**
  * BloodDecalSystem — projects splatter/bullet-hole quads onto surfaces.
  * Textures are generated procedurally on canvases; decals live in a pool
- * and the oldest are recycled once the cap is reached. Decals are clipped
- * to the face they land on (no overhang into doorways), wall splatter
- * grows slow drips, and pools spread out over a few seconds.
+ * and the oldest are recycled once the cap is reached. Blood that lands clear
+ * of any edge is a flat card; anywhere it wouldn't all have something under
+ * it, it's cut to what there is (BloodPatch). What's on something that moves
+ * goes with it. Wall splatter grows slow drips, as far down as there's wall,
+ * and pools spread out over a few seconds.
  *
  * The decals are `lit`: shaded by the scene's lights like the surface
  * under them, so blood looks the same wherever it's spilt, and in the dark
@@ -50,7 +60,13 @@ export class BloodDecalSystem {
   private alien: boolean;
   /** Not blood at all: something orange splattered about (a canteen's curry), painted the same way. */
   private orange: boolean;
-  private decals: THREE.Mesh[] = [];
+  /** The cut ones: the world's, and whatever's on each thing that moves, on it. */
+  private cuts: Smears | null = null;
+  private movers = new Map<THREE.Object3D, Smears>();
+  private sheet: THREE.Material | null = null;
+  private tiles = new Map<THREE.Material, HTMLCanvasElement>();
+  /** What's on each thing, and how it was stood: moved since, its blood's to go with it; gone, so's that. */
+  private stuck = new Map<THREE.Object3D, { m: THREE.Matrix4; laid: Laid[] }>();
   /**
    * Flat holes and splats, drawn instanced: one draw call per texture
    * however many there are, instead of one each. An SMG puts hundreds of
@@ -58,9 +74,9 @@ export class BloodDecalSystem {
    * calls, each lit by every light. Each pool is a ring: past its cap the
    * oldest is overwritten.
    */
-  private pools = new Map<THREE.Material, { im: THREE.InstancedMesh; next: number; used: number; cap: number }>();
+  private pools = new Map<THREE.Material, { im: THREE.InstancedMesh; next: number; used: number; cap: number; gen: Uint16Array }>();
   /** Every placement in order (for the warm-up's mark and trim). */
-  private log: ({ m: THREE.Mesh } | { pool: THREE.Material; idx: number })[] = [];
+  private log: ({ in: Smears; s: Smear } | { pool: THREE.Material; idx: number })[] = [];
   private static ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   /**
    * Drips are instanced too (a strip and a bead each, two instanced meshes
@@ -77,7 +93,7 @@ export class BloodDecalSystem {
   private static tmpP = new THREE.Vector3();
   private geo = new THREE.PlaneGeometry(1, 1);
   private dripGeo: THREE.PlaneGeometry;
-  private max = 900; // blood stays for the whole shift; only the very oldest is recycled past this
+  private max = 900; // how much of it's cut can stay (and a third of that, drips)
   private maxDrips = 300;
 
   constructor(
@@ -113,6 +129,7 @@ export class BloodDecalSystem {
     this.dripGeo = new THREE.PlaneGeometry(1, 1);
     this.dripGeo.translate(0, -0.5, 0);
     this.ensureDrips();
+    ((scene.userData.bloodSystems ??= []) as BloodDecalSystem[]).push(this);
   }
 
   /**
@@ -128,7 +145,7 @@ export class BloodDecalSystem {
   private makeMaterial(canvas: HTMLCanvasElement, roughness: number): THREE.Material {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    return this.material(roughness, {
+    const mat = this.material(roughness, {
       map: tex,
       transparent: true,
       depthWrite: false,
@@ -137,6 +154,8 @@ export class BloodDecalSystem {
       polygonOffsetUnits: -2,
       side: THREE.DoubleSide
     });
+    this.tiles.set(mat, canvas);
+    return mat;
   }
 
   /**
@@ -294,52 +313,183 @@ export class BloodDecalSystem {
     return c;
   }
 
-  /**
-   * Clip a decal's footprint to the face of the surface it's on, so it
-   * can't hang past a wall's end into a doorway or off a desk edge.
-   * Surfaces are axis-aligned boxes, so the face rectangle comes straight
-   * from the object's world bounding box.
-   */
-  private clipToSurface(mesh: THREE.Mesh, n: THREE.Vector3, surface: THREE.Object3D, sx: number, sy: number): boolean {
-    const box = new THREE.Box3().setFromObject(surface);
-    if (box.isEmpty()) return true;
-    // Face tangent axes
-    const u = Math.abs(n.y) > 0.5 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
-    const v = new THREE.Vector3().crossVectors(n, u).normalize();
-    u.crossVectors(v, n).normalize();
-    const extent = (axis: THREE.Vector3): [number, number] => {
-      const c = new THREE.Vector3();
-      box.getCenter(c);
-      const size = new THREE.Vector3();
-      box.getSize(size);
-      const half = Math.abs(axis.x) * size.x / 2 + Math.abs(axis.y) * size.y / 2 + Math.abs(axis.z) * size.z / 2;
-      const center = axis.dot(c);
-      return [center - half, center + half];
-    };
-    const [u0, u1] = extent(u);
-    const [v0, v1] = extent(v);
-    // Decal's footprint radius along u/v given its in-plane rotation
-    const localX = new THREE.Vector3(1, 0, 0).applyQuaternion(mesh.quaternion);
-    const localY = new THREE.Vector3(0, 1, 0).applyQuaternion(mesh.quaternion);
-    const hu = Math.abs(localX.dot(u)) * sx / 2 + Math.abs(localY.dot(u)) * sy / 2;
-    const hv = Math.abs(localX.dot(v)) * sx / 2 + Math.abs(localY.dot(v)) * sy / 2;
-    const faceU = u1 - u0;
-    const faceV = v1 - v0;
-    if (faceU < 0.08 || faceV < 0.08) return false; // thin edge — nothing to paint on
-    // Shrink if bigger than the face
-    let k = 1;
-    if (hu * 2 > faceU) k = Math.min(k, faceU / (hu * 2));
-    if (hv * 2 > faceV) k = Math.min(k, faceV / (hv * 2));
-    if (k < 1) mesh.scale.multiplyScalar(k);
-    const huK = hu * k;
-    const hvK = hv * k;
-    // Slide the centre back inside the face
-    const pu = mesh.position.dot(u);
-    const pv = mesh.position.dot(v);
-    const cu = Math.min(Math.max(pu, u0 + huK), u1 - huK);
-    const cv = Math.min(Math.max(pv, v0 + hvK), v1 - hvK);
-    mesh.position.addScaledVector(u, cu - pu).addScaledVector(v, cv - pv);
+  /** Every picture on one sheet, for the cut ones: they're one draw between them. */
+  private sheetMat(): THREE.Material {
+    if (this.sheet) return this.sheet;
+    const c = document.createElement('canvas');
+    c.width = c.height = ACROSS * TILE;
+    const g = c.getContext('2d')!;
+    let i = 0;
+    for (const of of this.tiles.values()) {
+      g.drawImage(of, (i % ACROSS) * TILE, Math.floor(i / ACROSS) * TILE, TILE, TILE);
+      i++;
+    }
+    // (and what a drip's made of, last)
+    const drip = this.dripMat as THREE.MeshBasicMaterial;
+    g.globalAlpha = drip.opacity;
+    g.fillStyle = `#${drip.color.getHexString()}`;
+    g.fillRect((i % ACROSS) * TILE, Math.floor(i / ACROSS) * TILE, TILE, TILE);
+    const m = this.makeMaterial(c, 0.65);
+    this.tiles.delete(m);
+    fromSheet(m, ACROSS);
+    return (this.sheet = m);
+  }
+
+  /** Which square of it a picture's on (a drip's: null). */
+  private cellOf(mat: THREE.Material | null): [number, number] {
+    const at = mat ? [...this.tiles.keys()].indexOf(mat) : this.tiles.size;
+    return [at % ACROSS, ACROSS - 1 - Math.floor(at / ACROSS)];
+  }
+
+  /** Where cut blood goes: the world's, or `on`'s own if that's something that moves. */
+  private cutsOn(on: THREE.Object3D | null): Smears {
+    if (!on) return (this.cuts ??= new Smears(this.scene, this.sheetMat(), Math.max(9000, this.max * 48)));
+    let s = this.movers.get(on);
+    if (!s || !s.mesh.parent) this.movers.set(on, (s = new Smears(on, this.sheetMat(), 3000)));
+    return s;
+  }
+
+  private remember(on: THREE.Object3D | null, what: Laid): void {
+    if (!on) return;
+    let k = this.stuck.get(on);
+    if (!k) this.stuck.set(on, (k = { m: on.matrixWorld.clone(), laid: [] }));
+    k.laid.push(what);
+    if (k.laid.length > 400) k.laid.splice(0, 100);
+  }
+
+  /** Corners of a card (its matrix) as they'd be in `into`'s own frame: two triangles of it. */
+  private static card(m: THREE.Matrix4, into: THREE.Matrix4 | null): number[][] {
+    const M = into ? new THREE.Matrix4().multiplyMatrices(into, m) : m;
+    const n = new THREE.Vector3().setFromMatrixColumn(M, 2).normalize();
+    const p = new THREE.Vector3();
+    return [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].map(([x, y]) => {
+      p.set(x / 2, y / 2, 0).applyMatrix4(M);
+      return [p.x, p.y, p.z, n.x, n.y, n.z, (x + 1) / 2, (y + 1) / 2];
+    });
+  }
+
+  /** One thing that's been laid down, taken off where it is and put on `parent`, which it'll move with. */
+  private lift(what: Laid, parent: THREE.Object3D, inv: THREE.Matrix4): boolean {
+    const on = this.cutsOn(parent);
+    const mid = new THREE.Vector3();
+    if ('drip' in what) {
+      const d = what.drip;
+      if (d.idx < 0) return false;
+      const M = new THREE.Matrix4();
+      const cell = this.cellOf(null);
+      M.compose(new THREE.Vector3(d.pos.x, d.pos.y - d.length / 2, d.pos.z), d.quat, new THREE.Vector3(d.w, Math.max(0.001, d.length), 1));
+      on.add(BloodDecalSystem.card(M, inv), cell, mid.copy(d.pos).applyMatrix4(inv));
+      M.compose(new THREE.Vector3(d.pos.x, d.pos.y - d.length, d.pos.z), d.quat, new THREE.Vector3(d.w * 1.8, d.w * 1.8, 1));
+      on.add(BloodDecalSystem.card(M, inv), cell, mid);
+      this.dripIM!.setMatrixAt(d.idx, BloodDecalSystem.ZERO);
+      this.beadIM!.setMatrixAt(d.idx, BloodDecalSystem.ZERO);
+      this.dripIM!.instanceMatrix.needsUpdate = this.beadIM!.instanceMatrix.needsUpdate = true;
+      const at = this.drips.indexOf(d);
+      if (at >= 0) this.drips.splice(at, 1);
+      this.dripOf[d.idx] = null;
+      d.idx = -1;
+      return true;
+    }
+    if ('in' in what) {
+      if (what.s.gone || what.in === on) return false;
+      const { pts, cell } = what.in.take(what.s);
+      const n = new THREE.Vector3();
+      for (const c of pts) {
+        mid.set(c[0], c[1], c[2]).applyMatrix4(inv);
+        n.set(c[3], c[4], c[5]).transformDirection(inv);
+        c.splice(0, 6, mid.x, mid.y, mid.z, n.x, n.y, n.z);
+      }
+      const s = on.add(pts, cell, what.s.at.clone().applyMatrix4(inv));
+      what.in.lose(what.s);
+      const g = this.growing.find((x) => x.cut?.s === what.s);
+      if (g) {
+        if (s) g.cut = { in: on, s };
+        else this.growing.splice(this.growing.indexOf(g), 1);
+      }
+      return true;
+    }
+    const pool = this.pools.get(what.pool)!;
+    if (pool.gen[what.idx] !== what.gen) return false;
+    const M = BloodDecalSystem.tmpM;
+    pool.im.getMatrixAt(what.idx, M);
+    if (M.elements[0] === 0 && M.elements[5] === 0) return false;
+    const g = this.growing.find((x) => x.pool === what.pool && x.idx === what.idx);
+    // (still spreading: all of it, shown as far as it's got)
+    if (g) M.compose(g.pos, g.quat, g.target);
+    const s = on.add(BloodDecalSystem.card(M, inv), this.cellOf(what.pool), mid.setFromMatrixPosition(M).applyMatrix4(inv));
+    if (g) {
+      if (s) {
+        g.pool = null;
+        g.cut = { in: on, s };
+        on.spread(s, BloodDecalSystem.spreadOf(g));
+      } else this.growing.splice(this.growing.indexOf(g), 1);
+    }
+    pool.im.setMatrixAt(what.idx, BloodDecalSystem.ZERO);
+    pool.im.instanceMatrix.needsUpdate = true;
+    pool.gen[what.idx]++;
     return true;
+  }
+
+  /** One thing that's been laid down, gone. */
+  private wipe(what: Laid): void {
+    if ('drip' in what) {
+      const { idx } = what.drip;
+      if (idx < 0) return;
+      this.dripIM!.setMatrixAt(idx, BloodDecalSystem.ZERO);
+      this.beadIM!.setMatrixAt(idx, BloodDecalSystem.ZERO);
+      this.dripIM!.instanceMatrix.needsUpdate = this.beadIM!.instanceMatrix.needsUpdate = true;
+      const at = this.drips.indexOf(what.drip);
+      if (at >= 0) this.drips.splice(at, 1);
+      this.dripOf[idx] = null;
+      what.drip.idx = -1;
+      return;
+    }
+    const cut = 'in' in what ? what.s : null;
+    const g = this.growing.findIndex((x) => (cut ? x.cut?.s === cut : x.pool === (what as { pool: THREE.Material }).pool && x.idx === (what as { idx: number }).idx));
+    if ('in' in what) {
+      if (what.s.gone) return;
+      what.in.lose(what.s);
+    } else {
+      const pool = this.pools.get(what.pool)!;
+      if (pool.gen[what.idx] !== what.gen) return;
+      pool.im.setMatrixAt(what.idx, BloodDecalSystem.ZERO);
+      pool.im.instanceMatrix.needsUpdate = true;
+      pool.gen[what.idx]++;
+    }
+    if (g >= 0) this.growing.splice(g, 1);
+  }
+
+  /** Whatever's been bled on and has moved since takes it along; whatever's been taken away takes it too. */
+  private follow(): void {
+    for (const [o, k] of this.stuck) {
+      const a = o.matrixWorld.elements;
+      const b = k.m.elements;
+      if (!o.parent) {
+        for (const w of k.laid) this.wipe(w);
+        this.stuck.delete(o);
+        continue;
+      }
+      let moved = false;
+      for (let i = 0; i < 15 && !moved; i++) if (Math.abs(a[i] - b[i]) > 2e-4) moved = true;
+      if (!moved) continue;
+      const inv = k.m.clone().invert();
+      for (const w of k.laid) this.lift(w, o, inv);
+      // (from now on it goes straight on it)
+      o.userData.carry ??= o;
+      this.stuck.delete(o);
+    }
+  }
+
+  /** One of everything drawn somewhere out of sight, so the first of a fight compiles and uploads nothing (trimTo takes them back). */
+  warm(at: THREE.Vector3): void {
+    const m = new THREE.Mesh(this.geo, this.bloodMats[0]);
+    m.position.copy(at);
+    m.rotation.x = -Math.PI / 2;
+    for (const mat of [this.bloodMats[0], this.poolMats[0], this.holeMats.plaster[0]]) this.instance(mat, m);
+    const on = this.cutsOn(null);
+    m.updateMatrix();
+    const s = on.add(BloodDecalSystem.card(m.matrix, null), this.cellOf(this.bloodMats[0]), at);
+    if (s) this.log.push({ in: on, s });
   }
 
   /** How many decals are placed. The shader warm-up uses it as a mark. */
@@ -351,11 +501,8 @@ export class BloodDecalSystem {
   trimTo(n: number): void {
     while (this.log.length > n) {
       const e = this.log.pop()!;
-      if ('m' in e) {
-        const i = this.decals.indexOf(e.m);
-        if (i >= 0) this.decals.splice(i, 1);
-        this.drop(e.m);
-      } else {
+      if ('in' in e) e.in.lose(e.s);
+      else {
         const p = this.pools.get(e.pool)!;
         p.im.setMatrixAt(e.idx, BloodDecalSystem.ZERO);
         p.im.instanceMatrix.needsUpdate = true;
@@ -379,12 +526,13 @@ export class BloodDecalSystem {
       im.frustumCulled = false;
       im.renderOrder = 2;
       this.scene.add(im);
-      p = { im, next: 0, used: 0, cap };
+      p = { im, next: 0, used: 0, cap, gen: new Uint16Array(cap) };
       this.pools.set(mat, p);
     }
     mesh.updateMatrix();
     const idx = p.next;
     p.im.setMatrixAt(idx, mesh.matrix);
+    p.gen[idx]++;
     this.log.push({ pool: mat, idx });
     p.next = (p.next + 1) % p.cap;
     p.used = Math.min(p.cap, p.used + 1);
@@ -417,13 +565,15 @@ export class BloodDecalSystem {
       skip = 0;
     }
     this.swept = this.swept + n >= all ? 0 : this.swept + n;
+    const cut = this.cuts?.all;
+    if (!cut?.length) return;
+    for (let i = 0; i < Math.min(n, cut.length); i++) {
+      const s = cut[(this.sweptCut = (this.sweptCut + 1) % cut.length)];
+      if (gone(s.at)) this.wipe({ in: this.cuts!, s });
+      if (!cut.length) return;
+    }
   }
-
-  /** Out of the scene (a projected one's own geometry freed). */
-  private drop(m: THREE.Mesh): void {
-    m.removeFromParent();
-    if (m.geometry !== this.geo) m.geometry.dispose();
-  }
+  private sweptCut = 0;
 
   /**
    * Everything on a surface that's about to move (a door kicked in off its
@@ -433,55 +583,20 @@ export class BloodDecalSystem {
    */
   adopt(box: THREE.Box3, parent: THREE.Object3D): number {
     parent.updateWorldMatrix(true, false);
+    const inv = parent.matrixWorld.clone().invert();
     const m = new THREE.Matrix4();
     const p = new THREE.Vector3();
-    let n = 0;
-    for (const [mat, pool] of this.pools) {
-      let changed = false;
+    const mine: Laid[] = [];
+    for (const [mat, pool] of this.pools)
       for (let i = 0; i < pool.used; i++) {
         pool.im.getMatrixAt(i, m);
-        p.setFromMatrixPosition(m);
         if (m.elements[0] === 0 && m.elements[5] === 0) continue;
-        if (!box.containsPoint(p)) continue;
-        const mesh = new THREE.Mesh(this.geo, mat);
-        m.decompose(mesh.position, mesh.quaternion, mesh.scale);
-        mesh.renderOrder = pool.im.renderOrder;
-        parent.attach(mesh);
-        pool.im.setMatrixAt(i, BloodDecalSystem.ZERO);
-        const g = this.growing.findIndex((x) => x.pool === mat && x.idx === i);
-        if (g >= 0) this.growing.splice(g, 1);
-        changed = true;
-        n++;
+        if (box.containsPoint(p.setFromMatrixPosition(m))) mine.push({ pool: mat, idx: i, gen: pool.gen[i] });
       }
-      if (changed) pool.im.instanceMatrix.needsUpdate = true;
-    }
-    for (const d of this.decals) {
-      if (d.parent !== this.scene || !box.containsPoint(d.position)) continue;
-      parent.attach(d);
-      n++;
-    }
-    // Drips: lifted out of their instances as meshes of their own, on the door
-    for (let i = this.drips.length - 1; i >= 0; i--) {
-      const d = this.drips[i];
-      if (!box.containsPoint(d.pos)) continue;
-      const strip = new THREE.Mesh(this.dripGeo, this.dripMat);
-      strip.position.copy(d.pos);
-      strip.quaternion.copy(d.quat);
-      strip.scale.set(d.w, Math.max(0.001, d.length), 1);
-      const bead = new THREE.Mesh(this.geo, this.dripMat);
-      bead.position.copy(d.pos).y -= d.length;
-      bead.quaternion.copy(d.quat);
-      bead.scale.setScalar(d.w * 1.8);
-      strip.renderOrder = bead.renderOrder = 3;
-      this.scene.add(strip, bead);
-      parent.attach(strip);
-      parent.attach(bead);
-      this.dripIM!.setMatrixAt(d.idx, BloodDecalSystem.ZERO);
-      this.beadIM!.setMatrixAt(d.idx, BloodDecalSystem.ZERO);
-      this.dripIM!.instanceMatrix.needsUpdate = this.beadIM!.instanceMatrix.needsUpdate = true;
-      this.drips.splice(i, 1);
-      n++;
-    }
+    if (this.cuts) for (const s of this.cuts.all) if (box.containsPoint(s.at)) mine.push({ in: this.cuts, s });
+    for (const d of this.dripOf) if (d && box.containsPoint(d.pos)) mine.push({ drip: d });
+    let n = 0;
+    for (const w of mine) if (this.lift(w, parent, inv)) n++;
     return n;
   }
 
@@ -489,7 +604,7 @@ export class BloodDecalSystem {
    * Place a decal on a surface.
    * @param point  world hit point
    * @param normal world surface normal
-   * @param surface the object hit — used to clip the decal to its face
+   * @param surface the object hit: what it's cut to, and goes with if that moves
    */
   place(
     kind: DecalKind,
@@ -519,7 +634,7 @@ export class BloodDecalSystem {
     const mesh = new THREE.Mesh(this.geo, mat);
     mesh.scale.setScalar(scale);
     const n = normal.clone().normalize();
-    mesh.position.copy(point).addScaledVector(n, 0.012 + Math.random() * 0.006);
+    mesh.position.copy(point);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
     const proj = stretchDir ? stretchDir.clone().addScaledVector(n, -stretchDir.dot(n)) : null;
     if (proj && proj.lengthSq() > 1e-4 && stretch > 1) {
@@ -534,77 +649,112 @@ export class BloodDecalSystem {
       mesh.rotateZ(kind === 'bullethole' && Math.abs(n.y) < 0.7 ? (Math.random() - 0.5) * 0.7 : Math.random() * Math.PI * 2);
     }
 
-    // On a surface that isn't flat (a cave's rock, marked `projectDecals`): laid over its folds,
-    // projected onto its own triangles, rather than a flat card that floats off it or sinks in
-    if (surface && (surface as THREE.Mesh).isMesh && surface.userData.projectDecals) {
-      surface.updateWorldMatrix(true, false);
-      const sz = new THREE.Vector3(Math.abs(mesh.scale.x), Math.abs(mesh.scale.y), Math.max(0.5, Math.max(mesh.scale.x, mesh.scale.y) * 0.8));
-      const geo = new DecalGeometry(surface as THREE.Mesh, mesh.position.clone().addScaledVector(n, -0.015), new THREE.Euler().setFromQuaternion(mesh.quaternion), sz);
-      if (!geo.getAttribute('position') || geo.getAttribute('position').count === 0) {
-        geo.dispose();
+    const list = (this.scene.userData.bloodOn as (() => THREE.Object3D[]) | undefined)?.();
+    const on = (surface as THREE.Mesh | undefined)?.isMesh ? surface! : null;
+    const carry = (on?.userData.carry as THREE.Object3D | undefined) ?? null;
+    const rough = !!on?.userData.projectDecals;
+    const { x: sx, y: sy } = mesh.scale;
+    const drips = kind === 'blood' && Math.abs(n.y) < 0.5;
+    let near: Ground[] | null = null;
+    // (a hole's too small to hang over anything: it's only cut to a cave's rock, or put on what moves)
+    if ((list || on) && (kind !== 'bullethole' || rough || carry)) {
+      const all = kind === 'bullethole' ? [on!] : !list ? [on!] : on && !list.includes(on) ? [...list, on] : list;
+      near = groundNear(all, mesh.position, Math.hypot(sx, sy) / 2 + (drips ? 0.7 : 0.1), on);
+      const frame = new THREE.Matrix4().compose(mesh.position, mesh.quaternion, new THREE.Vector3(1, 1, 1));
+      const deep = rough ? Math.max(0.25, Math.max(sx, sy) * 0.4) : 0;
+      const z0 = rough ? -deep : kind === 'bullethole' ? -0.05 : kind === 'pool' ? -0.22 : -0.3;
+      const z1 = rough ? deep : kind === 'blood' ? 0.12 : 0.05;
+      const tris = trianglesIn(near, frame, -sx / 2, sx / 2, -sy / 2, sy / 2, z0, z1, rough ? 0.12 : 0.35);
+      const under = cover(tris, sx, sy);
+      if (!under.all || rough || carry) {
+        const pts = cutTo(tris, sx, sy, z0, z1, under.grid, 0.006 + Math.random() * 0.004);
+        if (!pts.length) return; // (nothing there for it to be on)
+        const into = this.cutsOn(carry);
+        const M = carry ? new THREE.Matrix4().copy(carry.matrixWorld).invert().multiply(frame) : frame;
+        const p = new THREE.Vector3();
+        const q = new THREE.Vector3();
+        for (const c of pts) {
+          const u = c[0] / sx + 0.5;
+          const v = c[1] / sy + 0.5;
+          p.set(c[0], c[1], c[2]).applyMatrix4(M);
+          q.set(c[3], c[4], c[5]).transformDirection(M);
+          c.splice(0, 6, p.x, p.y, p.z, q.x, q.y, q.z, u, v);
+        }
+        const s = into.add(pts, this.cellOf(mat), p.setFromMatrixPosition(M));
+        if (!s) return;
+        this.log.push({ in: into, s });
+        if (!carry) this.remember(on, { in: into, s });
+        if (kind === 'pool') {
+          into.spread(s, 0.08);
+          this.growing.push({ pool: null, idx: -1, pos: mesh.position, quat: mesh.quaternion, target: mesh.scale, cut: { in: into, s }, t: 0, duration: 5 + Math.random() * 3 });
+        } else if (drips && !rough) this.spawnDrips(mesh, n, near, on, carry);
         return;
       }
-      const pm = new THREE.Mesh(geo, mat);
-      pm.renderOrder = 2;
-      this.scene.add(pm);
-      this.decals.push(pm);
-      this.log.push({ m: pm });
-      if (this.decals.length > this.max) this.drop(this.decals.shift()!);
-      return;
     }
-    // Keep it on the face it hit
-    if (surface && !this.clipToSurface(mesh, n, surface, mesh.scale.x, mesh.scale.y)) return;
+    mesh.position.addScaledVector(n, 0.012 + Math.random() * 0.006);
 
     // Holes, splats and pools into their instanced pools
     if (kind !== 'pool') {
-      this.instance(mat, mesh);
-      if (kind === 'blood' && Math.abs(n.y) < 0.5) this.spawnDrips(mesh, n, surface);
+      const idx = this.instance(mat, mesh);
+      this.remember(on, { pool: mat, idx, gen: this.pools.get(mat)!.gen[idx] });
+      if (drips) this.spawnDrips(mesh, n, near, on, null);
       return;
     }
     // Pools seep outward instead of appearing fully formed (their instance grown in update)
     const target = mesh.scale.clone();
     mesh.scale.multiplyScalar(0.08);
     const idx = this.instance(mat, mesh);
+    this.remember(on, { pool: mat, idx, gen: this.pools.get(mat)!.gen[idx] });
     const prev = this.growing.findIndex((x) => x.pool === mat && x.idx === idx);
     if (prev >= 0) this.growing.splice(prev, 1);
-    this.growing.push({ pool: mat, idx, pos: mesh.position.clone(), quat: mesh.quaternion.clone(), target, t: 0, duration: 5 + Math.random() * 3 });
+    this.growing.push({ pool: mat, idx, pos: mesh.position.clone(), quat: mesh.quaternion.clone(), target, cut: null, t: 0, duration: 5 + Math.random() * 3 });
   }
 
-  private spawnDrips(decal: THREE.Mesh, n: THREE.Vector3, surface?: THREE.Object3D): void {
+  private spawnDrips(decal: THREE.Mesh, n: THREE.Vector3, near: Ground[] | null, on: THREE.Object3D | null, carry: THREE.Object3D | null): void {
     const count = 1 + Math.floor(Math.random() * 3);
-    const up = new THREE.Vector3(0, 1, 0);
+    // Face along the normal with local Y as near up as the wall goes, so the strip hangs down it
+    const up = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y).normalize();
     const across = new THREE.Vector3().crossVectors(up, n).normalize();
-    // How far down the face we're allowed to run
-    let floorLimit = -Infinity;
-    if (surface) {
-      const box = new THREE.Box3().setFromObject(surface);
-      if (!box.isEmpty()) floorLimit = box.min.y + 0.01;
-    }
+    const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, up, n));
+    const wide = decal.scale.x * 0.25;
+    const tall = decal.scale.y * 0.15;
+    const wall = near ? trianglesIn(near, new THREE.Matrix4().compose(decal.position, quat, new THREE.Vector3(1, 1, 1)), -wide, wide, -tall - 0.65, tall, -0.06, 0.04, 0.7) : null;
     this.ensureDrips();
     for (let i = 0; i < count; i++) {
+      const x = (Math.random() - 0.5) * 2 * wide;
+      const y = (Math.random() - 0.5) * 2 * tall;
+      // As far as there's wall to run down
+      let maxLen = 0.15 + Math.random() * 0.45;
+      if (wall) {
+        if (!solidAt(wall, x, y)) continue;
+        let l = 0.03;
+        while (l < maxLen && solidAt(wall, x, y - l)) l += 0.03;
+        maxLen = Math.min(maxLen, l - 0.03);
+        if (maxLen < 0.04) continue;
+      }
+      const w = 0.008 + Math.random() * 0.012;
+      const start = decal.position.clone().addScaledVector(across, x).addScaledVector(up, y).addScaledVector(n, carry ? 0.014 : 0.004);
       const idx = this.dripNext;
       this.dripNext = (this.dripNext + 1) % this.maxDrips;
-      const old = this.drips.findIndex((d) => d.idx === idx);
-      if (old >= 0) this.drips.splice(old, 1);
-      const w = 0.008 + Math.random() * 0.012;
-      const start = decal.position
-        .clone()
-        .addScaledVector(across, (Math.random() - 0.5) * decal.scale.x * 0.5)
-        .addScaledVector(up, (Math.random() - 0.5) * decal.scale.y * 0.3)
-        .addScaledVector(n, 0.004);
-      const maxLen = Math.min(0.15 + Math.random() * 0.45, Math.max(0.05, start.y - floorLimit));
-      // Face along the normal with local Y pointing world-up so the strip hangs down
-      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-      const localY = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
-      const ang = Math.atan2(localY.clone().cross(up).dot(n), localY.dot(up));
-      quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), ang));
-      const d: Drip = { idx, pos: start, quat, w, length: 0, maxLength: maxLen, speed: 0.02 + Math.random() * 0.05 };
+      const old = this.dripOf[idx];
+      if (old) this.wipe({ drip: old });
+      const d: Drip = { idx, pos: start, quat: quat.clone(), w, length: 0, maxLength: maxLen, speed: 0.02 + Math.random() * 0.05 };
+      this.dripOf[idx] = d;
+      // (on something that moves it's run already: it goes with it)
+      if (carry) {
+        d.length = maxLen * 0.6;
+        this.lift({ drip: d }, carry, new THREE.Matrix4().copy(carry.matrixWorld).invert());
+        continue;
+      }
       this.drips.push(d);
+      this.remember(on, { drip: d });
       this.dripIM!.count = Math.max(this.dripIM!.count, idx + 1);
       this.beadIM!.count = this.dripIM!.count;
       this.setDrip(d);
     }
   }
+  /** Whose each strip is, run its length or not. */
+  private dripOf: (Drip | null)[] = [];
 
   /** The drips' two instanced meshes (made up front, so the scene's warm-up compiles their material). */
   private ensureDrips(): void {
@@ -637,6 +787,11 @@ export class BloodDecalSystem {
     this.beadIM!.instanceMatrix.needsUpdate = true;
   }
 
+  /** How far out a pool's got: fast to start, a long tail. */
+  private static spreadOf(g: Growing): number {
+    return 0.08 + 0.92 * (1 - Math.pow(1 - Math.min(1, g.t / g.duration), 2.2));
+  }
+
   /** Advance drips and spreading pools. Call once per frame. */
   update(dt: number): void {
     // (a drip that's run its length is done with: nothing more to do for it each frame)
@@ -649,15 +804,24 @@ export class BloodDecalSystem {
     }
     const M = BloodDecalSystem.tmpM;
     const S = BloodDecalSystem.tmpS;
+    this.follow();
     for (let i = this.growing.length - 1; i >= 0; i--) {
       const g = this.growing[i];
       g.t += dt;
       const k = Math.min(1, g.t / g.duration);
-      const e = 1 - Math.pow(1 - k, 2.2); // fast start, long tail
-      const p = this.pools.get(g.pool)!;
-      M.compose(g.pos, g.quat, S.set(g.target.x * (0.08 + 0.92 * e), g.target.y * (0.08 + 0.92 * e), 1));
-      p.im.setMatrixAt(g.idx, M);
-      p.im.instanceMatrix.needsUpdate = true;
+      const e = BloodDecalSystem.spreadOf(g);
+      if (g.cut) {
+        if (g.cut.s.gone) {
+          this.growing.splice(i, 1);
+          continue;
+        }
+        g.cut.in.spread(g.cut.s, e);
+      } else {
+        const p = this.pools.get(g.pool!)!;
+        M.compose(g.pos, g.quat, S.set(g.target.x * e, g.target.y * e, 1));
+        p.im.setMatrixAt(g.idx, M);
+        p.im.instanceMatrix.needsUpdate = true;
+      }
       if (k >= 1) this.growing.splice(i, 1);
     }
   }

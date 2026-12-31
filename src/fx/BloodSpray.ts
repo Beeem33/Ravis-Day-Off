@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Footing } from './BloodPatch';
 
 /** One drop. Metres, seconds. */
 export interface SprayDrop {
@@ -15,6 +16,8 @@ export interface SprayDrop {
   drag: number;
   gravity: number;
   floorY: number;
+  /** What there is of that floor (null: all of it): over a drop, it goes on past. */
+  foot: Footing | null;
   /** Lies where it lands, rather than being gone. */
   stays: boolean;
   down: boolean;
@@ -114,7 +117,7 @@ export class SprayPool {
 
   constructor(scene: THREE.Scene, private max: number, lit: boolean) {
     for (let i = 0; i < max; i++) {
-      this.drops.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, gone: 0, age: 0, life: 1, r: 0.002, alpha: 1, drag: 0, gravity: 9.8, floorY: -1e9, stays: false, down: false, cr: 0, cg: 0, cb: 0 });
+      this.drops.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, gone: 0, age: 0, life: 1, r: 0.002, alpha: 1, drag: 0, gravity: 9.8, floorY: -1e9, foot: null, stays: false, down: false, cr: 0, cg: 0, cb: 0 });
     }
     this.head = new Float32Array(max * 4);
     this.tail = new Float32Array(max * 3);
@@ -150,6 +153,7 @@ export class SprayPool {
     d.alive = true;
     d.down = false;
     d.stays = false;
+    d.foot = null;
     d.age = d.gone = 0;
     this.live = 1;
     return d;
@@ -183,6 +187,7 @@ export class SprayPool {
         d.z += d.vz * dt;
         const sp = Math.hypot(d.vx, d.vy, d.vz);
         d.gone += sp * dt;
+        if (d.y < d.floorY + 0.004 && d.vy < 0 && d.foot && !d.foot.has(d.x, d.z)) d.floorY = -1e9;
         if (d.y < d.floorY + 0.004 && d.vy < 0) {
           if (!d.stays) {
             d.alive = false;

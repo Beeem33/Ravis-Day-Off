@@ -832,17 +832,20 @@ export class SinkholeBuilder {
       const y = TUNNEL.h * 0.5 + Math.sin(a) * (3.9 + o);
       this.put(this.boulder(300 + k, V(x, y, 33.1 + this.R() * 0.6 - Math.abs(x) * 0.09), 0.6 + big * 1.3), 'tunnel');
     }
+    // (as many numbers as there used to be drawn here: everything sown after this stays where it's always been)
+    for (let k = 0; k < 96; k++) this.R();
+    const R = rng(909);
     // ...and some of it fallen in over the cave's own floor, where the one runs into the other
     for (let k = 0; k < 16; k++) {
-      const z = 32.6 + this.R() * 3.6;
-      const x = (this.R() < 0.5 ? -1 : 1) * (2.9 + this.R() * 1.5);
-      this.put(this.boulder(340 + k, V(x, floorY(x, z) + 0.05, z), 0.14 + this.R() ** 2 * 0.6), 'tunnel');
+      const z = 32.6 + R() * 3.6;
+      const x = (R() < 0.5 ? -1 : 1) * (2.9 + R() * 1.5);
+      this.put(this.boulder(340 + k, V(x, floorY(x, z) + 0.05, z), 0.14 + R() ** 2 * 0.6), 'tunnel');
     }
     // (and grit and flat bits of it right across, so there's no line to be seen where the floors meet)
     for (let k = 0; k < 64; k++) {
-      const x = (this.R() * 2 - 1) * 4.2;
-      const z = 33.9 + (this.R() + this.R() - 1) * 1.5 + Math.sin(x * 1.1) * 0.35;
-      const s = 0.07 + this.R() ** 2 * (Math.abs(x) < 1.6 ? 0.14 : 0.3);
+      const x = (R() * 2 - 1) * 4.2;
+      const z = 33.9 + (R() + R() - 1) * 1.5 + Math.sin(x * 1.1) * 0.35;
+      const s = 0.07 + R() ** 2 * (Math.abs(x) < 1.6 ? 0.14 : 0.3);
       this.put(this.boulder(360 + (k % 24), V(x, floorY(x, z) - s * 0.35, z), s), 'tunnel');
     }
     this.shine(V(-1.7, 2.6, 36), 0x3ab0f0, 7, 0.9);
@@ -1274,6 +1277,8 @@ export class SinkholeBuilder {
       const s = 0.8 + R() * 1.7;
       const hue = [0x40c8f0, 0x48e0c0, 0xa878ff, 0x5a90ff][Math.floor(R() * 4)];
       const got = shelfClump((du, dv) => this.wallAt(a + (du / RING) * 57.3, y + dv), s);
+      // (none across the way in from the cave)
+      if (Math.abs(at.p.x) < 8 && at.p.z > 0 && y < 12) continue;
       for (const g of got) plates[g.v % 3].push({ m: g.m, c: new THREE.Color(hue).lerp(WHITE, 0.15) });
       if (got.length) this.shine(at.p.clone().addScaledVector(at.n, 0.9), hue, 8.5, 2);
     }

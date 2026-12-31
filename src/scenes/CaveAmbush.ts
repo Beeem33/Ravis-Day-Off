@@ -33,6 +33,8 @@ const CRAWL = 0.26;
 const FALL_SPEED = 4.5;
 const HOLDS = 1.15;
 const FOV = 74;
+/** How near he lets him get before he shouts, metres. */
+const NEAR = 11.5;
 
 export interface AmbushHost {
   ctx: GameContext;
@@ -86,6 +88,9 @@ export class CaveAmbush {
   /** How far along the roof's down to (samples); what of it's on its way, and since when. */
   private front = 0;
   private next = 0;
+  /** ...and those shaken loose ahead of him before their turn. */
+  private early = new Set<number>();
+  private loose = 0;
   private falling: { f: AmbushHost['falls'][number]; k: number; t: number }[] = [];
   private rumble: { set(k: number): void; stop(): void } | null = null;
   private manFall: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
@@ -93,9 +98,9 @@ export class CaveAmbush {
 
   constructor(private readonly h: AmbushHost) {
     const near = (z: number): number => h.way.samples.reduce((b, s, i) => (Math.abs(s.p.z - z) < Math.abs(h.way.samples[b].p.z - z) ? i : b), 0);
-    this.at = near(-191);
-    this.stand = near(-183);
-    this.spot = near(-168);
+    this.at = near(-188);
+    this.stand = near(-180);
+    this.spot = near(-162);
     this.slow = new SlowMo(h.ctx.engine);
     this.box = new DialogueBox(h.ctx.uiRoot, h.ctx.audio);
     h.scene.add(this.cart.group, this.man.group);
@@ -200,7 +205,8 @@ export class CaveAmbush {
     const d = m.speed * dt;
     this.at -= d * 2;
     this.place(d);
-    if ((this.heard || h.way.nearest(p.position.x, p.position.z).i >= this.spot) && p.grounded && h.free()) this.begin();
+    const me = h.way.nearest(p.position.x, p.position.z).i;
+    if ((this.heard || (me >= this.spot && this.at - me < NEAR * 2)) && p.grounded && h.free()) this.begin();
   }
 
   /** Somebody there: everything stops. */
@@ -255,7 +261,7 @@ export class CaveAmbush {
     cam.position.lerp(eye, Math.min(1, dt * 10));
     cam.quaternion.setFromEuler(new THREE.Euler(p.pitch + Math.sin(this.t * 1.3) * 0.002, p.yaw + Math.sin(this.t * 0.9) * 0.003, 0, 'YXZ'));
     const shoved = this.fired > 0.72;
-    const fov = shoved ? FOV : FOV - 36 * smooth(this.t / 1.1);
+    const fov = shoved ? FOV : FOV - 46 * smooth(this.t / 1.1);
     cam.fov = e(cam.fov, fov, shoved ? 9 : 7);
     cam.updateProjectionMatrix();
     if (!this.fired) return;
@@ -270,7 +276,7 @@ export class CaveAmbush {
     if (past(0.93)) {
       this.state = 'coming';
       this.t = 0;
-      this.gap = Math.max(12, (this.cartAt - h.way.nearest(p.position.x, p.position.z).i) / 2);
+      this.gap = Math.max(8, (this.cartAt - h.way.nearest(p.position.x, p.position.z).i) / 2);
       this.cartV = this.gap * 0.3;
       cam.fov = FOV;
       cam.updateProjectionMatrix();
@@ -443,8 +449,25 @@ export class CaveAmbush {
     if (t > HOLDS) this.front += FALL_SPEED * 2 * dt;
     // ---- Each piece let go as it gets to it, dust where it lands
     while (this.next < h.falls.length && h.falls[this.next].i < this.front) {
-      this.falling.push({ f: h.falls[this.next], k: this.next, t: 0 });
+      if (!this.early.has(this.next)) this.falling.push({ f: h.falls[this.next], k: this.next, t: 0 });
       this.next++;
+    }
+    // ---- And here and there up ahead: off to one side of him, big enough to see coming
+    this.loose -= dt;
+    if (this.loose <= 0 && p.alive) {
+      this.loose = 0.2 + Math.random() * 0.16;
+      for (let n = 0; n < 24; n++) {
+        const k = this.next + Math.floor(Math.random() * (h.falls.length - this.next));
+        const f = h.falls[k];
+        if (!f || this.early.has(k) || f.s < 0.45 || f.s > 1.2) continue;
+        const { s, i } = h.way.nearest(f.to.x, f.to.z);
+        const off = Math.hypot(f.to.x - s.p.x, f.to.z - s.p.z);
+        if (i < me + 9 || i > me + 26 || off < 1.35) continue;
+        this.early.add(k);
+        // (nothing under it yet: right down to the floor)
+        this.falling.push({ f: { ...f, to: f.to.clone().setY(h.way.floor(f.to.x, f.to.z) + f.s * 0.3) }, k, t: 0 });
+        break;
+      }
     }
     const { m, q, v, sc, ax } = CaveAmbush;
     for (let n = this.falling.length - 1; n >= 0; n--) {

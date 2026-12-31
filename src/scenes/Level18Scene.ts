@@ -2117,9 +2117,9 @@ export class Level18Scene extends CombatScene<Level18Data> {
     this.doorT = 0;
     this.ctx.audio.doorOpen();
     this.fadeEl.style.background = '#000';
-    this.fadeEl.style.transition = 'opacity 0.2s ease-in';
+    this.fadeEl.style.transition = 'opacity 0.32s ease-in';
     this.fadeEl.style.opacity = '1';
-    this.later(0.24, () => this.ctx.bus.emit(Events.Level18Top));
+    this.later(0.36, () => this.ctx.bus.emit(Events.Level18Top));
   }
   /** Since he opened it (−1: he hasn't). */
   private doorT = -1;

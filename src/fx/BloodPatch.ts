@@ -281,7 +281,8 @@ export function cutTo(tris: Tri[], sx: number, sy: number, z0: number, z1: numbe
       if (hid) continue;
     }
     for (const c of poly) for (let k = 0; k < 3; k++) c[k] += t.f[k] * lift;
-    for (let i = 1; i < poly.length - 1; i++) out.push(poly[0], poly[i], poly[i + 1]);
+    // (each corner its own: they're moved into place one by one after this)
+    for (let i = 1; i < poly.length - 1; i++) out.push(poly[0].slice(), poly[i].slice(), poly[i + 1].slice());
   }
   return out;
 }

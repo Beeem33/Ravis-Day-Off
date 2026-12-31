@@ -75,6 +75,10 @@ export class CaveAmbush {
   private cartAt = 0;
   private cartSide = 0;
   private cartV = 0;
+  /** How far it had to come when it was let go of: the further, the harder it's shoved (it's as long coming either way). */
+  private gap = 15;
+  /** He's been shot at before he'd seen anybody. */
+  private heard = false;
   private manYaw = 0;
   private readonly stand: number;
   private readonly spot: number;
@@ -89,8 +93,8 @@ export class CaveAmbush {
 
   constructor(private readonly h: AmbushHost) {
     const near = (z: number): number => h.way.samples.reduce((b, s, i) => (Math.abs(s.p.z - z) < Math.abs(h.way.samples[b].p.z - z) ? i : b), 0);
-    this.at = near(-198.5);
-    this.stand = near(-185.5);
+    this.at = near(-191);
+    this.stand = near(-183);
     this.spot = near(-168);
     this.slow = new SlowMo(h.ctx.engine);
     this.box = new DialogueBox(h.ctx.uiRoot, h.ctx.audio);
@@ -101,7 +105,7 @@ export class CaveAmbush {
 
   /** What a shot at it can find, once there's something to hit. */
   get targets(): THREE.Object3D[] {
-    return this.state === 'coming' ? [this.cart.hit, this.man.hit] : [];
+    return this.state === 'coming' || this.state === 'walk' ? [this.cart.hit, this.man.hit] : [];
   }
 
   // ------------------------------------------------------------ where they are
@@ -190,17 +194,17 @@ export class CaveAmbush {
   private walk(dt: number): void {
     const { h } = this;
     const p = h.player;
-    const go = p.position.z < -154 && this.at > this.stand;
+    const go = this.at > this.stand;
     const m = this.man;
     m.speed += ((go ? 1.05 : 0) - m.speed) * Math.min(1, dt * 5);
     const d = m.speed * dt;
     this.at -= d * 2;
     this.place(d);
-    if (this.h.way.nearest(p.position.x, p.position.z).i >= this.spot && p.grounded && h.free()) this.begin();
+    if ((this.heard || h.way.nearest(p.position.x, p.position.z).i >= this.spot) && p.grounded && h.free()) this.begin();
   }
 
-  /** Somebody there: everything stops. (Or he's let off a shot down there: the same.) */
-  begin(): void {
+  /** Somebody there: everything stops. */
+  private begin(): void {
     if (this.state !== 'walk') return;
     const { h } = this;
     this.state = 'talk';
@@ -266,7 +270,8 @@ export class CaveAmbush {
     if (past(0.93)) {
       this.state = 'coming';
       this.t = 0;
-      this.cartV = 3.2;
+      this.gap = Math.max(12, (this.cartAt - h.way.nearest(p.position.x, p.position.z).i) / 2);
+      this.cartV = this.gap * 0.3;
       cam.fov = FOV;
       cam.updateProjectionMatrix();
       h.ctx.audio.timeSlow();
@@ -306,7 +311,7 @@ export class CaveAmbush {
     if (!p.alive) return;
     // (rooted: there's no getting out of the way of it in here)
     p.stunned = true;
-    this.cartV = Math.min(7.5, this.cartV + dt * 2.1);
+    this.cartV += this.gap * 0.2 * dt;
     const d = this.cartV * dt;
     const { s, i } = h.way.nearest(pp.x, pp.z);
     this.cartAt -= d * 2;
@@ -319,7 +324,7 @@ export class CaveAmbush {
     g.rotation.z = bump * 0.8;
     g.position.y += Math.abs(bump) * 0.35;
     this.cart.roll(d);
-    if (Math.random() < 0.5) h.drops.burst(g.position.clone().add(V((Math.random() - 0.5) * 0.7, 0.9, 0)), V(0, 0.4, 0), 1, 1.4, 0xa8ff3a);
+    if (Math.random() < dt * 70) h.drops.burst(g.position.clone().add(V((Math.random() - 0.5) * 0.7, 0.9, 0)), V(0, 0.4, 0), 1, 1.4, 0xa8ff3a);
     const gap = Math.hypot(g.position.x - pp.x, g.position.z - pp.z);
     if (gap < 1.75) {
       this.blow(true);
@@ -330,7 +335,13 @@ export class CaveAmbush {
 
   /** One of Ravi's has found something of theirs. True if it's dealt with. */
   shot(obj: THREE.Object3D | undefined, at: THREE.Vector3, dir: THREE.Vector3): boolean {
-    if (this.state !== 'coming' || !obj) return false;
+    if (!obj || (!obj.userData.cart && !obj.userData.spaceman)) return false;
+    // (one down there before they've met: that's him seen. From right back up the cave it's only a noise)
+    if (this.state === 'walk') {
+      if (at.distanceTo(this.h.player.position) < 30) this.heard = true;
+      return true;
+    }
+    if (this.state !== 'coming') return false;
     if (obj.userData.cart) {
       this.blow(false);
       return true;

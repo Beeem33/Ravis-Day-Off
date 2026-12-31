@@ -344,7 +344,7 @@ export class CaveAmbush {
     if (!obj || (!obj.userData.cart && !obj.userData.spaceman)) return false;
     // (one down there before they've met: that's him seen. From right back up the cave it's only a noise)
     if (this.state === 'walk') {
-      if (at.distanceTo(this.h.player.position) < 30) this.heard = true;
+      if (at.distanceTo(this.h.player.position) < 18) this.heard = true;
       return true;
     }
     if (this.state !== 'coming') return false;

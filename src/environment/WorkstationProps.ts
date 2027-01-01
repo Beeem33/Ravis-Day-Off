@@ -306,6 +306,102 @@ export function towerCase(): THREE.Group {
   return g;
 }
 
+/** An office shredder, the big sort: a cabinet with a window full of shreds, a feed tray on top with a sheet going in. Faces +Z. */
+export function officeShredder(): THREE.Group {
+  const k = new Kit();
+  const shell = std(0xc9ccce, 0.5, 0.1);
+  const lid = std(0x2b2f35, 0.45, 0.2);
+  k.round(0.68, 0.82, 0.52, 0.02, shell, 0, 0.47, 0);
+  k.box(0.6, 0.06, 0.44, M.black(), 0, 0.035, 0);
+  k.round(0.7, 0.24, 0.54, 0.03, lid, 0, 1.0, 0);
+  // The mouth, the tray up behind it, a sheet half way in
+  k.box(0.46, 0.012, 0.035, M.black(), 0, 1.119, 0.02);
+  for (const s of [-1, 1]) k.box(0.48, 0.008, 0.006, M.steel(), 0, 1.123, 0.02 + s * 0.021);
+  k.box(0.5, 0.2, 0.012, lid, 0, 1.2, -0.17, -0.35);
+  const paper = std(0xf3f1ea, 0.9);
+  k.box(0.21, 0.14, 0.0015, paper, -0.02, 1.185, 0.014, -0.16, 0, 0.03);
+  for (let i = 0; i < 6; i++) k.box(0.13, 0.003, 0.0006, std(0x6a7078, 0.9), -0.02, 1.15 + i * 0.016, 0.0155 - i * 0.0026, -0.16, 0, 0.03);
+  // The window, and what's behind it
+  k.box(0.44, 0.44, 0.004, std(0x15181b, 0.3), 0, 0.5, 0.2605);
+  const bits = [paper, std(0xdcd8cb, 0.9), std(0xb9c4d2, 0.9)];
+  for (let i = 0; i < 90; i++) {
+    const a = (i * 2.399) % 6.283;
+    k.box(0.005, 0.07 + ((i * 37) % 50) / 1000, 0.002, bits[i % 3], Math.sin(i * 12.9) * 0.2, 0.3 + (((i * 61) % 100) / 100) * 0.27, 0.2635, 0, 0, a);
+  }
+  for (const s of [-1, 1]) {
+    k.box(0.47, 0.016, 0.012, lid, 0, 0.5 + s * 0.227, 0.264);
+    k.box(0.016, 0.47, 0.012, lid, s * 0.227, 0.5, 0.264);
+  }
+  k.box(0.1, 0.05, 0.006, M.black(), 0.24, 1.0, 0.271);
+  const g = k.build();
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.012, 0.004), std(0x0a2a12, 0.4, 0, { emissive: 0x38ff74, emissiveIntensity: 1.8 }));
+  lamp.position.set(0.24, 1.0, 0.275);
+  g.add(lamp);
+  return g;
+}
+
+/** A hard drive out of a PC, flat on the floor; `broken`, it's had the hammer. */
+export function hardDrive(broken = false): THREE.Group {
+  const k = new Kit();
+  const alloy = std(0xa9aeb2, 0.35, 0.7);
+  const board = std(0x1f5a38, 0.6);
+  const H = 0.026;
+  k.box(0.1, 0.004, 0.146, board, 0, 0.002, 0);
+  if (!broken) {
+    k.round(0.1, H - 0.004, 0.146, 0.004, alloy, 0, 0.004 + (H - 0.004) / 2, 0);
+    k.box(0.07, 0.0008, 0.07, std(0xf0eee6, 0.9), 0, H + 0.0002, 0.02);
+    k.box(0.05, 0.001, 0.012, std(0x1d3f7a, 0.8), 0, H + 0.0006, 0.045);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.cyl(0.003, 0.003, 0.001, M.black(), sx * 0.043, H + 0.0002, sz * 0.066, 0, 0, 0, 6);
+  } else {
+    // The lid stove in and sprung at one corner, the platter bent and showing
+    k.box(0.1, 0.014, 0.05, alloy, 0, 0.011, 0.048, 0.05);
+    k.box(0.1, 0.003, 0.1, alloy, 0.012, 0.02, -0.022, -0.16, 0.12, 0.22);
+    k.cyl(0.042, 0.042, 0.002, M.steel(), -0.008, 0.014, -0.02, 0.1, 0, -0.14, 18);
+    for (const [x, z, r] of [[0.075, -0.05, 0.4], [-0.08, 0.03, 1.2], [0.06, 0.1, 2.1], [-0.05, -0.1, 0.9]] as const) k.box(0.016, 0.003, 0.01, r > 1 ? board : alloy, x, 0.0016, z, 0, r, 0);
+  }
+  return k.build();
+}
+
+/** A cardboard archive box, lid on or (`open`) off, with the files stood up in it. */
+export function archiveBox(open = false): THREE.Group {
+  const k = new Kit();
+  const card = std(0xb08d5c, 0.95);
+  const inner = std(0x7d6238, 0.95);
+  const [w, h, d] = [0.38, 0.26, 0.31];
+  k.box(w, 0.006, d, inner, 0, 0.003, 0);
+  for (const s of [-1, 1]) {
+    k.box(w, h, 0.006, card, 0, h / 2, s * (d / 2));
+    k.box(0.006, h, d, card, s * (w / 2), h / 2, 0);
+    k.box(0.0066, 0.03, 0.085, std(0x2a2118, 0.95), s * (w / 2), h * 0.68, 0);
+  }
+  k.box(0.13, 0.07, 0.0066, std(0xefece2, 0.9), 0, h * 0.5, d / 2);
+  k.box(0.09, 0.006, 0.0072, std(0x22252b, 0.9), 0, h * 0.54, d / 2);
+  if (open) {
+    const tabs = [0xd9c48a, 0xc9b276, 0x8fa9c4, 0xd9c48a, 0xc77f6a, 0xd9c48a, 0xa8bf8e];
+    for (let i = 0; i < 11; i++) {
+      const c = std(tabs[i % tabs.length], 0.9);
+      k.box(0.007, 0.235, d - 0.05, c, -w / 2 + 0.045 + i * 0.028, 0.124, 0, 0, 0, (i % 3) * 0.04 - 0.04);
+      k.box(0.007, 0.02, 0.06, c, -w / 2 + 0.045 + i * 0.028, 0.25, -0.08 + ((i * 5) % 4) * 0.05);
+    }
+  } else {
+    k.round(w + 0.016, 0.05, d + 0.016, 0.004, card, 0, h - 0.018, 0);
+  }
+  return k.build();
+}
+
+/** A claw hammer, its handle along X with the head at the far (+X) end, its face to +Z: for a fist (Enemy.holdProp). */
+export function clawHammer(): THREE.Group {
+  const k = new Kit();
+  const grip = std(0x1c1e22, 0.85);
+  const steel = M.steel();
+  k.round(0.14, 0.03, 0.034, 0.012, grip, 0.01, 0, 0);
+  k.cyl(0.0095, 0.011, 0.15, steel, 0.15, 0, 0, 0, 0, Math.PI / 2, 10);
+  k.box(0.034, 0.024, 0.05, steel, 0.235, 0, 0.01);
+  k.cyl(0.0165, 0.0165, 0.03, steel, 0.235, 0, 0.048, Math.PI / 2, 0, 0, 14);
+  for (const s of [-1, 1]) k.box(0.026, 0.007, 0.07, steel, 0.24, s * 0.009, -0.042, 0, s * 0.02, 0);
+  return k.build();
+}
+
 /** A mug, its handle on +X. */
 export function mug(color: number): THREE.Group {
   const k = new Kit();

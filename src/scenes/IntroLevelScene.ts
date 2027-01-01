@@ -1051,12 +1051,16 @@ export class IntroLevelScene extends CombatScene<IntroLevelData> {
     const eye = this.player.camera.getWorldPosition(new THREE.Vector3());
     const head = this.agent.headWorld(new THREE.Vector3());
     const dir = head.clone().sub(eye).normalize();
-    const end = this.castBullet(eye, dir, null);
+    // Past him and on, as far as he's concerned: his arm's up across his face with the rifle, and a round
+    // that stopped in it only wounded him there, and left him stood jerking in slow motion, one arm in the air
+    const end = this.castBullet(eye, dir, this.agent);
     this.particles.tracer(this.weapon.muzzleWorld(), end);
-    // Whatever was in the way, the round was his
-    if (this.agent.alive) this.killEnemy(this.agent, head, dir, true, true, 'head', 1.6);
+    // (from how he's stood, the rifle still up: put at his sides first, his arms jumped there in a single frame)
+    this.agent.ragdollFromPose = this.agent.ragdollKeepBends = true;
+    this.killEnemy(this.agent, head, dir, true, true, 'head', 1.6);
     // Off his feet and back the way the round was going, a cloud of it hanging behind him
     this.agent.launch(dir.clone().setY(0).normalize().multiplyScalar(3.2).setY(1.4));
+    this.agent.slackArms(9);
     this.spatter(head.clone().addScaledVector(dir, 0.12), dir, true);
     // Hangs there a moment longer than a breath, then the world catches up
     this.slow.target = 0.12;

@@ -829,6 +829,9 @@ export class IntroOfficeBuilder {
     });
     handle.visible = false;
     this.exitDoor.push(leaf, handle);
+    // The stops it shuts against, round the inside of the frame: without them there was daylight down both sides of it
+    for (const s of [-1, 1]) this.solid(0.05, 2.2, 0.085, X1 - 0.085, 0, s * 0.8575, this.darkMetalMat, { collide: false, occlude: false });
+    this.solid(0.05, 0.05, 1.63, X1 - 0.085, 2.15, 0, this.darkMetalMat, { collide: false, occlude: false });
 
     const sign = new THREE.Mesh(
       new THREE.BoxGeometry(0.06, 0.22, 0.62),

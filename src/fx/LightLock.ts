@@ -103,6 +103,54 @@ function count(o: THREE.Object3D, shown: boolean, group: THREE.Group): void {
   for (let i = 0; i < ch.length; i++) count(ch[i], shown, group);
 }
 
+/** Lights left out of the picture being drawn: put back straight after. */
+const unlit: THREE.Light[] = [];
+const view = new THREE.Frustum();
+const viewAt = new THREE.Matrix4();
+const reach = new THREE.Sphere();
+/** (off, to compare the two) */
+export const lightCull = { on: true };
+
+/**
+ * Lights that can't show in this picture: turned all the way down, or with
+ * a range that ends before anything the camera can see. Every lit pixel used
+ * to be worked out against those too. Hidden for the one draw, a stand-in
+ * takes each one's place, and the stand-ins end the loop.
+ */
+function dropUnseen(scene: THREE.Scene, camera: THREE.Camera): void {
+  putBack();
+  if (!lightCull.on) return;
+  camera.updateWorldMatrix(true, false);
+  view.setFromProjectionMatrix(viewAt.multiplyMatrices(camera.projectionMatrix, viewAt.copy(camera.matrixWorld).invert()));
+  const look = (o: THREE.Object3D): void => {
+    if (!o.visible) return;
+    const l = o as THREE.PointLight;
+    if ((l.isPointLight || (l as unknown as THREE.SpotLight).isSpotLight) && !l.castShadow && !l.children.length) {
+      let seen = l.intensity > 0;
+      if (seen && l.distance > 0) {
+        l.updateWorldMatrix(true, false);
+        reach.center.setFromMatrixPosition(l.matrixWorld);
+        // (a little over: smoke and sparks are lit by where their middles are)
+        reach.radius = l.distance + 0.75;
+        seen = view.intersectsSphere(reach);
+      }
+      if (!seen) {
+        l.visible = false;
+        unlit.push(l);
+      }
+      return;
+    }
+    const ch = o.children;
+    for (let i = 0; i < ch.length; i++) look(ch[i]);
+  };
+  look(scene);
+}
+
+function putBack(): void {
+  for (const l of unlit) l.visible = true;
+  unlit.length = 0;
+}
+
 /** Top the scene's lights up to its count with stand-ins, just before it's drawn. */
 export function holdLights(scene: THREE.Scene): void {
   let lock = locks.get(scene);
@@ -230,7 +278,10 @@ export function installLightLock(renderer: THREE.WebGLRenderer): void {
   const compile = renderer.compile.bind(renderer);
   renderer.render = (scene: THREE.Object3D, camera: THREE.Camera): void => {
     shadows = renderer.shadowMap.enabled;
-    if ((scene as THREE.Scene).isScene) holdLights(scene as THREE.Scene);
+    if ((scene as THREE.Scene).isScene) {
+      dropUnseen(scene as THREE.Scene, camera);
+      holdLights(scene as THREE.Scene);
+    }
     withFog(scene, () => {
       // The first time a scene's drawn, everything in it is asked for at once, shown or not: the
       // browser builds them side by side. Drawn straight off, each was only asked for when it was
@@ -242,6 +293,7 @@ export function installLightLock(renderer: THREE.WebGLRenderer): void {
       }
       render(scene, camera);
     });
+    putBack();
     keep();
   };
   renderer.compile = ((scene: THREE.Object3D, camera: THREE.Camera, target?: THREE.Scene | null) => {

@@ -1,3 +1,5 @@
+import { farOff } from '../entities/FarBody';
+import { Zone } from '../environment/Zone';
 import { pistolReloadSound, rackSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
@@ -175,6 +177,13 @@ export class ReturnScene extends CombatScene<PrologueData> {
   private doorKick!: DoorKickViewmodel;
   private officeDoor: THREE.Group | null = null;
   private officeDoorOpen = 1;
+
+  // What's behind a shut door: not drawn, nor kept moving, till it's opened
+  /** The lobby and the street, past the shutter. */
+  private lobbyZone!: Zone;
+  private lobbyMen = new Set<Enemy>();
+  /** Ravi's office. */
+  private officeZone!: Zone;
   private floorLamps: THREE.PointLight[] = [];
   private corrLamps: THREE.PointLight[] = [];
 
@@ -327,8 +336,16 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.decals = new BloodDecalSystem(this.scene);
 
     this.buildStaff();
+    const before = new Set(this.scene.children);
+    const inside = this.people.length;
     this.buildLobby();
     this.buildStreet();
+    for (const e of this.people.slice(inside)) this.lobbyMen.add(e);
+    this.lobbyZone = new Zone([
+      ...Zone.within(this.level.group, (b) => b.min.x > SHUTTER_X + 0.6),
+      ...this.scene.children.filter((o) => !before.has(o) && !(o as THREE.Light).isLight)
+    ]);
+    this.officeZone = new Zone(Zone.within(this.intro.group, (b) => b.max.x < 13.8, this.officeDoor ? [this.officeDoor] : [])); // (all but the doorway: that's in the floor's wall)
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
     const count = this.ctx.uiRoot.querySelector('.hud-topleft') as HTMLElement | null;
@@ -984,13 +1001,28 @@ export class ReturnScene extends CombatScene<PrologueData> {
     this.hud.setAmmo(this.ammo, MAG_SIZE, this.weapon.reloading);
     this.hud.setHealth(this.player.health, 0);
 
+    this.updateZones();
     for (const e of this.people) {
+      if (this.lobbyZone.hidden && this.lobbyMen.has(e)) continue;
       e.update(dt);
       if (!e.alive) this.poolCorpse(e, false);
     }
+    farOff(this.people, this.player.camera);
     this.updateWorld(dt);
     this.stepWorld(dt);
     input.endFrame();
+  }
+
+  /**
+   * The lobby, the street and everybody in them are behind a steel shutter
+   * till he gets his hands under it, and behind forty tons of ceiling after;
+   * the office, behind its door. (Not before the first frame's been drawn:
+   * that's the one that gets every shader ready.)
+   */
+  private updateZones(): void {
+    const sealed = this.stage === 'floor' || this.stage === 'corridor' || this.collapsing > 6;
+    this.lobbyZone.hide(this.t > 0.4 && sealed);
+    this.officeZone.hide(this.t > 0.4 && this.officeDoorOpen < 0.004);
   }
 
   private updateStage(dt: number): void {
@@ -1124,6 +1156,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
         audio.enemyGunshot(d + 8);
       }
     }
+    if (this.lobbyZone.hidden) return;
     // Engines idling: the exhausts, the beacons
     if (Math.random() < dt * 4) this.particles.exhaust(this.tank.root.localToWorld(V(3.9, 1.3, 1.2)), V(0.6, 0.6, 0.3));
     if (Math.random() < dt * 3) this.particles.exhaust(this.tank2.root.localToWorld(V(3.9, 1.3, -1.2)), V(0.6, 0.6, -0.3));
@@ -2198,6 +2231,7 @@ export class ReturnScene extends CombatScene<PrologueData> {
     }
     // Fires: out on the street, and in the rubble once it's down
     for (const f of this.rubbleFires) {
+      if (this.lobbyZone.hidden && f.at.x > SHUTTER_X) continue;
       this.particles.fire(f.at, f.at.y > 1 ? 1.2 : 0.6, 1);
       if (Math.random() < dt * 1.2) this.particles.smokeColumn(f.at.clone().setY(f.at.y + 0.8), 1, 0.6);
       f.light.intensity = 3.5 * (0.8 + 0.25 * Math.sin(this.t * 13 + f.at.x) + 0.15 * Math.random());

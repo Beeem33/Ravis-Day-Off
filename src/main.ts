@@ -118,7 +118,8 @@ const LEVEL_SCENES: Record<LevelId, { title: string; make: (cp: number, handed: 
   return: { title: 'THE WAY OUT', make: () => new ReturnScene(ctx) },
   balcony: { title: 'THE GALLERY', make: () => new BalconyScene(ctx) },
   office: { title: 'LEVEL 2 — DIAL CENTRAL', make: (cp) => new OfficeLevelScene(ctx, cp > 0 ? 'floor' : 'hall') },
-  level3: { title: 'LEVEL 3 — THE OTHER FLOOR', make: () => new Level3Scene(ctx) },
+  // (1: let in already, with the truck on its way)
+  level3: { title: 'LEVEL 3 — THE OTHER FLOOR', make: (cp) => new Level3Scene(ctx, cp > 0 ? 'floor' : 'hall') },
   // (1: in the corridor with the shotgun already in hand — nobody wants to sit
   // through Sanjay's send-off on every death)
   level4: { title: 'LEVEL 4 — LIGHTS OUT', make: (cp) => new Level4Scene(ctx, cp > 0) },

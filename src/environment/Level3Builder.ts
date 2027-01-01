@@ -17,8 +17,29 @@ import { mergeStatic } from './mergeStatic';
 import { RollingChairs } from './RollingChairs';
 import {
   Kit, std, taskChair, workDesk, flatMonitor, keyboardSet, towerCase, mug, waterCoolerDetailed, coffeeMachine, mfp,
-  sideboard, doorLeaf
+  sideboard, doorLeaf, officeShredder, hardDrive, archiveBox
 } from './WorkstationProps';
+
+/** How somebody hides: arms over the head, knees hugged, whispering down the phone, or eyes over the edge of the desk. */
+export type HideStyle = 'duck' | 'hug' | 'phone' | 'peek';
+
+/** The way in: a steel door with a slot in it at the height of a pair of eyes, and a plate across the slot. */
+export interface EntryDoor {
+  /** Hung at its hinge; `swing(k)` turns it, 0 shut to 1 stood open. */
+  leaf: THREE.Group;
+  swing(k: number): void;
+  /** The plate: 0 across the slot, 1 slid clear of it. */
+  slide(k: number): void;
+  /** The bolts on the back of it, each 0 home to 1 drawn. */
+  bolts(a: number, b: number): void;
+  /** The handle on the inside, on the leaf. */
+  handle: THREE.Object3D;
+  /** The middle of the slot, and of the door below it where he knocks (world). */
+  slot: THREE.Vector3;
+  knock: THREE.Vector3;
+  /** Solid while it's shut: for the scene to put in. */
+  collider: Collider;
+}
 
 export interface Level3Data {
   group: THREE.Group;
@@ -37,15 +58,18 @@ export interface Level3Data {
   /** Where the player stands, unable to move, for the opening. */
   introStand: THREE.Vector3;
   introYaw: number;
-  /** Staff at their desks, already seated and working. */
-  deskWorkers: EnemySpawn[];
-  /** The one filling a cup at the cooler. */
-  coolerWorker: EnemySpawn;
-  /** Staff crossing the floor on errands before any of it kicks off. */
-  wanderers: EnemySpawn[];
-  /** The one who walks over to talk to Ravi: where he starts, where he stops. */
-  greeterStart: THREE.Vector3;
+  /** The one who lets Ravi in, and where he stops to talk to him. */
   greeterTalkPos: THREE.Vector3;
+  /** The steel door off the corridor, shut and bolted. */
+  entry: EntryDoor;
+  /** The staff who are hiding, and how each of them's going about it (`floor`: sat on it, his back to something). */
+  hiders: (EnemySpawn & { how: HideStyle; floor?: boolean })[];
+  /** Sat at a desk wiping it. */
+  wiper: EnemySpawn;
+  /** Down on the carpet with a hammer and a heap of hard drives: `drive` is the one he's on. */
+  smasher: EnemySpawn & { drive: THREE.Vector3 };
+  /** Fetching files from the cabinets to the shredder: from one end to the other. */
+  runner: { from: THREE.Vector3; to: THREE.Vector3 };
   /** The truck, and the pieces of it the scene drives. */
   truck: THREE.Group;
   truckDoor: THREE.Group;
@@ -68,9 +92,11 @@ export interface Level3Data {
   breachWall: THREE.Mesh;
   /** What's left of that panel: something to shoot at, once it's there. */
   breachRemains: THREE.Mesh;
-  /** The copier stood against it, and whoever's using it. */
+  /** The shredder stood against it, and whoever's feeding it. */
   copier: THREE.Group;
   copierCollider: Collider;
+  /** The boxes of files stood next to it. */
+  loose: { group: THREE.Group; collider: Collider }[];
   copierWorker: EnemySpawn;
   breachColliderIndex: number;
   /** The parked vehicle itself, as something solid to walk into. */
@@ -119,7 +145,16 @@ const HOLE_TOP = 3.35;
 // How far off outside it starts from
 const TRUCK_RUN = 24;
 const COPIER_X = BREACH_X + 0.3;
-const DOOR_HW = 1.05; // half-width of the corridor doorway
+const DOOR_HW = 1.05; // half-width of the doorway he came in by, at the far end of the corridor
+// The door into the office: a single steel leaf, hinged on the south side, opening into the room
+const ENTRY_HW = 0.58;
+const ENTRY_TOP = 2.28;
+const LEAF_W = 1.05;
+const LEAF_X = OFF_X0 + 0.07;
+/** The slot in it: how high, how tall, how wide. */
+const SLOT_Y = 1.6;
+const SLOT_H = 0.115;
+const SLOT_W = 0.3;
 
 /**
  * Level3Builder — the sister office. A long featureless corridor in, then a
@@ -142,6 +177,11 @@ export class Level3Builder {
   private copierCollider!: Collider;
   private breachColliders: Collider[] = [];
   private chairs = new RollingChairs();
+  private entry!: EntryDoor;
+  /** Boxes of files in front of the wall the truck comes through: thrown with it. */
+  private loose: { group: THREE.Group; collider: Collider }[] = [];
+  /** The drive under the hammer. */
+  private driveAt = new THREE.Vector3(-10.72, 0, -3.55);
   private breachBarrier = new THREE.Group();
   private breachWall!: THREE.Mesh;
   private breachColliderIndex = -1;
@@ -192,23 +232,19 @@ export class Level3Builder {
       playerSpawnYaw: -Math.PI / 2, // facing east, down the corridor
       introStand: new THREE.Vector3(OFF_X0 + 1.5, 0, 0),
       introYaw: -Math.PI / 2,
-      // At the chairs, not on the desks, and turned to face their screens —
-      // which puts their backs to the wall the truck comes through.
-      deskWorkers: [
-        { pos: new THREE.Vector3(-9.4, 0, -5.88), yaw: Math.PI },
-        { pos: new THREE.Vector3(-4.2, 0, -5.88), yaw: Math.PI },
-        { pos: new THREE.Vector3(-9.4, 0, 0.42), yaw: Math.PI },
-        { pos: new THREE.Vector3(-4.2, 0, 0.42), yaw: Math.PI },
-        { pos: new THREE.Vector3(1.0, 0, 0.42), yaw: Math.PI },
-        { pos: new THREE.Vector3(-9.4, 0, -10.18), yaw: Math.PI }
+      entry: this.entry,
+      // Down behind whatever there is, and all of them where he can see them from the door
+      hiders: [
+        { pos: new THREE.Vector3(-8.0, 0, 1.2), yaw: Math.PI / 2, how: 'peek', floor: true }, // over the end of the nearest desk
+        { pos: new THREE.Vector3(-13.2, 0, -4.37), yaw: Math.PI, how: 'duck', floor: true }, // his back to the pillar
+        { pos: new THREE.Vector3(-8.68, 0, -5.72), yaw: Math.PI, how: 'duck' },
+        { pos: new THREE.Vector3(-3.48, 0, 0.58), yaw: Math.PI, how: 'duck' },
+        { pos: new THREE.Vector3(1.72, 0, 0.58), yaw: Math.PI, how: 'hug' },
+        { pos: new THREE.Vector3(-9.25, 0, OFF_Z1 - 0.5), yaw: 0, how: 'phone', floor: true } // between the cupboards and the copier
       ],
-      // Stood at the taps, facing them: side-on to the door Ravi comes in by
-      coolerWorker: { pos: new THREE.Vector3(-5.6, 0, OFF_Z1 - 1.06), yaw: Math.PI },
-      wanderers: [
-        { pos: new THREE.Vector3(-6.5, 0, -2.2), yaw: -Math.PI / 2 },
-        { pos: new THREE.Vector3(3.5, 0, -3.4), yaw: Math.PI }
-      ],
-      greeterStart: new THREE.Vector3(-8.5, 0, 4.4),
+      wiper: { pos: new THREE.Vector3(-4.2, 0, -5.88), yaw: Math.PI },
+      smasher: { pos: new THREE.Vector3(-10.5, 0, -2.95), yaw: 0.35, drive: this.driveAt },
+      runner: { from: new THREE.Vector3(-7.4, 0, OFF_Z0 + 1.5), to: new THREE.Vector3(-1.1, 0, OFF_Z0 + 1.62) },
       greeterTalkPos: new THREE.Vector3(OFF_X0 + 3.4, 0, 0.35),
       truck: this.truckParts.group,
       truckDoor: this.truckParts.doorPivot,
@@ -239,7 +275,8 @@ export class Level3Builder {
       breachRemains: this.breachRemains,
       copier: this.copier,
       copierCollider: this.copierCollider,
-      copierWorker: { pos: new THREE.Vector3(COPIER_X + 0.02, 0, OFF_Z0 + 1.42), yaw: 0 },
+      loose: this.loose,
+      copierWorker: { pos: new THREE.Vector3(COPIER_X + 0.02, 0, OFF_Z0 + 1.24), yaw: 0 },
       breachColliderIndex: this.breachColliderIndex,
       truckColliders: this.truckColliders,
       exitPanel: this.exitPanel,
@@ -461,9 +498,9 @@ export class Level3Builder {
     // West wall, split round the doorway in from the corridor. This is the
     // only wall at x = OFF_X0 — the corridor does not build its own, or the
     // two overlap and leave slivers the player can squeeze through.
-    this.wallZ(OFF_Z0, -DOOR_HW, OFF_X0, OFF_H);
-    this.wallZ(DOOR_HW, OFF_Z1, OFF_X0, OFF_H);
-    this.solid(T, OFF_H - 2.35, DOOR_HW * 2, OFF_X0, 2.35, 0, this.wallMat, { collide: false });
+    this.wallZ(OFF_Z0, -ENTRY_HW, OFF_X0, OFF_H);
+    this.wallZ(ENTRY_HW, OFF_Z1, OFF_X0, OFF_H);
+    this.solid(T, OFF_H - ENTRY_TOP, ENTRY_HW * 2, OFF_X0, ENTRY_TOP, 0, this.wallMat, { collide: false });
     this.buildEntryDoor();
 
     // The same stretch with a hole through it, there once the truck has been
@@ -472,10 +509,9 @@ export class Level3Builder {
     this.breachBarrier.add(left.group);
     this.breachRemains = left.panel;
 
-    // A copier against it, and somebody at it when it goes
-    this.copier = mfp();
+    // A shredder against it, and somebody at it when it goes
+    this.copier = officeShredder();
     this.copier.position.set(COPIER_X, 0, OFF_Z0 + 0.62);
-    this.copier.rotation.y = Math.PI;
     this.group.add(this.copier);
     for (const m of this.copier.children) {
       m.userData.surface = 'metal';
@@ -519,19 +555,106 @@ export class Level3Builder {
     this.group.add(this.exitPanelLight);
   }
 
-  /** Frame plus a leaf standing open flat against the office wall. */
+  /**
+   * The way in: a steel door in a steel frame, shut. Built round its slot (a
+   * hole right through it, trimmed both sides), with a plate behind the slot
+   * that runs in two rails, and two bolts and a chain on the back. It hangs
+   * in a group of its own at the hinge, and stays out of the merge.
+   */
   private buildEntryDoor(): void {
-    for (const dz of [-DOOR_HW, DOOR_HW]) {
-      this.solid(0.3, 2.35, 0.1, OFF_X0, 0, dz, this.darkMetalMat, { surface: 'metal', collide: false });
+    const steel = std(0x9aa0a6, 0.35, 0.75);
+    const paint = std(0x3d4a50, 0.5, 0.35);
+    const dark = std(0x2b3338, 0.55, 0.35);
+    for (const s of [-1, 1]) {
+      this.solid(0.3, ENTRY_TOP, 0.1, OFF_X0, 0, s * ENTRY_HW, this.darkMetalMat, { surface: 'metal', collide: false });
     }
-    this.solid(0.3, 0.1, DOOR_HW * 2, OFF_X0, 2.35, 0, this.darkMetalMat, { surface: 'metal', collide: false });
-    // Swung right back against the wall, out of the opening
-    const leaf = this.solid(2.0, 2.3, 0.08, OFF_X0 + 1.05, 0, DOOR_HW + 0.12, this.deskMat, {
-      surface: 'wood', occlude: false, collide: false
+    this.solid(0.3, 0.1, ENTRY_HW * 2 + 0.1, OFF_X0, ENTRY_TOP - 0.04, 0, this.darkMetalMat, { surface: 'metal', collide: false });
+
+    const leaf = new THREE.Group();
+    leaf.position.set(LEAF_X, 0, LEAF_W / 2);
+    const t = 0.05;
+    const H = ENTRY_TOP - 0.05;
+    const mid = -LEAF_W / 2;
+    const y0 = SLOT_Y - SLOT_H / 2;
+    const y1 = SLOT_Y + SLOT_H / 2;
+    const k = new Kit();
+    // The leaf, in four pieces round the slot
+    k.box(t, y0 - 0.01, LEAF_W, paint, 0, 0.01 + (y0 - 0.01) / 2, mid);
+    k.box(t, H - y1, LEAF_W, paint, 0, (H + y1) / 2, mid);
+    const side = (LEAF_W - SLOT_W) / 2;
+    for (const s of [-1, 1]) k.box(t, SLOT_H, side, paint, 0, SLOT_Y, mid + s * (SLOT_W + side) / 2);
+    for (const s of [-1, 1]) {
+      const fx = s * (t / 2 + 0.005);
+      // A pressed border, a kick plate, rivets down the edges
+      for (const dz of [-1, 1]) k.box(0.01, H - 0.06, 0.05, dark, fx, H / 2 + 0.01, mid + dz * (LEAF_W / 2 - 0.035));
+      for (const y of [0.045, H - 0.02]) k.box(0.01, 0.05, LEAF_W - 0.02, dark, fx, y, mid);
+      k.box(0.006, 0.26, LEAF_W - 0.14, steel, s * (t / 2 + 0.003), 0.21, mid);
+      for (const dz of [-1, 1]) for (let i = 0; i < 8; i++) k.cyl(0.009, 0.011, 0.007, steel, s * (t / 2 + 0.012), 0.12 + i * ((H - 0.24) / 7), mid + dz * (LEAF_W / 2 - 0.035), 0, 0, Math.PI / 2, 8);
+      // The slot's trim
+      for (const dy of [-1, 1]) k.box(0.012, 0.022, SLOT_W + 0.044, steel, s * (t / 2 + 0.005), SLOT_Y + dy * (SLOT_H / 2 + 0.011), mid);
+      for (const dz of [-1, 1]) k.box(0.012, SLOT_H, 0.022, steel, s * (t / 2 + 0.005), SLOT_Y, mid + dz * (SLOT_W / 2 + 0.011));
+      // A lever on a plate, a lock over it
+      const hz = -LEAF_W + 0.1;
+      k.round(0.012, 0.2, 0.055, 0.005, steel, s * (t / 2 + 0.006), 1.05, hz);
+      k.cyl(0.01, 0.01, 0.05, steel, s * (t / 2 + 0.03), 1.08, hz, 0, 0, Math.PI / 2, 10);
+      k.cyl(0.01, 0.01, 0.13, steel, s * (t / 2 + 0.055), 1.08, hz + 0.055, Math.PI / 2, 0, 0, 10);
+      k.cyl(0.017, 0.017, 0.014, steel, s * (t / 2 + 0.008), 1.24, hz, 0, 0, Math.PI / 2, 16);
+      k.box(0.004, 0.016, 0.004, dark, s * (t / 2 + 0.016), 1.24, hz);
+    }
+    // The plate's rails on the back, and the bolts' brackets and keeps
+    for (const dy of [-1, 1]) k.box(0.02, 0.014, SLOT_W * 2 + 0.16, dark, t / 2 + 0.018, SLOT_Y + dy * (SLOT_H / 2 + 0.03), mid + 0.15);
+    for (const y of [0.55, 1.86]) for (const dz of [0.1, 0.24]) k.box(0.03, 0.05, 0.02, dark, t / 2 + 0.018, y, -LEAF_W + dz);
+    // Hinges
+    for (const y of [0.3, 1.1, H - 0.3]) k.cyl(0.014, 0.014, 0.13, steel, 0, y, 0.008, 0, 0, 0, 10);
+    k.build(leaf);
+
+    const plate = new THREE.Group();
+    {
+      const p = new Kit();
+      p.box(0.006, SLOT_H + 0.05, SLOT_W + 0.07, steel, 0, 0, 0);
+      p.box(0.03, 0.03, 0.016, dark, 0.016, 0, -0.1);
+      p.build(plate);
+    }
+    plate.position.set(t / 2 + 0.016, SLOT_Y, mid);
+    leaf.add(plate);
+    const bolt = (y: number): THREE.Group => {
+      const b = new Kit();
+      b.cyl(0.009, 0.009, 0.24, steel, 0, 0, 0, Math.PI / 2, 0, 0, 10);
+      b.cyl(0.006, 0.006, 0.045, steel, 0.02, 0, 0.04, 0, 0, Math.PI / 2, 8);
+      const g = b.build();
+      g.position.set(t / 2 + 0.02, y, -LEAF_W + 0.11);
+      leaf.add(g);
+      return g;
+    };
+    const top = bolt(1.86);
+    const low = bolt(0.55);
+    const sign = this.signBoard('STAFF ONLY', 0.36, 0.1);
+    sign.position.set(-0.018, 1.86, mid);
+    sign.rotation.y = -Math.PI / 2;
+    leaf.add(sign);
+    const handle = new THREE.Object3D();
+    handle.position.set(t / 2 + 0.055, 1.08, -LEAF_W + 0.16);
+    leaf.add(handle);
+    this.group.add(leaf);
+    leaf.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.userData.surface = 'metal';
+      this.shootables.push(m);
     });
-    leaf.userData.surface = 'wood';
-    leaf.visible = false;
-    this.place(doorLeaf(2.0, 2.3, 0x8f7a5e, 1), OFF_X0 + 1.05, 0, DOOR_HW + 0.12, Math.PI / 2);
+    this.entry = {
+      leaf,
+      swing: (u) => (leaf.rotation.y = -1.83 * u),
+      slide: (u) => (plate.position.z = mid + 0.34 * u),
+      bolts: (a, b) => {
+        top.position.z = -LEAF_W + 0.11 + 0.09 * a;
+        low.position.z = -LEAF_W + 0.11 + 0.09 * b;
+      },
+      handle,
+      slot: new THREE.Vector3(LEAF_X, SLOT_Y, 0),
+      knock: new THREE.Vector3(LEAF_X - t / 2, 1.41, -0.13),
+      collider: { box: new THREE.Box3(new THREE.Vector3(OFF_X0 - 0.1, 0, -ENTRY_HW), new THREE.Vector3(OFF_X0 + 0.12, ENTRY_TOP, ENTRY_HW)) }
+    };
   }
 
   // ------------------------------------------------------------------ desks
@@ -793,6 +916,44 @@ export class Level3Builder {
 
     this.buildWallArt();
     this.buildSouthSide();
+    this.buildDataPurge();
+  }
+
+  /**
+   * What the floor's been doing since it heard: getting rid of everything.
+   * PCs on their sides with the covers off, drives in a heap by whoever's
+   * got the hammer, boxes of files along the wall by the shredder.
+   */
+  private buildDataPurge(): void {
+    const { x, z } = this.driveAt;
+    const put = (g: THREE.Object3D, px: number, py: number, pz: number, yaw: number, roll = 0): void => {
+      g.position.set(px, py, pz);
+      g.rotation.set(0, yaw, roll, 'YXZ');
+      this.group.add(g);
+    };
+    // The one he's on, and the ones he's been through
+    put(hardDrive(true), x, 0, z, 0.3);
+    for (const [dx, dz, yaw, broken] of [[0.34, -0.12, 1.1, true], [0.46, 0.1, -0.4, true], [0.3, 0.26, 2.2, true], [0.55, -0.16, 0.2, true], [-0.34, -0.1, 0.5, false], [-0.38, 0.14, 1.9, false], [-0.37, -0.09, -0.3, false]] as const) {
+      put(hardDrive(broken), x + dx, dx === -0.37 ? 0.026 : 0, z + dz, yaw);
+    }
+    // The PCs they came out of, over on their sides
+    for (const [px, pz, yaw] of [[-12.25, -3.5, 0.5], [-11.95, -4.2, -0.3]] as const) {
+      const pc = towerCase();
+      put(pc, px, 0.1, pz, yaw, Math.PI / 2);
+    }
+    // Files: boxes of them by the cabinets, and more waiting their turn by the shredder (which go when the wall does)
+    for (const [bx, y, bz, yaw, open] of [[-5.35, 0, OFF_Z0 + 0.5, -0.12, false], [-5.33, 0.27, OFF_Z0 + 0.48, 0.1, true], [-9.9, 0, 2.35, 0.2, true], [COPIER_X - 0.95, 0, OFF_Z0 + 0.5, 0.06, true], [COPIER_X - 1.48, 0, OFF_Z0 + 0.48, 0.16, false], [COPIER_X - 1.46, 0.27, OFF_Z0 + 0.5, -0.1, true]] as const) {
+      const box = archiveBox(open);
+      put(box, bx, y, bz, yaw);
+      const c: Collider = { box: new THREE.Box3(new THREE.Vector3(bx - 0.2, y, bz - 0.17), new THREE.Vector3(bx + 0.2, y + 0.27, bz + 0.17)) };
+      this.colliders.push(c);
+      if (bx > -3) this.loose.push({ group: box, collider: c });
+    }
+    for (const [px, pz, n, r] of [[COPIER_X - 0.9, OFF_Z0 + 1.6, 7, 0.8], [-6.2, OFF_Z0 + 1.4, 6, 0.9], [-12.0, -2.6, 5, 0.7], [-10.2, 2.9, 5, 0.6]] as const) {
+      const p = scatteredPaper(n, r);
+      p.position.set(px, 0, pz);
+      this.group.add(p);
+    }
   }
 
   /** Motivational tat and a few landscapes, hung round the floor. */
@@ -1121,8 +1282,8 @@ export class Level3Builder {
     skirt(OFF_X0, BREACH_X - BREACH_W / 2, n, n + 0.03);
     skirt(BREACH_X + BREACH_W / 2, OFF_X1, n, n + 0.03);
     skirt(OFF_X0, BR_X0, s - 0.03, s);
-    skirt(wx, wx + 0.03, OFF_Z0, -DOOR_HW);
-    skirt(wx, wx + 0.03, DOOR_HW, OFF_Z1);
+    skirt(wx, wx + 0.03, OFF_Z0, -ENTRY_HW);
+    skirt(wx, wx + 0.03, ENTRY_HW, OFF_Z1);
     skirt(ex - 0.03, ex, OFF_Z0, EXIT_Z0);
   }
 
@@ -1306,7 +1467,7 @@ export class Level3Builder {
    * the breach, the glass, the exit panel, the failing tube.
    */
   private foldDressing(): void {
-    const live = new Set<THREE.Object3D>([this.truckParts.group, this.breachBarrier, this.breachWall, this.copier]);
+    const live = new Set<THREE.Object3D>([this.truckParts.group, this.breachBarrier, this.breachWall, this.copier, this.entry.leaf, ...this.loose.map((l) => l.group)]);
     for (const p of this.glassPanes) live.add(p.group);
     for (const f of this.flickering) live.add(f.fixture);
     const occ = new Set(this.occluders);

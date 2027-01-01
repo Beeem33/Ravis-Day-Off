@@ -1,3 +1,4 @@
+import { farOff } from '../entities/FarBody';
 import * as THREE from 'three';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
@@ -150,6 +151,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
   private lamps!: LightBudget;
   private maheer!: Enemy;
   private people: Person[] = [];
+  private everyone: Enemy[] | null = null;
   /** The two on the front desk. */
   private reception: Receptionist[] = [];
   /** Out through the glass: the market's people and the traffic. */
@@ -1249,6 +1251,7 @@ export class PrologueScene extends CombatScene<PrologueData> {
     this.updateMaheer(dt);
     this.maheer.update(dt);
     this.updatePeople(dt);
+    farOff((this.everyone ??= this.people.map((p) => p.e)), this.player.camera);
     // The street's only seen from the lobby and the corridor up to it
     this.street.setVisible(this.ravi.x > 44);
     this.street.wind = 0.7 + 0.4 * this.storm.gust;

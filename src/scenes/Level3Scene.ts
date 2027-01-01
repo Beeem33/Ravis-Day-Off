@@ -26,10 +26,54 @@ import { BlastDebris } from '../fx/BlastDebris';
 import { wallSlab } from '../environment/BreachProps';
 import type { Lamp } from '../fx/LightBudget';
 import { PrologueScene } from './PrologueScene';
-import { mug } from '../environment/WorkstationProps';
+import { archiveBox, clawHammer, hardDrive } from '../environment/WorkstationProps';
+import { QtePrompt } from '../ui/QtePrompt';
+import { Controls, keyName } from '../core/Controls';
+import { HAND_SHUT, WorldHandsViewmodel } from '../entities/WorldHandsViewmodel';
 
-/** How close to the office door the player has to get to start the scene. */
-const TRIGGER_X = -15.2;
+/** How close to the office door he has to get to knock on it. */
+const KNOCK_X = -18.3;
+
+// ---- At the door, in seconds from the knock
+const RAPS = [0.62, 0.88, 1.11];
+const T_SLOT = 2.6; // the plate's run back
+const T_KNOWN = 4.15; // he sees who it is
+const T_SHUT = 5.0; // and shuts it again
+const T_CHAIN = 5.45;
+const T_BOLTS = [6.05, 6.42];
+const T_KEY = 6.9;
+const T_OPEN = 7.4;
+const T_IN = 8.35; // Ravi's past him and in
+const T_INSIDE = 10.15;
+const T_CLOSE = 9.9; // it's pushed to behind him
+const T_ROUND = 10.35; // and Dev comes round in front of him
+
+/** Where he stands to knock, and how near he leans in to the slot. */
+const AT_DOOR = new THREE.Vector3(-16.66, 0, 0.04);
+const AT_SLOT = new THREE.Vector3(-16.56, 0, 0);
+/** Where Dev is for it: his eyes to the slot; on the handle; out of the way; and round to talk. */
+const DEV_SLOT = new THREE.Vector3(-15.765, 0, 0);
+const DEV_DOOR = new THREE.Vector3(-15.1, 0, -0.66);
+const DEV_ASIDE = new THREE.Vector3(-14.75, 0, -0.98);
+
+const smooth = (x: number): number => {
+  const k = Math.min(1, Math.max(0, x));
+  return k * k * (3 - 2 * k);
+};
+/** Up over a..b, and back down over c..d. */
+const band = (x: number, a: number, b: number, c: number, d: number): number => smooth((x - a) / (b - a)) * (1 - smooth((x - c) / (d - c)));
+/** Straight lines between [time, value] points. */
+const keyed = (pts: readonly (readonly [number, number])[], x: number): number => {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    const [b, w] = pts[i];
+    if (x <= b) {
+      const [a, v] = pts[i - 1];
+      return v + (w - v) * smooth((x - a) / (b - a));
+    }
+  }
+  return pts[pts.length - 1][1];
+};
 
 // ---- Crash beats, in seconds from the end of the dialogue
 const T_BREACH = 2.3; // its nose reaches the wall
@@ -47,10 +91,13 @@ const T_HANDOVER = 7.1; // control returns
 const STAFF_FLOOR = 4;
 
 /**
- * Level3Scene — the sister office. The player walks a long corridor, opens
- * the door, and is held still while the floor plays out in front of them:
- * everyone working, a colleague ambling over for a chat, and then a Bureau
- * truck through the north wall.
+ * Level3Scene — the sister office. The player walks a long corridor to a
+ * steel door and knocks. A slot opens, a pair of eyes, it shuts; bolts; and
+ * he's let in to a floor that's heard what's coming: everyone hiding, or
+ * getting rid of the evidence. Dev tells him why, and then a Bureau truck
+ * comes through the north wall.
+ *
+ * Dying goes back to the truck, not the corridor (savePoint).
  *
  * Control comes back when the truck's side door opens, not at the crash, so
  * the player sees the team arrive rather than being dropped into it.
@@ -92,7 +139,16 @@ export class Level3Scene extends CombatScene<Level3Data> {
   /** The last agent standing has been told to come and finish it. */
   private lastHunting = false;
 
-  private phase: 'walk' | 'talk' | 'crash' | 'play' | 'dead' = 'walk';
+  private phase: 'walk' | 'enter' | 'talk' | 'crash' | 'play' | 'dead' = 'walk';
+  /** Seconds since he knocked. */
+  private doorT = 0;
+  private knockFrom = { at: new THREE.Vector3(), yaw: 0, pitch: 0 };
+  private knocker!: WorldHandsViewmodel;
+  private prompt!: QtePrompt;
+  /** How far open the door is, 0..1, and how fast it's going once the wall's thrown it open. */
+  private doorK = 0;
+  private doorV = 0;
+  private stepT = 0;
   private t = 0; // seconds since the crash sequence began
   private beats = new Set<string>();
   private remaining = 0;
@@ -136,8 +192,17 @@ export class Level3Scene extends CombatScene<Level3Data> {
   private fade = 0;
   private fadeEl: HTMLElement | null = null;
 
-  constructor(ctx: GameContext) {
+  constructor(
+    ctx: GameContext,
+    /** 'floor': inside already, with the truck on its way. */
+    private readonly from: 'hall' | 'floor' = 'hall'
+  ) {
     super(ctx);
+  }
+
+  /** For a save, and for dying: 1 once Dev's had his say. */
+  get savePoint(): number {
+    return this.phase === 'walk' || this.phase === 'enter' || this.phase === 'talk' ? 0 : 1;
   }
 
   // -------------------------------------------------------------- lifecycle
@@ -156,8 +221,11 @@ export class Level3Scene extends CombatScene<Level3Data> {
     // Cologne: on the breakroom counter, by the sink
     Colognes.place(this.scene, 'declined', new THREE.Vector3(8.95, 0.94, 7.48), Math.PI, () => (this.player && this.player.alive && !this.player.cinematic ? this.player.camera : null));
     this.world = this.createPhysicsWorld(this.level.colliders);
+    // (after the physics has had its copy: the way through's only shut for a while)
+    this.level.colliders.push(this.level.entry.collider);
 
-    this.player = new FPSPlayer(this.level.playerSpawn, this.level.playerSpawnYaw, input, audio, bus);
+    const inside = this.from === 'floor';
+    this.player = new FPSPlayer(inside ? this.level.introStand : this.level.playerSpawn, inside ? this.level.introYaw : this.level.playerSpawnYaw, input, audio, bus);
 
     // Dead: he goes over as a ragdoll and the gun in his hands drops
 
@@ -229,8 +297,8 @@ export class Level3Scene extends CombatScene<Level3Data> {
       'pistol'
     );
 
-    // ---- Staff, going about their day. None of them know yet. In their own
-    // clothes, like the call floor: no caps, whatever shirt they came in.
+    // ---- Staff. They've heard. In their own clothes, like the call floor:
+    // no caps, whatever shirt they came in.
     this.life = new Level3Life(audio);
     this.floor = {
       spots: this.level.staffSpots,
@@ -243,54 +311,54 @@ export class Level3Scene extends CombatScene<Level3Data> {
       },
       hush: { t: 4 }
     };
-    this.level.deskWorkers.forEach((s, i) => {
-      const e = new Enemy(s.pos, s.yaw, i + 2, { name: `STAFF ${i + 1}`, civilian: true });
-      e.restyleCrew({ cap: false, glasses: i % 3 === 1 });
-      e.wear(PrologueScene.wornHeadset());
-      e.setSitting(true, true);
+    const staff = (at: { pos: THREE.Vector3; yaw: number }, seed: number, glasses = false, name = 'STAFF'): Enemy => {
+      const e = new Enemy(at.pos, at.yaw, seed, { name, civilian: true });
+      e.restyleCrew({ cap: false, glasses });
       this.addStaff(e);
-      this.life.desk(e, i % 3 === 2, i * 1.7 + 0.4);
-      this.level.chairs.sit(e, s.pos);
+      return e;
+    };
+    // Most of them down behind something
+    this.level.hiders.forEach((s, i) => {
+      const e = staff(s, i + 2, i % 3 === 1);
+      if (i % 2 === 0) e.wear(PrologueScene.wornHeadset());
+      this.life.hider(e, s.how, i * 0.43 + 0.3, s.floor);
+      this.down.add(e);
     });
-    const cw = this.level.coolerWorker;
-    const atCooler = new Enemy(cw.pos, cw.yaw, 9, { name: 'STAFF', civilian: true });
-    atCooler.restyleCrew({ cap: false });
-    const cup = Level3Scene.paperCup();
-    atCooler.holdProp(cup, 0.02);
-    this.carried.set(atCooler, cup);
-    this.addStaff(atCooler);
-    this.life.cooler(atCooler, cw.yaw);
-    // A few more crossing the floor on errands, so the place looks staffed
-    this.level.wanderers.forEach((w, i) => {
-      const e = new Enemy(w.pos, w.yaw, i + 11, { name: 'STAFF', civilian: true });
-      e.restyleCrew({ cap: false, glasses: i === 1 });
-      const file = Level3Scene.binder([0x1d3f7a, 0x8a2a22][i % 2]);
-      e.holdProp(file, 0.03);
-      this.carried.set(e, file);
-      this.addStaff(e);
-      const ai = new CivilianAI(e, this.level.waypoints, this.level.colliders, bus, this.floor);
-      ai.calmDown(); // about their work, not fleeing: nothing has happened yet
-      this.staffAI.set(e, ai);
-    });
+    // One at a desk, wiping it
+    const wiper = staff(this.level.wiper, 8, true);
+    wiper.wear(PrologueScene.wornHeadset());
+    wiper.setSitting(true, true);
+    this.life.wiper(wiper, 2.1);
+    this.level.chairs.sit(wiper, this.level.wiper.pos);
+    // One on the floor with a hammer and everybody's hard drives
+    const smasher = staff(this.level.smasher, 12);
+    const hammer = clawHammer();
+    smasher.holdProp(hammer, 0);
+    this.carried.set(smasher, hammer);
+    this.life.smasher(smasher);
+    this.down.add(smasher);
+    this.smasher = smasher;
+    // One fetching files to the shredder, and one feeding it
+    const runner = staff({ pos: this.level.runner.from, yaw: 0 }, 11);
+    const load = Level3Scene.armful();
+    runner.holdProp(load, 0);
+    this.runner = { e: runner, load };
+    this.life.runner(runner, this.level.runner.from, this.level.runner.to, load);
+    this.atCopier = staff(this.level.copierWorker, 7);
+    const sheaf = Level3Scene.sheaf();
+    this.atCopier.holdProp(sheaf, 0.03, 'L');
+    this.carried.set(this.atCopier, sheaf);
+    this.life.shredder(this.atCopier);
 
-    // Copying something, up against the north wall
-    const cp = this.level.copierWorker;
-    this.atCopier = new Enemy(cp.pos, cp.yaw, 7, { name: 'STAFF', civilian: true });
-    this.atCopier.restyleCrew({ cap: false });
-    this.addStaff(this.atCopier);
-    this.life.copier(this.atCopier);
-
-    // The one who comes over for a chat
-    this.greeter = new Enemy(this.level.greeterStart, -2.4, 4, { name: 'DEV', civilian: true });
-    this.greeter.restyleCrew({ cap: false, glasses: true });
-    const coffee = mug(0x2f6f9e);
-    coffee.rotation.z = -Math.PI / 2;
-    coffee.position.x = -0.045;
-    const held = new THREE.Group();
-    held.add(coffee);
-    this.greeter.holdProp(held, 0.055, 'L');
-    this.carried.set(this.greeter, held);
-    this.addStaff(this.greeter);
+    // The one on the door, a hard drive in his hand
+    this.greeter = staff({ pos: inside ? this.level.greeterTalkPos : DEV_SLOT, yaw: Math.PI / 2 }, 4, true, 'DEV');
+    const drive = new THREE.Group();
+    const hd = hardDrive();
+    hd.rotation.y = Math.PI / 2;
+    hd.position.set(0.02, -0.026, 0);
+    drive.add(hd);
+    this.greeter.holdProp(drive, 0.03, 'L');
+    this.carried.set(this.greeter, drive);
     this.life.greeter(this.greeter);
 
     this.hud = new FPSHUD(this.ctx.uiRoot, bus, 0, this.player.maxHealth);
@@ -298,6 +366,8 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.buildUI();
     this.dialogue = new DialogueBox(this.ctx.uiRoot, audio);
     this.caption = new Caption(this.ctx.uiRoot);
+    this.prompt = new QtePrompt(this.ui);
+    this.knocker = new WorldHandsViewmodel(this.player.camera, this.scene);
 
     this.unsubs.push(
       bus.on(Events.Resize, () => {
@@ -313,33 +383,46 @@ export class Level3Scene extends CombatScene<Level3Data> {
     document.addEventListener('click', this.clickHandler);
     document.addEventListener('keydown', this.keyHandler);
     input.requestPointerLock();
-    this.setObjective('FIND THE REST OF THE OPERATION');
+    if (!inside) {
+      this.setObjective('FIND THE REST OF THE OPERATION');
+      return;
+    }
+    // Back to where it all went wrong
+    this.life.dev = 'talk';
+    this.life.arrived();
+    this.player.cinematic = true;
+    this.letterbox.classList.remove('open');
+    this.startCrash();
   }
 
-  /** A paper cup from the cooler, for a hand: its axis along +X (the thumb), open that end. */
-  private static paperCup(): THREE.Mesh {
-    const cup = new THREE.Mesh(
-      new THREE.LatheGeometry([new THREE.Vector2(0, 0), new THREE.Vector2(0.024, 0), new THREE.Vector2(0.034, 0.085), new THREE.Vector2(0.031, 0.085), new THREE.Vector2(0.021, 0.006), new THREE.Vector2(0, 0.006)], 14)
-        .translate(0, -0.04, 0)
-        .rotateZ(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xf2f1ea, roughness: 0.85, side: THREE.DoubleSide })
-    );
-    return cup;
-  }
+  /** Staff who were down behind something when it came in. */
+  private down = new Set<Enemy>();
+  /** The one with the hammer: right between Ravi and the wall, so he stays down. */
+  private smasher!: Enemy;
+  /** The one fetching files, and the box of them. */
+  private runner!: { e: Enemy; load: THREE.Object3D };
 
-  /** A ring binder carried at his side. */
-  private static binder(color: number): THREE.Group {
+  /** A box of files between both hands, for the right one: that palm flat to its side, the thumb forward along it. */
+  private static armful(): THREE.Group {
     const g = new THREE.Group();
-    const cover = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
-    const b = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.24), cover);
-    b.position.set(0, -0.1, 0);
-    g.add(b);
-    const pages = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.29, 0.228), new THREE.MeshStandardMaterial({ color: 0xeeece4, roughness: 0.9 }));
-    pages.position.set(0, -0.1, 0.008);
-    g.add(pages);
-    const label = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.12, 0.03), new THREE.MeshStandardMaterial({ color: 0xf2f2ec, roughness: 0.8 }));
-    label.position.set(0, -0.08, -0.11);
-    g.add(label);
+    const box = archiveBox(true);
+    // (the hand's own frame: +X up the thumb, −Y out of the palm)
+    box.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0)));
+    box.position.set(0.02, -0.215, 0.12);
+    g.add(box);
+    return g;
+  }
+
+  /** A handful of paper, pinched along one edge. */
+  private static sheaf(): THREE.Group {
+    const g = new THREE.Group();
+    const white = new THREE.MeshStandardMaterial({ color: 0xf1efe8, roughness: 0.9 });
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.004, 0.297), white);
+      m.position.set(0.05 + i * 0.004, -0.012 + i * 0.0045, 0.02 - i * 0.006);
+      m.rotation.y = (i - 1.5) * 0.05;
+      g.add(m);
+    }
     return g;
   }
 
@@ -360,6 +443,8 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.hud.destroy();
     this.dialogue.destroy();
     this.caption.destroy();
+    this.prompt.destroy();
+    this.knocker.dispose();
     this.fadeEl?.remove();
     this.ui.remove();
     this.ctx.input.exitPointerLock();
@@ -395,75 +480,235 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
   // ------------------------------------------------------------- the scene
 
-  /** Reaching the office door hands the floor over to the script. */
-  private beginScene(): void {
-    this.phase = 'talk';
-    this.player.cinematic = true;
-    this.player.position.copy(this.level.introStand);
-    this.player.yaw = this.level.introYaw;
-    this.player.pitch = -0.02;
-    this.letterbox.classList.remove('open');
-    this.setObjective('');
-    this.ctx.input.exitPointerLock();
-
-    // He wanders over, then talks
-    this.greeter.setCalm();
-    this.greeterWalk = 0;
+  /** Up to the door: the prompt, and E. */
+  private atTheDoor(): void {
+    const p = this.player.position;
+    const near = p.x > KNOCK_X && Math.abs(p.z) < 1.7;
+    if (near && !this.prompt.showing) this.prompt.show(keyName(Controls.key('interact')), 'KNOCK');
+    else if (!near && this.prompt.showing) this.prompt.hide();
+    if (near && this.ctx.input.wasPressed('KeyE')) this.beginScene();
   }
 
-  private greeterWalk = -1; // −1 = not started, else 0..1 along the approach
-  private greeterSpeed = 0;
-  private greeterT = 0;
+  /** The knock hands it over to the script. */
+  private beginScene(): void {
+    this.prompt.hit();
+    this.phase = 'enter';
+    this.doorT = 0;
+    const p = this.player;
+    p.cinematic = true;
+    p.aiming = false;
+    this.knockFrom = { at: p.position.clone(), yaw: p.yaw, pitch: p.pitch };
+    this.letterbox.classList.remove('open');
+    this.setObjective('');
+    this.emote.cancel();
+  }
+
+  private beatAt(key: string, now: number, at: number, fn: () => void): void {
+    if (now < at || this.beats.has(key)) return;
+    this.beats.add(key);
+    fn();
+  }
+
+  /** His eyes round to `at`, easing. */
+  private lookTo(at: THREE.Vector3, rate: number, dt: number): void {
+    const p = this.player;
+    const eye = p.eyePosition();
+    const yaw = Math.atan2(eye.x - at.x, eye.z - at.z);
+    const pitch = Math.atan2(at.y - eye.y, Math.hypot(at.x - eye.x, at.z - eye.z));
+    const k = 1 - Math.exp(-dt * rate);
+    p.yaw += (THREE.MathUtils.euclideanModulo(yaw - p.yaw + Math.PI, Math.PI * 2) - Math.PI) * k;
+    p.pitch += (pitch - p.pitch) * k;
+  }
+
+  /**
+   * At the door: three raps, a wait, the plate run back and a pair of eyes
+   * in the slot (left, right, and then at Ravi), shut again; the chain, the
+   * bolts, the key; and it's hauled open, and he's waved in past Dev to a
+   * room full of people who'd rather not be found.
+   */
+  private updateEnter(dt: number): void {
+    const { audio } = this.ctx;
+    const t = (this.doorT += dt);
+    const p = this.player;
+    const g = this.greeter;
+    const L = this.level;
+    const D = L.entry;
+    const beat = (key: string, at: number, fn: () => void): void => this.beatAt(key, t, at, fn);
+
+    // ---- Where he is: up to it, in to the slot, back off it as it opens, through
+    const walked = smooth((t - T_IN) / (T_INSIDE - T_IN));
+    const s0 = smooth(t / 0.55);
+    const lean = band(t, T_SLOT + 0.15, T_SLOT + 0.9, T_SHUT + 0.1, T_SHUT + 0.9);
+    p.position.lerpVectors(this.knockFrom.at, AT_DOOR, s0).lerp(AT_SLOT, lean);
+    if (walked > 0) {
+      p.position.lerp(L.introStand, walked);
+      const going = Math.min(1, Math.min(t - T_IN, T_INSIDE - t) / 0.35);
+      if (going > 0) {
+        p.position.y = 0.022 * Math.abs(Math.sin((t - T_IN) * 7.2)) * going;
+        if ((this.stepT -= dt) <= 0) {
+          this.stepT = 0.44;
+          audio.footstep(false, false);
+        }
+      }
+    }
+
+    // ---- What he's looking at
+    const eyes = g.headWorld();
+    eyes.y += 0.02;
+    if (t < T_SLOT) this.lookTo(new THREE.Vector3(D.slot.x, 1.5, -0.02), 9, dt);
+    else if (t < T_SHUT + 0.35) this.lookTo(new THREE.Vector3(D.slot.x + 0.15, D.slot.y, 0), 7, dt);
+    else if (t < T_OPEN + 0.15) this.lookTo(new THREE.Vector3(D.slot.x, 1.34, -0.16), 2.6, dt);
+    else if (t < T_IN + 0.5) this.lookTo(new THREE.Vector3(-14.6, 1.5, -0.42), 4.2, dt);
+    else if (t < T_ROUND + 0.35) {
+      // In, and round the room: the hammer, the far side, and everybody behind the desks
+      const u = (t - T_IN) / (T_ROUND - T_IN);
+      this.lookTo(u < 0.55 ? new THREE.Vector3(-10.4, 0.75, -3.2) : new THREE.Vector3(-6.5, 0.85, 1.4), u < 0.55 ? 3.4 : 2.6, dt);
+    } else this.lookTo(eyes, 3.4, dt);
+    this.zoomWant = 30 * band(t, T_SLOT + 0.1, T_SLOT + 0.9, T_SHUT + 0.05, T_SHUT + 0.5) + 10 * band(t, T_OPEN, T_OPEN + 0.6, T_IN - 0.1, T_IN + 0.4) + 24 * smooth((t - T_ROUND - 0.9) / 1);
+
+    // ---- His knuckles on it
+    const up = smooth(t / 0.5) * (1 - smooth((t - 1.24) / 0.45));
+    this.knocker.visible = up > 0;
+    if (up > 0) {
+      const off = keyed([[0.45, 0.1], [RAPS[0], 0], [0.75, 0.085], [RAPS[1], 0], [0.99, 0.07], [RAPS[2], 0], [1.26, 0.1]], t);
+      const on = D.knock.clone().add(new THREE.Vector3(-0.118 - off, -0.03 - off * 0.25, 0));
+      const from = p.eyePosition().add(new THREE.Vector3(0.16, -0.62, -0.3));
+      this.knocker.hand('l', {
+        wrist: from.lerp(on, up),
+        along: new THREE.Vector3(1, 0.2 + off * 2.2, 0.16).normalize(),
+        palm: new THREE.Vector3(0.2, -1, 0.25).normalize(),
+        shape: HAND_SHUT,
+        pole: new THREE.Vector3(-0.35, -1, -0.55).normalize(),
+        lean: 0.02
+      });
+      this.knocker.hand('r', null);
+    }
+    RAPS.forEach((at, i) => beat('rap' + i, at, () => audio.knockSteel([1, 0.85, 1.1][i])));
+
+    // ---- The slot
+    beat('slot', T_SLOT, () => audio.slotSlide(true));
+    beat('slotshut', T_SHUT, () => audio.slotSlide(false));
+    D.slide(t < T_SHUT ? smooth((t - T_SLOT) / 0.19) : 1 - smooth((t - T_SHUT) / 0.12));
+    if (t < T_SHUT + 0.2) {
+      // Whoever it is, he's not sure; then he is
+      const known = smooth((t - T_KNOWN) / 0.18);
+      g.setGaze(keyed([[2.95, 0], [3.1, -0.95], [3.45, -0.95], [3.58, 0.95], [3.88, 0.95], [4.0, 0]], t), keyed([[3.9, 0], [4.02, -0.45], [4.12, -0.45], [4.22, 0.05]], t));
+      g.setMood(0.06 + 0.3 * known, 0.72 + 0.85 * known, 0, 0.7 * (1 - known));
+      g.setHeadLook(p.eyePosition());
+    }
+    beat('known', T_KNOWN + 0.05, () => this.caption.say('DEV', 'Ravi?!', 1));
+
+    // ---- And everything that's keeping it shut
+    beat('behind', T_SHUT + 0.2, () => {
+      // (out of sight behind it: round to the handle side)
+      g.position.copy(DEV_DOOR);
+      g.yaw = Math.PI / 2 - 0.35;
+      g.root.position.copy(g.position);
+      g.root.rotation.y = g.yaw;
+      g.setGaze(0, 0);
+      g.setConcerned();
+      this.life.dev = 'door';
+    });
+    beat('chain', T_CHAIN, () => audio.doorChain());
+    T_BOLTS.forEach((at, i) => beat('bolt' + i, at, () => audio.doorBolt()));
+    D.bolts(t < T_CLOSE ? smooth((t - T_BOLTS[0]) / 0.14) : 1 - smooth((t - T_CLOSE - 0.75) / 0.1), t < T_CLOSE ? smooth((t - T_BOLTS[1]) / 0.14) : 1);
+    beat('key', T_KEY, () => audio.lockTurn());
+
+    // ---- Open
+    beat('open', T_OPEN, () => audio.steelDoor(true));
+    if (t >= T_OPEN && t < T_CLOSE) this.doorK = 1 - Math.pow(1 - Math.min(1, (t - T_OPEN) / 1.05), 2.4);
+    if (t >= T_CLOSE) this.doorK = 1 - Math.pow(Math.min(1, (t - T_CLOSE) / 0.5), 1.8);
+    if (t >= T_OPEN && t < T_CLOSE) D.collider.disabled = true;
+    else if (t >= T_CLOSE) D.collider.disabled = false;
+    beat('getin', T_OPEN + 0.5, () => this.caption.say('DEV', 'Get in, get in! Quick!', 1.9));
+    beat('thud', T_CLOSE + 0.48, () => {
+      audio.steelDoor(false);
+      this.shake = Math.max(this.shake, 0.18);
+    });
+    beat('bolted', T_CLOSE + 0.75, () => audio.doorBolt(true));
+    beat('see', T_IN - 0.1, () => this.life.arrived());
+
+    // ---- Dev: backing off with it in his hand, then out of the way, waving him in
+    if (t > T_SHUT + 0.2 && t < T_ROUND) {
+      const back = smooth((t - T_OPEN - 0.12) / 0.75);
+      g.position.lerpVectors(DEV_DOOR, DEV_ASIDE, back);
+      g.setWalk(back > 0.02 && back < 0.98 ? 0.35 : 0);
+      g.walkDir = Math.PI;
+      g.faceToward(p.position, dt, 7);
+      g.setHeadLook(p.eyePosition());
+      D.leaf.updateWorldMatrix(true, true);
+      D.handle.getWorldPosition(this.life.devReach);
+      this.life.devGrip = smooth((t - T_OPEN + 0.1) / 0.3);
+      if (this.doorK > 0.42) this.life.dev = 'beckon';
+    }
+    // ---- Round in front of Ravi
+    beat('round', T_ROUND, () => {
+      g.walkDir = 0;
+      this.life.dev = 'walk';
+      this.devWalk = 0;
+      this.devSpeed = 0;
+    });
+    if (t >= T_ROUND && this.walkRound(dt)) this.talk();
+  }
+
+  /** Dev's way from the door round Ravi to where he talks, and how far along it he is (m). */
+  private readonly devPath = new THREE.CatmullRomCurve3([DEV_ASIDE, new THREE.Vector3(-14.0, 0, -1.2), new THREE.Vector3(-13.15, 0, -0.8), new THREE.Vector3(-12.6, 0, 0.35)]);
+  private devWalk = 0;
+  private devSpeed = 0;
+
+  /** True once he's there. */
+  private walkRound(dt: number): boolean {
+    const g = this.greeter;
+    const len = this.devPath.getLength();
+    const left = len - this.devWalk;
+    this.devSpeed += (Math.min(1.75, 0.35 + left * 1.5) - this.devSpeed) * Math.min(1, dt * 5);
+    this.devWalk = Math.min(len, this.devWalk + this.devSpeed * dt);
+    const u = this.devWalk / len;
+    this.devPath.getPointAt(u, g.position);
+    const ahead = this.devPath.getTangentAt(u);
+    g.faceToward(left > 0.55 ? g.position.clone().add(ahead) : this.player.position, dt, 8);
+    g.setWalk(left > 0.02 ? this.devSpeed * 0.34 : 0);
+    return left <= 0.02;
+  }
+
+  private talk(): void {
+    this.phase = 'talk';
+    this.life.dev = 'talk';
+    this.greeter.setWalk(0);
+    this.ctx.input.exitPointerLock();
+    this.dialogue.play(
+      [
+        { speaker: 'DEV', text: 'Ravi! Thank God. We heard about the invasion, so we locked the door, and now everybody is hiding.', pitch: 0.95 },
+        { speaker: 'DEV', text: 'But first we have to destroy our data. Every hard drive, every file, every call we ever recorded.', pitch: 0.95 },
+        { speaker: 'DEV', text: 'If the police get hold of it, they can use it against us. So we do not leave them anything.', pitch: 0.95 },
+        { speaker: 'DEV', text: 'It is nearly all gone, we only need a few more minutes... what was that sound?', pitch: 0.95 }
+      ],
+      () => this.startCrash()
+    );
+  }
 
   private updateTalk(dt: number): void {
     const g = this.greeter;
     g.speaking = this.dialogue.typing;
-    // Ravi's eyes on him as he comes over, and in close while he talks
+    // Ravi's eyes on him, in close
     const eye = this.player.eyePosition();
-    const near = this.greeterWalk >= 1 ? 1 : THREE.MathUtils.smoothstep(this.greeterWalk, 0.25, 1);
-    const yaw = Math.atan2(eye.x - g.position.x, eye.z - g.position.z);
-    const turn = THREE.MathUtils.euclideanModulo(yaw - this.player.yaw + Math.PI, Math.PI * 2) - Math.PI;
-    this.player.yaw += turn * Math.min(1, dt * 3) * near;
-    this.player.pitch += (-0.08 - this.player.pitch) * Math.min(1, dt * 3) * near;
-    this.zoomWant = 24 * near;
-    // Ambles over to Ravi
-    if (this.greeterWalk >= 0 && this.greeterWalk < 1) {
-      this.greeterT += dt;
-      const from = this.level.greeterStart;
-      const to = this.level.greeterTalkPos;
-      const len = from.distanceTo(to);
-      const left = (1 - this.greeterWalk) * len;
-      // Eyes on Ravi the whole way over
-      g.setHeadLook(this.player.eyePosition());
-      // Sees him, turns, and sets off the way he's facing; round to Ravi at the end of it
-      g.faceToward(left > 1 ? to : this.player.position, dt, left > 1 ? 4.5 : 5);
-      const way = Math.atan2(from.x - to.x, from.z - to.z);
-      const off = Math.abs(THREE.MathUtils.euclideanModulo(g.yaw - way + Math.PI, Math.PI * 2) - Math.PI);
-      // At a walk, his feet keeping pace with the floor: up to speed over
-      // the first steps, slowing over the last metre, the stride with it
-      const want = left > 1 && off > 0.6 ? 0 : Math.min(1.35, 0.45 + left * 0.9);
-      this.greeterSpeed += (want - this.greeterSpeed) * Math.min(1, dt * 3);
-      this.greeterWalk = Math.min(1, this.greeterWalk + (this.greeterSpeed * dt) / len);
-      g.position.lerpVectors(from, to, this.greeterWalk);
-      g.setWalk(this.greeterSpeed * 0.3);
-      if (this.greeterWalk >= 1) {
-        g.setWalk(0);
-        this.dialogue.play(
-          [
-            { speaker: 'DEV', text: 'Working hard or hardly working, huh Ravi?', pitch: 0.95 },
-            { speaker: 'DEV', text: 'A gun? you need that for the boss or something? haha just kidding.', pitch: 0.95 },
-            {
-              speaker: 'DEV',
-              text: 'What brings you here? Is it the boss? He has been acting very secretive lately, at least that is what his assistants have been saying... what was that sound?',
-              pitch: 0.95
-            }
-          ],
-          () => this.startCrash()
-        );
-      }
-      return;
+    const at = g.headWorld();
+    at.y -= 0.06;
+    if (at.distanceTo(eye) > 0.2) this.lookTo(at, 3.4, dt);
+    this.zoomWant = 24;
+    g.faceToward(this.player.position, dt, 6);
+  }
+
+  /** The corridor's door, once the wall's gone: the shock of it has it off its bolts and round against its stop. */
+  private updateBurstDoor(dt: number): void {
+    if (this.doorK >= 1 && Math.abs(this.doorV) < 0.01) return;
+    this.doorV -= this.doorV * Math.min(1, dt * 1.1);
+    this.doorK += this.doorV * dt;
+    if (this.doorK > 1) {
+      this.doorK = 1;
+      this.doorV *= -0.1;
+      if (Math.abs(this.doorV) < 0.12) this.doorV = 0;
     }
-    g.faceToward(this.player.position, dt, 5);
   }
 
   private startCrash(): void {
@@ -471,6 +716,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.t = 0;
     this.greeter.speaking = false;
     this.greeter.setConcerned();
+    this.zoomWant = 24;
     this.lookYaw = this.player.yaw;
     this.lookPitch = this.player.pitch;
     this.ctx.audio.truckEngine(0.7);
@@ -698,6 +944,24 @@ export class Level3Scene extends CombatScene<Level3Data> {
       body.angularVelocity.set(5, 2.5, -4);
       this.addDebris(holder, body, 9999);
     }
+    // And the boxes of files that were waiting their turn
+    for (const { group, collider } of L.loose) {
+      collider.disabled = true;
+      const holder = new THREE.Group();
+      holder.position.copy(group.position).add(new THREE.Vector3(0, 0.13, 0.15));
+      group.position.set(0, -0.13, 0);
+      holder.rotation.y = group.rotation.y;
+      group.rotation.y = 0;
+      holder.add(group);
+      const body = new CANNON.Body({ mass: 7, shape: new CANNON.Box(new CANNON.Vec3(0.19, 0.13, 0.155)), angularDamping: 0.25, allowSleep: true, sleepSpeedLimit: 0.4 });
+      body.position.set(holder.position.x, holder.position.y, holder.position.z);
+      body.velocity.set(-2.2 - Math.random() * 2, 2.4 + Math.random() * 2, 4 + Math.random() * 3);
+      body.angularVelocity.set(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4);
+      this.addDebris(holder, body, 9999);
+    }
+    // The door to the corridor, off its bolts
+    L.entry.collider.disabled = true;
+    this.doorV = 3.4;
     // Dust: a wall of it out of the hole, a ring along the floor
     for (let i = 0; i < 26; i++) {
       const a = (Math.random() - 0.5) * 1.9;
@@ -708,12 +972,14 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
     // They start reacting to the wall coming in, not to the truck stopping:
     // a duck, each in their own time, and then they run, or drop, or cover up
+    if (this.runner.load.visible) this.carried.set(this.runner.e, this.runner.load);
     for (const e of this.staff) {
       if (!e.alive || e === this.atCopier) continue;
       this.life.flinch(e, !e.standing);
       this.letGo(e);
       e.setWalk(0);
-      this.flinching.set(e, 0.35 + Math.random() * 0.9);
+      // (the nearest of them stays down till Ravi's had a good look at what came in)
+      this.flinching.set(e, e === this.smasher ? 4.4 : 0.35 + Math.random() * 0.9);
     }
     this.setObjective('');
   }
@@ -791,12 +1057,14 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.flinching.delete(e);
     e.pose = null;
     e.setSitting(false);
+    e.setSlumped(false);
     this.level.chairs.leap(e, e.yaw);
     this.staffAI.get(e)?.dispose();
     // Straight down under the desk they were sat at, rooted to the spot,
     // tripping over their own chair; most of them, off somewhere
     const roll = Math.random();
-    const first: StaffAct | undefined = sat && roll < 0.3 ? 'cower' : roll < 0.42 ? 'freeze' : roll < 0.52 ? 'stumble' : roll < 0.66 ? 'plead' : undefined;
+    // (some of the ones who were hiding stay right where they are)
+    const first: StaffAct | undefined = this.down.has(e) && roll < 0.45 && e !== this.smasher ? 'cower' : sat && roll < 0.3 ? 'cower' : roll < 0.42 ? 'freeze' : roll < 0.52 ? 'stumble' : roll < 0.66 ? 'plead' : undefined;
     this.staffAI.set(e, new CivilianAI(e, this.level.waypoints, this.level.colliders, this.ctx.bus, this.floor, first));
   }
 
@@ -1276,7 +1544,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
       this.dialogue.advance();
       return;
     }
-    if (this.phase === 'dead') this.ctx.bus.emit(Events.RestartLevel3);
+    if (this.phase === 'dead') this.ctx.bus.emit(Events.RestartLevel3, { checkpoint: this.savePoint });
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -1290,9 +1558,9 @@ export class Level3Scene extends CombatScene<Level3Data> {
 
   // --------------------------------------------------------------- update
 
-  /** Skippable: Dev, and the truck coming through the wall. */
+  /** Skippable: the door, Dev, and the truck coming through the wall. */
   get cutscene(): boolean {
-    return this.phase === 'talk' || this.phase === 'crash';
+    return this.phase === 'enter' || this.phase === 'talk' || this.phase === 'crash';
   }
 
   update(dt: number, _time: number): void {
@@ -1360,8 +1628,9 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.runKick(this.dropKick, dt);
     this.dropKick.update(dt);
     // Both hands are busy — or holding a drink — so nothing else can happen
-    const busy = this.drink.engaged || this.dropKick.engaged || this.inTakedown;
-    // The cutscenes leave the gun in his hand, so the only things that stow it
+    // (and the gun's down at his side while he's among friends)
+    const busy = this.drink.engaged || this.dropKick.engaged || this.inTakedown || this.phase === 'enter' || this.phase === 'talk';
+    // The crash leaves the gun in his hand, so the only things that stow it
     // are a move (down out of frame while it runs, straight back up after) and
     // 1 / 2 swapping between the pistol and the shotgun.
     this.arsenal.preUpdate(dt, input, {
@@ -1381,6 +1650,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.arsenal.updateViewmodels(dt, aiming);
     this.emote.update(dt, this.player);
     this.drink.update(dt, this.player);
+    this.knocker.update();
     this.hud.setCinematic(this.takedownCinema > 0.5, false);
     if (this.phase === 'play' || this.phase === 'walk') this.zoomWant = 0;
     this.zoom += (this.zoomWant - this.zoom) * Math.min(1, dt * 4.5);
@@ -1392,9 +1662,12 @@ export class Level3Scene extends CombatScene<Level3Data> {
     }
     this.hud.setAiming(this.arsenal.aimBlend > 0.5);
 
-    // Walking the corridor: crossing the threshold starts the scene
-    if (this.phase === 'walk' && this.player.position.x > TRIGGER_X) this.beginScene();
+    // Up the corridor to the door, and a knock on it
+    if (this.phase === 'walk') this.atTheDoor();
+    if (this.phase === 'enter') this.updateEnter(dt);
     if (this.phase === 'talk') this.updateTalk(dt);
+    if (this.breached) this.updateBurstDoor(dt);
+    this.level.entry.swing(this.doorK);
     if (this.phase === 'crash') this.updateCrash(dt);
     if (this.deploying.length) this.updateDeploy(dt);
     // The gunner keeps working after the handover too

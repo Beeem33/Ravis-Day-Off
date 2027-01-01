@@ -2263,6 +2263,14 @@ export class Enemy {
   /** The range's moves, in a level (LevelGunman). */
   gunman: LevelGunman | null = null;
 
+  /** Seen from across a room: drawn as one plain piece instead of nineteen (see farOff). */
+  isFar = false;
+  setFar(on: boolean): void {
+    if (on === this.isFar || !this.hitman) return;
+    this.isFar = on;
+    this.hitman.far.set(on);
+  }
+
   faceToward(target: THREE.Vector3, dt: number, turnRate = 7): void {
     if (this.hold) return;
     const desired = Math.atan2(-(target.x - this.position.x), -(target.z - this.position.z));
@@ -3880,6 +3888,35 @@ export class Enemy {
       body.angularVelocity.x += wx;
       body.angularVelocity.z += wz;
     }
+  }
+
+  /**
+   * The strength goes out of his arms: each swings down from its shoulder at
+   * `rate` rad/s, whatever it was holding up. (Gravity has them down soon
+   * enough at full speed; in slow motion they'd hang in the air for seconds.)
+   */
+  slackArms(rate: number): void {
+    const torso = this.ragdollByName.get('torso');
+    if (!torso) return;
+    for (const [side, arm, fore] of [[-1, 'armL', 'foreL'], [1, 'armR', 'foreR']] as const) {
+      const upper = this.ragdollByName.get(arm);
+      const lower = this.ragdollByName.get(fore);
+      if (!upper || !lower) continue;
+      // His shoulder, from the middle of his chest; the arm, from there to the hand
+      const s = torso.pointToWorldFrame(new CANNON.Vec3(side * this.shoulderX, 0.15, 0));
+      const along = lower.position.vsub(s);
+      const axis = along.cross(new CANNON.Vec3(0, -1, 0));
+      const n = axis.length();
+      if (n < 0.03) continue;
+      const w = axis.scale(rate / n);
+      for (const b of [upper, lower]) {
+        b.wakeUp();
+        b.velocity.vadd(w.cross(b.position.vsub(s)), b.velocity);
+        b.angularVelocity.vadd(w, b.angularVelocity);
+      }
+    }
+    // And whatever was in his hands, out of them
+    if (this.gunBody) this.gunBody.velocity.y = Math.min(this.gunBody.velocity.y, -1.1);
   }
 
   /** Corpse bottom in world space (for the blood pool decal). */

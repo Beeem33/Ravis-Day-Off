@@ -1,3 +1,4 @@
+import { FarBody } from './FarBody';
 import * as THREE from 'three';
 import { SkinWounds } from './SkinWounds';
 import { labCoatGeometry } from './labCoat';
@@ -700,6 +701,7 @@ export class HitmanVisual {
     if (!m) {
       const mat = new THREE.MeshStandardMaterial({ name: 'HM_Hair', color: hair, roughness: 0.62, vertexColors: true });
       const uSkin = { value: new THREE.Color(skin) };
+      mat.userData.skin = uSkin.value;
       mat.onBeforeCompile = (sh) => {
         sh.uniforms.uSkin = uSkin;
         sh.fragmentShader = sh.fragmentShader
@@ -856,6 +858,8 @@ export class HitmanVisual {
   private byName = new Map<string, Joint>();
   private fingers: { bone: THREE.Bone; relax: THREE.Quaternion; grip: THREE.Quaternion; fist: THREE.Quaternion; left: boolean }[] = [];
   private cull = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.25);
+  /** Him from across the room (FarBody). */
+  readonly far: FarBody;
   private curlL = -1;
   private curlR = -1;
   /** The face's "Scream" shape key, on each of its meshes. */
@@ -893,6 +897,7 @@ export class HitmanVisual {
     if (!template) throw new Error('HitmanVisual used before load()');
     this.model = cloneSkinned(template);
     this.model.name = 'Hitman';
+    this.far = new FarBody(this.model, this.cull);
     // One skeleton for the whole man. The body comes in as a skinned mesh per
     // material, and the clone gives each its own copy of the same 53 bones —
     // so every agent recomputed and re-uploaded his bone matrices eleven times

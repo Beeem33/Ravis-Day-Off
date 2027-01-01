@@ -987,6 +987,85 @@ export class AudioManager {
     ring.stop(t + 0.35);
   }
 
+  /** A knuckle on a steel door: the same knock, with the sheet ringing dully under it. */
+  knockSteel(strength = 1): void {
+    if (!this.ctx) return;
+    this.knock(0, 0.75 * strength);
+    this.clang(this.sfxBus, 0.001, 150 + Math.random() * 14, 0.11 * strength, 0.3);
+    this.burst(this.sfxBus, { D: 0.05, type: 'bandpass', f: 820, q: 2.2, gain: 0.2 * strength, attack: 0.001 });
+  }
+
+  /** The plate across the slot in a steel door: run along its rails to the stop, or rammed shut. */
+  slotSlide(open: boolean): void {
+    if (!this.ctx) return;
+    const out = this.sfxBus;
+    const D = open ? 0.19 : 0.12;
+    this.burst(out, { D, type: 'bandpass', f: open ? 1900 : 2500, f1: open ? 2700 : 1700, q: 2.4, gain: 0.3, attack: 0.02 });
+    this.burst(out, { D, type: 'bandpass', f: 5200, q: 3, gain: 0.08, attack: 0.02 });
+    this.burst(out, { at: D - 0.01, D: 0.045, type: 'bandpass', f: 1300, q: 1.6, gain: open ? 0.35 : 0.5, attack: 0.001 });
+    this.clang(out, D - 0.008, 520, open ? 0.07 : 0.1, 0.14);
+  }
+
+  /** A door chain off its hook and let swing. */
+  doorChain(): void {
+    if (!this.ctx) return;
+    const out = this.sfxBus;
+    let at = 0;
+    for (let i = 0; i < 9; i++) {
+      this.clang(out, at, 1500 + Math.random() * 1100, 0.03 * (1 - i * 0.07), 0.06);
+      this.burst(out, { at, D: 0.022, type: 'bandpass', f: 4200 + Math.random() * 1800, q: 3, gain: 0.12 * (1 - i * 0.07), attack: 0.001 });
+      at += 0.028 + Math.random() * 0.045;
+    }
+  }
+
+  /** A heavy bolt drawn back through its keeps and stopped dead (or, `home`, thrown). */
+  doorBolt(home = false): void {
+    if (!this.ctx) return;
+    const out = this.sfxBus;
+    const D = home ? 0.1 : 0.14;
+    this.burst(out, { D, type: 'bandpass', f: 1100, f1: home ? 800 : 1500, q: 2, gain: 0.26, attack: 0.012 });
+    this.burst(out, { at: D, D: 0.06, type: 'lowpass', f: 900, gain: 0.55, attack: 0.001 });
+    this.partial(out, { at: D, D: 0.1, type: 'sine', f: 170, f1: 90, gain: 0.3, attack: 0.002 });
+    this.clang(out, D, 340 + Math.random() * 40, 0.09, 0.16);
+  }
+
+  /** A key turned in a big lock: the wards, and the tongue going over. */
+  lockTurn(): void {
+    if (!this.ctx) return;
+    const out = this.sfxBus;
+    for (const [at, f, g] of [[0, 2300, 0.14], [0.07, 1900, 0.16], [0.17, 1250, 0.42]] as const) {
+      this.burst(out, { at, D: 0.03, type: 'bandpass', f, q: 2.4, gain: g, attack: 0.001 });
+    }
+    this.partial(out, { at: 0.17, D: 0.07, type: 'triangle', f: 240, f1: 130, gain: 0.18, attack: 0.001 });
+    this.clang(out, 0.17, 640, 0.05, 0.1);
+  }
+
+  /** A steel door on its hinges: pulled open, or pushed to with its weight behind it. */
+  steelDoor(open: boolean): void {
+    if (!this.ctx) return;
+    const out = this.sfxBus;
+    if (open) {
+      this.burst(out, { D: 0.05, type: 'bandpass', f: 1500, q: 1.6, gain: 0.35, attack: 0.001 });
+      this.metalGroan(out, 0.06, 0.7, 150, 0.08);
+      this.burst(out, { at: 0.05, D: 0.75, type: 'bandpass', f: 420, f1: 220, q: 1.6, gain: 0.16, attack: 0.12 });
+    } else {
+      this.partial(out, { D: 0.28, type: 'sine', f: 105, f1: 44, glide: 0.16, gain: 0.75 });
+      this.burst(out, { D: 0.13, type: 'lowpass', f: 620, gain: 0.8, attack: 0.001 });
+      this.clang(out, 0.002, 165, 0.12, 0.45);
+      this.burst(out, { at: 0.03, D: 0.04, type: 'bandpass', f: 1800, q: 2, gain: 0.25, attack: 0.001 });
+    }
+  }
+
+  /** A hammer coming down on a hard drive on a carpeted floor, `dist` off. */
+  hammerDrive(dist: number): void {
+    const a = this.atten(dist, 15);
+    if (!this.ctx || a <= 0.02) return;
+    const out = this.sfxBus;
+    this.burst(out, { D: 0.05, type: 'lowpass', f: 700, gain: 0.3 * a, attack: 0.001 });
+    this.burst(out, { D: 0.03, type: 'bandpass', f: 2600 + Math.random() * 500, q: 2, gain: 0.16 * a, attack: 0.001 });
+    this.clang(out, 0, 780 + Math.random() * 160, 0.05 * a, 0.09);
+  }
+
   /** Three knocks, unevenly spaced the way a person actually knocks. */
   knockSet(): void {
     this.knock(0, 1);

@@ -1064,7 +1064,7 @@ export class PlaneEvent {
     const key = Controls.label('E');
     this.prompt.textContent = `${key}  —  KICK THE DOOR`;
     this.prompt.style.opacity = near ? '1' : '0';
-    if (near && this.ctx.input.wasPressed(Controls.key('interact'))) this.openDoor(near);
+    if (near && this.ctx.input.wasPressed('KeyE')) this.openDoor(near);
   }
 
   private openDoor(d: Door): void {

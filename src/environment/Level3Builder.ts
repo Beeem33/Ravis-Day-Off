@@ -570,9 +570,14 @@ export class Level3Builder {
     }
     this.solid(0.3, 0.1, ENTRY_HW * 2 + 0.1, OFF_X0, ENTRY_TOP - 0.04, 0, this.darkMetalMat, { surface: 'metal', collide: false });
 
+    const t = 0.05;
+    // Stops round it, this side: it opens the other way
+    const sx = LEAF_X - t / 2 - 0.031;
+    const sw = ENTRY_HW - 0.04 - (LEAF_W / 2 - 0.012);
+    for (const s of [-1, 1]) this.solid(0.024, ENTRY_TOP - 0.03, sw, sx, 0, s * (ENTRY_HW - 0.04 - sw / 2), this.darkMetalMat, { surface: 'metal', collide: false });
+    this.solid(0.024, 0.05, ENTRY_HW * 2 - 0.06, sx, ENTRY_TOP - 0.075, 0, this.darkMetalMat, { surface: 'metal', collide: false });
     const leaf = new THREE.Group();
     leaf.position.set(LEAF_X, 0, LEAF_W / 2);
-    const t = 0.05;
     const H = ENTRY_TOP - 0.05;
     const mid = -LEAF_W / 2;
     const y0 = SLOT_Y - SLOT_H / 2;

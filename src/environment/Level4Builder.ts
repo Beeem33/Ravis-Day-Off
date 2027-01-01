@@ -390,6 +390,8 @@ export class Level4Builder {
       this.solid(0.3, DOOR_H, 0.1, X0, 0, dz, this.darkMetalMat, { surface: 'metal', collide: false });
     }
     this.solid(0.3, 0.12, 2.0, X0, DOOR_H, 0, this.darkMetalMat, { surface: 'metal', collide: false });
+    // (and a stop along the top for it to shut against: you could see over it)
+    this.solid(0.03, 0.09, 1.9, X0 + 0.19, DOOR_H - 0.085, 0, this.darkMetalMat, { surface: 'metal', collide: false });
     this.mazeDoor = this.solid(0.1, 2.15, 1.92, X0 + 0.12, 0, 0, this.deskMat, {
       surface: 'wood',
       collide: false

@@ -1,3 +1,4 @@
+import { Zone } from '../environment/Zone';
 import * as THREE from 'three';
 import { LightBudget } from '../fx/LightBudget';
 import { Colognes } from '../entities/Colognes';
@@ -731,6 +732,20 @@ export class Level4Scene extends CombatScene<Level4Data> {
     if (this.doorAngle >= 1.95) this.doorState = 'open';
   }
 
+  private maze: Zone | null = null;
+  private age = 0;
+  /** Nothing past the door at the end of the corridor is drawn until it opens. */
+  private hideMaze(dt: number): void {
+    this.age += dt;
+    const unseen = this.age > 0.4 && this.doorState === 'shut';
+    if (!this.maze) {
+      if (!unseen) return;
+      const edge = this.level.mazeDoorPivot.position.x + 0.25;
+      this.maze = new Zone([...Zone.within(this.level.group, (b) => b.min.x > edge), ...this.agents.map((e) => e.root), ...this.corpses.map((e) => e.root)]);
+    }
+    this.maze.hide(unseen);
+  }
+
   /** Put every ceiling fixture back to full, or take it to nothing. */
   private setLights(on: boolean): void {
     this.level.lights.forEach((l, i) => {
@@ -923,6 +938,7 @@ export class Level4Scene extends CombatScene<Level4Data> {
     else if (this.leaveWalk >= 0 && this.powerT >= 0) this.powerT += dt;
     this.updatePower(dt);
     this.updateMazeDoor(dt);
+    this.hideMaze(dt);
     this.updateExit(dt);
 
     // ---- Middle-finger emote: T raises it and it stays up; T again, a

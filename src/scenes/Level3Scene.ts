@@ -1,3 +1,4 @@
+import { Zone } from '../environment/Zone';
 import { rackSound } from '../core/ReloadSounds';
 import * as THREE from 'three';
 import { Colognes } from '../entities/Colognes';
@@ -393,6 +394,20 @@ export class Level3Scene extends CombatScene<Level3Data> {
     this.player.cinematic = true;
     this.letterbox.classList.remove('open');
     this.startCrash();
+  }
+
+  private room: Zone | null = null;
+  private age = 0;
+  /** The office isn't drawn while it's the other side of a shut steel door (till the slot's about to go). */
+  private hideRoom(dt: number): void {
+    this.age += dt;
+    const unseen = this.age > 0.4 && (this.phase === 'walk' || (this.phase === 'enter' && this.doorT < T_SLOT - 0.25));
+    if (!this.room) {
+      if (!unseen) return;
+      const edge = this.level.entry.slot.x + 0.45;
+      this.room = new Zone([...Zone.within(this.level.group, (b) => b.min.x > edge), ...this.staff.map((e) => e.root)]);
+    }
+    this.room.hide(unseen);
   }
 
   /** Staff who were down behind something when it came in. */
@@ -1665,6 +1680,7 @@ export class Level3Scene extends CombatScene<Level3Data> {
     // Up the corridor to the door, and a knock on it
     if (this.phase === 'walk') this.atTheDoor();
     if (this.phase === 'enter') this.updateEnter(dt);
+    this.hideRoom(dt);
     if (this.phase === 'talk') this.updateTalk(dt);
     if (this.breached) this.updateBurstDoor(dt);
     this.level.entry.swing(this.doorK);

@@ -3,7 +3,6 @@ import { Colognes } from '../entities/Colognes';
 import * as CANNON from 'cannon-es';
 import type { GameContext } from '../main';
 import { Events } from '../core/EventBus';
-import { RIDE_SONG, RIDE_LEVEL, RIDE_LOOP } from '../core/RideSong';
 import { HQBuilder, type HQData, type Post, type HQSpawn } from '../environment/HQBuilder';
 import { crewVan, type VanRig } from '../environment/VanProps';
 import { CombatScene } from './CombatScene';
@@ -457,10 +456,9 @@ export class HQScene extends CombatScene<HQData> {
     document.addEventListener('keydown', this.keyHandler);
 
     this.rain = audio.rainLoop();
-    // The ride's song sees them in through the gate; then (or straight off, later in the level) its
-    // ambient score (Alexander Zhelanov), looped whole
-    if (this.from === 0) audio.startTrackMusic(RIDE_SONG, ...RIDE_LOOP, RIDE_LEVEL);
-    else audio.startTrackMusic('audio/demo3.ogg', 0, 0, 0.5, 4);
+    // In through the gate with no music; its ambient score (Alexander Zhelanov), looped whole, from
+    // when he's let go of (or straight off, later in the level)
+    if (this.from > 0) audio.startTrackMusic('audio/demo3.ogg', 0, 0, 0.5, 4);
     this.klaxon = audio.klaxonLoop();
 
     if (this.from === 0) this.startArrival();
@@ -843,7 +841,6 @@ export class HQScene extends CombatScene<HQData> {
     // ---- The hand-over
     if (t >= T.hand) this.updateHandoff(t);
     if (t >= T.control) {
-      this.ctx.audio.stopTrackMusic(2.5);
       this.ctx.audio.startTrackMusic('audio/demo3.ogg', 0, 0, 0.5, 5);
       this.startTowers(false);
     }

@@ -159,7 +159,7 @@ export const Events = {
   Level21Complete: 'level21-complete',
   /** {level: LevelId} — jump straight to a level from the menu's test page. */
   SelectLevel: 'select-level',
-  /** The admin panel's testing range: dummies, every weapon, nothing running out. Also its reset. */
+  /** The menu's testing range, unlocked by beating the game: dummies, every weapon, nothing running out. Also its reset. */
   TestRange: 'test-range',
   /** {lethal: boolean} */
   HitMarker: 'hit-marker',

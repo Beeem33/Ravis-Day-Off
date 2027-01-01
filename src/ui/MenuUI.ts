@@ -5,11 +5,12 @@ import { CologneViewer } from './CologneViewer';
 import { ACTIONS, Controls, FIXED, keyName } from '../core/Controls';
 import { BloodStyle } from '../fx/BloodStyle';
 import { SaveGame, SLOTS } from '../core/SaveGame';
+import { LevelAccess } from '../core/LevelAccess';
 
 /** The downloaded game's own window (desktop/preload.cjs), if that's what this is in: that can be shut from here. */
 const desktop = (window as { raviDesktop?: { quit(): void } }).raviDesktop;
 
-type Panel = 'main' | 'new' | 'load' | 'audio' | 'controls' | 'colognes' | 'admin' | 'credits' | 'quit';
+type Panel = 'main' | 'new' | 'load' | 'audio' | 'controls' | 'colognes' | 'admin' | 'access' | 'credits' | 'quit';
 
 /**
  * MenuUI — the diegetic security-terminal overlay for the main menu:
@@ -20,6 +21,8 @@ export class MenuUI {
   private viewer: CologneViewer | null = null;
   /** The slot clicked once that needs a second click (starting over it, or erasing it). */
   private asked: { slot: number; what: 'over' | 'erase' } | null = null;
+  /** The page that's up. */
+  private panel: Panel = 'main';
 
   constructor(
     uiRoot: HTMLElement,
@@ -30,9 +33,14 @@ export class MenuUI {
     this.el.className = 'menu-terminal';
     uiRoot.appendChild(this.el);
     this.renderPanel('main');
+    // (the code remembered on this device is checked as the game opens: a moment after the menu's up)
+    LevelAccess.onChange = () => {
+      if (this.panel === 'main') this.renderPanel('main');
+    };
   }
 
   destroy(): void {
+    LevelAccess.onChange = null;
     this.viewer?.close();
     this.el.remove();
   }
@@ -40,6 +48,29 @@ export class MenuUI {
   private load(slot: number): void {
     Colognes.replay = false;
     this.bus.emit(Events.LoadGame, { slot });
+  }
+
+  private checking = false;
+
+  /** The code in the box: straight on to the levels if it's right. */
+  private async tryCode(): Promise<void> {
+    const box = this.el.querySelector<HTMLInputElement>('.access-code');
+    const said = this.el.querySelector<HTMLElement>('.access-said');
+    if (!box || !said || !box.value.trim() || this.checking) return;
+    this.audio.unlock();
+    this.checking = true;
+    said.textContent = 'CHECKING…';
+    const got = await LevelAccess.enter(box.value).catch(() => 'cannot' as const);
+    this.checking = false;
+    // (gone back, or off the menu altogether, while it was being checked)
+    if (!box.isConnected) return;
+    this.audio.uiBeep(got === 'open');
+    if (got === 'open') {
+      this.renderPanel('admin');
+      return;
+    }
+    said.textContent = got === 'wrong' ? 'WRONG CODE' : "THIS BROWSER CAN'T CHECK CODES HERE";
+    box.select();
   }
 
   private header(): string {
@@ -52,6 +83,8 @@ export class MenuUI {
 
   private renderPanel(panel: Panel): void {
     const beep = () => this.audio.uiBeep();
+    if (panel === 'admin' && !LevelAccess.open) panel = 'access';
+    this.panel = panel;
     if (panel === 'main') {
       this.asked = null;
       const last = SaveGame.latest();
@@ -62,8 +95,13 @@ export class MenuUI {
         ${this.header()}
         ${at ? `<button class="menu-item" data-act="continue">CONTINUE<span class="mi-sub">SLOT ${last} · LEVEL ${at.n} — ${at.name}</span></button>` : ''}
         <button class="menu-item" data-act="new">NEW GAME</button>
-        <button class="menu-item" data-act="admin">LEVEL SELECT</button>
+        ${LevelAccess.open ? '<button class="menu-item" data-act="admin">LEVEL SELECT</button>' : ''}
         ${any ? '<button class="menu-item" data-act="load">LOAD GAME</button>' : ''}
+        ${
+          SaveGame.beaten
+            ? '<button class="menu-item" data-act="range">TESTING RANGE<span class="mi-sub">EVERY WEAPON AND ABILITY, NOTHING RUNS OUT</span></button>'
+            : '<button class="menu-item locked" disabled>TESTING RANGE<span class="mi-sub">LOCKED — BEAT THE GAME ONCE</span></button>'
+        }
         <button class="menu-item" data-act="audio">AUDIO SETTINGS</button>
         <button class="menu-item" data-act="controls">CONTROLS</button>
         <button class="menu-item" data-act="colognes">COLOGNES — ${Colognes.found().size} / ${COLOGNES.length}</button>
@@ -108,11 +146,6 @@ export class MenuUI {
           </div>
         </div>
         <div class="divider"></div>
-        <button class="menu-item level-pick" data-act="range">
-          <span class="lvl-n">⌖</span> TESTING RANGE
-          <span class="lvl-blurb">Stand-still dummies, every weapon and ability, nothing runs out.</span>
-        </button>
-        <div class="divider"></div>
         ${LEVELS.map(
           (l) => `<button class="menu-item level-pick" data-act="level" data-level="${l.id}">
             <span class="lvl-n">${l.n}</span> ${l.name}
@@ -122,6 +155,28 @@ export class MenuUI {
         <div class="divider"></div>
         <button class="menu-item" data-act="back">BACK</button>
       `;
+    } else if (panel === 'access') {
+      this.el.innerHTML = `
+        ${this.header()}
+        <div class="menu-panel">
+          <div>STAFF ACCESS</div>
+          <div class="dim">The code opens the level select on this device, and it stays open.</div>
+          <input class="access-code" type="text" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Access code" placeholder="ACCESS CODE">
+          <div class="access-said" role="status"></div>
+        </div>
+        <button class="menu-item" data-act="enter">ENTER</button>
+        <div class="divider"></div>
+        <button class="menu-item" data-act="back">BACK</button>
+      `;
+      const box = this.el.querySelector<HTMLInputElement>('.access-code')!;
+      // (typing is only typing: none of it reaches the game's own keys)
+      for (const type of ['keydown', 'keyup'] as const) {
+        box.addEventListener(type, (e) => {
+          e.stopPropagation();
+          if (type === 'keydown' && e.key === 'Enter' && !e.repeat) void this.tryCode();
+        });
+      }
+      box.focus();
     } else if (panel === 'audio') {
       this.el.innerHTML = `
         ${this.header()}
@@ -198,6 +253,7 @@ export class MenuUI {
           </table>
         </div>
         <div class="divider"></div>
+        ${LevelAccess.open ? '' : '<button class="menu-item staff" data-act="access">STAFF ACCESS</button>'}
         <button class="menu-item" data-act="back">BACK</button>
       `;
     } else {
@@ -266,6 +322,8 @@ export class MenuUI {
         } else if (act === 'range') {
           this.audio.uiBeep(true);
           this.bus.emit(Events.TestRange);
+        } else if (act === 'enter') {
+          void this.tryCode();
         } else if (act === 'blood') {
           this.audio.uiBeep(true);
           BloodStyle.mode = btn.dataset.mode === 'mist' ? 'mist' : 'particles';

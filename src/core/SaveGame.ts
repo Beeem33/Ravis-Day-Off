@@ -21,6 +21,8 @@ import { Colognes } from '../entities/Colognes';
 export const SLOTS = 3;
 const KEY = (slot: number): string => `ravi.save.${slot}`;
 const VERSION = 1;
+/** The game's been finished on this device: for good, whatever becomes of the slot it was finished in. */
+const BEATEN = 'ravi.beaten';
 
 export interface SaveData {
   v: number;
@@ -197,8 +199,33 @@ export class SaveGame {
     SaveGame.level = null;
   }
 
+  private static won = false;
+
+  /** The game's been played to its end here at least once (the testing range opens). */
+  static get beaten(): boolean {
+    if (SaveGame.won) return true;
+    try {
+      // (finished before this was kept: the slot it was finished in still says so)
+      if (localStorage.getItem(BEATEN) !== null) SaveGame.won = true;
+      else for (let s = 1; s <= SLOTS; s++) if (SaveGame.read(s)?.done) SaveGame.beat();
+    } catch {
+      /* blocked storage: only what's been finished this visit */
+    }
+    return SaveGame.won;
+  }
+
+  private static beat(): void {
+    SaveGame.won = true;
+    try {
+      localStorage.setItem(BEATEN, '1');
+    } catch {
+      /* private window: for this visit only */
+    }
+  }
+
   /** The credits have rolled. */
   static finish(): void {
+    SaveGame.beat();
     if (SaveGame.slot !== null) SaveGame.write(SaveGame.slot, true);
     SaveGame.level = null;
   }

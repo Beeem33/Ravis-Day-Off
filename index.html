@@ -102,6 +102,18 @@
     .save-toast.on { opacity: 0.85; }
     .save-toast i { width: 9px; height: 9px; border: 2px solid #c8221a; border-right-color: transparent; border-radius: 50%; animation: sv-spin .8s linear infinite; }
     @keyframes sv-spin { to { transform: rotate(360deg); } }
+    /* Something not earned yet, and the way in for the two who made it */
+    .menu-item.locked, .menu-item.locked:hover { color: #565b59; cursor: default; padding-left: 22px; text-shadow: none; }
+    .menu-item.locked:hover::before { width: 6px; height: 1px; margin-top: 0; background: #4a4e4c; box-shadow: none; }
+    .menu-item.locked .mi-sub, .menu-item.locked:hover .mi-sub { color: #565b59; }
+    .menu-item.staff { font-size: 11px; color: #5d6360; }
+    .access-code {
+      display: block; width: 100%; margin-top: 14px; padding: 10px 12px; font: 400 16px 'Oswald', 'Arial Narrow', sans-serif; letter-spacing: 0.14em; text-transform: uppercase;
+      color: #f4f3ee; background: rgba(10,10,11,0.7); border: 1px solid #3a3d3c; outline: none; user-select: text; -webkit-user-select: text;
+    }
+    .access-code:focus { border-color: #b3121b; }
+    .access-code::placeholder { color: #565b59; }
+    .access-said { min-height: 20px; margin-top: 8px; color: #d0333c; letter-spacing: 0.14em; }
     /* Level-select rows: number, name, and a line on what you are dropping into */
     .menu-item.level-pick { font-size: 14px; padding: 7px 0 7px 22px; letter-spacing: 0.2em; }
     .level-pick .lvl-n { color: #b3121b; margin-right: 8px; }
@@ -110,6 +122,12 @@
       margin: 2px 0 0 0; text-transform: none;
     }
     .level-pick:hover .lvl-blurb { color: #9ba09d; }
+    /* A small laptop's window: closer together, so QUIT isn't off the bottom */
+    @media (max-height: 720px) {
+      .menu-terminal { padding: 0; }
+      .menu-item { padding-top: 5px; padding-bottom: 5px; }
+      .menu-terminal .divider { margin: 11px 0 8px; }
+    }
     /* Short windows (a phone on its side): all of it on screen without scrolling where it can be */
     @media (max-height: 560px) {
       .menu-terminal h1 { font-size: clamp(30px, 9.5vh, 64px); }

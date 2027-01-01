@@ -73,7 +73,7 @@ const GUN_SCALE: Record<string, number> = { rifle: 1, pistol: 1.2, shotgun: 0.45
 const ARMOUR_LETS = { torso: 0.6, head: 0.5 };
 
 /**
- * The testing range, from the admin panel: a long concrete hall with
+ * The testing range, from the menu once the game's been beaten: a long concrete hall with
  * dummies that face Ravi over a pistol, step about and fire blanks (the moves
  * B filmed: RangeGunmen; M holds them all on one) until they're shot at, when
  * they shoot back and some of them run for cover; and everything he can

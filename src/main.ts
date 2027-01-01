@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { LevelAccess } from './core/LevelAccess';
 import type * as THREE from 'three';
 import './core/shaderPatches';
 import { GameEngine, type GameScene } from './core/GameEngine';
@@ -246,7 +247,7 @@ bus.on<{ slot: number }>(Events.LoadGame, ({ slot }) => {
   play(d.level, d.cp);
 });
 
-// The menu's level-select page: start any floor as if it had been reached
+// The menu's level-select page (only there once the access code's been given: LevelAccess): start any floor as if it had been reached
 // normally, so a single level can be played without the four before it.
 bus.on<{ level: LevelId }>(Events.SelectLevel, ({ level }) => {
   if (!LEVEL_SCENES[level]) return;
@@ -255,7 +256,7 @@ bus.on<{ level: LevelId }>(Events.SelectLevel, ({ level }) => {
   play(level);
 });
 
-// The admin panel's testing range (and P in it, to put it back as it was)
+// The menu's testing range, there once the game's been beaten (and P in it, to put it back as it was)
 bus.on(Events.TestRange, () => {
   audio.stopMenuMusic();
   SaveGame.begin(null);
@@ -560,6 +561,7 @@ if (TOUCH) {
   );
 }
 
+void LevelAccess.restore();
 engine.uiRoot = uiRoot;
 engine.setScene(new MainMenuScene(ctx));
 // The menu's song from the moment the page is up (or the first click, where the browser insists on one)

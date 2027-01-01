@@ -2678,7 +2678,7 @@ export class Level17Builder {
    * from a0 to a1, kicked in from the side `fall` points away from: it goes
    * down flat towards +`fall` along the wall's normal.
    */
-  private kickDoor(axis: 'x' | 'z', c: number, a0: number, a1: number, label: string, fall: 1 | -1, room = -1, h = 2.2): KickDoor {
+  private kickDoor(axis: 'x' | 'z', c: number, a0: number, a1: number, label: string, fall: 1 | -1, room = -1, h = 2.2, headroom = 0.4): KickDoor {
     const w = a1 - a0;
     const mid = (a0 + a1) / 2;
     const pivot = new THREE.Group();
@@ -2721,8 +2721,12 @@ export class Level17Builder {
     });
     const sm = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 });
     for (const s of [-1, 1]) {
-      if (axis === 'z') this.plane(0.62, 0.22, c + s * 0.11, h + 0.2, mid, sm, 0, s > 0 ? Math.PI / 2 : -Math.PI / 2);
-      else this.plane(0.62, 0.22, mid, h + 0.2, c + s * 0.11, sm, 0, s > 0 ? 0 : Math.PI);
+      // (smaller, under a low ceiling)
+      const sh = Math.min(0.22, headroom - 0.04);
+      const sw = (sh * 0.62) / 0.22;
+      const sy = Math.min(h + 0.2, h + headroom / 2);
+      if (axis === 'z') this.plane(sw, sh, c + s * 0.11, sy, mid, sm, 0, s > 0 ? Math.PI / 2 : -Math.PI / 2);
+      else this.plane(sw, sh, mid, sy, c + s * 0.11, sm, 0, s > 0 ? 0 : Math.PI);
     }
     const n = axis === 'z' ? V(-fall, 0, 0) : V(0, 0, -fall);
     // How far into the room it can fly and still land flat: up to three metres, short of whatever's in the way
@@ -3895,11 +3899,13 @@ export class Level17Builder {
     this.cyl(0.05, 0.05, 0.7, 35.4, 2.05, -3.7, M.copper, { seg: 12 });
     this.light(34.8, 2.4, -14, 4, 7, true, 0xffd0a0);
     this.light(34.8, 2.4, -22, 3, 6, false, 0xffd0a0);
+    // (a weak one by the records door: you couldn't see there was one)
+    this.light(34.8, 2.4, -5.0, 2.2, 5, false, 0xffc890);
 
     // ============ R4 the records archive: x 25..36, z −3..7, aisles of shelving
     this.room(25, -3, 36, 7, 2.8, M.lino);
     this.wallX(-3, 24.9, 36.1, 2.8, [[34, 35.6, 0, 2.2]]);
-    const recordsDoor = this.kickDoor('x', -3, 34.0, 35.6, 'RECORDS', 1, 4);
+    const recordsDoor = this.kickDoor('x', -3, 34.0, 35.6, 'RECORDS', 1, 4, 2.2, 0.2);
     this.wallZ(36, -3, 7, 2.8);
     this.wallZ(25, -3, 7.1, 2.8);
     for (const z of [-0.6, 1.9, 4.4]) {

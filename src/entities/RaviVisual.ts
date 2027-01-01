@@ -413,10 +413,8 @@ export class RaviVisual {
     if (limb === 'arm' && prim.mat.name === 'SkinGame') {
       // The skin of the upper arm and elbow is all under his sleeve; left in,
       // it pokes out through the rolled cuff whenever the elbow bends. Keep
-      // only what's past the end of the cuff.
-      const along = RaviVisual.alongForearm(prim, side);
-      const cuff = RaviVisual.cuffAt(side);
-      return RaviVisual.cutBy(prim, `${key}_bare`, (a, b, c) => !!(m[a] & m[b] & m[c]) && Math.min(along[a], along[b], along[c]) > cuff - 0.006);
+      // only what's past the end of the cuff, and a tidy end of it inside.
+      return RaviVisual.bareForearm(prim, side, m);
     }
     return RaviVisual.cutBy(prim, key, (a, b, c) => !!(m[a] & m[b] & m[c]));
   }
@@ -432,15 +430,82 @@ export class RaviVisual {
     return out;
   }
 
-  /** How far down his forearm his rolled shirt cuff comes, from the elbow. */
-  private static cuffAt(side: Side): number {
+  /**
+   * The skin from his cuff to his fingertips. The cuff's end isn't square to
+   * the arm, so the skin runs on up to just inside the shortest side of it;
+   * whatever straddles that is drawn in to a clean ring there, a little
+   * narrower than the arm so it never comes out through the cloth.
+   */
+  private static bareForearm(prim: Prim, side: Side, arm: Uint8Array): THREE.BufferGeometry | null {
+    const key = `arm_${side}_bare`;
+    const have = prim.cut.get(key);
+    if (have !== undefined) return have;
+    const along = RaviVisual.alongForearm(prim, side);
+    const { least, most } = RaviVisual.cuffAt(side);
+    const end = least - 0.014;
+    const src = RaviVisual.cutBy(prim, `${key}_src`, (a, b, c) => !!(arm[a] & arm[b] & arm[c]) && Math.max(along[a], along[b], along[c]) > end);
+    if (!src) return null;
+    const out = src.clone();
+    const elbow = RaviVisual.restBone(`lowerarm_${side}`).modelP;
+    const dir = RaviVisual.restBone(`hand_${side}`).modelP.clone().sub(elbow);
+    const len = dir.length();
+    dir.divideScalar(len);
+    const pos = out.getAttribute('position') as THREE.BufferAttribute;
+    const ji = out.getAttribute('skinIndex') as THREE.BufferAttribute;
+    const jw = out.getAttribute('skinWeight') as THREE.BufferAttribute;
+    const back = RaviVisual.bindMatrix.clone().invert();
+    const used = new Set<number>(Array.from(out.getIndex()!.array as ArrayLike<number>));
+    const v = new THREE.Vector3();
+    // The middle of the arm at the cuff (not quite on the line of the bone)
+    const mid = new THREE.Vector3();
+    let n = 0;
+    for (const i of used) {
+      if (along[i] < end - 0.01 || along[i] > most + 0.01) continue;
+      mid.add(v.fromBufferAttribute(pos, i).applyMatrix4(RaviVisual.bindMatrix).sub(elbow).addScaledVector(dir, -along[i]));
+      n++;
+    }
+    if (n) mid.divideScalar(n);
+    const chain = [RaviVisual.joints.indexOf(`lowerarm_${side}`)];
+    for (let i = 1; i <= TWIST_N; i++) chain.push(RaviVisual.joints.indexOf(twistBone(side, i)));
+    for (const i of used) {
+      if (along[i] >= most) continue;
+      const a = Math.max(end, along[i]);
+      const shy = 1 - 0.12 * Math.min(1, (most - a) / Math.max(0.01, most - end));
+      v.fromBufferAttribute(pos, i).applyMatrix4(RaviVisual.bindMatrix).sub(elbow).addScaledVector(dir, -along[i]);
+      v.sub(mid).multiplyScalar(shy).add(mid).addScaledVector(dir, a).add(elbow).applyMatrix4(back);
+      pos.setXYZ(i, v.x, v.y, v.z);
+      // (and it goes with the forearm there, not with whatever was further up)
+      const seg = THREE.MathUtils.clamp(a / len, 0, 1) * TWIST_N;
+      const k = Math.min(TWIST_N - 1, Math.floor(seg));
+      ji.setXYZW(i, chain[k], chain[k + 1], 0, 0);
+      jw.setXYZW(i, 1 - (seg - k), seg - k, 0, 0);
+    }
+    prim.cut.set(key, out);
+    return out;
+  }
+
+  /** How far down his forearm his rolled shirt cuff comes, from the elbow: on its shortest side, and its longest. */
+  private static cuffAt(side: Side): { least: number; most: number } {
     const shirt = RaviVisual.prims.find((p) => p.mat.name === 'G_Shirt');
-    if (!shirt) return 0;
+    if (!shirt) return { least: 0, most: 0 };
     const fore = RaviVisual.mask(shirt, `fore_${side}`, (n) => n.endsWith(`_${side}`) && /^(lowerarm|hand)/.test(n));
     const along = RaviVisual.alongForearm(shirt, side);
-    let most = 0;
-    for (let i = 0; i < along.length; i++) if (fore[i] && along[i] > most && along[i] < 0.3) most = along[i];
-    return most;
+    const elbow = RaviVisual.restBone(`lowerarm_${side}`).modelP;
+    const dir = RaviVisual.restBone(`hand_${side}`).modelP.clone().sub(elbow).normalize();
+    const x = new THREE.Vector3(0, 0, 1).addScaledVector(dir, -dir.z).normalize();
+    const y = new THREE.Vector3().crossVectors(dir, x);
+    const pos = shirt.geo.getAttribute('position');
+    const v = new THREE.Vector3();
+    // The end of it, each way round
+    const ends = new Array<number>(16).fill(0);
+    for (let i = 0; i < along.length; i++) {
+      if (!fore[i] || along[i] >= 0.3) continue;
+      v.fromBufferAttribute(pos, i).applyMatrix4(RaviVisual.bindMatrix).sub(elbow);
+      const q = Math.floor(((Math.atan2(v.dot(y), v.dot(x)) / (Math.PI * 2) + 1) % 1) * ends.length) % ends.length;
+      if (along[i] > ends[q]) ends[q] = along[i];
+    }
+    const some = ends.filter((e) => e > 0);
+    return some.length ? { least: Math.min(...some), most: Math.max(...some) } : { least: 0, most: 0 };
   }
 
   /** Everything but his head and his two arms. */
